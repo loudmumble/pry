@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+'use strict';
+
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+
+const { Command } = require('commander');
+const program = new Command();
+
+program
+  .name('proteus')
+  .description('Web testing proxy with intercept, repeat, and analysis')
+  .version(require('../package.json').version);
+
+program
+  .command('serve')
+  .description('Start the Proteus server')
+  .option('-p, --port <port>', 'Port', process.env.PROTEUS_PORT || '3004')
+  .action(async (options) => {
+    process.env.PROTEUS_PORT = options.port;
+    const { start } = require('../backend/index');
+    await start();
+  });
+
+program
+  .command('mcp')
+  .description('Start the MCP server (stdio)')
+  .action(() => {
+    require('../backend/mcp-server');
+  });
+
+program.parse();
