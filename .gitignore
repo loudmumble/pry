@@ -1,6 +1,46 @@
-node_modules/
-.env
-*.log
-data/
-.DS_Store
+# Build output
+build/
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+proteus
+
+# Test binary
+*.test
+*.out
+coverage.out
+coverage.html
 coverage/
+
+# Go workspace
+go.work
+go.work.sum
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Logs
+*.log
+
+# Data
+data/
+.proteus/
+
+# Node legacy (keep the directory, ignore node_modules within)
+node-legacy/node_modules/
+node_modules/

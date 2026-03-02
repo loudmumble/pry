@@ -1,0 +1,343 @@
+package proxy
+
+import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"crypto/md5"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"html"
+	"io"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Encode encodes input with the specified encoding type.
+func Encode(input, encoding string) (string, error) {
+	switch encoding {
+	case "base64":
+		return base64.StdEncoding.EncodeToString([]byte(input)), nil
+	case "base64url":
+		return base64.URLEncoding.EncodeToString([]byte(input)), nil
+	case "url":
+		return url.QueryEscape(input), nil
+	case "url_all":
+		var buf strings.Builder
+		for _, b := range []byte(input) {
+			fmt.Fprintf(&buf, "%%%02X", b)
+		}
+		return buf.String(), nil
+	case "html":
+		return html.EscapeString(input), nil
+	case "html_decimal":
+		var buf strings.Builder
+		for _, r := range input {
+			fmt.Fprintf(&buf, "&#%d;", r)
+		}
+		return buf.String(), nil
+	case "html_hex":
+		var buf strings.Builder
+		for _, r := range input {
+			fmt.Fprintf(&buf, "&#x%x;", r)
+		}
+		return buf.String(), nil
+	case "hex":
+		return hex.EncodeToString([]byte(input)), nil
+	case "ascii_hex":
+		var buf strings.Builder
+		for _, b := range []byte(input) {
+			fmt.Fprintf(&buf, "\\x%02x", b)
+		}
+		return buf.String(), nil
+	case "unicode":
+		var buf strings.Builder
+		for _, r := range input {
+			fmt.Fprintf(&buf, "\\u%04x", r)
+		}
+		return buf.String(), nil
+	case "octal":
+		var buf strings.Builder
+		for _, b := range []byte(input) {
+			fmt.Fprintf(&buf, "\\%03o", b)
+		}
+		return buf.String(), nil
+	case "binary":
+		var parts []string
+		for _, b := range []byte(input) {
+			parts = append(parts, fmt.Sprintf("%08b", b))
+		}
+		return strings.Join(parts, " "), nil
+	case "gzip":
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		if _, err := w.Write([]byte(input)); err != nil {
+			return "", err
+		}
+		w.Close()
+		return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+	case "deflate":
+		var buf bytes.Buffer
+		w, err := flate.NewWriter(&buf, flate.DefaultCompression)
+		if err != nil {
+			return "", err
+		}
+		if _, err := w.Write([]byte(input)); err != nil {
+			return "", err
+		}
+		w.Close()
+		return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+	default:
+		return "", fmt.Errorf("unsupported encoding: %s", encoding)
+	}
+}
+
+// Decode decodes input with the specified encoding type.
+func Decode(input, encoding string) (string, error) {
+	switch encoding {
+	case "base64":
+		b, err := base64.StdEncoding.DecodeString(input)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "base64url":
+		b, err := base64.URLEncoding.DecodeString(input)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "url":
+		return url.QueryUnescape(input)
+	case "html":
+		return html.UnescapeString(input), nil
+	case "hex":
+		clean := strings.ReplaceAll(input, " ", "")
+		b, err := hex.DecodeString(clean)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "ascii_hex":
+		clean := strings.ReplaceAll(input, "\\x", "")
+		b, err := hex.DecodeString(clean)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "unicode":
+		result := input
+		for strings.Contains(result, "\\u") {
+			idx := strings.Index(result, "\\u")
+			if idx+6 > len(result) {
+				break
+			}
+			hexStr := result[idx+2 : idx+6]
+			codePoint, err := strconv.ParseInt(hexStr, 16, 32)
+			if err != nil {
+				break
+			}
+			result = result[:idx] + string(rune(codePoint)) + result[idx+6:]
+		}
+		return result, nil
+	case "octal":
+		var resultBytes []byte
+		parts := strings.Split(input, "\\")
+		for _, part := range parts {
+			if part == "" {
+				continue
+			}
+			val, err := strconv.ParseUint(part, 8, 8)
+			if err != nil {
+				continue
+			}
+			resultBytes = append(resultBytes, byte(val))
+		}
+		return string(resultBytes), nil
+	case "binary":
+		parts := strings.Fields(input)
+		var resultBytes []byte
+		for _, p := range parts {
+			val, err := strconv.ParseUint(p, 2, 8)
+			if err != nil {
+				continue
+			}
+			resultBytes = append(resultBytes, byte(val))
+		}
+		return string(resultBytes), nil
+	case "gzip":
+		decoded, err := base64.StdEncoding.DecodeString(input)
+		if err != nil {
+			return "", err
+		}
+		r, err := gzip.NewReader(bytes.NewReader(decoded))
+		if err != nil {
+			return "", err
+		}
+		defer r.Close()
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	case "deflate":
+		decoded, err := base64.StdEncoding.DecodeString(input)
+		if err != nil {
+			return "", err
+		}
+		r := flate.NewReader(bytes.NewReader(decoded))
+		defer r.Close()
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	default:
+		return "", fmt.Errorf("unsupported encoding: %s", encoding)
+	}
+}
+
+// SupportedEncodings returns the list of supported encoding names.
+func SupportedEncodings() []string {
+	return []string{
+		"base64", "base64url", "url", "url_all",
+		"html", "html_decimal", "html_hex",
+		"hex", "ascii_hex", "unicode", "octal", "binary",
+		"gzip", "deflate",
+	}
+}
+
+// Hash computes a hash of the input using the given algorithm.
+func Hash(input, algorithm string) (string, error) {
+	data := []byte(input)
+	switch algorithm {
+	case "md5":
+		h := md5.Sum(data)
+		return hex.EncodeToString(h[:]), nil
+	case "sha1":
+		h := sha1.Sum(data)
+		return hex.EncodeToString(h[:]), nil
+	case "sha256":
+		h := sha256.Sum256(data)
+		return hex.EncodeToString(h[:]), nil
+	case "sha384":
+		h := sha512.Sum384(data)
+		return hex.EncodeToString(h[:]), nil
+	case "sha512":
+		h := sha512.Sum512(data)
+		return hex.EncodeToString(h[:]), nil
+	default:
+		return "", fmt.Errorf("unsupported algorithm: %s", algorithm)
+	}
+}
+
+// HashAll computes all supported hashes for the input.
+func HashAll(input string) map[string]string {
+	result := make(map[string]string)
+	for _, algo := range []string{"md5", "sha1", "sha256", "sha384", "sha512"} {
+		h, err := Hash(input, algo)
+		if err == nil {
+			result[algo] = h
+		}
+	}
+	return result
+}
+
+// SupportedHashAlgorithms returns supported hash algorithm names.
+func SupportedHashAlgorithms() []string {
+	return []string{"md5", "sha1", "sha256", "sha384", "sha512"}
+}
+
+// SmartDecodeStep records one auto-detection step.
+type SmartDecodeStep struct {
+	Encoding string `json:"encoding"`
+	Input    string `json:"input"`
+	Output   string `json:"output"`
+}
+
+// SmartDecode attempts to auto-detect and recursively decode input.
+func SmartDecode(input string) (string, []SmartDecodeStep) {
+	var steps []SmartDecodeStep
+	current := input
+	maxDepth := 10
+
+	for i := 0; i < maxDepth; i++ {
+		trimmed := strings.TrimSpace(current)
+
+		// Try base64
+		if len(trimmed) >= 4 && isBase64(trimmed) {
+			decoded, err := base64.StdEncoding.DecodeString(trimmed)
+			if err == nil && isPrintable(decoded) && len(decoded) > 0 {
+				steps = append(steps, SmartDecodeStep{Encoding: "base64", Input: current, Output: string(decoded)})
+				current = string(decoded)
+				continue
+			}
+		}
+
+		// Try URL encoding
+		if strings.Contains(trimmed, "%") {
+			decoded, err := url.QueryUnescape(trimmed)
+			if err == nil && decoded != trimmed {
+				steps = append(steps, SmartDecodeStep{Encoding: "url", Input: current, Output: decoded})
+				current = decoded
+				continue
+			}
+		}
+
+		// Try HTML entities
+		if strings.Contains(trimmed, "&#") {
+			decoded := html.UnescapeString(trimmed)
+			if decoded != trimmed {
+				steps = append(steps, SmartDecodeStep{Encoding: "html_entities", Input: current, Output: decoded})
+				current = decoded
+				continue
+			}
+		}
+
+		// Try hex
+		if len(trimmed) >= 4 && len(trimmed)%2 == 0 && isHex(trimmed) {
+			decoded, err := hex.DecodeString(trimmed)
+			if err == nil && isPrintable(decoded) {
+				steps = append(steps, SmartDecodeStep{Encoding: "hex", Input: current, Output: string(decoded)})
+				current = string(decoded)
+				continue
+			}
+		}
+
+		break
+	}
+
+	return current, steps
+}
+
+func isBase64(s string) bool {
+	for _, c := range s {
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=') {
+			return false
+		}
+	}
+	return true
+}
+
+func isHex(s string) bool {
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isPrintable(b []byte) bool {
+	for _, c := range b {
+		if c < 0x20 && c != '\n' && c != '\r' && c != '\t' {
+			return false
+		}
+	}
+	return true
+}

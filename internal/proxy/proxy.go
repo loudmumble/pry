@@ -1,0 +1,547 @@
+// Package proxy implements an HTTP/HTTPS intercepting proxy.
+package proxy
+
+import (
+	"bufio"
+	"crypto/tls"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/loudmumble/proteus/internal/config"
+)
+
+// RequestEntry stores a captured HTTP request/response pair.
+type RequestEntry struct {
+	ID              string              `json:"id"`
+	Method          string              `json:"method"`
+	URL             string              `json:"url"`
+	Host            string              `json:"host"`
+	Path            string              `json:"path"`
+	Protocol        string              `json:"protocol"`
+	RequestHeaders  map[string][]string `json:"request_headers"`
+	RequestBody     []byte              `json:"request_body"`
+	ResponseStatus  int                 `json:"response_status"`
+	ResponseHeaders map[string][]string `json:"response_headers"`
+	ResponseBody    []byte              `json:"response_body"`
+	DurationMs      int64               `json:"duration_ms"`
+	Timestamp       time.Time           `json:"timestamp"`
+	IsIntercepted   bool                `json:"is_intercepted"`
+	WasModified     bool                `json:"was_modified"`
+}
+
+// InterceptAction represents what to do with an intercepted request.
+type InterceptAction int
+
+const (
+	// ActionForward forwards the request.
+	ActionForward InterceptAction = iota
+	// ActionDrop drops the request.
+	ActionDrop
+)
+
+// InterceptDecision is sent by the intercept handler to decide on a request.
+type InterceptDecision struct {
+	Action       InterceptAction
+	ModifiedReq  *http.Request // nil means use original
+	ModifiedBody []byte        // nil means use original
+}
+
+// InterceptHandler is called when a request is intercepted.
+// It receives the request entry and must return a decision.
+type InterceptHandler func(entry *RequestEntry) InterceptDecision
+
+// Proxy is an HTTP/HTTPS intercepting proxy server.
+type Proxy struct {
+	mu               sync.RWMutex
+	addr             string
+	port             int
+	listener         net.Listener
+	running          bool
+	interceptEnabled bool
+	scopePatterns    []string
+	scopeEnforced    bool
+	history          []*RequestEntry
+	historyMu        sync.RWMutex
+	requestCount     int64
+	interceptHandler InterceptHandler
+	upstreamProxy    string
+	tlsConfig        *tls.Config
+	logger           *log.Logger
+}
+
+// New creates a new proxy instance.
+func New(opts ...Option) *Proxy {
+	p := &Proxy{
+		addr:   config.DefaultProxyAddr,
+		port:   config.DefaultProxyPort,
+		logger: log.Default(),
+	}
+	for _, o := range opts {
+		o(p)
+	}
+	return p
+}
+
+// Option configures the proxy.
+type Option func(*Proxy)
+
+// WithAddr sets the listen address.
+func WithAddr(addr string) Option {
+	return func(p *Proxy) { p.addr = addr }
+}
+
+// WithPort sets the listen port.
+func WithPort(port int) Option {
+	return func(p *Proxy) { p.port = port }
+}
+
+// WithLogger sets a custom logger.
+func WithLogger(l *log.Logger) Option {
+	return func(p *Proxy) { p.logger = l }
+}
+
+// WithUpstreamProxy sets an upstream proxy URL.
+func WithUpstreamProxy(proxyURL string) Option {
+	return func(p *Proxy) { p.upstreamProxy = proxyURL }
+}
+
+// Start begins listening for proxy connections.
+func (p *Proxy) Start() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.running {
+		return fmt.Errorf("proxy already running")
+	}
+
+	listenAddr := fmt.Sprintf("%s:%d", p.addr, p.port)
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return fmt.Errorf("failed to listen on %s: %w", listenAddr, err)
+	}
+
+	p.listener = ln
+	p.running = true
+
+	go p.serve()
+	return nil
+}
+
+// Stop halts the proxy.
+func (p *Proxy) Stop() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if !p.running {
+		return fmt.Errorf("proxy not running")
+	}
+
+	p.running = false
+	if p.listener != nil {
+		return p.listener.Close()
+	}
+	return nil
+}
+
+// Running returns whether the proxy is active.
+func (p *Proxy) Running() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.running
+}
+
+// Port returns the configured port.
+func (p *Proxy) Port() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.port
+}
+
+// Addr returns the configured address.
+func (p *Proxy) Addr() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.addr
+}
+
+// ListenAddr returns the full listen address.
+func (p *Proxy) ListenAddr() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.listener != nil {
+		return p.listener.Addr().String()
+	}
+	return fmt.Sprintf("%s:%d", p.addr, p.port)
+}
+
+// SetIntercept enables or disables request interception.
+func (p *Proxy) SetIntercept(enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.interceptEnabled = enabled
+}
+
+// InterceptEnabled returns the intercept state.
+func (p *Proxy) InterceptEnabled() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.interceptEnabled
+}
+
+// SetInterceptHandler sets the handler for intercepted requests.
+func (p *Proxy) SetInterceptHandler(h InterceptHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.interceptHandler = h
+}
+
+// SetScope sets the scope patterns for filtering.
+func (p *Proxy) SetScope(patterns []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scopePatterns = patterns
+}
+
+// SetScopeEnforced enables or disables scope enforcement.
+func (p *Proxy) SetScopeEnforced(enforced bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scopeEnforced = enforced
+}
+
+// ScopePatterns returns current scope patterns.
+func (p *Proxy) ScopePatterns() []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	result := make([]string, len(p.scopePatterns))
+	copy(result, p.scopePatterns)
+	return result
+}
+
+// History returns captured request history.
+func (p *Proxy) History(limit, offset int) []*RequestEntry {
+	p.historyMu.RLock()
+	defer p.historyMu.RUnlock()
+
+	total := len(p.history)
+	if offset >= total {
+		return nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	// Return in reverse chronological order
+	result := make([]*RequestEntry, 0, end-offset)
+	for i := total - 1 - offset; i >= total-end; i-- {
+		if i >= 0 {
+			result = append(result, p.history[i])
+		}
+	}
+	return result
+}
+
+// HistoryByID returns a single request entry by ID.
+func (p *Proxy) HistoryByID(id string) *RequestEntry {
+	p.historyMu.RLock()
+	defer p.historyMu.RUnlock()
+
+	for _, e := range p.history {
+		if e.ID == id {
+			return e
+		}
+	}
+	return nil
+}
+
+// ClearHistory removes all history entries.
+func (p *Proxy) ClearHistory() {
+	p.historyMu.Lock()
+	defer p.historyMu.Unlock()
+	p.history = nil
+	p.requestCount = 0
+}
+
+// HistoryCount returns total captured requests.
+func (p *Proxy) HistoryCount() int {
+	p.historyMu.RLock()
+	defer p.historyMu.RUnlock()
+	return len(p.history)
+}
+
+// RequestCount returns total requests seen.
+func (p *Proxy) RequestCount() int64 {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.requestCount
+}
+
+// Status returns the current proxy status.
+func (p *Proxy) Status() map[string]interface{} {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return map[string]interface{}{
+		"running":          p.running,
+		"port":             p.port,
+		"addr":             p.addr,
+		"interceptEnabled": p.interceptEnabled,
+		"requestCount":     p.requestCount,
+		"scopeEnforced":    p.scopeEnforced,
+		"scopePatterns":    p.scopePatterns,
+	}
+}
+
+func (p *Proxy) serve() {
+	for {
+		conn, err := p.listener.Accept()
+		if err != nil {
+			p.mu.RLock()
+			running := p.running
+			p.mu.RUnlock()
+			if !running {
+				return
+			}
+			p.logger.Printf("accept error: %v", err)
+			continue
+		}
+		go p.handleConnection(conn)
+	}
+}
+
+func (p *Proxy) handleConnection(conn net.Conn) {
+	defer conn.Close()
+
+	br := bufio.NewReader(conn)
+	req, err := http.ReadRequest(br)
+	if err != nil {
+		return
+	}
+
+	if req.Method == http.MethodConnect {
+		p.handleConnect(conn, req)
+	} else {
+		p.handleHTTP(conn, req)
+	}
+}
+
+func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
+	// Send 200 Connection Established
+	_, err := clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	if err != nil {
+		return
+	}
+
+	// For CONNECT, we tunnel the connection
+	targetHost := req.Host
+	if !strings.Contains(targetHost, ":") {
+		targetHost += ":443"
+	}
+
+	var targetConn net.Conn
+	if p.upstreamProxy != "" {
+		targetConn, err = p.dialViaUpstream(targetHost)
+	} else {
+		targetConn, err = net.DialTimeout("tcp", targetHost, 10*time.Second)
+	}
+	if err != nil {
+		p.logger.Printf("connect dial error to %s: %v", targetHost, err)
+		return
+	}
+	defer targetConn.Close()
+
+	// Bidirectional copy
+	done := make(chan struct{}, 2)
+	go func() {
+		io.Copy(targetConn, clientConn)
+		done <- struct{}{}
+	}()
+	go func() {
+		io.Copy(clientConn, targetConn)
+		done <- struct{}{}
+	}()
+	<-done
+}
+
+func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
+	start := time.Now()
+
+	// Read request body
+	var reqBody []byte
+	if req.Body != nil {
+		reqBody, _ = io.ReadAll(req.Body)
+		req.Body.Close()
+	}
+
+	targetURL := req.URL.String()
+	if !req.URL.IsAbs() {
+		targetURL = "http://" + req.Host + req.URL.String()
+	}
+
+	// Generate request ID
+	p.mu.Lock()
+	p.requestCount++
+	reqID := fmt.Sprintf("req-%d-%d", time.Now().UnixNano(), p.requestCount)
+	p.mu.Unlock()
+
+	entry := &RequestEntry{
+		ID:             reqID,
+		Method:         req.Method,
+		URL:            targetURL,
+		Host:           req.Host,
+		Path:           req.URL.Path,
+		Protocol:       "http",
+		RequestHeaders: req.Header,
+		RequestBody:    reqBody,
+		Timestamp:      time.Now(),
+	}
+
+	// Check scope and intercept
+	if p.shouldIntercept(targetURL) {
+		entry.IsIntercepted = true
+		p.mu.RLock()
+		handler := p.interceptHandler
+		p.mu.RUnlock()
+
+		if handler != nil {
+			decision := handler(entry)
+			if decision.Action == ActionDrop {
+				resp := &http.Response{
+					StatusCode: http.StatusForbidden,
+					Status:     "403 Forbidden",
+					Proto:      "HTTP/1.1",
+					ProtoMajor: 1,
+					ProtoMinor: 1,
+					Header:     http.Header{"Content-Type": {"text/plain"}},
+					Body:       io.NopCloser(strings.NewReader("Request dropped by Proteus proxy")),
+				}
+				resp.Write(clientConn)
+				p.addHistory(entry)
+				return
+			}
+			if decision.ModifiedBody != nil {
+				reqBody = decision.ModifiedBody
+				entry.WasModified = true
+			}
+		}
+	}
+
+	// Forward the request
+	transport := p.getTransport()
+	proxyReq, err := http.NewRequest(req.Method, targetURL, strings.NewReader(string(reqBody)))
+	if err != nil {
+		p.logger.Printf("failed to create proxy request: %v", err)
+		return
+	}
+	proxyReq.Header = req.Header.Clone()
+
+	resp, err := transport.RoundTrip(proxyReq)
+	if err != nil {
+		p.logger.Printf("proxy request error: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(resp.Body)
+
+	entry.ResponseStatus = resp.StatusCode
+	entry.ResponseHeaders = resp.Header
+	entry.ResponseBody = respBody
+	entry.DurationMs = time.Since(start).Milliseconds()
+
+	p.addHistory(entry)
+
+	// Write response back to client
+	resp.Body = io.NopCloser(strings.NewReader(string(respBody)))
+	resp.Write(clientConn)
+}
+
+func (p *Proxy) shouldIntercept(targetURL string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+
+	if !p.interceptEnabled {
+		return false
+	}
+	return p.matchesScope(targetURL)
+}
+
+func (p *Proxy) matchesScope(targetURL string) bool {
+	if !p.scopeEnforced {
+		return true
+	}
+	if len(p.scopePatterns) == 0 {
+		return true
+	}
+	for _, pattern := range p.scopePatterns {
+		if strings.Contains(targetURL, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchesScope exports scope matching for testing.
+func (p *Proxy) MatchesScope(targetURL string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.matchesScope(targetURL)
+}
+
+func (p *Proxy) addHistory(entry *RequestEntry) {
+	p.historyMu.Lock()
+	defer p.historyMu.Unlock()
+	p.history = append(p.history, entry)
+}
+
+func (p *Proxy) getTransport() *http.Transport {
+	t := &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+	if p.upstreamProxy != "" {
+		proxyURL, err := url.Parse(p.upstreamProxy)
+		if err == nil {
+			t.Proxy = http.ProxyURL(proxyURL)
+		}
+	}
+	return t
+}
+
+func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {
+	proxyURL, err := url.Parse(p.upstreamProxy)
+	if err != nil {
+		return nil, err
+	}
+	proxyAddr := proxyURL.Host
+	if !strings.Contains(proxyAddr, ":") {
+		proxyAddr += ":8080"
+	}
+	conn, err := net.DialTimeout("tcp", proxyAddr, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+	_, err = conn.Write([]byte(connectReq))
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		conn.Close()
+		return nil, fmt.Errorf("upstream proxy CONNECT returned %d", resp.StatusCode)
+	}
+	return conn, nil
+}
