@@ -131,8 +131,8 @@ func TestClientGenerateAllPayloads(t *testing.T) {
 	c := New("oast.pro")
 	c.Register()
 	payloads := c.GenerateAllPayloads()
-	if len(payloads) != 4 {
-		t.Errorf("expected 4 protocols, got %d", len(payloads))
+	if len(payloads) != 5 {
+		t.Errorf("expected 5 protocols, got %d", len(payloads))
 	}
 	for proto, payload := range payloads {
 		if payload == "" {

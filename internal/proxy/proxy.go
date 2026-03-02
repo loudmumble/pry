@@ -77,6 +77,7 @@ type Proxy struct {
 	ca               *CA
 	scope            *Scope
 	interceptor      *Interceptor
+	historyDB        *HistoryDB
 }
 
 // New creates a new proxy instance.
@@ -128,6 +129,11 @@ func WithScope(scope *Scope) Option {
 // WithInterceptor sets an interactive interceptor.
 func WithInterceptor(i *Interceptor) Option {
 	return func(p *Proxy) { p.interceptor = i }
+}
+
+// WithHistoryDB sets a persistent SQLite history store.
+func WithHistoryDB(db *HistoryDB) Option {
+	return func(p *Proxy) { p.historyDB = db }
 }
 
 // Start begins listening for proxy connections.
@@ -344,6 +350,16 @@ func (p *Proxy) handleConnection(conn net.Conn) {
 
 	if req.Method == http.MethodConnect {
 		p.handleConnect(conn, req)
+	} else if isWebSocketUpgrade(req) {
+		// WebSocket upgrade over plain HTTP
+		targetHost := req.Host
+		if !strings.Contains(targetHost, ":") {
+			targetHost += ":80"
+		}
+		relay := NewWebSocketRelay(p.logger)
+		if err := relay.Relay(conn, req, targetHost); err != nil {
+			p.logger.Printf("WebSocket relay error: %v", err)
+		}
 	} else {
 		p.handleHTTP(conn, req)
 	}
@@ -456,6 +472,15 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		req, err := http.ReadRequest(clientBuf)
 		if err != nil {
 			return // client closed or bad request — done
+		}
+
+		// WebSocket upgrade — relay without HTTP proxying
+		if isWebSocketUpgrade(req) {
+			relay := NewWebSocketRelay(p.logger)
+			if err := relay.RelayTLS(tlsClientConn, tlsTargetConn, req); err != nil {
+				p.logger.Printf("WebSocket relay error for %s: %v", hostOnly, err)
+			}
+			return
 		}
 
 		start := time.Now()
@@ -705,8 +730,15 @@ func (p *Proxy) MatchesScope(targetURL string) bool {
 
 func (p *Proxy) addHistory(entry *RequestEntry) {
 	p.historyMu.Lock()
-	defer p.historyMu.Unlock()
 	p.history = append(p.history, entry)
+	p.historyMu.Unlock()
+
+	// Persist to SQLite if available
+	if p.historyDB != nil {
+		if err := p.historyDB.SaveEntry(entry); err != nil {
+			p.logger.Printf("history save error: %v", err)
+		}
+	}
 }
 
 func (p *Proxy) getTransport() *http.Transport {
