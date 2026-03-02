@@ -74,6 +74,9 @@ type Proxy struct {
 	upstreamProxy    string
 	tlsConfig        *tls.Config
 	logger           *log.Logger
+	ca               *CA
+	scope            *Scope
+	interceptor      *Interceptor
 }
 
 // New creates a new proxy instance.
@@ -110,6 +113,21 @@ func WithLogger(l *log.Logger) Option {
 // WithUpstreamProxy sets an upstream proxy URL.
 func WithUpstreamProxy(proxyURL string) Option {
 	return func(p *Proxy) { p.upstreamProxy = proxyURL }
+}
+
+// WithCA sets a CA for TLS MITM interception.
+func WithCA(ca *CA) Option {
+	return func(p *Proxy) { p.ca = ca }
+}
+
+// WithScope sets a scope filter for URL matching.
+func WithScope(scope *Scope) Option {
+	return func(p *Proxy) { p.scope = scope }
+}
+
+// WithInterceptor sets an interactive interceptor.
+func WithInterceptor(i *Interceptor) Option {
+	return func(p *Proxy) { p.interceptor = i }
 }
 
 // Start begins listening for proxy connections.
@@ -338,12 +356,18 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 		return
 	}
 
-	// For CONNECT, we tunnel the connection
 	targetHost := req.Host
 	if !strings.Contains(targetHost, ":") {
 		targetHost += ":443"
 	}
 
+	// If CA is configured, perform MITM TLS interception
+	if p.ca != nil {
+		p.handleMITM(clientConn, targetHost)
+		return
+	}
+
+	// No CA — blind tunnel
 	var targetConn net.Conn
 	if p.upstreamProxy != "" {
 		targetConn, err = p.dialViaUpstream(targetHost)
@@ -357,6 +381,191 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 	defer targetConn.Close()
 
 	// Bidirectional copy
+	done := make(chan struct{}, 2)
+	go func() {
+		io.Copy(targetConn, clientConn)
+		done <- struct{}{}
+	}()
+	go func() {
+		io.Copy(clientConn, targetConn)
+		done <- struct{}{}
+	}()
+	<-done
+}
+
+// handleMITM performs TLS MITM interception on a CONNECT tunnel.
+// It terminates TLS with the client using a per-host leaf certificate,
+// opens a TLS connection to the real server, then proxies HTTP over
+// the decrypted connections while capturing requests to history.
+func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
+	hostOnly := targetHost
+	if h, _, err := net.SplitHostPort(targetHost); err == nil {
+		hostOnly = h
+	}
+
+	// Check scope — if enforced and not in scope, fall back to blind tunnel
+	if p.scope != nil && !p.scope.InScope("https://"+targetHost+"/") {
+		p.blindTunnel(clientConn, targetHost)
+		return
+	}
+
+	// Generate leaf cert for this host
+	leafCert, err := p.ca.GenerateCert(hostOnly)
+	if err != nil {
+		p.logger.Printf("MITM cert generation failed for %s: %v", hostOnly, err)
+		p.blindTunnel(clientConn, targetHost)
+		return
+	}
+
+	// TLS handshake with client (we are the "server")
+	tlsClientConn := tls.Server(clientConn, &tls.Config{
+		Certificates: []tls.Certificate{*leafCert},
+	})
+	if err := tlsClientConn.Handshake(); err != nil {
+		p.logger.Printf("MITM client handshake failed for %s: %v", hostOnly, err)
+		return
+	}
+	defer tlsClientConn.Close()
+
+	// TLS connection to the real server
+	var rawTarget net.Conn
+	if p.upstreamProxy != "" {
+		rawTarget, err = p.dialViaUpstream(targetHost)
+	} else {
+		rawTarget, err = net.DialTimeout("tcp", targetHost, 10*time.Second)
+	}
+	if err != nil {
+		p.logger.Printf("MITM target dial error to %s: %v", targetHost, err)
+		return
+	}
+	defer rawTarget.Close()
+
+	tlsTargetConn := tls.Client(rawTarget, &tls.Config{
+		ServerName:         hostOnly,
+		InsecureSkipVerify: true,
+	})
+	if err := tlsTargetConn.Handshake(); err != nil {
+		p.logger.Printf("MITM target handshake failed for %s: %v", targetHost, err)
+		return
+	}
+	defer tlsTargetConn.Close()
+
+	// Read HTTP requests over decrypted client connection, forward, capture
+	clientBuf := bufio.NewReader(tlsClientConn)
+	for {
+		req, err := http.ReadRequest(clientBuf)
+		if err != nil {
+			return // client closed or bad request — done
+		}
+
+		start := time.Now()
+
+		// Read request body
+		var reqBody []byte
+		if req.Body != nil {
+			reqBody, _ = io.ReadAll(req.Body)
+			req.Body.Close()
+		}
+
+		targetURL := "https://" + hostOnly + req.URL.String()
+
+		// Generate request ID
+		p.mu.Lock()
+		p.requestCount++
+		reqID := fmt.Sprintf("req-%d-%d", time.Now().UnixNano(), p.requestCount)
+		p.mu.Unlock()
+
+		entry := &RequestEntry{
+			ID:             reqID,
+			Method:         req.Method,
+			URL:            targetURL,
+			Host:           hostOnly,
+			Path:           req.URL.Path,
+			Protocol:       "https",
+			RequestHeaders: req.Header,
+			RequestBody:    reqBody,
+			Timestamp:       time.Now(),
+		}
+
+		// Check intercept
+		if p.shouldIntercept(targetURL) {
+			entry.IsIntercepted = true
+			p.mu.RLock()
+			handler := p.interceptHandler
+			p.mu.RUnlock()
+
+			if handler != nil {
+				decision := handler(entry)
+				if decision.Action == ActionDrop {
+					resp := &http.Response{
+						StatusCode: http.StatusForbidden,
+						Status:     "403 Forbidden",
+						Proto:      "HTTP/1.1",
+						ProtoMajor: 1,
+						ProtoMinor: 1,
+						Header:     http.Header{"Content-Type": {"text/plain"}},
+						Body:       io.NopCloser(strings.NewReader("Request dropped by Proteus proxy")),
+					}
+					resp.Write(tlsClientConn)
+					p.addHistory(entry)
+					continue
+				}
+				if decision.ModifiedBody != nil {
+					reqBody = decision.ModifiedBody
+					entry.WasModified = true
+				}
+			}
+		}
+
+		// Forward request to real server
+		proxyReq, err := http.NewRequest(req.Method, targetURL, strings.NewReader(string(reqBody)))
+		if err != nil {
+			p.addHistory(entry)
+			return
+		}
+		proxyReq.Header = req.Header.Clone()
+
+		transport := &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		}
+		resp, err := transport.RoundTrip(proxyReq)
+		if err != nil {
+			p.logger.Printf("MITM forward error for %s: %v", targetURL, err)
+			p.addHistory(entry)
+			return
+		}
+
+		respBody, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		entry.ResponseStatus = resp.StatusCode
+		entry.ResponseHeaders = resp.Header
+		entry.ResponseBody = respBody
+		entry.DurationMs = time.Since(start).Milliseconds()
+
+		p.addHistory(entry)
+
+		// Write response back to client over TLS
+		resp.Body = io.NopCloser(strings.NewReader(string(respBody)))
+		resp.Write(tlsClientConn)
+	}
+}
+
+// blindTunnel performs a simple bidirectional byte copy (no inspection).
+func (p *Proxy) blindTunnel(clientConn net.Conn, targetHost string) {
+	var err error
+	var targetConn net.Conn
+	if p.upstreamProxy != "" {
+		targetConn, err = p.dialViaUpstream(targetHost)
+	} else {
+		targetConn, err = net.DialTimeout("tcp", targetHost, 10*time.Second)
+	}
+	if err != nil {
+		p.logger.Printf("blind tunnel dial error to %s: %v", targetHost, err)
+		return
+	}
+	defer targetConn.Close()
+
 	done := make(chan struct{}, 2)
 	go func() {
 		io.Copy(targetConn, clientConn)

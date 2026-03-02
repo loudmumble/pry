@@ -1,0 +1,253 @@
+package proxy
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// HistoryDB persists proxy request/response pairs to SQLite.
+type HistoryDB struct {
+	db *sql.DB
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS requests (
+	id            TEXT PRIMARY KEY,
+	method        TEXT NOT NULL,
+	url           TEXT NOT NULL,
+	host          TEXT NOT NULL,
+	path          TEXT NOT NULL,
+	protocol      TEXT NOT NULL DEFAULT 'http',
+	req_headers   TEXT,
+	req_body      BLOB,
+	resp_status   INTEGER DEFAULT 0,
+	resp_headers  TEXT,
+	resp_body     BLOB,
+	duration_ms   INTEGER DEFAULT 0,
+	timestamp     TEXT NOT NULL,
+	is_intercepted INTEGER DEFAULT 0,
+	was_modified   INTEGER DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_requests_host ON requests(host);
+CREATE INDEX IF NOT EXISTS idx_requests_timestamp ON requests(timestamp);
+CREATE INDEX IF NOT EXISTS idx_requests_method ON requests(method);
+`
+
+// OpenHistoryDB opens or creates the SQLite history database at the default path.
+func OpenHistoryDB() (*HistoryDB, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("get home dir: %w", err)
+	}
+	dir := filepath.Join(home, ".proteus")
+	return OpenHistoryDBAt(filepath.Join(dir, "history.db"))
+}
+
+// OpenHistoryDBAt opens or creates the SQLite history database at the given path.
+func OpenHistoryDBAt(dbPath string) (*HistoryDB, error) {
+	dir := filepath.Dir(dbPath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, fmt.Errorf("create history dir: %w", err)
+	}
+
+	db, err := sql.Open("sqlite", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
+	if err != nil {
+		return nil, fmt.Errorf("open history db: %w", err)
+	}
+
+	// Set pragmas for performance
+	for _, pragma := range []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA synchronous=NORMAL",
+		"PRAGMA cache_size=2000",
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set pragma: %w", err)
+		}
+	}
+
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create schema: %w", err)
+	}
+
+	return &HistoryDB{db: db}, nil
+}
+
+// SaveEntry persists a RequestEntry to the database.
+func (h *HistoryDB) SaveEntry(entry *RequestEntry) error {
+	reqHeaders, _ := json.Marshal(entry.RequestHeaders)
+	respHeaders, _ := json.Marshal(entry.ResponseHeaders)
+
+	_, err := h.db.Exec(`
+		INSERT OR REPLACE INTO requests
+			(id, method, url, host, path, protocol, req_headers, req_body,
+			 resp_status, resp_headers, resp_body, duration_ms, timestamp,
+			 is_intercepted, was_modified)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		entry.ID,
+		entry.Method,
+		entry.URL,
+		entry.Host,
+		entry.Path,
+		entry.Protocol,
+		string(reqHeaders),
+		entry.RequestBody,
+		entry.ResponseStatus,
+		string(respHeaders),
+		entry.ResponseBody,
+		entry.DurationMs,
+		entry.Timestamp.Format(time.RFC3339Nano),
+		boolToInt(entry.IsIntercepted),
+		boolToInt(entry.WasModified),
+	)
+	return err
+}
+
+// GetEntries retrieves request entries with pagination.
+// Returns entries in reverse chronological order.
+func (h *HistoryDB) GetEntries(limit, offset int) ([]*RequestEntry, error) {
+	rows, err := h.db.Query(`
+		SELECT id, method, url, host, path, protocol, req_headers, req_body,
+		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+		       is_intercepted, was_modified
+		FROM requests
+		ORDER BY timestamp DESC
+		LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanEntries(rows)
+}
+
+// GetEntryByID retrieves a single entry by ID.
+func (h *HistoryDB) GetEntryByID(id string) (*RequestEntry, error) {
+	rows, err := h.db.Query(`
+		SELECT id, method, url, host, path, protocol, req_headers, req_body,
+		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+		       is_intercepted, was_modified
+		FROM requests
+		WHERE id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	entries, err := scanEntries(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	return entries[0], nil
+}
+
+// SearchEntries finds entries matching a URL or host pattern.
+func (h *HistoryDB) SearchEntries(query string, limit int) ([]*RequestEntry, error) {
+	pattern := "%" + query + "%"
+	rows, err := h.db.Query(`
+		SELECT id, method, url, host, path, protocol, req_headers, req_body,
+		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+		       is_intercepted, was_modified
+		FROM requests
+		WHERE url LIKE ? OR host LIKE ? OR path LIKE ?
+		ORDER BY timestamp DESC
+		LIMIT ?`, pattern, pattern, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanEntries(rows)
+}
+
+// Count returns the total number of stored entries.
+func (h *HistoryDB) Count() (int, error) {
+	var count int
+	err := h.db.QueryRow("SELECT COUNT(*) FROM requests").Scan(&count)
+	return count, err
+}
+
+// Clear removes all entries from the database.
+func (h *HistoryDB) Clear() error {
+	_, err := h.db.Exec("DELETE FROM requests")
+	return err
+}
+
+// Close closes the database connection.
+func (h *HistoryDB) Close() error {
+	if h.db != nil {
+		return h.db.Close()
+	}
+	return nil
+}
+
+func scanEntries(rows *sql.Rows) ([]*RequestEntry, error) {
+	var entries []*RequestEntry
+	for rows.Next() {
+		var (
+			entry           RequestEntry
+			reqHeadersJSON  string
+			respHeadersJSON sql.NullString
+			timestampStr    string
+			isIntercepted   int
+			wasModified     int
+		)
+
+		err := rows.Scan(
+			&entry.ID,
+			&entry.Method,
+			&entry.URL,
+			&entry.Host,
+			&entry.Path,
+			&entry.Protocol,
+			&reqHeadersJSON,
+			&entry.RequestBody,
+			&entry.ResponseStatus,
+			&respHeadersJSON,
+			&entry.ResponseBody,
+			&entry.DurationMs,
+			&timestampStr,
+			&isIntercepted,
+			&wasModified,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan row: %w", err)
+		}
+
+		entry.IsIntercepted = isIntercepted == 1
+		entry.WasModified = wasModified == 1
+
+		if t, err := time.Parse(time.RFC3339Nano, timestampStr); err == nil {
+			entry.Timestamp = t
+		}
+
+		if reqHeadersJSON != "" {
+			json.Unmarshal([]byte(reqHeadersJSON), &entry.RequestHeaders)
+		}
+		if respHeadersJSON.Valid && respHeadersJSON.String != "" {
+			json.Unmarshal([]byte(respHeadersJSON.String), &entry.ResponseHeaders)
+		}
+
+		entries = append(entries, &entry)
+	}
+	return entries, rows.Err()
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
