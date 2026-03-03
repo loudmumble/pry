@@ -185,6 +185,75 @@ func (h *HistoryDB) Clear() error {
 	return err
 }
 
+// HistoryFilter defines search/filter criteria for history queries.
+type HistoryFilter struct {
+	Query      string // free-text search in URL/host/path
+	Method     string // exact HTTP method (GET, POST, etc.)
+	Host       string // exact host match
+	MinStatus  int    // minimum response status code (inclusive)
+	MaxStatus  int    // maximum response status code (inclusive)
+	Limit      int    // max results (0 = default 100)
+}
+
+// FilterEntries retrieves entries matching multiple filter criteria.
+func (h *HistoryDB) FilterEntries(f HistoryFilter) ([]*RequestEntry, error) {
+	var conditions []string
+	var args []interface{}
+
+	if f.Query != "" {
+		pattern := "%" + f.Query + "%"
+		conditions = append(conditions, "(url LIKE ? OR host LIKE ? OR path LIKE ?)")
+		args = append(args, pattern, pattern, pattern)
+	}
+	if f.Method != "" {
+		conditions = append(conditions, "method = ?")
+		args = append(args, f.Method)
+	}
+	if f.Host != "" {
+		conditions = append(conditions, "host = ?")
+		args = append(args, f.Host)
+	}
+	if f.MinStatus > 0 {
+		conditions = append(conditions, "resp_status >= ?")
+		args = append(args, f.MinStatus)
+	}
+	if f.MaxStatus > 0 {
+		conditions = append(conditions, "resp_status <= ?")
+		args = append(args, f.MaxStatus)
+	}
+
+	where := ""
+	if len(conditions) > 0 {
+		where = "WHERE " + conditions[0]
+		for _, c := range conditions[1:] {
+			where += " AND " + c
+		}
+	}
+
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+
+	query := fmt.Sprintf(`
+		SELECT id, method, url, host, path, protocol, req_headers, req_body,
+		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+		       is_intercepted, was_modified
+		FROM requests
+		%s
+		ORDER BY timestamp DESC
+		LIMIT ?`, where)
+	args = append(args, limit)
+
+	rows, err := h.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanEntries(rows)
+}
+
 // Close closes the database connection.
 func (h *HistoryDB) Close() error {
 	if h.db != nil {
