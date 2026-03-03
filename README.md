@@ -1,0 +1,145 @@
+# Proteus
+
+Web testing proxy with HTTP/HTTPS interception, request repeating, encoding/decoding, intruder fuzzing, passive security analysis, match/replace rules, Burp Suite import/export, DOM manipulation, and OOB testing via Interactsh. Includes an MCP server for AI agent integration.
+
+## Build
+
+```bash
+# Compile all packages
+go build ./...
+
+# Static binary (no CGO)
+CGO_ENABLED=0 go build -o build/proteus .
+
+# Using Make
+make build-local        # Current OS
+make build-linux        # Cross-compile Linux amd64/arm64
+make build-darwin       # Cross-compile Darwin amd64/arm64
+make test               # Run all tests
+make clean              # Remove build artifacts
+```
+
+Requires Go 1.24+.
+
+## Command Reference
+
+### Proxy
+
+```bash
+proteus proxy -p 8080                      # Start intercepting proxy on port 8080
+proteus intercept -p 8080                  # Proxy with request interception enabled
+```
+
+### Repeater
+
+```bash
+proteus repeat -u https://example.com      # Send GET request
+proteus repeat -u URL -m POST -b '{"key":"val"}' -H "Content-Type: application/json"
+```
+
+### Encoder / Decoder / Hasher
+
+```bash
+proteus encode -t base64 "hello world"     # Encode data
+proteus decode -t base64 "aGVsbG8gd29ybGQ=" # Decode data
+proteus hash -a sha256 "hello world"       # Hash data
+proteus smart-decode "aGVsbG8gd29ybGQ="    # Auto-detect encoding layers
+```
+
+Supported encodings: `base64`, `base64url`, `url`, `url_all`, `html`, `hex`, `ascii_hex`, `unicode`, `gzip`, `deflate`.
+
+Supported hash algorithms: `md5`, `sha1`, `sha256`, `sha384`, `sha512`.
+
+### Security Analysis
+
+```bash
+proteus analyze -u https://example.com     # Passive security analysis
+```
+
+Detects: security headers, technologies, cookies, CORS configuration, sensitive data exposure.
+
+### Request Comparison
+
+```bash
+proteus compare "response1" "response2"    # Line-by-line diff
+```
+
+### Scanning
+
+```bash
+proteus scan -u https://example.com        # Vulnerability scan
+```
+
+### Burp Suite Integration
+
+```bash
+proteus burp-import -f findings.xml        # Import Burp/ZAP/SARIF findings
+proteus burp-export -f output.sarif        # Export findings as SARIF
+```
+
+### DOM Manipulation
+
+```bash
+proteus dom-inject -f rules.json           # Apply DOM manipulation rules
+```
+
+### OOB Testing (Interactsh)
+
+```bash
+proteus interactsh                         # Generate OOB payloads and poll for interactions
+```
+
+### MCP Server
+
+```bash
+proteus mcp                                # Start MCP stdio server
+```
+
+The MCP server exposes Proteus tools via the Model Context Protocol (JSON-RPC over stdio) for AI agent integration. Available tools:
+
+- `repeat` — Send HTTP requests with custom method, headers, body, timeout
+- `encode` / `decode` — Encode/decode data (base64, URL, hex, HTML, gzip, etc.)
+- `hash` — Hash data (MD5, SHA1, SHA256, SHA384, SHA512)
+- `smart-decode` — Auto-detect and decode nested encoding layers
+- `compare` — Line-by-line or byte-level diff of two strings
+- `analyze` — Passive security analysis (headers, technologies, cookies, CORS)
+- `scope-add` / `scope-check` — Manage and query URL scope filters
+- `match-replace-add` / `match-replace-list` / `match-replace-remove` / `match-replace-toggle` / `match-replace-test` — Match/replace rules for request/response modification
+
+## Match/Replace Rules
+
+Match/replace rules modify HTTP requests and responses in transit. Rules can target:
+
+| Target | Description |
+|--------|-------------|
+| `request_header` | Request header values (specific or all) |
+| `request_body` | Request body content |
+| `request_url` | Request URL |
+| `response_header` | Response header values (specific or all) |
+| `response_body` | Response body content |
+
+Rules support both literal string matching and regex patterns. Use the `match-replace-test` MCP tool to validate patterns before creating rules.
+
+## Scope Filtering
+
+Scope filters control which URLs the proxy processes. Add include patterns (whitelist) and exclude patterns (blacklist) using regex:
+
+```
+scope-add pattern=".*\\.example\\.com" type="include"
+scope-add pattern=".*\\.cdn\\..*" type="exclude"
+scope-check url="https://api.example.com/users"  # → inScope: true
+```
+
+## Security Warning
+
+This tool is designed exclusively for **authorized security testing and penetration testing engagements**. Unauthorized use against systems you do not own or have explicit written permission to test is illegal and unethical.
+
+Always:
+- Obtain written authorization before any engagement
+- Follow your organization's rules of engagement
+- Handle intercepted traffic and credentials responsibly
+- Report findings through proper channels
+
+## License
+
+Proprietary. Internal use only.
