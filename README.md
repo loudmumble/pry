@@ -130,6 +130,15 @@ scope-add pattern=".*\\.cdn\\..*" type="exclude"
 scope-check url="https://api.example.com/users"  # → inScope: true
 ```
 
+## Testing
+
+```bash
+make test              # Run all tests
+go test ./...          # Direct
+```
+
+211 tests across 8 packages.
+
 ## Security Warning
 
 This tool is designed exclusively for **authorized security testing and penetration testing engagements**. Unauthorized use against systems you do not own or have explicit written permission to test is illegal and unethical.

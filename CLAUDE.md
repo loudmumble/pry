@@ -54,6 +54,11 @@ make test
 ./proteus interactsh             # OOB payload generation
 ```
 
+
+## Testing
+
+211 tests across 8 packages. All pass without external dependencies.
+
 ## Hard Rules
 
 - No Docker — runs directly on host
