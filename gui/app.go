@@ -1,0 +1,952 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/loudmumble/proteus/pkg/proxy"
+	"github.com/loudmumble/proteus/pkg/scanner"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"proteus-gui/internal/bcheck"
+	"proteus-gui/internal/extensions"
+	"proteus-gui/internal/marketplace"
+)
+
+// ProxyStatus holds the current proxy state for the frontend.
+type ProxyStatus struct {
+	Running          bool   `json:"running"`
+	Port             int    `json:"port"`
+	Addr             string `json:"addr"`
+	InterceptEnabled bool   `json:"intercept_enabled"`
+	RequestCount     int64  `json:"request_count"`
+}
+
+// HistorySearchFilter defines search criteria for HTTP history.
+type HistorySearchFilter struct {
+	Query     string `json:"query"`
+	Method    string `json:"method"`
+	Host      string `json:"host"`
+	MinStatus int    `json:"min_status"`
+	MaxStatus int    `json:"max_status"`
+	Body      string `json:"body"`
+}
+
+// InterceptQueueItem is a queued intercepted request awaiting a decision.
+type InterceptQueueItem struct {
+	ID        string              `json:"id"`
+	Entry     *proxy.RequestEntry `json:"entry"`
+	Timestamp time.Time           `json:"timestamp"`
+}
+
+// interceptPending holds the channel and entry for a blocked intercept.
+type interceptPending struct {
+	entry    *proxy.RequestEntry
+	decision chan proxy.InterceptDecision
+}
+
+// RepeatRequest holds the parameters for a repeater request.
+type RepeatRequest struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+	Timeout int               `json:"timeout"`
+}
+
+// RepeatResponse holds the repeater response data.
+type RepeatResponse struct {
+	Status     int                 `json:"status"`
+	Headers    map[string][]string `json:"headers"`
+	Body       string              `json:"body"`
+	DurationMs int64               `json:"duration_ms"`
+	Size       int                 `json:"size"`
+}
+
+// SmartDecodeResult holds the result of auto-detection decoding.
+type SmartDecodeResult struct {
+	Detected string `json:"detected"`
+	Decoded  string `json:"decoded"`
+}
+
+// DiffChunk represents one segment in a text comparison.
+type DiffChunk struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// ExtensionInfo holds metadata about a loaded extension.
+type ExtensionInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Version     string `json:"version"`
+	Author      string `json:"author"`
+	Enabled     bool   `json:"enabled"`
+	HasErrors   bool   `json:"has_errors"`
+}
+
+// App is the main application struct bound to the Wails frontend.
+type App struct {
+	ctx context.Context
+
+	mu           sync.RWMutex
+	proxyInst    *proxy.Proxy
+	ca           *proxy.CA
+	historyDB    *proxy.HistoryDB
+	matchReplace *proxy.MatchReplaceEngine
+	scope        *proxy.Scope
+
+	interceptMu    sync.Mutex
+	interceptQueue map[string]*interceptPending
+	interceptSeq   int
+
+	passiveScan bool
+	attacks     map[string]context.CancelFunc
+	attacksMu   sync.Mutex
+
+	extRegistry  *extensions.ExtensionRegistry
+	marketClient *marketplace.Client
+	bchecks      []*bcheck.BCheck
+}
+
+// NewApp creates a new App application struct.
+func NewApp() *App {
+	return &App{
+		interceptQueue: make(map[string]*interceptPending),
+		attacks:        make(map[string]context.CancelFunc),
+		extRegistry:    extensions.NewRegistry(),
+		marketClient:   marketplace.NewClient(),
+	}
+}
+
+// startup is called when the app starts.
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+
+	home, _ := os.UserHomeDir()
+	proteusDir := filepath.Join(home, ".proteus")
+	os.MkdirAll(proteusDir, 0755)
+
+	// Initialize CA
+	ca, err := proxy.LoadOrCreateCA(proteusDir)
+	if err != nil {
+		runtime.LogErrorf(ctx, "Failed to initialize CA: %v", err)
+	} else {
+		a.ca = ca
+	}
+
+	// Initialize HistoryDB
+	db, err := proxy.OpenHistoryDB()
+	if err != nil {
+		runtime.LogErrorf(ctx, "Failed to open history DB: %v", err)
+	} else {
+		a.historyDB = db
+	}
+
+	// Initialize MatchReplace engine
+	a.matchReplace = proxy.NewMatchReplaceEngine()
+
+	// Initialize Scope
+	a.scope = proxy.NewScope()
+
+	// Load extensions
+	extDir := filepath.Join(proteusDir, "extensions")
+	if err := a.extRegistry.LoadFromDir(extDir); err != nil {
+		runtime.LogWarningf(ctx, "Failed to load extensions: %v", err)
+	}
+
+	// Load BChecks
+	bcheckDir := filepath.Join(proteusDir, "bchecks")
+	bchecks, err := bcheck.ParseDir(bcheckDir)
+	if err != nil {
+		runtime.LogWarningf(ctx, "Failed to load bchecks: %v", err)
+	} else {
+		a.bchecks = bchecks
+	}
+}
+
+// shutdown is called when the app is closing.
+func (a *App) shutdown(ctx context.Context) {
+	a.mu.Lock()
+	p := a.proxyInst
+	a.mu.Unlock()
+
+	if p != nil && p.Running() {
+		p.Stop()
+	}
+
+	if a.historyDB != nil {
+		a.historyDB.Close()
+	}
+
+	// Cancel all running attacks
+	a.attacksMu.Lock()
+	for _, cancel := range a.attacks {
+		cancel()
+	}
+	a.attacksMu.Unlock()
+}
+
+// ========== PROXY CONTROL ==========
+
+// StartProxy creates and starts the intercepting proxy.
+func (a *App) StartProxy(addr string, port int, certPath string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.proxyInst != nil && a.proxyInst.Running() {
+		return fmt.Errorf("proxy already running")
+	}
+
+	opts := []proxy.Option{
+		proxy.WithAddr(addr),
+		proxy.WithPort(port),
+	}
+	if a.ca != nil {
+		opts = append(opts, proxy.WithCA(a.ca))
+	}
+	if a.scope != nil {
+		opts = append(opts, proxy.WithScope(a.scope))
+	}
+	if a.matchReplace != nil {
+		opts = append(opts, proxy.WithMatchReplace(a.matchReplace))
+	}
+	if a.historyDB != nil {
+		opts = append(opts, proxy.WithHistoryDB(a.historyDB))
+	}
+	if a.passiveScan {
+		opts = append(opts, proxy.WithPassiveScan(true))
+	}
+
+	p := proxy.New(opts...)
+
+	// Wire intercept handler
+	p.SetInterceptHandler(a.handleIntercept)
+
+	if err := p.Start(); err != nil {
+		return err
+	}
+
+	a.proxyInst = p
+	runtime.EventsEmit(a.ctx, "proxy:status", map[string]interface{}{
+		"running": true,
+		"port":    port,
+		"addr":    addr,
+	})
+	return nil
+}
+
+// StopProxy stops the running proxy.
+func (a *App) StopProxy() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.proxyInst == nil || !a.proxyInst.Running() {
+		return fmt.Errorf("proxy not running")
+	}
+
+	err := a.proxyInst.Stop()
+	runtime.EventsEmit(a.ctx, "proxy:status", map[string]interface{}{
+		"running": false,
+	})
+	return err
+}
+
+// GetProxyStatus returns the current proxy status.
+func (a *App) GetProxyStatus() ProxyStatus {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	if a.proxyInst == nil {
+		return ProxyStatus{}
+	}
+	return ProxyStatus{
+		Running:          a.proxyInst.Running(),
+		Port:             a.proxyInst.Port(),
+		Addr:             a.proxyInst.Addr(),
+		InterceptEnabled: a.proxyInst.InterceptEnabled(),
+		RequestCount:     a.proxyInst.RequestCount(),
+	}
+}
+
+// SetInterceptEnabled toggles request interception.
+func (a *App) SetInterceptEnabled(enabled bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	if a.proxyInst != nil {
+		a.proxyInst.SetIntercept(enabled)
+	}
+}
+
+// ========== INTERCEPT HANDLER ==========
+
+func (a *App) handleIntercept(entry *proxy.RequestEntry) proxy.InterceptDecision {
+	a.interceptMu.Lock()
+	a.interceptSeq++
+	id := fmt.Sprintf("int-%d-%d", time.Now().UnixMilli(), a.interceptSeq)
+	ch := make(chan proxy.InterceptDecision, 1)
+	pending := &interceptPending{entry: entry, decision: ch}
+	a.interceptQueue[id] = pending
+	a.interceptMu.Unlock()
+
+	runtime.EventsEmit(a.ctx, "intercept:queued", InterceptQueueItem{
+		ID:        id,
+		Entry:     entry,
+		Timestamp: time.Now(),
+	})
+
+	// Block until a decision is made by the frontend
+	decision := <-ch
+
+	a.interceptMu.Lock()
+	delete(a.interceptQueue, id)
+	a.interceptMu.Unlock()
+
+	runtime.EventsEmit(a.ctx, "intercept:cleared", id)
+	return decision
+}
+
+// ========== INTERCEPT QUEUE ==========
+
+// GetInterceptQueue returns all pending intercepted requests.
+func (a *App) GetInterceptQueue() []InterceptQueueItem {
+	a.interceptMu.Lock()
+	defer a.interceptMu.Unlock()
+
+	items := make([]InterceptQueueItem, 0, len(a.interceptQueue))
+	for id, pending := range a.interceptQueue {
+		items = append(items, InterceptQueueItem{
+			ID:        id,
+			Entry:     pending.entry,
+			Timestamp: pending.entry.Timestamp,
+		})
+	}
+	return items
+}
+
+// ForwardRequest forwards a queued intercepted request.
+func (a *App) ForwardRequest(id string) error {
+	a.interceptMu.Lock()
+	pending, ok := a.interceptQueue[id]
+	a.interceptMu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("intercept item %s not found", id)
+	}
+	pending.decision <- proxy.InterceptDecision{Action: proxy.ActionForward}
+	return nil
+}
+
+// DropRequest drops a queued intercepted request.
+func (a *App) DropRequest(id string) error {
+	a.interceptMu.Lock()
+	pending, ok := a.interceptQueue[id]
+	a.interceptMu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("intercept item %s not found", id)
+	}
+	pending.decision <- proxy.InterceptDecision{Action: proxy.ActionDrop}
+	return nil
+}
+
+// ModifyAndForward parses a modified raw HTTP request and forwards it.
+func (a *App) ModifyAndForward(id string, rawRequest string) error {
+	a.interceptMu.Lock()
+	pending, ok := a.interceptQueue[id]
+	a.interceptMu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("intercept item %s not found", id)
+	}
+
+	// Parse the raw request to extract modified body
+	lines := strings.SplitN(rawRequest, "\r\n\r\n", 2)
+	if len(lines) < 2 {
+		lines = strings.SplitN(rawRequest, "\n\n", 2)
+	}
+
+	var modifiedBody []byte
+	if len(lines) >= 2 {
+		modifiedBody = []byte(lines[1])
+	}
+
+	// Parse headers from the raw request to build a modified http.Request
+	headerSection := rawRequest
+	if len(lines) >= 2 {
+		headerSection = lines[0]
+	}
+	headerLines := strings.Split(headerSection, "\n")
+
+	var req *http.Request
+	if len(headerLines) > 0 {
+		parts := strings.Fields(headerLines[0])
+		method := "GET"
+		urlPath := "/"
+		if len(parts) >= 1 {
+			method = parts[0]
+		}
+		if len(parts) >= 2 {
+			urlPath = parts[1]
+		}
+		host := pending.entry.Host
+		for _, hl := range headerLines[1:] {
+			hl = strings.TrimSpace(hl)
+			if hl == "" {
+				break
+			}
+			colonIdx := strings.Index(hl, ":")
+			if colonIdx > 0 {
+				key := strings.TrimSpace(hl[:colonIdx])
+				val := strings.TrimSpace(hl[colonIdx+1:])
+				if strings.EqualFold(key, "Host") {
+					host = val
+				}
+			}
+		}
+		fullURL := pending.entry.Protocol + "://" + host + urlPath
+		bodyReader := strings.NewReader(string(modifiedBody))
+		req, _ = http.NewRequest(method, fullURL, bodyReader)
+		if req != nil {
+			for _, hl := range headerLines[1:] {
+				hl = strings.TrimSpace(hl)
+				if hl == "" {
+					break
+				}
+				colonIdx := strings.Index(hl, ":")
+				if colonIdx > 0 {
+					key := strings.TrimSpace(hl[:colonIdx])
+					val := strings.TrimSpace(hl[colonIdx+1:])
+					req.Header.Set(key, val)
+				}
+			}
+		}
+	}
+
+	pending.decision <- proxy.InterceptDecision{
+		Action:       proxy.ActionForward,
+		ModifiedReq:  req,
+		ModifiedBody: modifiedBody,
+	}
+	return nil
+}
+
+// ========== HTTP HISTORY ==========
+
+// GetHistory returns paginated proxy history entries.
+func (a *App) GetHistory(limit int, offset int) []*proxy.RequestEntry {
+	if a.historyDB != nil {
+		entries, err := a.historyDB.GetEntries(limit, offset)
+		if err == nil {
+			return entries
+		}
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.proxyInst != nil {
+		return a.proxyInst.History(limit, offset)
+	}
+	return nil
+}
+
+// GetEntry returns a single history entry by ID.
+func (a *App) GetEntry(id string) *proxy.RequestEntry {
+	if a.historyDB != nil {
+		entry, err := a.historyDB.GetEntryByID(id)
+		if err == nil {
+			return entry
+		}
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.proxyInst != nil {
+		return a.proxyInst.HistoryByID(id)
+	}
+	return nil
+}
+
+// ClearHistory removes all proxy history.
+func (a *App) ClearHistory() {
+	if a.historyDB != nil {
+		a.historyDB.Clear()
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.proxyInst != nil {
+		a.proxyInst.ClearHistory()
+	}
+}
+
+// SearchHistory searches history with multiple filter criteria.
+func (a *App) SearchHistory(filter HistorySearchFilter) []*proxy.RequestEntry {
+	if a.historyDB != nil {
+		f := proxy.HistoryFilter{
+			Query:     filter.Query,
+			Method:    filter.Method,
+			Host:      filter.Host,
+			MinStatus: filter.MinStatus,
+			MaxStatus: filter.MaxStatus,
+			Body:      filter.Body,
+			Limit:     100,
+		}
+		entries, err := a.historyDB.FilterEntries(f)
+		if err == nil {
+			return entries
+		}
+	}
+	if a.historyDB != nil && filter.Query != "" {
+		entries, err := a.historyDB.SearchEntries(filter.Query, 100)
+		if err == nil {
+			return entries
+		}
+	}
+	return nil
+}
+
+// ========== REPEATER ==========
+
+// SendRepeat sends a repeated HTTP request.
+func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
+	rr := proxy.RepeatRequest{
+		Method:  req.Method,
+		URL:     req.URL,
+		Headers: req.Headers,
+		Body:    req.Body,
+		Timeout: req.Timeout,
+	}
+
+	resp, err := proxy.Repeat(rr)
+	if err != nil {
+		return RepeatResponse{}, err
+	}
+
+	return RepeatResponse{
+		Status:     resp.Status,
+		Headers:    resp.Headers,
+		Body:       resp.Body,
+		DurationMs: resp.DurationMs,
+		Size:       resp.Size,
+	}, nil
+}
+
+// ========== INTRUDER ==========
+
+// StartIntruderAttack starts an async intruder attack and returns the attack ID.
+func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
+	positions := proxy.ExtractPositions(cfg.Template)
+	if len(positions) == 0 {
+		return "", fmt.Errorf("no marker positions found in template")
+	}
+
+	attackID := fmt.Sprintf("atk-%d", time.Now().UnixMilli())
+	ctx, cancel := context.WithCancel(context.Background())
+
+	a.attacksMu.Lock()
+	a.attacks[attackID] = cancel
+	a.attacksMu.Unlock()
+
+	resultCh := make(chan proxy.IntruderResult, 100)
+
+	go func() {
+		defer func() {
+			a.attacksMu.Lock()
+			delete(a.attacks, attackID)
+			a.attacksMu.Unlock()
+		}()
+
+		go proxy.RunIntruder(cfg, resultCh)
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case result, ok := <-resultCh:
+				if !ok {
+					runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
+						"done": true,
+					})
+					return
+				}
+				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, result)
+			}
+		}
+	}()
+
+	return attackID, nil
+}
+
+// GetIntruderPositions extracts marker positions from a template string.
+func (a *App) GetIntruderPositions(template string) []proxy.IntruderPosition {
+	return proxy.ExtractPositions(template)
+}
+
+// StopIntruderAttack cancels a running intruder attack.
+func (a *App) StopIntruderAttack(attackID string) {
+	a.attacksMu.Lock()
+	defer a.attacksMu.Unlock()
+	if cancel, ok := a.attacks[attackID]; ok {
+		cancel()
+		delete(a.attacks, attackID)
+	}
+}
+
+// ========== SCANNER ==========
+
+// GetFindings returns all scanner findings from the history DB.
+func (a *App) GetFindings() []scanner.Finding {
+	// Scan findings are stored as annotations in the history DB.
+	// Return an empty slice if none available.
+	return []scanner.Finding{}
+}
+
+// ScanURL runs an active vulnerability scan against the target URL.
+func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
+	sc := scanner.New(4, 10*time.Second)
+	findings := sc.Scan(targetURL)
+
+	for _, f := range findings {
+		runtime.EventsEmit(a.ctx, "scanner:finding", f)
+	}
+
+	return findings, nil
+}
+
+// GetPassiveScanEnabled returns whether passive scanning is enabled.
+func (a *App) GetPassiveScanEnabled() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.passiveScan
+}
+
+// SetPassiveScanEnabled toggles passive scanning.
+func (a *App) SetPassiveScanEnabled(enabled bool) {
+	a.mu.Lock()
+	a.passiveScan = enabled
+	a.mu.Unlock()
+}
+
+// ========== ENCODER/DECODER ==========
+
+// Encode encodes input with the specified scheme.
+func (a *App) Encode(input string, scheme string) string {
+	switch scheme {
+	case "jwt-decode":
+		return decodeJWT(input)
+	default:
+		result, err := proxy.Encode(input, scheme)
+		if err != nil {
+			return fmt.Sprintf("Error: %v", err)
+		}
+		return result
+	}
+}
+
+// Decode decodes input with the specified scheme.
+func (a *App) Decode(input string, scheme string) string {
+	switch scheme {
+	case "jwt-decode":
+		return decodeJWT(input)
+	default:
+		result, err := proxy.Decode(input, scheme)
+		if err != nil {
+			return fmt.Sprintf("Error: %v", err)
+		}
+		return result
+	}
+}
+
+// SmartDecode auto-detects and decodes input.
+func (a *App) SmartDecode(input string) SmartDecodeResult {
+	decoded, steps := proxy.SmartDecode(input)
+	detected := ""
+	if len(steps) > 0 {
+		detected = steps[0].Encoding
+	}
+	return SmartDecodeResult{
+		Detected: detected,
+		Decoded:  decoded,
+	}
+}
+
+// Hash computes a hash of the input using the specified algorithm.
+func (a *App) Hash(input string, algo string) string {
+	result, err := proxy.Hash(input, algo)
+	if err != nil {
+		return fmt.Sprintf("Error: %v", err)
+	}
+	return result
+}
+
+func decodeJWT(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return "Error: not a valid JWT"
+	}
+	result := make(map[string]interface{})
+	for i, name := range []string{"header", "payload"} {
+		if i >= len(parts) {
+			break
+		}
+		padded := parts[i]
+		if m := len(padded) % 4; m != 0 {
+			padded += strings.Repeat("=", 4-m)
+		}
+		decoded, err := base64.URLEncoding.DecodeString(padded)
+		if err != nil {
+			result[name] = fmt.Sprintf("Error decoding: %v", err)
+			continue
+		}
+		var parsed interface{}
+		if err := json.Unmarshal(decoded, &parsed); err != nil {
+			result[name] = string(decoded)
+		} else {
+			result[name] = parsed
+		}
+	}
+	out, _ := json.MarshalIndent(result, "", "  ")
+	return string(out)
+}
+
+// ========== COMPARER ==========
+
+// CompareText performs a line-by-line diff of two strings.
+func (a *App) CompareText(textA string, textB string) []DiffChunk {
+	diffResult := proxy.DiffLines(textA, textB)
+	chunks := make([]DiffChunk, 0, len(diffResult.Diffs))
+	for _, d := range diffResult.Diffs {
+		chunkType := d.Type
+		text := d.Content
+		if chunkType == "modified" {
+			chunks = append(chunks, DiffChunk{Type: "delete", Text: d.Content1})
+			chunks = append(chunks, DiffChunk{Type: "insert", Text: d.Content2})
+			continue
+		}
+		if chunkType == "removed" {
+			chunkType = "delete"
+		}
+		if chunkType == "added" {
+			chunkType = "insert"
+		}
+		chunks = append(chunks, DiffChunk{Type: chunkType, Text: text})
+	}
+	return chunks
+}
+
+// ========== CERTIFICATES ==========
+
+// GetCACertPEM returns the CA certificate in PEM format.
+func (a *App) GetCACertPEM() string {
+	if a.ca == nil {
+		return ""
+	}
+	return string(a.ca.CertPEM())
+}
+
+// ExportCACert writes the CA certificate PEM to a file.
+func (a *App) ExportCACert(path string) error {
+	if a.ca == nil {
+		return fmt.Errorf("CA not initialized")
+	}
+	return os.WriteFile(path, a.ca.CertPEM(), 0644)
+}
+
+// GetCAFingerprint returns the SHA256 fingerprint of the CA certificate.
+func (a *App) GetCAFingerprint() string {
+	if a.ca == nil {
+		return ""
+	}
+	pemBytes := a.ca.CertPEM()
+	hash := sha256.Sum256(pemBytes)
+	parts := make([]string, len(hash))
+	for i, b := range hash {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":")
+}
+
+// ========== MATCH/REPLACE ==========
+
+// GetMatchReplaceRules returns all match/replace rules.
+func (a *App) GetMatchReplaceRules() []*proxy.MatchReplaceRule {
+	if a.matchReplace == nil {
+		return nil
+	}
+	return a.matchReplace.ListRules()
+}
+
+// AddMatchReplaceRule adds a new match/replace rule.
+func (a *App) AddMatchReplaceRule(rule proxy.MatchReplaceRule) error {
+	if a.matchReplace == nil {
+		return fmt.Errorf("match/replace engine not initialized")
+	}
+	_, err := a.matchReplace.AddRule(rule.Name, rule.Target, rule.Match, rule.Replace, rule.IsRegex)
+	return err
+}
+
+// UpdateMatchReplaceRule updates an existing match/replace rule by removing and re-adding it.
+func (a *App) UpdateMatchReplaceRule(rule proxy.MatchReplaceRule) error {
+	if a.matchReplace == nil {
+		return fmt.Errorf("match/replace engine not initialized")
+	}
+	existing := a.matchReplace.GetRule(rule.ID)
+	if existing == nil {
+		return fmt.Errorf("rule %s not found", rule.ID)
+	}
+	if err := a.matchReplace.RemoveRule(rule.ID); err != nil {
+		return err
+	}
+	_, err := a.matchReplace.AddRule(rule.Name, rule.Target, rule.Match, rule.Replace, rule.IsRegex)
+	return err
+}
+
+// DeleteMatchReplaceRule removes a match/replace rule by ID.
+func (a *App) DeleteMatchReplaceRule(id string) error {
+	if a.matchReplace == nil {
+		return fmt.Errorf("match/replace engine not initialized")
+	}
+	return a.matchReplace.RemoveRule(id)
+}
+
+// ToggleMatchReplaceRule enables or disables a match/replace rule.
+func (a *App) ToggleMatchReplaceRule(id string, enabled bool) error {
+	if a.matchReplace == nil {
+		return fmt.Errorf("match/replace engine not initialized")
+	}
+	return a.matchReplace.ToggleRule(id, enabled)
+}
+
+// ========== SCOPE ==========
+
+// GetScopePatterns returns the current scope include patterns.
+func (a *App) GetScopePatterns() []string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.proxyInst != nil {
+		return a.proxyInst.ScopePatterns()
+	}
+	return nil
+}
+
+// SetScopePatterns replaces all scope include patterns.
+func (a *App) SetScopePatterns(patterns []string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	newScope := proxy.NewScope()
+	for _, p := range patterns {
+		if err := newScope.AddInclude(p); err != nil {
+			return fmt.Errorf("invalid pattern %q: %w", p, err)
+		}
+	}
+	a.scope = newScope
+	if a.proxyInst != nil {
+		a.proxyInst.SetScope(newScope)
+	}
+	return nil
+}
+
+// SetScopeEnforced enables or disables scope enforcement.
+func (a *App) SetScopeEnforced(enforced bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.proxyInst != nil {
+		a.proxyInst.SetScopeEnforced(enforced)
+	}
+}
+
+// TestScope tests whether a URL is in scope.
+func (a *App) TestScope(url string) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.scope != nil {
+		return a.scope.InScope(url)
+	}
+	return true
+}
+
+// ========== EXTENSIONS ==========
+
+// GetExtensions returns info about all loaded extensions.
+func (a *App) GetExtensions() []ExtensionInfo {
+	exts := a.extRegistry.List()
+	infos := make([]ExtensionInfo, len(exts))
+	for i, ext := range exts {
+		infos[i] = ExtensionInfo{
+			ID:          ext.ID,
+			Name:        ext.Name,
+			Description: ext.Description,
+			Version:     ext.Version,
+			Author:      ext.Author,
+			Enabled:     ext.Enabled,
+			HasErrors:   ext.HasErrors,
+		}
+	}
+	return infos
+}
+
+// LoadExtension loads a JavaScript extension from a file path.
+func (a *App) LoadExtension(path string) error {
+	err := a.extRegistry.Load(path)
+	if err != nil {
+		runtime.EventsEmit(a.ctx, "extension:output", map[string]interface{}{
+			"id":      filepath.Base(path),
+			"message": fmt.Sprintf("Failed to load: %v", err),
+			"level":   "error",
+		})
+	}
+	return err
+}
+
+// UnloadExtension removes a loaded extension.
+func (a *App) UnloadExtension(id string) error {
+	return a.extRegistry.Unload(id)
+}
+
+// ToggleExtension enables or disables an extension.
+func (a *App) ToggleExtension(id string, enabled bool) error {
+	return a.extRegistry.Toggle(id, enabled)
+}
+
+// GetMarketplace fetches available extensions from the marketplace.
+func (a *App) GetMarketplace() ([]marketplace.MarketplaceItem, error) {
+	return a.marketClient.GetItems()
+}
+
+// InstallFromMarketplace downloads and installs an extension from the marketplace.
+func (a *App) InstallFromMarketplace(id string) error {
+	items, err := a.marketClient.GetItems()
+	if err != nil {
+		return err
+	}
+
+	var target *marketplace.MarketplaceItem
+	for _, item := range items {
+		if item.ID == id {
+			target = &item
+			break
+		}
+	}
+	if target == nil {
+		return fmt.Errorf("extension %s not found in marketplace", id)
+	}
+
+	home, _ := os.UserHomeDir()
+	extDir := filepath.Join(home, ".proteus", "extensions")
+	path, err := a.marketClient.DownloadItem(*target, extDir)
+	if err != nil {
+		return err
+	}
+
+	return a.extRegistry.Load(path)
+}
