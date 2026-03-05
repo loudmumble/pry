@@ -215,3 +215,11 @@ Always:
 ## License
 
 Proprietary. Internal use only.
+
+## Sprint History
+
+| Sprint | Changes |
+|--------|---------|
+| 1 | Proxy engine, interceptor, repeater, intruder, passive scanner, Wails GUI (46 bound methods) |
+| 2 | BCheck YAML runner, goja JS extension runtime, extension marketplace client |
+| 3 | SQLite-backed historydb (`internal/historydb/`) for persistent proxy request/response storage (modernc.org/sqlite, CGO_ENABLED=0 safe) |
