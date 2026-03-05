@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/loudmumble/proteus/internal/output"
 	"github.com/loudmumble/proteus/internal/proxy"
 	"github.com/spf13/cobra"
 )
@@ -24,12 +25,17 @@ var certExportCmd = &cobra.Command{
 	Use:   "export",
 	Short: "Export the MITM CA certificate in PEM format",
 	Long: `Print the Proteus MITM CA certificate to stdout in PEM format.
+Import this certificate into your browser or system trust store to intercept HTTPS.`,
+	Example: `  # Print CA certificate to terminal
+  proteus cert export
 
-To trust this certificate in your browser:
-  Chrome: Settings → Privacy → Security → Manage certificates → Authorities → Import
-  Firefox: Settings → Privacy → View Certificates → Authorities → Import
-  System (Linux): sudo cp ca.pem /usr/local/share/ca-certificates/proteus.crt && sudo update-ca-certificates
-  System (macOS): sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.pem`,
+  # Save CA certificate to a file
+  proteus cert export > proteus-ca.pem
+
+  # Import directly on macOS
+  proteus cert export > /tmp/proteus-ca.pem && \
+    sudo security add-trusted-cert -d -r trustRoot \
+    -k /Library/Keychains/System.keychain /tmp/proteus-ca.pem`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		caDir := filepath.Join(os.Getenv("HOME"), ".proteus")
 		ca, err := proxy.LoadOrCreateCA(caDir)
@@ -44,10 +50,26 @@ To trust this certificate in your browser:
 
 		fmt.Fprint(cmd.OutOrStdout(), string(certPEM))
 
-		fmt.Fprintln(cmd.ErrOrStderr(), "")
-		fmt.Fprintln(cmd.ErrOrStderr(), "# CA certificate printed above in PEM format.")
-		fmt.Fprintln(cmd.ErrOrStderr(), "# To save to file: proteus cert export > proteus-ca.pem")
-		fmt.Fprintln(cmd.ErrOrStderr(), "# Import into your browser or system trust store to intercept HTTPS traffic.")
+		// Print browser installation instructions to stderr
+		stderr := cmd.ErrOrStderr()
+		c := func(color, text string) string { return output.ColorWrap(color, text) }
+
+		fmt.Fprintln(stderr)
+		fmt.Fprintln(stderr, c(output.Dim, "# CA certificate printed above in PEM format."))
+		fmt.Fprintln(stderr, c(output.Dim, "# To save: proteus cert export > proteus-ca.pem"))
+		fmt.Fprintln(stderr)
+
+		// Rich browser installation box
+		fmt.Fprintln(stderr, c(output.Cyan, "┌─ Browser Installation Instructions ─────────────────────────┐"))
+		fmt.Fprintln(stderr, c(output.Cyan, "│")+fmt.Sprintf("  %-8s %s", c(output.Bold, "Chrome"), ": Settings → Privacy → Manage Certs → Import    ")+c(output.Cyan, "│"))
+		fmt.Fprintln(stderr, c(output.Cyan, "│")+fmt.Sprintf("  %-8s %s", c(output.Bold, "Firefox"), ": Settings → Privacy → View Certs → Import      ")+c(output.Cyan, "│"))
+		fmt.Fprintln(stderr, c(output.Cyan, "│")+fmt.Sprintf("  %-8s %s", c(output.Bold, "Safari"), ": Keychain Access → File → Import Items          ")+c(output.Cyan, "│"))
+		fmt.Fprintln(stderr, c(output.Cyan, "│")+fmt.Sprintf("  %-8s %s", c(output.Bold, "macOS"), ": sudo security add-trusted-cert -d -r trustRoot ")+c(output.Cyan, "│"))
+		fmt.Fprintln(stderr, c(output.Cyan, "│")+fmt.Sprintf("  %-8s %s", c(output.Bold, "Windows"), ": certmgr.msc → Trusted Root → Import            ")+c(output.Cyan, "│"))
+		fmt.Fprintln(stderr, c(output.Cyan, "│")+fmt.Sprintf("  %-8s %s", c(output.Bold, "Linux"), ": cp ca.pem /usr/local/share/ca-certificates/    ")+c(output.Cyan, "│"))
+		fmt.Fprintln(stderr, c(output.Cyan, "│")+fmt.Sprintf("  %8s %s", "", "  then: sudo update-ca-certificates               ")+c(output.Cyan, "│"))
+		fmt.Fprintln(stderr, c(output.Cyan, "└──────────────────────────────────────────────────────────────┘"))
+
 		return nil
 	},
 }
@@ -64,6 +86,11 @@ instead of the system default pool. This is useful when testing against servers
 with self-signed or internal CA certificates.
 
 The certificate is stored in ~/.proteus/trusted-cas/ and loaded at proxy startup.`,
+	Example: `  # Import a self-signed CA certificate
+  proteus cert import -f server-ca.pem
+
+  # Import corporate internal CA
+  proteus cert import -f /etc/pki/corporate-ca.pem`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if certImportFile == "" {
 			return fmt.Errorf("--file flag is required")

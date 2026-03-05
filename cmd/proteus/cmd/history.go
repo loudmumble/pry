@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/spf13/cobra"
-
+	"github.com/loudmumble/proteus/internal/output"
 	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/spf13/cobra"
 )
 
 var historyFlags struct {
@@ -26,6 +26,20 @@ var historyCmd = &cobra.Command{
 	Short: "Search and filter proxy request history",
 	Long: `Browse, search, and filter the proxy request/response history.
 The history is stored in a local SQLite database at ~/.proteus/history.db.`,
+	Example: `  # List recent requests
+  proteus history
+
+  # Search by URL pattern
+  proteus history -q "api/users"
+
+  # Filter by method and status range
+  proteus history -m POST --min-status 400 --max-status 499
+
+  # Filter by host with JSON output
+  proteus history --host example.com -f json
+
+  # Search response bodies for sensitive data
+  proteus history -b "password" -n 100`,
 	RunE: runHistory,
 }
 
@@ -103,20 +117,41 @@ func runHistory(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Table format
-	fmt.Fprintf(cmd.OutOrStdout(), "%-8s %-6s %-60s %-6s %8s\n", "ID", "Method", "URL", "Status", "Time(ms)")
-	fmt.Fprintf(cmd.OutOrStdout(), "%-8s %-6s %-60s %-6s %8s\n", "--------", "------", strings.Repeat("-", 60), "------", "--------")
+	// Auto-fit URL column to terminal width
+	termW := output.TermWidth()
+	// Fixed columns: ID(8) + Method(7) + Status(7) + Time(9) + When(16) + separators(5)
+	urlWidth := termW - 52
+	if urlWidth < 20 {
+		urlWidth = 20
+	}
+
+	w := cmd.OutOrStdout()
+
+	// Table header
+	fmt.Fprintf(w, "%-8s %-6s %-*s %-6s %8s  %s\n",
+		"ID", "METHOD", urlWidth, "URL", "STATUS", "TIME(ms)", "WHEN")
+	fmt.Fprintf(w, "%-8s %-6s %-*s %-6s %8s  %s\n",
+		"--------", "------", urlWidth, strings.Repeat("─", urlWidth), "──────", "────────", "────────────────")
+
 	for _, e := range entries {
 		url := e.URL
-		if len(url) > 60 {
-			url = url[:57] + "..."
+		if len(url) > urlWidth {
+			url = url[:urlWidth-3] + "..."
 		}
 		id := e.ID
 		if len(id) > 8 {
 			id = id[:8]
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%-8s %-6s %-60s %-6d %8d\n",
-			id, e.Method, url, e.ResponseStatus, e.DurationMs)
+
+		// Color the status code
+		statusStr := fmt.Sprintf("%-6d", e.ResponseStatus)
+		coloredStatus := output.ColorWrap(output.StatusColor(e.ResponseStatus), statusStr)
+
+		// Relative timestamp
+		when := output.RelativeTime(e.Timestamp)
+
+		fmt.Fprintf(w, "%-8s %-6s %-*s %s %8d  %s\n",
+			id, e.Method, urlWidth, url, coloredStatus, e.DurationMs, when)
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "\n%d entries shown.\n", len(entries))
 	return nil

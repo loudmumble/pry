@@ -16,7 +16,16 @@ var exportInput string
 var burpExportCmd = &cobra.Command{
 	Use:   "burp-export",
 	Short: "Export findings in JSON, CSV, or SARIF format",
-	Long:  "Read findings from a JSON file and export them in the specified format (json, csv, sarif).",
+	Long: `Read findings from a JSON file and export them in the specified format (json, csv, sarif).
+Useful for converting between scanner output formats.`,
+	Example: `  # Export findings to SARIF format
+  proteus burp-export --input findings.json --format sarif -o report.sarif
+
+  # Export to CSV for spreadsheet analysis
+  proteus burp-export --input findings.json --format csv -o findings.csv
+
+  # Export to stdout as JSON
+  proteus burp-export --input findings.json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if exportInput == "" {
 			return fmt.Errorf("--input is required")

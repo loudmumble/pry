@@ -16,7 +16,13 @@ var analyzeURL string
 var analyzeCmd = &cobra.Command{
 	Use:   "analyze",
 	Short: "Perform passive security analysis on a URL",
-	Long:  "Fetch a URL and perform passive security analysis including header checks, technology detection, cookie analysis, CORS review, and sensitive data scanning.",
+	Long: `Fetch a URL and perform passive security analysis including header checks,
+technology detection, cookie analysis, CORS review, and sensitive data scanning.`,
+	Example: `  # Analyze a URL for security issues
+  proteus analyze -u https://example.com
+
+  # Analyze an API endpoint
+  proteus analyze -u https://api.example.com/v1/users`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if analyzeURL == "" {
 			return fmt.Errorf("--url is required")
@@ -70,7 +76,16 @@ var compareMode string
 var compareCmd = &cobra.Command{
 	Use:   "compare",
 	Short: "Compare two strings or files",
-	Long:  "Compare two items line-by-line or byte-by-byte. Input can be strings or file paths prefixed with @.",
+	Long: `Compare two items line-by-line or byte-by-byte.
+Input can be strings or file paths prefixed with @.`,
+	Example: `  # Compare two strings
+  proteus compare --item1 "hello" --item2 "world"
+
+  # Compare two files
+  proteus compare --item1 @response1.txt --item2 @response2.txt
+
+  # Byte-level comparison
+  proteus compare --item1 "abc" --item2 "axc" --mode bytes`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if compareItem1 == "" || compareItem2 == "" {
 			return fmt.Errorf("both --item1 and --item2 are required")

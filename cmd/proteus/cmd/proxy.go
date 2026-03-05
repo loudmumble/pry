@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/loudmumble/proteus/internal/config"
+	"github.com/loudmumble/proteus/internal/output"
 	"github.com/loudmumble/proteus/internal/proxy"
 	"github.com/spf13/cobra"
 )
@@ -30,6 +32,17 @@ Use --mitm to enable TLS interception (generates a CA certificate at ~/.proteus/
 Use --scope to filter which URLs are intercepted (regex pattern).
 Use --passive-scan to automatically scan proxied responses for vulnerabilities.
 Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security payloads.`,
+	Example: `  # Start a basic proxy on port 8080
+  proteus proxy -p 8080
+
+  # Start with MITM TLS interception
+  proteus proxy --mitm -p 8080
+
+  # Proxy with scope filtering and passive scanning
+  proteus proxy --mitm --scope ".*example\.com" --passive-scan
+
+  # Full-featured proxy with auto-fuzzing
+  proteus proxy --mitm --passive-scan --auto-fuzz --scope ".*target\.com"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Open persistent history database
 		histDB, err := proxy.OpenHistoryDB()
@@ -45,14 +58,14 @@ Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security pa
 			opts = append(opts, proxy.WithHistoryDB(histDB))
 		}
 
+		var caDir string
 		if proxyMITM {
-			caDir := filepath.Join(os.Getenv("HOME"), ".proteus")
+			caDir = filepath.Join(os.Getenv("HOME"), ".proteus")
 			ca, err := proxy.LoadOrCreateCA(caDir)
 			if err != nil {
 				return fmt.Errorf("failed to initialize CA: %w", err)
 			}
 			opts = append(opts, proxy.WithCA(ca))
-			fmt.Fprintf(cmd.OutOrStdout(), "TLS MITM enabled (CA: %s/ca.pem)\n", caDir)
 		}
 
 		if proxyScope != "" {
@@ -61,17 +74,14 @@ Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security pa
 				return fmt.Errorf("invalid scope pattern: %w", err)
 			}
 			opts = append(opts, proxy.WithScope(scope))
-			fmt.Fprintf(cmd.OutOrStdout(), "Scope filter: %s\n", proxyScope)
 		}
 
 		if proxyPassiveScan {
 			opts = append(opts, proxy.WithPassiveScan(true))
-			fmt.Fprintf(cmd.OutOrStdout(), "Passive auto-scan enabled\n")
 		}
 
 		if proxyAutoFuzz {
 			opts = append(opts, proxy.WithAutoFuzz(true))
-			fmt.Fprintf(cmd.OutOrStdout(), "Auto-fuzz enabled for POST/PUT/PATCH requests\n")
 		}
 
 		// Load trusted upstream CAs
@@ -81,7 +91,6 @@ Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security pa
 		}
 		if upstreamCAs != nil {
 			opts = append(opts, proxy.WithUpstreamCAs(upstreamCAs))
-			fmt.Fprintf(cmd.OutOrStdout(), "Loaded trusted upstream CA certificates\n")
 		}
 
 		p := proxy.New(opts...)
@@ -90,8 +99,8 @@ Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security pa
 			return fmt.Errorf("failed to start proxy: %w", err)
 		}
 
-		fmt.Fprintf(cmd.OutOrStdout(), "Proteus proxy started on %s\n", p.ListenAddr())
-		fmt.Fprintf(cmd.OutOrStdout(), "Press Ctrl+C to stop\n")
+		// Print startup banner
+		printProxyBanner(cmd, p.ListenAddr(), caDir, upstreamCAs != nil)
 
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -109,6 +118,46 @@ Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security pa
 		fmt.Fprintf(cmd.OutOrStdout(), "Proxy stopped. Total requests captured: %v\n", status["requestCount"])
 		return nil
 	},
+}
+
+func printProxyBanner(cmd *cobra.Command, listenAddr, caDir string, hasUpstreamCAs bool) {
+	w := cmd.OutOrStdout()
+	c := func(color, text string) string { return output.ColorWrap(color, text) }
+
+	title := fmt.Sprintf("PROTEUS v%s — Security Proxy", config.Version)
+	boxWidth := len(title) + 6
+	if boxWidth < 40 {
+		boxWidth = 40
+	}
+
+	border := strings.Repeat("═", boxWidth-2)
+	padding := fmt.Sprintf("%-*s", boxWidth-6, title)
+
+	fmt.Fprintf(w, "\n%s\n", c(output.Cyan, "╔"+border+"╗"))
+	fmt.Fprintf(w, "%s\n", c(output.Cyan, "║  "+padding+"  ║"))
+	fmt.Fprintf(w, "%s\n", c(output.Cyan, "╚"+border+"╝"))
+
+	fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Listen "), c(output.Bold, listenAddr))
+	if proxyMITM {
+		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Mode   "), "MITM (TLS intercept)")
+		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "CA Cert"), caDir+"/ca.pem")
+	} else {
+		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Mode   "), "Forward proxy")
+	}
+	if proxyPassiveScan {
+		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Passive"), c(output.Green, "scan enabled"))
+	}
+	if proxyAutoFuzz {
+		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Fuzz   "), c(output.Yellow, "auto-fuzz enabled"))
+	}
+	if proxyScope != "" {
+		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Scope  "), proxyScope)
+	}
+	if hasUpstreamCAs {
+		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "CAs    "), "upstream trusted CAs loaded")
+	}
+
+	fmt.Fprintf(w, "\n  Press %s to stop\n\n", c(output.Bold, "Ctrl+C"))
 }
 
 func init() {

@@ -16,7 +16,16 @@ var importFormat string
 var burpImportCmd = &cobra.Command{
 	Use:   "burp-import",
 	Short: "Import findings from Burp Suite, ZAP, or SARIF files",
-	Long:  "Parse and import vulnerability findings from Burp XML, ZAP XML/JSON, or SARIF format files.",
+	Long: `Parse and import vulnerability findings from Burp XML, ZAP XML/JSON, or SARIF format files.
+Format is auto-detected from file extension and content.`,
+	Example: `  # Import Burp Suite XML report
+  proteus burp-import -f burp-report.xml
+
+  # Import ZAP JSON report
+  proteus burp-import -f zap-alerts.json
+
+  # Import SARIF file with explicit format
+  proteus burp-import -f results.sarif --format sarif`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if importFile == "" {
 			return fmt.Errorf("--file is required")

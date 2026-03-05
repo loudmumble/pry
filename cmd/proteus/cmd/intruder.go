@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/loudmumble/proteus/internal/output"
 	"github.com/loudmumble/proteus/internal/proxy"
 	"github.com/spf13/cobra"
 )
@@ -39,6 +40,19 @@ Attack types:
   battering-ram - Use the same payload in all positions simultaneously
   pitchfork     - Iterate payloads in lockstep across positions
   cluster-bomb  - Cartesian product of all payloads across all positions`,
+	Example: `  # Fuzz a login parameter with a wordlist
+  proteus intruder -u "https://example.com/login?user=§admin§" -P admin -P root -P test
+
+  # Battering-ram attack on multiple positions
+  proteus intruder -u "https://example.com/§path§?q=§test§" -t battering-ram -P "' OR 1=1--"
+
+  # Fuzz with custom headers and POST body
+  proteus intruder -u "https://example.com/api" -m POST \
+    -H "Content-Type: application/json" \
+    -b '{"user":"§admin§"}' -P admin -P root
+
+  # Output results as CSV for analysis
+  proteus intruder -u "https://example.com/§path§" -P secret -P admin -o csv`,
 	RunE: runIntruder,
 }
 
@@ -102,19 +116,52 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("no %s marker positions found in URL or body", intruderFlags.marker)
 	}
 
+	// Compute total request count for progress bar
+	combos := proxy.GenerateCombinations(positions, intruderFlags.payload, attackType)
+	total := len(combos)
+
+	// Capitalize attack name for display
+	attackLabel := strings.ToUpper(intruderFlags.attack[:1]) + intruderFlags.attack[1:]
+
 	fmt.Fprintf(cmd.ErrOrStderr(), "Intruder: %s attack on %s (%d positions, %d payloads, %d threads)\n\n",
 		intruderFlags.attack, cleanURL, len(positions), len(intruderFlags.payload), intruderFlags.threads)
 
 	resultCh := make(chan proxy.IntruderResult, 100)
 	var results []proxy.IntruderResult
+	statusCounts := map[int]int{}
+	errCount := 0
 
 	start := time.Now()
 	go func() {
 		proxy.RunIntruder(cfg, resultCh)
 	}()
 
+	isTTY := output.IsTTY()
 	for r := range resultCh {
 		results = append(results, r)
+		if r.Error != "" {
+			errCount++
+		} else {
+			statusCounts[r.Status]++
+		}
+
+		// Live progress bar
+		if isTTY {
+			bar := output.ProgressBar(len(results), total, 20)
+			progress := fmt.Sprintf("\r  %s [%s] %d/%d",
+				attackLabel, output.ColorWrap(output.Cyan, bar), len(results), total)
+			for s, c := range statusCounts {
+				color := output.StatusColor(s)
+				progress += fmt.Sprintf(" · %s", output.ColorWrap(color, fmt.Sprintf("%d: %d", s, c)))
+			}
+			if errCount > 0 {
+				progress += fmt.Sprintf(" · %s", output.ColorWrap(output.Red, fmt.Sprintf("Error: %d", errCount)))
+			}
+			fmt.Fprint(os.Stderr, progress)
+		}
+	}
+	if isTTY {
+		fmt.Fprintln(os.Stderr)
 	}
 	elapsed := time.Since(start)
 
@@ -141,7 +188,7 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 	default: // table
 		fmt.Fprintf(cmd.OutOrStdout(), "%-6s %-40s %-8s %-10s %-12s %s\n",
 			"#", "PAYLOAD", "STATUS", "LENGTH", "DURATION", "ERROR")
-		fmt.Fprintf(cmd.OutOrStdout(), "%s\n", strings.Repeat("-", 100))
+		fmt.Fprintf(cmd.OutOrStdout(), "%s\n", strings.Repeat("─", 100))
 		for _, r := range results {
 			payload := r.Payload
 			if len(payload) > 40 {
@@ -151,8 +198,14 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 			if len(errStr) > 30 {
 				errStr = errStr[:27] + "..."
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%-6d %-40s %-8d %-10d %-12d %s\n",
-				r.ID, payload, r.Status, r.Length, r.Duration, errStr)
+
+			// Color status code in table
+			statusStr := fmt.Sprintf("%-8d", r.Status)
+			if r.Status > 0 {
+				statusStr = output.ColorWrap(output.StatusColor(r.Status), statusStr)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%-6d %-40s %s %-10d %-12d %s\n",
+				r.ID, payload, statusStr, r.Length, r.Duration, errStr)
 		}
 	}
 
