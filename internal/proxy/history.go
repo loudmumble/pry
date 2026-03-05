@@ -32,13 +32,16 @@ CREATE TABLE IF NOT EXISTS requests (
 	duration_ms   INTEGER DEFAULT 0,
 	timestamp     TEXT NOT NULL,
 	is_intercepted INTEGER DEFAULT 0,
-	was_modified   INTEGER DEFAULT 0
+	was_modified   INTEGER DEFAULT 0,
+	annotations   TEXT DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_requests_host ON requests(host);
 CREATE INDEX IF NOT EXISTS idx_requests_timestamp ON requests(timestamp);
 CREATE INDEX IF NOT EXISTS idx_requests_method ON requests(method);
 `
+
+const migrateAnnotations = `ALTER TABLE requests ADD COLUMN annotations TEXT DEFAULT ''`
 
 // OpenHistoryDB opens or creates the SQLite history database at the default path.
 func OpenHistoryDB() (*HistoryDB, error) {
@@ -78,6 +81,9 @@ func OpenHistoryDBAt(dbPath string) (*HistoryDB, error) {
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
+
+	// Migrate: add annotations column if missing (idempotent)
+	db.Exec(migrateAnnotations) //nolint:errcheck // column may already exist
 
 	return &HistoryDB{db: db}, nil
 }
@@ -192,6 +198,7 @@ type HistoryFilter struct {
 	Host       string // exact host match
 	MinStatus  int    // minimum response status code (inclusive)
 	MaxStatus  int    // maximum response status code (inclusive)
+	Body       string // search in response body content
 	Limit      int    // max results (0 = default 100)
 }
 
@@ -220,6 +227,11 @@ func (h *HistoryDB) FilterEntries(f HistoryFilter) ([]*RequestEntry, error) {
 	if f.MaxStatus > 0 {
 		conditions = append(conditions, "resp_status <= ?")
 		args = append(args, f.MaxStatus)
+	}
+	if f.Body != "" {
+		pattern := "%" + f.Body + "%"
+		conditions = append(conditions, "CAST(resp_body AS TEXT) LIKE ?")
+		args = append(args, pattern)
 	}
 
 	where := ""
@@ -319,4 +331,51 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// AnnotateFindings stores scanner findings as JSON annotations on a history entry.
+func (h *HistoryDB) AnnotateFindings(id string, findings interface{}) error {
+	data, err := json.Marshal(findings)
+	if err != nil {
+		return fmt.Errorf("marshal findings: %w", err)
+	}
+	_, err = h.db.Exec(`UPDATE requests SET annotations = ? WHERE id = ?`, string(data), id)
+	return err
+}
+
+// AppendAnnotation appends a text annotation to an existing entry's annotations field.
+func (h *HistoryDB) AppendAnnotation(id string, annotation string) error {
+	var existing sql.NullString
+	err := h.db.QueryRow(`SELECT annotations FROM requests WHERE id = ?`, id).Scan(&existing)
+	if err != nil {
+		return err
+	}
+	updated := annotation
+	if existing.Valid && existing.String != "" {
+		updated = existing.String + "\n" + annotation
+	}
+	_, err = h.db.Exec(`UPDATE requests SET annotations = ? WHERE id = ?`, updated, id)
+	return err
+}
+
+// SearchBody searches response bodies for a pattern using LIKE matching.
+func (h *HistoryDB) SearchBody(query string, limit int) ([]*RequestEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	pattern := "%" + query + "%"
+	rows, err := h.db.Query(`
+		SELECT id, method, url, host, path, protocol, req_headers, req_body,
+		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+		       is_intercepted, was_modified
+		FROM requests
+		WHERE CAST(resp_body AS TEXT) LIKE ?
+		ORDER BY timestamp DESC
+		LIMIT ?`, pattern, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanEntries(rows)
 }

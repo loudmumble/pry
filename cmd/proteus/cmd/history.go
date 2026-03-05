@@ -16,6 +16,7 @@ var historyFlags struct {
 	host      string
 	minStatus int
 	maxStatus int
+	body      string
 	limit     int
 	format    string
 }
@@ -82,6 +83,7 @@ func runHistory(cmd *cobra.Command, args []string) error {
 		Host:      historyFlags.host,
 		MinStatus: historyFlags.minStatus,
 		MaxStatus: historyFlags.maxStatus,
+		Body:      historyFlags.body,
 		Limit:     historyFlags.limit,
 	}
 
@@ -127,6 +129,7 @@ func init() {
 	historyCmd.Flags().IntVar(&historyFlags.minStatus, "min-status", 0, "Minimum response status code")
 	historyCmd.Flags().IntVar(&historyFlags.maxStatus, "max-status", 0, "Maximum response status code")
 	historyCmd.Flags().IntVarP(&historyFlags.limit, "limit", "n", 50, "Max entries to show")
+	historyCmd.Flags().StringVarP(&historyFlags.body, "body", "b", "", "Search in response body content")
 	historyCmd.Flags().StringVarP(&historyFlags.format, "format", "f", "table", "Output format: table, json")
 
 	historyCmd.AddCommand(historyClearCmd)

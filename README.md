@@ -27,6 +27,10 @@ Requires Go 1.24+.
 
 ```bash
 proteus proxy -p 8080                      # Start intercepting proxy on port 8080
+proteus proxy --mitm                       # Enable TLS MITM interception
+proteus proxy --passive-scan               # Auto-scan proxied responses for vulns
+proteus proxy --auto-fuzz                  # Auto-fuzz POST/PUT/PATCH parameters
+proteus proxy --passive-scan --auto-fuzz   # Both modes combined
 proteus intercept -p 8080                  # Proxy with request interception enabled
 ```
 
@@ -88,6 +92,7 @@ Output formats: `table` (default), `json`, `csv`.
 proteus history                             # List recent proxy history
 proteus history -q example.com             # Search by URL/host/path
 proteus history -m POST --min-status 400   # Filter by method and status
+proteus history -b "password"               # Search in response body content
 proteus history -f json                    # Output as JSON
 proteus history count                      # Show total entry count
 proteus history clear                      # Clear all history
@@ -114,6 +119,14 @@ proteus dom-inject -f rules.json           # Apply DOM manipulation rules
 proteus interactsh                         # Generate OOB payloads
 proteus interactsh --poll                  # Generate payloads and continuously poll for interactions
 proteus interactsh --poll --interval 10    # Poll every 10 seconds
+```
+
+### CA Certificate Management
+
+```bash
+proteus cert export                        # Print MITM CA cert in PEM format
+proteus cert export > proteus-ca.pem       # Save CA cert to file
+proteus cert import --file upstream-ca.pem  # Import trusted upstream CA
 ```
 
 ### MCP Server

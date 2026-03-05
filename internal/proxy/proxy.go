@@ -3,7 +3,10 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
+	"crypto/x509"
+
 	"fmt"
 	"io"
 	"log"
@@ -15,6 +18,8 @@ import (
 	"time"
 
 	"github.com/loudmumble/proteus/internal/config"
+	"github.com/loudmumble/proteus/internal/scanner"
+	"golang.org/x/net/http2"
 )
 
 // RequestEntry stores a captured HTTP request/response pair.
@@ -78,6 +83,9 @@ type Proxy struct {
 	interceptor      *Interceptor
 	historyDB        *HistoryDB
 	matchReplace     *MatchReplaceEngine
+	passiveScan      bool
+	autoFuzz         bool
+	upstreamCAs      *x509.CertPool
 }
 
 // New creates a new proxy instance.
@@ -139,6 +147,21 @@ func WithHistoryDB(db *HistoryDB) Option {
 // WithMatchReplace sets a match/replace engine.
 func WithMatchReplace(mr *MatchReplaceEngine) Option {
 	return func(p *Proxy) { p.matchReplace = mr }
+}
+
+// WithPassiveScan enables automatic passive scanning of proxied responses.
+func WithPassiveScan(enabled bool) Option {
+	return func(p *Proxy) { p.passiveScan = enabled }
+}
+
+// WithAutoFuzz enables automatic fuzzing of POST/PUT/PATCH requests.
+func WithAutoFuzz(enabled bool) Option {
+	return func(p *Proxy) { p.autoFuzz = enabled }
+}
+
+// WithUpstreamCAs sets additional trusted CA certificates for upstream connections.
+func WithUpstreamCAs(pool *x509.CertPool) Option {
+	return func(p *Proxy) { p.upstreamCAs = pool }
 }
 
 // Start begins listening for proxy connections.
@@ -564,9 +587,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		}
 		proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
 
-		transport := &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		}
+		transport := p.getTransport()
 		resp, err := transport.RoundTrip(proxyReq)
 		if err != nil {
 			p.logger.Printf("MITM forward error for %s: %v", targetURL, err)
@@ -771,22 +792,61 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	p.historyMu.Unlock()
 
 	// Persist to SQLite if available
+	var entryID string
 	if p.historyDB != nil {
 		if err := p.historyDB.SaveEntry(entry); err != nil {
 			p.logger.Printf("history save error: %v", err)
 		}
+		entryID = entry.ID
+	}
+
+	// Passive scan in background if enabled
+	if p.passiveScan && entry.ResponseStatus > 0 {
+		go func(id, targetURL string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			sc := scanner.New(4, 10*time.Second)
+			done := make(chan []scanner.Finding, 1)
+			go func() {
+				done <- sc.Scan(targetURL)
+			}()
+			select {
+			case findings := <-done:
+				if len(findings) > 0 && p.historyDB != nil && id != "" {
+					if err := p.historyDB.AnnotateFindings(id, findings); err != nil {
+						p.logger.Printf("annotate findings error: %v", err)
+					}
+					p.logger.Printf("passive scan found %d findings for %s", len(findings), targetURL)
+				}
+			case <-ctx.Done():
+				p.logger.Printf("passive scan timeout for %s", targetURL)
+			}
+		}(entryID, entry.URL)
+	}
+
+	// Auto-fuzz in background if enabled and method is POST/PUT/PATCH
+	if p.autoFuzz && (entry.Method == "POST" || entry.Method == "PUT" || entry.Method == "PATCH") && len(entry.RequestBody) > 0 {
+		go p.runAutoFuzz(entry)
 	}
 }
 
 func (p *Proxy) getTransport() *http.Transport {
+	tlsCfg := &tls.Config{InsecureSkipVerify: true}
+	if p.upstreamCAs != nil {
+		tlsCfg = &tls.Config{RootCAs: p.upstreamCAs}
+	}
 	t := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig: tlsCfg,
 	}
 	if p.upstreamProxy != "" {
 		proxyURL, err := url.Parse(p.upstreamProxy)
 		if err == nil {
 			t.Proxy = http.ProxyURL(proxyURL)
 		}
+	}
+	// Enable HTTP/2 for upstream connections
+	if err := http2.ConfigureTransport(t); err != nil {
+		p.logger.Printf("HTTP/2 configuration warning: %v", err)
 	}
 	return t
 }
