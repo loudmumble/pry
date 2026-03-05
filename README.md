@@ -4,11 +4,10 @@ Web testing proxy with HTTP/HTTPS interception, request repeating, encoding/deco
 
 ## Build
 
-```bash
-# Compile all packages
-go build ./...
+### CLI (fully static, no system deps)
 
-# Static binary (no CGO)
+```bash
+# Quick build
 CGO_ENABLED=0 go build -o build/proteus .
 
 # Using Make
@@ -20,6 +19,28 @@ make clean              # Remove build artifacts
 ```
 
 Requires Go 1.24+.
+
+### GUI (Wails v2 desktop app)
+
+> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below.
+
+```bash
+# Install Linux system dependencies (Debian/Kali/Ubuntu only, one-time)
+sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+
+# Build GUI (builds frontend then Go binary)
+make build-gui
+
+# Or manually:
+cd gui/frontend && npm install && npm run build  # build React frontend
+cd gui && go build -tags desktop,production -o ../build/proteus-gui .  # build Go binary
+
+# Alternative: use the Wails CLI
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+cd gui && $(go env GOPATH)/bin/wails build
+```
+
+The CLI (`proteus`) and GUI (`proteus-gui`) are independent binaries — build either or both.
 
 ## Command Reference
 

@@ -1,59 +1,85 @@
 # Proteus
 
-Web testing proxy with intercept, repeat, and analysis — CLI-only Go binary.
+Web testing proxy with intercept, repeat, and analysis — CLI + GUI desktop app.
 
 ## Architecture
 
-- **Language**: Go 1.24.2, static binary (CGO_ENABLED=0)
-- **Module**: `github.com/loudmumble/proteus`
+- **Language**: Go 1.24+, static CLI binary (CGO_ENABLED=0)
+- **CLI Module**: `github.com/loudmumble/proteus`
+- **GUI Module**: `proteus-gui` (separate module in `gui/`, Wails v2 desktop app)
+- **Go Workspace**: `go.work` links both modules (`use . ./gui`)
 - **CLI**: Cobra command framework
-- **No server**: Pure CLI tool, no Express/HTTP API
+- **GUI**: Wails v2 + React/TypeScript (Burp Suite Pro-equivalent desktop app)
 
 ## Project Structure
 
 ```
 proteus/
-  main.go                      # Entry point → cmd.Execute()
-  go.mod / go.sum              # Go module
-  Makefile                     # Build targets
-  cmd/proteus/cmd/             # Cobra commands (root, proxy, repeat, encode, etc.)
-  internal/config/             # Version, defaults
-  internal/proxy/              # Proxy engine, repeater, intruder, encoder, analysis, comparer
-  internal/burp/               # Burp/ZAP/SARIF import/export
-  internal/dom/                # DOM manipulation rules
-  internal/interactsh/         # OOB testing client
-  node-legacy/                 # Original Node.js code (archived)
+  main.go                       # CLI entry point
+  go.mod / go.work              # Module + workspace config
+  Makefile                      # Build targets (see below)
+  cmd/proteus/cmd/              # Cobra commands (proxy, repeat, encode, etc.)
+  internal/proxy/               # Proxy engine, repeater, intruder, encoder
+  internal/scanner/             # Passive scanner
+  internal/burp/                # Burp/ZAP/SARIF import/export
+  internal/dom/                 # DOM manipulation rules
+  internal/interactsh/          # OOB testing client
+  pkg/proxy/                    # Public re-export of internal/proxy (for GUI)
+  pkg/scanner/                  # Public re-export of internal/scanner (for GUI)
+  gui/                          # Wails v2 desktop app (separate Go module: proteus-gui)
+    main.go / app.go            # Wails entry + 46 bound backend methods
+    go.mod                      # module: proteus-gui
+    frontend/src/               # React 18 + TypeScript components
+    frontend/dist/              # Built frontend (embedded into binary via go:embed)
+    internal/extensions/        # goja JS extension runtime
+    internal/bcheck/            # BCheck YAML parser + runner
+    internal/marketplace/       # Extension marketplace client
+  node-legacy/                  # ARCHIVED — do not modify
 ```
 
-## Commands
+## Build Commands
 
+### CLI (CGO_ENABLED=0, fully static)
 ```bash
-# Build
-make build-local               # Build for current OS
-make build-linux               # Cross-compile linux/amd64
-make build-darwin              # Cross-compile darwin/arm64
-CGO_ENABLED=0 go build -o proteus .  # Manual build
+make build-local               # Build CLI for current OS → build/proteus
+make build-linux               # Cross-compile Linux amd64/arm64
+make build-darwin              # Cross-compile Darwin amd64/arm64
+CGO_ENABLED=0 go build -o build/proteus .  # Manual
+```
 
-# Test
+### GUI (Wails v2 desktop app)
+```bash
+# IMPORTANT: Do NOT run `go build ./gui/...` from repo root.
+# gui/ is a separate Go module. These are the correct commands:
+
+# One-time: install Linux system deps (Debian/Kali/Ubuntu)
+make install-gui-deps          # sudo apt install libgtk-3-dev libwebkit2gtk-4.0-dev
+
+# Build GUI (builds React frontend then Go binary)
+make build-gui                 # → build/proteus-gui
+
+# Manual steps:
+cd gui/frontend && npm install && npm run build
+cd gui && go build -tags desktop,production -o ../build/proteus-gui .
+
+# Alternative (Wails CLI):
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+cd gui && $(go env GOPATH)/bin/wails build
+```
+
+### Test + Clean
+```bash
 go test ./cmd/... ./internal/... -v -count=1
 make test
-
-# Run
-./proteus proxy -p 8080        # Start intercepting proxy
-./proteus intercept -p 8080    # Proxy with intercept enabled
-./proteus repeat -u URL        # Send HTTP request (repeater)
-./proteus encode -t base64 INPUT   # Encode data
-./proteus decode -t base64 INPUT   # Decode data
-./proteus hash -a sha256 INPUT     # Hash data
-./proteus smart-decode INPUT       # Auto-detect and decode
-./proteus analyze -u URL           # Passive security analysis
-./proteus compare ITEM1 ITEM2      # Diff two strings/files
-./proteus burp-import -f FILE      # Import Burp/ZAP/SARIF
-./proteus burp-export -f FILE      # Export findings
-./proteus dom-inject -f FILE       # DOM manipulation
-./proteus interactsh             # OOB payload generation
+make clean
 ```
 
+## GUI Details
+
+- 46 Go methods bound to frontend via Wails (`gui/app.go`)
+- Wails events: `proxy:request`, `intercept:queued`, `intercept:cleared`, `scanner:finding`, `intruder:result:{id}`, `extension:output`
+- GUI imports `pkg/proxy` + `pkg/scanner` (public re-exports) — NOT `internal/` directly (Go internal pkg rule)
+- `gui/frontend/wailsjs/` is AUTO-GENERATED by Wails — do not edit
 
 ## Testing
 
@@ -61,10 +87,12 @@ make test
 
 ## Hard Rules
 
+- No CGO for CLI — static binary (CGO_ENABLED=0)
+- GUI needs GTK3 + WebKit2GTK on Linux (system libs)
 - No Docker — runs directly on host
-- No CGO — static binary only (CGO_ENABLED=0)
 - No Python — Go only
-- No Express/HTTP server — CLI only
 - Secrets from env only
 - GitLab only — no GitHub
 - `node-legacy/` is archived — do not modify
+- `gui/frontend/wailsjs/` is auto-generated — do not modify
+- Do NOT `go build ./gui/...` from repo root — use `make build-gui` or `cd gui && go build .`
