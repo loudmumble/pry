@@ -1,0 +1,108 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* { box-sizing: border-box; }
+body {
+  background: #282b30;
+  color: #abb2bf;
+  font-family: 'Inter', sans-serif;
+  margin: 0;
+  overflow: hidden;
+  height: 100vh;
+}
+#root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #1e2127; }
+::-webkit-scrollbar-thumb { background: #3d4148; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #e8612c; }
+
+/* Table styles */
+.table-row-2xx { background: rgba(152, 195, 121, 0.05); }
+.table-row-3xx { background: rgba(229, 192, 123, 0.05); }
+.table-row-4xx { background: rgba(224, 108, 117, 0.05); }
+.table-row-5xx { background: rgba(190, 80, 70, 0.08); }
+
+/* Allotment overrides */
+.allotment-module_splitView__L-yRc {
+  height: 100%;
+}
+
+/* Monaco editor container */
+.monaco-editor-container {
+  border: 1px solid #3d4148;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+/* Tab styles */
+.tool-tab {
+  padding: 6px 16px;
+  font-size: 13px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  color: #5c6370;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+.tool-tab:hover { color: #abb2bf; }
+.tool-tab.active {
+  color: #e8612c;
+  border-bottom-color: #e8612c;
+}
+
+/* Input styles */
+.burp-input {
+  background: #1e2127;
+  border: 1px solid #3d4148;
+  color: #abb2bf;
+  padding: 4px 8px;
+  border-radius: 3px;
+  font-size: 13px;
+  outline: none;
+}
+.burp-input:focus { border-color: #e8612c; }
+
+/* Button styles */
+.burp-btn {
+  background: #3d4148;
+  border: 1px solid #4d5158;
+  color: #abb2bf;
+  padding: 4px 12px;
+  border-radius: 3px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.burp-btn:hover { background: #4d5158; color: #e6e6e6; }
+
+.burp-btn-accent {
+  background: #e8612c;
+  border: 1px solid #ff7a42;
+  color: #fff;
+  padding: 4px 12px;
+  border-radius: 3px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.burp-btn-accent:hover { background: #ff7a42; }
+
+/* Section header */
+.section-header {
+  background: #1e2127;
+  border-bottom: 1px solid #3d4148;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e6e6e6;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
