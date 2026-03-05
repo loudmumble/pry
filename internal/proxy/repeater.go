@@ -22,7 +22,7 @@ type RepeatRequest struct {
 type RepeatResponse struct {
 	Status     int               `json:"status"`
 	StatusText string            `json:"status_text"`
-	Headers    map[string]string `json:"headers"`
+	Headers    map[string][]string `json:"headers"`
 	Body       string            `json:"body"`
 	Size       int               `json:"size"`
 	DurationMs int64             `json:"duration_ms"`
@@ -90,9 +90,9 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 
 	duration := time.Since(start).Milliseconds()
 
-	headers := make(map[string]string)
+	headers := make(map[string][]string)
 	for k, v := range resp.Header {
-		headers[k] = strings.Join(v, ", ")
+		headers[k] = v
 	}
 
 	return &RepeatResponse{

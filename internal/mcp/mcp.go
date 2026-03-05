@@ -9,10 +9,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/loudmumble/proteus/internal/scanner"
 )
 
 const serverName = "proteus"
@@ -259,6 +262,36 @@ func toolList() []map[string]interface{} {
 				"required": []string{"match", "replace", "input"},
 			},
 		},
+		{
+			"name":        "intruder",
+			"description": "Run an intruder/fuzzer attack against a URL with payload positions marked by a marker character. Supports sniper, battering-ram, pitchfork, and cluster-bomb attack types.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"url":         map[string]interface{}{"type": "string", "description": "Target URL with marker positions."},
+					"method":      map[string]interface{}{"type": "string", "description": "HTTP method (default: GET)."},
+					"headers":     map[string]interface{}{"type": "string", "description": "Request headers as JSON object string."},
+					"body":        map[string]interface{}{"type": "string", "description": "Request body (may contain marker positions)."},
+					"attack_type": map[string]interface{}{"type": "string", "description": "Attack type: sniper, battering_ram, pitchfork, cluster_bomb (default: sniper)."},
+					"payloads":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "List of payload values."},
+					"marker":      map[string]interface{}{"type": "string", "description": "Position marker character (default: section sign)."},
+				},
+				"required": []string{"url", "payloads"},
+			},
+		},
+		{
+			"name":        "scan",
+			"description": "Run active vulnerability checks against a target URL. Checks for XSS, SQL injection, path traversal, command injection, CORS misconfiguration, SSTI, CRLF injection, open redirects, and information disclosure.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"url":     map[string]interface{}{"type": "string", "description": "Target URL to scan."},
+					"checks":  map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "List of check names to run (default: all)."},
+					"timeout": map[string]interface{}{"type": "integer", "description": "Per-request timeout in seconds (default: 30)."},
+				},
+				"required": []string{"url"},
+			},
+		},
 	}
 }
 
@@ -292,6 +325,10 @@ func (s *server) callTool(name string, args map[string]interface{}) map[string]i
 		return s.toolMatchReplaceToggle(args)
 	case "match-replace-test":
 		return s.toolMatchReplaceTest(args)
+	case "intruder":
+		return s.toolIntruder(args)
+	case "scan":
+		return s.toolScan(args)
 	default:
 		return toolError(fmt.Sprintf("Unknown tool: %s", name))
 	}
@@ -459,10 +496,7 @@ func (s *server) toolAnalyze(args map[string]interface{}) map[string]interface{}
 	}
 
 	// Build a RequestEntry for analysis
-	respHeaders := make(map[string][]string)
-	for k, v := range resp.Headers {
-		respHeaders[k] = strings.Split(v, ", ")
-	}
+	respHeaders := resp.Headers
 	entry := &proxy.RequestEntry{
 		URL:             urlStr,
 		ResponseStatus:  resp.Status,
@@ -617,6 +651,151 @@ func (s *server) toolMatchReplaceTest(args map[string]interface{}) map[string]in
 		"input":    input,
 		"output":   result,
 		"modified": input != result,
+	})
+}
+
+func (s *server) toolIntruder(args map[string]interface{}) map[string]interface{} {
+	urlStr, _ := args["url"].(string)
+	if urlStr == "" {
+		return toolError("url is required")
+	}
+
+	method := "GET"
+	if m, ok := args["method"].(string); ok && m != "" {
+		method = strings.ToUpper(m)
+	}
+
+	attackType := proxy.AttackSniper
+	if at, ok := args["attack_type"].(string); ok && at != "" {
+		switch strings.ToLower(strings.ReplaceAll(at, "-", "_")) {
+		case "sniper":
+			attackType = proxy.AttackSniper
+		case "battering_ram", "batteringram":
+			attackType = proxy.AttackBatteringRam
+		case "pitchfork":
+			attackType = proxy.AttackPitchfork
+		case "cluster_bomb", "clusterbomb":
+			attackType = proxy.AttackClusterBomb
+		}
+	}
+
+	var payloads []string
+	if pl, ok := args["payloads"].([]interface{}); ok {
+		for _, p := range pl {
+			if s, ok := p.(string); ok {
+				payloads = append(payloads, s)
+			}
+		}
+	}
+	if len(payloads) == 0 {
+		return toolError("payloads array is required and must not be empty")
+	}
+
+	// Build HTTP template from URL, method, headers, body
+	cleanURL := strings.ReplaceAll(urlStr, "\u00a7", "")
+	cleanURL = strings.ReplaceAll(cleanURL, "\u00a7", "")
+	parsedURL, _ := url.Parse(cleanURL)
+	host := ""
+	if parsedURL != nil {
+		host = parsedURL.Host
+	}
+
+	var tmpl strings.Builder
+	tmpl.WriteString(method + " " + urlStr + " HTTP/1.1\n")
+	if host != "" {
+		tmpl.WriteString("Host: " + host + "\n")
+	}
+	if h, ok := args["headers"].(string); ok && h != "" {
+		var hdrs map[string]string
+		if json.Unmarshal([]byte(h), &hdrs) == nil {
+			for k, v := range hdrs {
+				tmpl.WriteString(k + ": " + v + "\n")
+			}
+		}
+	}
+	tmpl.WriteString("\n")
+	if body, ok := args["body"].(string); ok && body != "" {
+		tmpl.WriteString(body)
+	}
+
+	cfg := proxy.IntruderConfig{
+		Template:    tmpl.String(),
+		Payloads:    payloads,
+		AttackType:  attackType,
+		Concurrency: 10,
+	}
+
+	resultCh := make(chan proxy.IntruderResult, 100)
+	var results []map[string]interface{}
+	go func() {
+		proxy.RunIntruder(cfg, resultCh)
+	}()
+
+	for r := range resultCh {
+		item := map[string]interface{}{
+			"payload":          r.Payload,
+			"status_code":      r.Status,
+			"body_length":      r.Length,
+			"response_time_ms": r.Duration,
+		}
+		if r.Error != "" {
+			item["error"] = r.Error
+		}
+		results = append(results, item)
+	}
+
+	return toolResult(map[string]interface{}{
+		"results": results,
+		"total":   len(results),
+	})
+}
+
+func (s *server) toolScan(args map[string]interface{}) map[string]interface{} {
+	urlStr, _ := args["url"].(string)
+	if urlStr == "" {
+		return toolError("url is required")
+	}
+
+	if !strings.HasPrefix(urlStr, "http://") && !strings.HasPrefix(urlStr, "https://") {
+		urlStr = "http://" + urlStr
+	}
+
+	timeout := 30
+	if t, ok := args["timeout"].(float64); ok && t > 0 {
+		timeout = int(t)
+	}
+
+	sc := scanner.New(10, time.Duration(timeout)*time.Second)
+
+	if checksRaw, ok := args["checks"].([]interface{}); ok && len(checksRaw) > 0 {
+		var names []string
+		for _, c := range checksRaw {
+			if name, ok := c.(string); ok {
+				names = append(names, name)
+			}
+		}
+		if len(names) > 0 {
+			sc.FilterChecks(names)
+		}
+	}
+
+	findings := sc.Scan(urlStr)
+
+	items := make([]map[string]interface{}, len(findings))
+	for i, f := range findings {
+		items[i] = map[string]interface{}{
+			"check_name":  f.CheckName,
+			"severity":    string(f.Severity),
+			"title":       f.CheckName,
+			"description": f.Description,
+			"evidence":    f.Evidence,
+		}
+	}
+
+	return toolResult(map[string]interface{}{
+		"url":      urlStr,
+		"findings": items,
+		"total":    len(items),
 	})
 }
 

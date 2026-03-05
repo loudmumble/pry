@@ -25,8 +25,8 @@ func TestRepeatBasicGET(t *testing.T) {
 	if resp.Body != "repeat test response" {
 		t.Errorf("expected 'repeat test response', got %q", resp.Body)
 	}
-	if resp.Headers["X-Custom"] != "test" {
-		t.Errorf("expected X-Custom=test, got %s", resp.Headers["X-Custom"])
+	if len(resp.Headers["X-Custom"]) == 0 || resp.Headers["X-Custom"][0] != "test" {
+		t.Errorf("expected X-Custom=[test], got %v", resp.Headers["X-Custom"])
 	}
 	if resp.Size != len("repeat test response") {
 		t.Errorf("expected size %d, got %d", len("repeat test response"), resp.Size)

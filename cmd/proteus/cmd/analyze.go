@@ -3,7 +3,6 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 
@@ -34,9 +33,9 @@ var analyzeCmd = &cobra.Command{
 		}
 
 		// Build a RequestEntry for analysis
-		respHeaders := make(http.Header)
+		respHeaders := make(map[string][]string)
 		for k, v := range resp.Headers {
-			respHeaders.Set(k, v)
+			respHeaders[k] = v
 		}
 
 		entry := &proxy.RequestEntry{

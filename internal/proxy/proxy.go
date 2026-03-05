@@ -65,7 +65,6 @@ type Proxy struct {
 	listener         net.Listener
 	running          bool
 	interceptEnabled bool
-	scopePatterns    []string
 	scopeEnforced    bool
 	history          []*RequestEntry
 	historyMu        sync.RWMutex
@@ -78,6 +77,7 @@ type Proxy struct {
 	scope            *Scope
 	interceptor      *Interceptor
 	historyDB        *HistoryDB
+	matchReplace     *MatchReplaceEngine
 }
 
 // New creates a new proxy instance.
@@ -134,6 +134,11 @@ func WithInterceptor(i *Interceptor) Option {
 // WithHistoryDB sets a persistent SQLite history store.
 func WithHistoryDB(db *HistoryDB) Option {
 	return func(p *Proxy) { p.historyDB = db }
+}
+
+// WithMatchReplace sets a match/replace engine.
+func WithMatchReplace(mr *MatchReplaceEngine) Option {
+	return func(p *Proxy) { p.matchReplace = mr }
 }
 
 // Start begins listening for proxy connections.
@@ -226,11 +231,11 @@ func (p *Proxy) SetInterceptHandler(h InterceptHandler) {
 	p.interceptHandler = h
 }
 
-// SetScope sets the scope patterns for filtering.
-func (p *Proxy) SetScope(patterns []string) {
+// SetScope sets the scope filter.
+func (p *Proxy) SetScope(scope *Scope) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.scopePatterns = patterns
+	p.scope = scope
 }
 
 // SetScopeEnforced enables or disables scope enforcement.
@@ -240,13 +245,9 @@ func (p *Proxy) SetScopeEnforced(enforced bool) {
 	p.scopeEnforced = enforced
 }
 
-// ScopePatterns returns current scope patterns.
+// ScopePatterns returns current scope patterns (deprecated, returns nil).
 func (p *Proxy) ScopePatterns() []string {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	result := make([]string, len(p.scopePatterns))
-	copy(result, p.scopePatterns)
-	return result
+	return nil
 }
 
 // History returns captured request history.
@@ -318,7 +319,6 @@ func (p *Proxy) Status() map[string]interface{} {
 		"interceptEnabled": p.interceptEnabled,
 		"requestCount":     p.requestCount,
 		"scopeEnforced":    p.scopeEnforced,
-		"scopePatterns":    p.scopePatterns,
 	}
 }
 
@@ -357,6 +357,8 @@ func (p *Proxy) handleConnection(conn net.Conn) {
 			targetHost += ":80"
 		}
 		relay := NewWebSocketRelay(p.logger)
+		relay.HistoryDB = p.historyDB
+		relay.RequestURL = "ws://" + targetHost + req.URL.String()
 		if err := relay.Relay(conn, req, targetHost); err != nil {
 			p.logger.Printf("WebSocket relay error: %v", err)
 		}
@@ -477,6 +479,8 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		// WebSocket upgrade — relay without HTTP proxying
 		if isWebSocketUpgrade(req) {
 			relay := NewWebSocketRelay(p.logger)
+			relay.HistoryDB = p.historyDB
+			relay.RequestURL = "wss://" + hostOnly + req.URL.String()
 			if err := relay.RelayTLS(tlsClientConn, tlsTargetConn, req); err != nil {
 				p.logger.Printf("WebSocket relay error for %s: %v", hostOnly, err)
 			}
@@ -542,13 +546,23 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			}
 		}
 
+		// Sync body after potential intercept modification
+		entry.RequestBody = reqBody
+
+		// Apply match/replace request rules
+		if p.matchReplace != nil {
+			if p.matchReplace.ApplyRequestRules(entry) {
+				entry.WasModified = true
+			}
+		}
+
 		// Forward request to real server
-		proxyReq, err := http.NewRequest(req.Method, targetURL, strings.NewReader(string(reqBody)))
+		proxyReq, err := http.NewRequest(entry.Method, entry.URL, strings.NewReader(string(entry.RequestBody)))
 		if err != nil {
 			p.addHistory(entry)
 			return
 		}
-		proxyReq.Header = req.Header.Clone()
+		proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
 
 		transport := &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
@@ -568,10 +582,19 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		entry.ResponseBody = respBody
 		entry.DurationMs = time.Since(start).Milliseconds()
 
+		// Apply match/replace response rules
+		if p.matchReplace != nil {
+			if p.matchReplace.ApplyResponseRules(entry) {
+				entry.WasModified = true
+			}
+		}
+
 		p.addHistory(entry)
 
 		// Write response back to client over TLS
-		resp.Body = io.NopCloser(strings.NewReader(string(respBody)))
+		resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
+		resp.ContentLength = int64(len(entry.ResponseBody))
+		resp.Header = http.Header(entry.ResponseHeaders)
 		resp.Write(tlsClientConn)
 	}
 }
@@ -666,14 +689,24 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		}
 	}
 
+	// Sync body after potential intercept modification
+	entry.RequestBody = reqBody
+
+	// Apply match/replace request rules
+	if p.matchReplace != nil {
+		if p.matchReplace.ApplyRequestRules(entry) {
+			entry.WasModified = true
+		}
+	}
+
 	// Forward the request
 	transport := p.getTransport()
-	proxyReq, err := http.NewRequest(req.Method, targetURL, strings.NewReader(string(reqBody)))
+	proxyReq, err := http.NewRequest(entry.Method, entry.URL, strings.NewReader(string(entry.RequestBody)))
 	if err != nil {
 		p.logger.Printf("failed to create proxy request: %v", err)
 		return
 	}
-	proxyReq.Header = req.Header.Clone()
+	proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
 
 	resp, err := transport.RoundTrip(proxyReq)
 	if err != nil {
@@ -689,10 +722,19 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	entry.ResponseBody = respBody
 	entry.DurationMs = time.Since(start).Milliseconds()
 
+	// Apply match/replace response rules
+	if p.matchReplace != nil {
+		if p.matchReplace.ApplyResponseRules(entry) {
+			entry.WasModified = true
+		}
+	}
+
 	p.addHistory(entry)
 
 	// Write response back to client
-	resp.Body = io.NopCloser(strings.NewReader(string(respBody)))
+	resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
+	resp.ContentLength = int64(len(entry.ResponseBody))
+	resp.Header = http.Header(entry.ResponseHeaders)
 	resp.Write(clientConn)
 }
 
@@ -710,15 +752,10 @@ func (p *Proxy) matchesScope(targetURL string) bool {
 	if !p.scopeEnforced {
 		return true
 	}
-	if len(p.scopePatterns) == 0 {
+	if p.scope == nil {
 		return true
 	}
-	for _, pattern := range p.scopePatterns {
-		if strings.Contains(targetURL, pattern) {
-			return true
-		}
-	}
-	return false
+	return p.scope.InScope(targetURL)
 }
 
 // MatchesScope exports scope matching for testing.

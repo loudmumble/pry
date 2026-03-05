@@ -46,7 +46,7 @@ proteus hash -a sha256 "hello world"       # Hash data
 proteus smart-decode "aGVsbG8gd29ybGQ="    # Auto-detect encoding layers
 ```
 
-Supported encodings: `base64`, `base64url`, `url`, `url_all`, `html`, `hex`, `ascii_hex`, `unicode`, `gzip`, `deflate`.
+Supported encodings (14): `base64`, `base64url`, `url`, `url_all`, `html`, `hex`, `ascii_hex`, `unicode`, `gzip`, `deflate`, `octal`, `binary`, `decimal`, `morse`.
 
 Supported hash algorithms: `md5`, `sha1`, `sha256`, `sha384`, `sha512`.
 
@@ -70,6 +70,31 @@ proteus compare "response1" "response2"    # Line-by-line diff
 proteus scan -u https://example.com        # Vulnerability scan
 ```
 
+### Intruder (Fuzzer)
+
+```bash
+proteus intruder --url "https://example.com/login?user=§admin§" --payload admin --payload root --type sniper
+proteus intruder --url "https://example.com/api?id=§1§" -P 1 -P 2 -P 3 --type battering-ram --output json
+proteus intruder --url URL --method POST --body '{"user":"§test§"}' -P admin -P root --threads 20
+```
+
+Attack types: `sniper` (one position at a time), `battering-ram` (same payload in all positions), `pitchfork` (lockstep iteration), `cluster-bomb` (cartesian product).
+
+Output formats: `table` (default), `json`, `csv`.
+
+### History
+
+```bash
+proteus history                             # List recent proxy history
+proteus history -q example.com             # Search by URL/host/path
+proteus history -m POST --min-status 400   # Filter by method and status
+proteus history -f json                    # Output as JSON
+proteus history count                      # Show total entry count
+proteus history clear                      # Clear all history
+```
+
+History is stored in SQLite at `~/.proteus/history.db`.
+
 ### Burp Suite Integration
 
 ```bash
@@ -86,7 +111,9 @@ proteus dom-inject -f rules.json           # Apply DOM manipulation rules
 ### OOB Testing (Interactsh)
 
 ```bash
-proteus interactsh                         # Generate OOB payloads and poll for interactions
+proteus interactsh                         # Generate OOB payloads
+proteus interactsh --poll                  # Generate payloads and continuously poll for interactions
+proteus interactsh --poll --interval 10    # Poll every 10 seconds
 ```
 
 ### MCP Server
@@ -105,6 +132,8 @@ The MCP server exposes Proteus tools via the Model Context Protocol (JSON-RPC ov
 - `analyze` — Passive security analysis (headers, technologies, cookies, CORS)
 - `scope-add` / `scope-check` — Manage and query URL scope filters
 - `match-replace-add` / `match-replace-list` / `match-replace-remove` / `match-replace-toggle` / `match-replace-test` — Match/replace rules for request/response modification
+- `intruder` — Run intruder/fuzzer attacks with sniper, battering-ram, pitchfork, and cluster-bomb modes
+- `scan` — Active vulnerability scanner (XSS, SQLi, traversal, command injection, CORS, SSTI, CRLF, redirects, info disclosure)
 
 ## Match/Replace Rules
 

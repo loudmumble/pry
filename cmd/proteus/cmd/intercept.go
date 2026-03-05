@@ -28,7 +28,13 @@ var interceptCmd = &cobra.Command{
 		p.SetIntercept(true)
 
 		if len(interceptScope) > 0 {
-			p.SetScope(interceptScope)
+			scope := proxy.NewScope()
+			for _, pattern := range interceptScope {
+				if err := scope.AddInclude(pattern); err != nil {
+					return fmt.Errorf("invalid scope pattern %q: %w", pattern, err)
+				}
+			}
+			p.SetScope(scope)
 			p.SetScopeEnforced(true)
 			fmt.Fprintf(cmd.OutOrStdout(), "Scope enforced: %v\n", interceptScope)
 		}

@@ -39,13 +39,14 @@ github.com/loudmumble/proteus
 │   │   ├── intercept_editor.go      Interactive request editor for intercept mode
 │   │   └── websocket.go             WebSocket relay for proxied connections
 │   ├── mcp/
-│   │   ├── mcp.go                   MCP JSON-RPC stdio server (14 tools)
+│   │   ├── mcp.go                   MCP JSON-RPC stdio server (16 tools)
 │   │   └── mcp_test.go              MCP server tests
 │   ├── burp/                        Burp Suite XML, ZAP XML, and SARIF import/export
 │   ├── dom/                         DOM manipulation rule engine
 │   ├── interactsh/                  Interactsh OOB testing client (RSA polling)
-│   └── scanner/                     Vulnerability scanner
+│   └── scanner/                     Vulnerability scanner (21 active checks)
 └── node-legacy/                     Original Node.js codebase (preserved, not used)
+└── cmd/proteus/cmd/intruder.go      intruder (fuzzer CLI command)
 ```
 
 ## Key Design Decisions
@@ -117,10 +118,16 @@ URL filtering using include/exclude regex patterns:
 - Empty include list means all URLs included (only exclude applies)
 
 ### Intruder
-Fuzzing engine with configurable payload positions, wordlists, and concurrent workers. Supports sniper, battering ram, pitchfork, and cluster bomb attack types.
+Fuzzing engine with configurable payload positions, wordlists, and concurrent workers. Supports sniper, battering ram, pitchfork, and cluster bomb attack types. Available as both a CLI command (`proteus intruder`) and an MCP tool.
 
+```bash
+proteus intruder --url "https://example.com/api?q=§test§" --payload admin --payload root --type sniper
+```
+
+### Vulnerability Scanner
+Active vulnerability scanner with 21 checks across 9 categories: XSS (3), SQL injection (4), path traversal (3), command injection (3), open redirect (2), SSTI (2), CRLF injection (1), CORS misconfiguration (1), and information disclosure (1). Available as both a CLI command (`proteus scan`) and an MCP tool.
 ### MCP Server
-The MCP server enables AI agents to use Proteus tools over stdin/stdout using JSON-RPC 2.0. It exposes 14 tools:
+The MCP server enables AI agents to use Proteus tools over stdin/stdout using JSON-RPC 2.0. It exposes 16 tools:
 
 | Tool | Description |
 |------|-------------|
@@ -138,7 +145,8 @@ The MCP server enables AI agents to use Proteus tools over stdin/stdout using JS
 | `match-replace-remove` | Remove rule by ID |
 | `match-replace-toggle` | Enable/disable rule |
 | `match-replace-test` | Test pattern against sample input |
-
+| `intruder` | Run fuzzer attacks (sniper, battering-ram, pitchfork, cluster-bomb) |
+| `scan` | Active vulnerability scanner (21 checks, 9 categories) |
 ### Burp Integration
 Import from Burp Suite XML, OWASP ZAP XML, and SARIF formats. Export findings as SARIF for CI/CD integration.
 

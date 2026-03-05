@@ -98,21 +98,22 @@ func TestProxyIntercept(t *testing.T) {
 
 func TestProxyScope(t *testing.T) {
 	p := New()
-	patterns := []string{"example.com", "*.test.com"}
-	p.SetScope(patterns)
+	scope := NewScope()
+	scope.AddInclude("example\\.com")
+	scope.AddInclude(".*\\.test\\.com")
+	p.SetScope(scope)
 	got := p.ScopePatterns()
-	if len(got) != 2 {
-		t.Errorf("expected 2 patterns, got %d", len(got))
-	}
-	if got[0] != "example.com" {
-		t.Errorf("expected example.com, got %s", got[0])
+	if got != nil {
+		t.Errorf("expected nil from deprecated ScopePatterns, got %v", got)
 	}
 }
 
 func TestProxyScopeEnforced(t *testing.T) {
 	p := New()
 	p.SetScopeEnforced(true)
-	p.SetScope([]string{"example.com"})
+	scope := NewScope()
+	scope.AddInclude("example\\.com")
+	p.SetScope(scope)
 
 	if !p.MatchesScope("https://example.com/path") {
 		t.Error("expected in-scope URL to match")
@@ -125,7 +126,9 @@ func TestProxyScopeEnforced(t *testing.T) {
 func TestProxyScopeNotEnforced(t *testing.T) {
 	p := New()
 	p.SetScopeEnforced(false)
-	p.SetScope([]string{"example.com"})
+	scope := NewScope()
+	scope.AddInclude("example\\.com")
+	p.SetScope(scope)
 	if !p.MatchesScope("https://other.com") {
 		t.Error("expected all URLs to match when scope not enforced")
 	}
@@ -134,9 +137,9 @@ func TestProxyScopeNotEnforced(t *testing.T) {
 func TestProxyScopeEmptyPatterns(t *testing.T) {
 	p := New()
 	p.SetScopeEnforced(true)
-	p.SetScope([]string{})
+	p.SetScope(NewScope())
 	if !p.MatchesScope("https://any.com") {
-		t.Error("expected match with empty patterns even when enforced")
+		t.Error("expected match with empty scope even when enforced")
 	}
 }
 
