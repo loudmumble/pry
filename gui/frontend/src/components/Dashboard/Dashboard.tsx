@@ -108,7 +108,7 @@ export function Dashboard() {
         <StatCard
           icon={<Activity size={20} />}
           label="Total Requests"
-          value={status.request_count.toLocaleString()}
+          value={(status.request_count || 0).toLocaleString()}
           sub={status.running ? `Proxy on :${status.port}` : 'Proxy stopped'}
           color="text-burp-accent"
         />

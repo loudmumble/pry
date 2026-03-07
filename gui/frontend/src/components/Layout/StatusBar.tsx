@@ -16,7 +16,7 @@ export function StatusBar() {
 
       <span>
         Requests:{' '}
-        <span className="text-burp-text font-mono">{status.request_count.toLocaleString()}</span>
+        <span className="text-burp-text font-mono">{(status.request_count || 0).toLocaleString()}</span>
       </span>
 
       <div className="w-px h-3 bg-burp-border" />

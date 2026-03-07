@@ -114,7 +114,7 @@ export function TitleBar() {
           <div className="flex items-center gap-1">
             <span className="text-xs text-burp-text-muted">Reqs:</span>
             <span className="text-xs font-mono text-burp-text-bright bg-burp-selected px-1.5 py-0.5 rounded">
-              {status.request_count.toLocaleString()}
+              {(status.request_count || 0).toLocaleString()}
             </span>
           </div>
         )}

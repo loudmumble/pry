@@ -63,7 +63,7 @@ export function App() {
       }))
 
       unsubs.push(EventsOn('proxy:status', (data: main.ProxyStatus) => {
-        if (data) setStatus(data)
+        if (data) setStatus({ ...useProxyStore.getState().status, ...data })
       }))
 
       unsubs.push(EventsOn('intruder:result', (data: IntruderResult & { attackId: string }) => {
