@@ -1,6 +1,6 @@
 # Proteus
 
-Web testing proxy with HTTP/HTTPS interception, request repeating, encoding/decoding, intruder fuzzing, passive security analysis, match/replace rules, Burp Suite import/export, DOM manipulation, and OOB testing via Interactsh. Includes an MCP server for AI agent integration.
+Web testing proxy with HTTP/HTTPS interception, request repeating, encoding/decoding, intruder fuzzing, passive security analysis, match/replace rules, Burp Suite import/export, DOM manipulation, and OOB testing via Interactsh. Includes a modern React/Vite Desktop GUI and an MCP server for AI agent integration.
 
 ## Build
 
@@ -20,7 +20,9 @@ make clean              # Remove build artifacts
 
 Requires Go 1.24+.
 
-### GUI (Wails v2 desktop app)
+### GUI (React + Wails Desktop App)
+
+The GUI is a modern, dark-themed React + Tailwind frontend bundled into a native desktop application using Wails. It provides full visual parity with enterprise web proxies.
 
 > **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below.
 
@@ -29,16 +31,20 @@ Requires Go 1.24+.
 sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev
 
 # Build GUI (builds frontend then Go binary)
-make build-gui
+cd gui/frontend && npm install && npm run build  
+cd .. && $(go env GOPATH)/bin/wails build
 
-# Or manually:
-cd gui/frontend && npm install && npm run build  # build React frontend
-cd gui && go build -tags desktop,production -o ../build/proteus-gui .  # build Go binary
-
-# Alternative: use the Wails CLI
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
-cd gui && $(go env GOPATH)/bin/wails build
+# Run
+./build/bin/gui
 ```
+
+Features include:
+- **Proxy Dashboard**: Real-time traffic interception with modify/drop/forward capabilities
+- **Intruder**: Visual payload configuration for Sniper, Battering-Ram, Pitchfork, and Cluster-Bomb attacks
+- **Repeater**: Tabbed interface for request manipulation and replay
+- **Decoder**: Multi-layer smart decoding (Base64, URL, Hex, HTML, JWT, etc.)
+- **Scanner**: Active/passive vulnerability findings dashboard
+- **Comparer**: Side-by-side request/response diffing
 
 The CLI (`proteus`) and GUI (`proteus-gui`) are independent binaries — build either or both.
 
