@@ -19,7 +19,7 @@ export function DropRequest(arg1:string):Promise<void>;
 
 export function Encode(arg1:string,arg2:string):Promise<string>;
 
-export function ExportCACert(arg1:string):Promise<void>;
+export function ExportCACert():Promise<string>;
 
 export function ForwardRequest(arg1:string):Promise<void>;
 

@@ -9,14 +9,14 @@ export function StatusBar() {
     <div className="flex items-center h-6 bg-burp-sidebar border-t border-burp-border px-3 gap-4 text-xs text-burp-text-muted shrink-0">
       <span className="font-mono">
         Proxy:{' '}
-        <span className="text-burp-text">{status.addr}:{status.port}</span>
+        <span className="text-burp-text">{status?.addr}:{status?.port}</span>
       </span>
 
       <div className="w-px h-3 bg-burp-border" />
 
       <span>
         Requests:{' '}
-        <span className="text-burp-text font-mono">{(status.request_count || 0).toLocaleString()}</span>
+        <span className="text-burp-text font-mono">{status?.request_count?.toLocaleString() ?? '0'}</span>
       </span>
 
       <div className="w-px h-3 bg-burp-border" />

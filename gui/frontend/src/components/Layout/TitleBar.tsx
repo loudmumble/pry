@@ -9,7 +9,7 @@ export function TitleBar() {
   const [port, setPort] = useState('8080')
 
   const handleToggleProxy = async () => {
-    if (status.running) {
+    if (status?.running) {
       await stopProxy()
     } else {
       await startProxy(addr, parseInt(port, 10))
@@ -17,7 +17,7 @@ export function TitleBar() {
   }
 
   const handleInterceptToggle = async () => {
-    await setInterceptEnabled(!status.intercept_enabled)
+    await setInterceptEnabled(!status?.intercept_enabled)
   }
 
   return (
@@ -43,13 +43,13 @@ export function TitleBar() {
           onClick={handleInterceptToggle}
           className={clsx(
             'flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-all',
-            status.intercept_enabled
+            status?.intercept_enabled
               ? 'bg-burp-accent text-white'
               : 'bg-burp-selected text-burp-text-muted border border-burp-border'
           )}
         >
           <Power size={10} />
-          Intercept {status.intercept_enabled ? 'ON' : 'OFF'}
+          Intercept {status?.intercept_enabled ? 'ON' : 'OFF'}
         </button>
 
         <div className="w-px h-5 bg-burp-border" />
@@ -74,12 +74,12 @@ export function TitleBar() {
           onClick={handleToggleProxy}
           className={clsx(
             'flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-all',
-            status.running
+            status?.running
               ? 'bg-red-900/60 text-red-300 border border-red-800 hover:bg-red-900/80'
               : 'bg-green-900/60 text-green-300 border border-green-800 hover:bg-green-900/80'
           )}
         >
-          {status.running ? (
+          {status?.running ? (
             <>
               <Square size={10} /> Stop
             </>
@@ -102,19 +102,19 @@ export function TitleBar() {
           <div
             className={clsx(
               'w-2 h-2 rounded-full',
-              status.running ? 'bg-green-400 shadow-[0_0_6px_rgba(74,222,128,0.8)]' : 'bg-red-500'
+              status?.running ? 'bg-green-400 shadow-[0_0_6px_rgba(74,222,128,0.8)]' : 'bg-red-500'
             )}
           />
           <span className="text-xs text-burp-text-muted">
-            {status.running ? 'Running' : 'Stopped'}
+            {status?.running ? 'Running' : 'Stopped'}
           </span>
         </div>
 
-        {status.request_count > 0 && (
+        {status?.request_count > 0 && (
           <div className="flex items-center gap-1">
             <span className="text-xs text-burp-text-muted">Reqs:</span>
             <span className="text-xs font-mono text-burp-text-bright bg-burp-selected px-1.5 py-0.5 rounded">
-              {(status.request_count || 0).toLocaleString()}
+              {status?.request_count?.toLocaleString() ?? '0'}
             </span>
           </div>
         )}

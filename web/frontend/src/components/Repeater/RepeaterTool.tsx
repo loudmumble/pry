@@ -1,0 +1,233 @@
+import { useState, useEffect } from 'react'
+import clsx from 'clsx'
+import { Plus, X, Send, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
+import { useRepeaterStore } from '../../store/repeaterStore'
+import { MonacoEditor } from '../Common/MonacoEditor'
+import { StatusBadge } from '../Common/StatusBadge'
+import { SplitPane } from '../Common/SplitPane'
+
+export function RepeaterTool() {
+  const { tabs, activeTabId, addTab, closeTab, setActiveTab, updateTab, sendRequest } = useRepeaterStore()
+  const [showHeaders, setShowHeaders] = useState(true)
+
+  // Set default active tab
+  useEffect(() => {
+    if (tabs.length > 0 && !activeTabId) {
+      setActiveTab(tabs[0].id)
+    }
+  }, [tabs, activeTabId, setActiveTab])
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0]
+
+  const handleHistoryNav = (direction: 'back' | 'forward') => {
+    if (!activeTab) return
+    const newIdx =
+      direction === 'back'
+        ? Math.max(0, activeTab.historyIndex - 1)
+        : Math.min(activeTab.history.length - 1, activeTab.historyIndex + 1)
+
+    if (newIdx === activeTab.historyIndex) return
+    const histEntry = activeTab.history[newIdx]
+    if (histEntry) {
+      updateTab(activeTab.id, {
+        rawRequest: histEntry.request,
+        response: histEntry.response,
+        historyIndex: newIdx,
+      })
+    }
+  }
+
+  const formatResponseHeaders = (headers: Record<string, string[]> | undefined): string => {
+    if (!headers) return ''
+    return Object.entries(headers)
+      .flatMap(([k, vs]) => (vs || []).map((v) => `${k}: ${v}`))
+      .join('\n')
+  }
+
+  if (tabs.length === 0) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <button onClick={() => addTab()} className="burp-btn-accent">New Repeater Tab</button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col h-full">
+      {/* Tab bar */}
+      <div className="flex items-center bg-burp-panel border-b border-burp-border overflow-x-auto shrink-0">
+        {tabs.map((tab) => (
+          <div
+            key={tab.id}
+            className={clsx(
+              'flex items-center gap-1 px-3 py-1.5 border-r border-burp-border cursor-pointer group transition-colors shrink-0',
+              activeTabId === tab.id
+                ? 'bg-burp-bg text-burp-text-bright border-t-2 border-t-burp-accent -mt-0.5'
+                : 'text-burp-text-muted hover:bg-burp-selected hover:text-burp-text'
+            )}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            <span className="text-xs">{tab.name}</span>
+            {tab.loading && (
+              <div className="w-2 h-2 border border-burp-accent border-t-transparent rounded-full animate-spin" />
+            )}
+            <button
+              onClick={(e) => { e.stopPropagation(); closeTab(tab.id) }}
+              className="opacity-0 group-hover:opacity-60 hover:!opacity-100 p-0.5 hover:text-burp-method-delete transition-all"
+            >
+              <X size={10} />
+            </button>
+          </div>
+        ))}
+        <button
+          onClick={() => addTab()}
+          className="px-2 py-1.5 text-burp-text-muted hover:text-burp-text hover:bg-burp-selected transition-colors shrink-0"
+          title="New Tab"
+        >
+          <Plus size={14} />
+        </button>
+      </div>
+
+      {/* Content */}
+      {activeTab && (
+        <div className="flex-1 min-h-0 flex flex-col">
+          {/* URL bar */}
+          <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
+            <select
+              value={activeTab.method}
+              onChange={(e) => updateTab(activeTab.id, { method: e.target.value })}
+              className="burp-input text-xs py-1 w-24"
+            >
+              {['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'].map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+            <input
+              value={activeTab.url}
+              onChange={(e) => updateTab(activeTab.id, { url: e.target.value })}
+              placeholder="https://example.com/api"
+              className="burp-input flex-1 text-xs py-1 font-mono"
+            />
+            <button
+              onClick={() => sendRequest(activeTab.id)}
+              disabled={activeTab.loading}
+              className="burp-btn-accent flex items-center gap-1.5 text-xs py-1 disabled:opacity-60 disabled:cursor-not-allowed min-w-[4rem]"
+            >
+              {activeTab.loading ? (
+                <div className="w-3 h-3 border border-white border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <>
+                  <Send size={12} />
+                  Send
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center gap-1 ml-2">
+              <button
+                onClick={() => handleHistoryNav('back')}
+                disabled={activeTab.historyIndex <= 0}
+                className="burp-btn text-xs py-0.5 px-2 disabled:opacity-40"
+                title="Previous"
+              >
+                <ChevronLeft size={12} />
+              </button>
+              <button
+                onClick={() => handleHistoryNav('forward')}
+                disabled={activeTab.historyIndex >= activeTab.history.length - 1}
+                className="burp-btn text-xs py-0.5 px-2 disabled:opacity-40"
+                title="Next"
+              >
+                <ChevronRight size={12} />
+              </button>
+              <span className="text-xs text-burp-text-muted ml-1">
+                {activeTab.history.length > 0
+                  ? `${activeTab.historyIndex + 1}/${activeTab.history.length}`
+                  : 'No history'}
+              </span>
+            </div>
+
+            {activeTab.response && (
+              <div className="flex items-center gap-2 ml-2 text-xs">
+                <StatusBadge status={activeTab.response.status} />
+                <span className="text-burp-text-muted flex items-center gap-1">
+                  <Clock size={10} />
+                  {activeTab.response.duration_ms}ms
+                </span>
+                <span className="text-burp-text-muted">
+                  {activeTab.response.size}B
+                </span>
+              </div>
+            )}
+
+            {activeTab.error && (
+              <span className="text-xs text-burp-method-delete ml-2">{activeTab.error}</span>
+            )}
+          </div>
+
+          {/* Split: request / response */}
+          <div className="flex-1 min-h-0">
+            <SplitPane defaultSizes={[50, 50]}>
+              {/* Request */}
+              <div className="h-full flex flex-col">
+                <div className="section-header">Request</div>
+                <div className="flex-1 min-h-0">
+                  <MonacoEditor
+                    value={activeTab.rawRequest}
+                    onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
+                    height="100%"
+                  />
+                </div>
+              </div>
+
+              {/* Response */}
+              <div className="h-full flex flex-col">
+                <div className="flex items-center section-header gap-3">
+                  <span>Response</span>
+                  {activeTab.response && (
+                    <>
+                      <StatusBadge status={activeTab.response.status} />
+                      <span className="text-burp-text-muted text-xs font-normal">
+                        {activeTab.response.duration_ms}ms · {activeTab.response.size}B
+                      </span>
+                    </>
+                  )}
+                  <button
+                    onClick={() => setShowHeaders(!showHeaders)}
+                    className="ml-auto burp-btn text-xs py-0.5"
+                  >
+                    {showHeaders ? 'Body' : 'Headers'}
+                  </button>
+                </div>
+                <div className="flex-1 min-h-0">
+                  {activeTab.loading ? (
+                    <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                      <div className="flex flex-col items-center gap-2">
+                        <div className="w-6 h-6 border-2 border-burp-accent border-t-transparent rounded-full animate-spin" />
+                        Sending request...
+                      </div>
+                    </div>
+                  ) : activeTab.response ? (
+                    <MonacoEditor
+                      value={
+                        showHeaders
+                          ? `HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`
+                          : activeTab.response.body
+                      }
+                      readOnly
+                      height="100%"
+                    />
+                  ) : (
+                    <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                      Send a request to see the response
+                    </div>
+                  )}
+                </div>
+              </div>
+            </SplitPane>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

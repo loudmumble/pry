@@ -108,15 +108,15 @@ export function Dashboard() {
         <StatCard
           icon={<Activity size={20} />}
           label="Total Requests"
-          value={(status.request_count || 0).toLocaleString()}
-          sub={status.running ? `Proxy on :${status.port}` : 'Proxy stopped'}
+          value={status?.request_count?.toLocaleString() ?? '0'}
+          sub={status?.running ? `Proxy on :${status?.port}` : 'Proxy stopped'}
           color="text-burp-accent"
         />
         <StatCard
           icon={<Shield size={20} />}
           label="Intercepted"
           value={history.filter((h) => h.is_intercepted).length}
-          sub={status.intercept_enabled ? 'Intercept ON' : 'Intercept OFF'}
+          sub={status?.intercept_enabled ? 'Intercept ON' : 'Intercept OFF'}
           color="text-burp-method-get"
         />
         <StatCard
@@ -237,16 +237,16 @@ export function Dashboard() {
           <h3 className="text-sm font-semibold text-burp-text-bright mb-4">Quick Actions</h3>
           <div className="grid grid-cols-2 gap-3">
             <button
-              onClick={() => !status.running && startProxy('127.0.0.1', 8080)}
+              onClick={() => !status?.running && startProxy('127.0.0.1', 8080)}
               className={clsx(
                 'flex flex-col items-center gap-2 p-4 rounded-lg border text-xs font-medium transition-all',
-                status.running
+                status?.running
                   ? 'bg-green-950/30 border-green-800 text-green-300 cursor-default'
                   : 'bg-burp-selected border-burp-border text-burp-text hover:border-burp-accent hover:text-burp-accent'
               )}
             >
               <Play size={20} />
-              {status.running ? 'Proxy Running' : 'Start Proxy'}
+              {status?.running ? 'Proxy Running' : 'Start Proxy'}
             </button>
             <button className="flex flex-col items-center gap-2 p-4 rounded-lg border border-burp-border bg-burp-selected text-burp-text hover:border-burp-accent hover:text-burp-accent transition-all text-xs font-medium">
               <RotateCcw size={20} />

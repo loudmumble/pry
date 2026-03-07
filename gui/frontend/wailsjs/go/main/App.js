@@ -30,8 +30,8 @@ export function Encode(arg1, arg2) {
   return window['go']['main']['App']['Encode'](arg1, arg2);
 }
 
-export function ExportCACert(arg1) {
-  return window['go']['main']['App']['ExportCACert'](arg1);
+export function ExportCACert() {
+  return window['go']['main']['App']['ExportCACert']();
 }
 
 export function ForwardRequest(arg1) {

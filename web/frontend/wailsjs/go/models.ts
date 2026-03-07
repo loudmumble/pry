@@ -1,0 +1,362 @@
+export namespace main {
+	
+	export class DiffChunk {
+	    type: string;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DiffChunk(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.text = source["text"];
+	    }
+	}
+	export class ExtensionInfo {
+	    id: string;
+	    name: string;
+	    description: string;
+	    version: string;
+	    author: string;
+	    enabled: boolean;
+	    has_errors: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.version = source["version"];
+	        this.author = source["author"];
+	        this.enabled = source["enabled"];
+	        this.has_errors = source["has_errors"];
+	    }
+	}
+	export class HistorySearchFilter {
+	    query: string;
+	    method: string;
+	    host: string;
+	    min_status: number;
+	    max_status: number;
+	    body: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HistorySearchFilter(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.query = source["query"];
+	        this.method = source["method"];
+	        this.host = source["host"];
+	        this.min_status = source["min_status"];
+	        this.max_status = source["max_status"];
+	        this.body = source["body"];
+	    }
+	}
+	export class InterceptQueueItem {
+	    id: string;
+	    entry?: proxy.RequestEntry;
+	    // Go type: time
+	    timestamp: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new InterceptQueueItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.entry = this.convertValues(source["entry"], proxy.RequestEntry);
+	        this.timestamp = this.convertValues(source["timestamp"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ProxyStatus {
+	    running: boolean;
+	    port: number;
+	    addr: string;
+	    intercept_enabled: boolean;
+	    request_count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.running = source["running"];
+	        this.port = source["port"];
+	        this.addr = source["addr"];
+	        this.intercept_enabled = source["intercept_enabled"];
+	        this.request_count = source["request_count"];
+	    }
+	}
+	export class RepeatRequest {
+	    method: string;
+	    url: string;
+	    headers: Record<string, string>;
+	    body: string;
+	    timeout: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RepeatRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.method = source["method"];
+	        this.url = source["url"];
+	        this.headers = source["headers"];
+	        this.body = source["body"];
+	        this.timeout = source["timeout"];
+	    }
+	}
+	export class RepeatResponse {
+	    status: number;
+	    headers: Record<string, Array<string>>;
+	    body: string;
+	    duration_ms: number;
+	    size: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RepeatResponse(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.headers = source["headers"];
+	        this.body = source["body"];
+	        this.duration_ms = source["duration_ms"];
+	        this.size = source["size"];
+	    }
+	}
+	export class SmartDecodeResult {
+	    detected: string;
+	    decoded: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SmartDecodeResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.detected = source["detected"];
+	        this.decoded = source["decoded"];
+	    }
+	}
+
+}
+
+export namespace marketplace {
+	
+	export class MarketplaceItem {
+	    id: string;
+	    name: string;
+	    description: string;
+	    author: string;
+	    version: string;
+	    url: string;
+	    tags: string[];
+	    downloads: number;
+	    stars: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MarketplaceItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.author = source["author"];
+	        this.version = source["version"];
+	        this.url = source["url"];
+	        this.tags = source["tags"];
+	        this.downloads = source["downloads"];
+	        this.stars = source["stars"];
+	    }
+	}
+
+}
+
+export namespace proxy {
+	
+	export class IntruderConfig {
+	    template: string;
+	    payloads: string[];
+	    attack_type: string;
+	    concurrency: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new IntruderConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.template = source["template"];
+	        this.payloads = source["payloads"];
+	        this.attack_type = source["attack_type"];
+	        this.concurrency = source["concurrency"];
+	    }
+	}
+	export class IntruderPosition {
+	    FullMatch: string;
+	    Name: string;
+	    Index: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new IntruderPosition(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.FullMatch = source["FullMatch"];
+	        this.Name = source["Name"];
+	        this.Index = source["Index"];
+	    }
+	}
+	export class MatchReplaceRule {
+	    id: string;
+	    name: string;
+	    target: string;
+	    match: string;
+	    replace: string;
+	    is_regex: boolean;
+	    enabled: boolean;
+	    comment?: string;
+	    header_name?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MatchReplaceRule(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.target = source["target"];
+	        this.match = source["match"];
+	        this.replace = source["replace"];
+	        this.is_regex = source["is_regex"];
+	        this.enabled = source["enabled"];
+	        this.comment = source["comment"];
+	        this.header_name = source["header_name"];
+	    }
+	}
+	export class RequestEntry {
+	    id: string;
+	    method: string;
+	    url: string;
+	    host: string;
+	    path: string;
+	    protocol: string;
+	    request_headers: Record<string, Array<string>>;
+	    request_body: number[];
+	    response_status: number;
+	    response_headers: Record<string, Array<string>>;
+	    response_body: number[];
+	    duration_ms: number;
+	    // Go type: time
+	    timestamp: any;
+	    is_intercepted: boolean;
+	    was_modified: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RequestEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.method = source["method"];
+	        this.url = source["url"];
+	        this.host = source["host"];
+	        this.path = source["path"];
+	        this.protocol = source["protocol"];
+	        this.request_headers = source["request_headers"];
+	        this.request_body = source["request_body"];
+	        this.response_status = source["response_status"];
+	        this.response_headers = source["response_headers"];
+	        this.response_body = source["response_body"];
+	        this.duration_ms = source["duration_ms"];
+	        this.timestamp = this.convertValues(source["timestamp"], null);
+	        this.is_intercepted = source["is_intercepted"];
+	        this.was_modified = source["was_modified"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
+export namespace scanner {
+	
+	export class Finding {
+	    check_name: string;
+	    severity: string;
+	    url: string;
+	    parameter?: string;
+	    payload?: string;
+	    evidence?: string;
+	    description: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Finding(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.check_name = source["check_name"];
+	        this.severity = source["severity"];
+	        this.url = source["url"];
+	        this.parameter = source["parameter"];
+	        this.payload = source["payload"];
+	        this.evidence = source["evidence"];
+	        this.description = source["description"];
+	    }
+	}
+
+}
+

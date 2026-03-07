@@ -41,7 +41,7 @@ export function App() {
         if (data?.entry) {
           addHistoryEntry(data.entry)
           const cur = useProxyStore.getState().status
-          setStatus({ ...cur, request_count: cur.request_count + 1 })
+          setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })
         }
       }))
 
@@ -63,7 +63,10 @@ export function App() {
       }))
 
       unsubs.push(EventsOn('proxy:status', (data: main.ProxyStatus) => {
-        if (data) setStatus({ ...useProxyStore.getState().status, ...data })
+        if (data) {
+                  const currentStatus = useProxyStore.getState().status;
+                  setStatus({ ...currentStatus, ...data, request_count: data.request_count ?? currentStatus.request_count ?? 0 });
+                }
       }))
 
       unsubs.push(EventsOn('intruder:result', (data: IntruderResult & { attackId: string }) => {

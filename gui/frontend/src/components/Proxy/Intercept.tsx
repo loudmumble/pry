@@ -77,15 +77,15 @@ export function Intercept() {
       {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
         <button
-          onClick={() => setInterceptEnabled(!status.intercept_enabled)}
+          onClick={() => setInterceptEnabled(!status?.intercept_enabled)}
           className={clsx(
             'px-3 py-1.5 rounded text-xs font-semibold transition-all',
-            status.intercept_enabled
+            status?.intercept_enabled
               ? 'bg-burp-accent text-white hover:bg-burp-accent-hover'
               : 'bg-burp-selected border border-burp-border text-burp-text-muted hover:text-burp-text'
           )}
         >
-          Intercept {status.intercept_enabled ? 'ON' : 'OFF'}
+          Intercept {status?.intercept_enabled ? 'ON' : 'OFF'}
         </button>
 
         <div className="w-px h-5 bg-burp-border" />
@@ -128,7 +128,7 @@ export function Intercept() {
           <div className="text-center">
             <div className="text-burp-text-muted text-sm mb-2">No intercepted requests</div>
             <div className="text-burp-text-muted text-xs">
-              {status.intercept_enabled
+              {status?.intercept_enabled
                 ? 'Waiting for requests through the proxy...'
                 : 'Enable intercept to capture requests'}
             </div>

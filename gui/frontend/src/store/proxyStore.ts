@@ -72,7 +72,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   loading: false,
   error: null,
 
-  setStatus: (status) => set({ status }),
+  setStatus: (status) => { if (status) set({ status }) },
   addHistoryEntry: (entry) =>
     set((state) => ({ history: [entry, ...(state.history || [])].slice(0, 5000) })),
   setHistory: (entries) => set({ history: entries || [] }),
@@ -92,7 +92,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
     if (typeof window === 'undefined' || !(window as any).go) return
     try {
       const status = await GetProxyStatus()
-      set({ status })
+      if (status) set({ status })
     } catch (e) {
       set({ error: String(e) })
     }
@@ -125,7 +125,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
       set({ loading: true, error: null })
       await StartProxy(addr, port, '')
       const status = await GetProxyStatus()
-      set({ status, loading: false })
+      if (status) set({ status, loading: false })
     } catch (e) {
       set({ error: String(e), loading: false })
     }
@@ -137,7 +137,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
       set({ loading: true, error: null })
       await StopProxy()
       const status = await GetProxyStatus()
-      set({ status, loading: false })
+      if (status) set({ status, loading: false })
     } catch (e) {
       set({ error: String(e), loading: false })
     }
