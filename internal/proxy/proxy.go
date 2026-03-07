@@ -61,6 +61,7 @@ type InterceptDecision struct {
 // InterceptHandler is called when a request is intercepted.
 // It receives the request entry and must return a decision.
 type InterceptHandler func(entry *RequestEntry) InterceptDecision
+type HistoryHandler func(entry *RequestEntry)
 
 // Proxy is an HTTP/HTTPS intercepting proxy server.
 type Proxy struct {
@@ -75,6 +76,7 @@ type Proxy struct {
 	historyMu        sync.RWMutex
 	requestCount     int64
 	interceptHandler InterceptHandler
+	historyHandler   HistoryHandler
 	upstreamProxy    string
 	tlsConfig        *tls.Config
 	logger           *log.Logger
@@ -248,6 +250,13 @@ func (p *Proxy) InterceptEnabled() bool {
 }
 
 // SetInterceptHandler sets the handler for intercepted requests.
+// SetHistoryHandler sets the handler called when a request is saved to history.
+func (p *Proxy) SetHistoryHandler(h HistoryHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.historyHandler = h
+}
+
 func (p *Proxy) SetInterceptHandler(h InterceptHandler) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -794,6 +803,14 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	// Persist to SQLite if available
 	var entryID string
 	if p.historyDB != nil {
+
+	// Notify frontend if a handler is attached
+	p.mu.RLock()
+	historyHandler := p.historyHandler
+	p.mu.RUnlock()
+	if historyHandler != nil {
+		go historyHandler(entry)
+	}
 		if err := p.historyDB.SaveEntry(entry); err != nil {
 			p.logger.Printf("history save error: %v", err)
 		}

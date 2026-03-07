@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
-import { GetCACertPEM, GetCAFingerprint } from '../../../wailsjs/go/main/App'
+import { GetCACertPEM, GetCAFingerprint, ExportCACert } from '../../../wailsjs/go/main/App'
 import { useProxyStore } from '../../store/proxyStore'
 
 type SettingsTab = 'proxy' | 'certificates' | 'network' | 'display'
@@ -28,9 +28,10 @@ export function SettingsTool() {
           </button>
         ))}
       </div>
+
       <div className="flex-1 overflow-y-auto p-6">
         {activeTab === 'proxy' && <ProxySettings />}
-        {activeTab === 'certificates' && <CertificatesSettings />}
+        {activeTab === 'certificates' && <CertificateSettings />}
         {activeTab === 'network' && <NetworkSettings />}
         {activeTab === 'display' && <DisplaySettings />}
       </div>
@@ -46,7 +47,7 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
   )
 }
 
-function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
+function SettingRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center mb-3">
       <label className="text-xs text-burp-text-muted w-40 shrink-0">{label}</label>
@@ -57,37 +58,47 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 
 function ProxySettings() {
   const { status } = useProxyStore()
-  const [listenAddr, setListenAddr] = useState(status.addr || '127.0.0.1')
-  const [listenPort, setListenPort] = useState(String(status.port || 8080))
-  const [upstreamProxy, setUpstreamProxy] = useState('')
+  const [addr, setAddr] = useState(status.addr || '127.0.0.1')
+  const [port, setPort] = useState(String(status.port || 8080))
+  const [upstream, setUpstream] = useState('')
 
   return (
     <div className="max-w-xl space-y-6">
       <div>
         <SectionTitle>Proxy Listener</SectionTitle>
-        <FieldRow label="Listen Address">
-          <input value={listenAddr} onChange={(e) => setListenAddr(e.target.value)} className="burp-input text-xs w-48" />
-        </FieldRow>
-        <FieldRow label="Listen Port">
-          <input type="number" value={listenPort} onChange={(e) => setListenPort(e.target.value)} className="burp-input text-xs w-24" />
-        </FieldRow>
+        <SettingRow label="Listen Address">
+          <input
+            value={addr}
+            onChange={(e) => setAddr(e.target.value)}
+            className="burp-input text-xs w-48"
+          />
+        </SettingRow>
+        <SettingRow label="Listen Port">
+          <input
+            type="number"
+            value={port}
+            onChange={(e) => setPort(e.target.value)}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
       </div>
+
       <div>
         <SectionTitle>Upstream Proxy</SectionTitle>
-        <FieldRow label="Proxy URL">
+        <SettingRow label="Proxy URL">
           <input
-            value={upstreamProxy}
-            onChange={(e) => setUpstreamProxy(e.target.value)}
+            value={upstream}
+            onChange={(e) => setUpstream(e.target.value)}
             className="burp-input text-xs w-72"
             placeholder="http://proxy.example.com:8080"
           />
-        </FieldRow>
+        </SettingRow>
       </div>
     </div>
   )
 }
 
-function CertificatesSettings() {
+function CertificateSettings() {
   const [pem, setPem] = useState('')
   const [fingerprint, setFingerprint] = useState('')
 
@@ -123,12 +134,12 @@ function CertificatesSettings() {
             Copy PEM
           </button>
           <button
-            onClick={() => {
-              const blob = new Blob([pem], { type: 'text/plain' })
-              const url = URL.createObjectURL(blob)
-              const a = document.createElement('a')
-              a.href = url; a.download = 'proteus-ca.pem'; a.click()
-              URL.revokeObjectURL(url)
+            onClick={async () => {
+              try {
+                await ExportCACert()
+              } catch (e) {
+                console.error("Export failed", e)
+              }
             }}
             className="burp-btn text-xs py-1"
           >
@@ -142,12 +153,12 @@ function CertificatesSettings() {
         <div className="space-y-3 text-xs text-burp-text leading-relaxed">
           <div className="bg-burp-panel border border-burp-border rounded p-3">
             <strong className="text-burp-accent block mb-1">Firefox</strong>
-            Settings → Privacy & Security → Certificates → View Certificates → Import<br />
+            Settings &rarr; Privacy &amp; Security &rarr; Certificates &rarr; View Certificates &rarr; Import<br />
             Import the exported .pem file, check "Trust this CA to identify websites"
           </div>
           <div className="bg-burp-panel border border-burp-border rounded p-3">
             <strong className="text-burp-accent block mb-1">Chrome / Edge</strong>
-            Settings → Privacy & Security → Security → Manage certificates → Trusted Root Authorities → Import<br />
+            Settings &rarr; Privacy &amp; Security &rarr; Security &rarr; Manage certificates &rarr; Trusted Root Authorities &rarr; Import<br />
             Import the exported .pem file
           </div>
         </div>
@@ -157,32 +168,46 @@ function CertificatesSettings() {
 }
 
 function NetworkSettings() {
-  const [timeout, setTimeout_] = useState('30')
+  const [timeout, setTimeout] = useState('30')
   const [followRedirects, setFollowRedirects] = useState(true)
   const [maxRedirects, setMaxRedirects] = useState('10')
-  const [userAgent, setUserAgent] = useState('PROTEUS/1.0')
+  const [ua, setUa] = useState('PROTEUS/1.0')
 
   return (
     <div className="max-w-xl space-y-6">
       <div>
         <SectionTitle>Connection Settings</SectionTitle>
-        <FieldRow label="Request Timeout (s)">
-          <input type="number" value={timeout} onChange={(e) => setTimeout_(e.target.value)} className="burp-input text-xs w-24" />
-        </FieldRow>
-        <FieldRow label="Max Redirects">
-          <input type="number" value={maxRedirects} onChange={(e) => setMaxRedirects(e.target.value)} className="burp-input text-xs w-24" />
-        </FieldRow>
-        <FieldRow label="Follow Redirects">
+        <SettingRow label="Request Timeout (s)">
+          <input
+            type="number"
+            value={timeout}
+            onChange={(e) => setTimeout(e.target.value)}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+        <SettingRow label="Max Redirects">
+          <input
+            type="number"
+            value={maxRedirects}
+            onChange={(e) => setMaxRedirects(e.target.value)}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+        <SettingRow label="Follow Redirects">
           <input
             type="checkbox"
             checked={followRedirects}
             onChange={(e) => setFollowRedirects(e.target.checked)}
             className="accent-burp-accent"
           />
-        </FieldRow>
-        <FieldRow label="User Agent">
-          <input value={userAgent} onChange={(e) => setUserAgent(e.target.value)} className="burp-input text-xs w-72" />
-        </FieldRow>
+        </SettingRow>
+        <SettingRow label="User Agent">
+          <input
+            value={ua}
+            onChange={(e) => setUa(e.target.value)}
+            className="burp-input text-xs w-72"
+          />
+        </SettingRow>
       </div>
     </div>
   )
@@ -190,13 +215,13 @@ function NetworkSettings() {
 
 function DisplaySettings() {
   const [fontSize, setFontSize] = useState('12')
-  const [tableMode, setTableMode] = useState<'dense' | 'comfortable'>('dense')
+  const [density, setDensity] = useState('dense')
 
   return (
     <div className="max-w-xl space-y-6">
       <div>
         <SectionTitle>Display Preferences</SectionTitle>
-        <FieldRow label="Editor Font Size">
+        <SettingRow label="Editor Font Size">
           <div className="flex items-center gap-2">
             <input
               type="number"
@@ -208,28 +233,31 @@ function DisplaySettings() {
             />
             <span className="text-xs text-burp-text-muted">px</span>
           </div>
-        </FieldRow>
-        <FieldRow label="Table Density">
+        </SettingRow>
+        <SettingRow label="Table Density">
           <div className="flex items-center gap-3">
-            {(['dense', 'comfortable'] as const).map((mode) => (
-              <label key={mode} className="flex items-center gap-1.5 text-xs text-burp-text cursor-pointer capitalize">
+            {['dense', 'comfortable'].map(m => (
+              <label key={m} className="flex items-center gap-1.5 text-xs text-burp-text cursor-pointer capitalize">
                 <input
                   type="radio"
                   name="tableMode"
-                  value={mode}
-                  checked={tableMode === mode}
-                  onChange={() => setTableMode(mode)}
+                  value={m}
+                  checked={density === m}
+                  onChange={() => setDensity(m)}
                   className="accent-burp-accent"
                 />
-                {mode}
+                {m}
               </label>
             ))}
           </div>
-        </FieldRow>
+        </SettingRow>
       </div>
+
       <div>
         <SectionTitle>Theme</SectionTitle>
-        <p className="text-xs text-burp-text-muted">PROTEUS uses a fixed dark theme optimized for security work.</p>
+        <p className="text-xs text-burp-text-muted">
+          PROTEUS uses a fixed dark theme optimized for security work.
+        </p>
       </div>
     </div>
   )

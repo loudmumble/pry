@@ -233,6 +233,14 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	// Wire intercept handler
 	p.SetInterceptHandler(a.handleIntercept)
 
+	// Wire history handler so UI updates live
+	p.SetHistoryHandler(func(entry *proxy.RequestEntry) {
+		runtime.EventsEmit(a.ctx, "proxy:request", map[string]interface{}{
+			"entry": entry,
+		})
+	})
+
+
 	if err := p.Start(); err != nil {
 		return err
 	}
@@ -754,11 +762,32 @@ func (a *App) GetCACertPEM() string {
 }
 
 // ExportCACert writes the CA certificate PEM to a file.
-func (a *App) ExportCACert(path string) error {
+func (a *App) ExportCACert() (string, error) {
 	if a.ca == nil {
-		return fmt.Errorf("CA not initialized")
+		return "", fmt.Errorf("CA not initialized")
 	}
-	return os.WriteFile(path, a.ca.CertPEM(), 0644)
+	
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title: "Export Proteus CA Certificate",
+		DefaultFilename: "proteus-ca.pem",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "PEM Certificates (*.pem)", Pattern: "*.pem"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	
+	if err != nil {
+		return "", err
+	}
+	if path == "" {
+		return "", nil
+	}
+	
+	if err := os.WriteFile(path, a.ca.CertPEM(), 0644); err != nil {
+		return "", err
+	}
+	
+	return path, nil
 }
 
 // GetCAFingerprint returns the SHA256 fingerprint of the CA certificate.
