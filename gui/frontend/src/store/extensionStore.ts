@@ -52,12 +52,12 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
   error: null,
   activeTab: 'installed',
 
-  setExtensions: (extensions) => set({ extensions }),
-  setMarketplace: (items) => set({ marketplace: items }),
+  setExtensions: (extensions) => set({ extensions: extensions || [] }),
+  setMarketplace: (items) => set({ marketplace: items || [] }),
   addLog: (log) =>
     set((state) => ({
       logs: [
-        ...state.logs,
+        ...(state.logs || []),
         { ...log, id: `${Date.now()}-${Math.random()}`, timestamp: new Date() },
       ].slice(-500),
     })),
@@ -70,7 +70,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
     try {
       set({ loading: true })
       const extensions = await GetExtensions()
-      set({ extensions, loading: false })
+      set({ extensions: extensions || [], loading: false })
     } catch (e) {
       set({ error: String(e), loading: false })
     }
@@ -81,7 +81,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
     try {
       set({ loading: true })
       const items = await GetMarketplace()
-      set({ marketplace: items, loading: false })
+      set({ marketplace: items || [], loading: false })
     } catch (e) {
       set({ error: String(e), loading: false })
     }
@@ -92,7 +92,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
     try {
       await LoadExtension(path)
       const extensions = await GetExtensions()
-      set({ extensions })
+      set({ extensions: extensions || [] })
     } catch (e) {
       set({ error: String(e) })
     }
@@ -103,7 +103,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
     try {
       await UnloadExtension(id)
       set((state) => ({
-        extensions: state.extensions.filter((e) => e.id !== id),
+        extensions: (state.extensions || []).filter((e) => e.id !== id),
       }))
     } catch (e) {
       set({ error: String(e) })
@@ -115,7 +115,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
     try {
       await ToggleExtension(id, enabled)
       set((state) => ({
-        extensions: state.extensions.map((e) =>
+        extensions: (state.extensions || []).map((e) =>
           e.id === id ? { ...e, enabled } : e
         ),
       }))
@@ -130,7 +130,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
       set({ installingId: id })
       await InstallFromMarketplace(id)
       const extensions = await GetExtensions()
-      set({ extensions, installingId: null })
+      set({ extensions: extensions || [], installingId: null })
     } catch (e) {
       set({ error: String(e), installingId: null })
     }

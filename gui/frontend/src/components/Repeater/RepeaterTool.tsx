@@ -24,7 +24,7 @@ export function RepeaterTool() {
     const newIdx =
       direction === 'back'
         ? Math.max(0, activeTab.historyIndex - 1)
-        : Math.min(activeTab.history.length - 1, activeTab.historyIndex + 1)
+        : Math.min((activeTab.history || []).length - 1, activeTab.historyIndex + 1)
 
     if (newIdx === activeTab.historyIndex) return
     const histEntry = activeTab.history[newIdx]
@@ -134,15 +134,15 @@ export function RepeaterTool() {
               </button>
               <button
                 onClick={() => handleHistoryNav('forward')}
-                disabled={activeTab.historyIndex >= activeTab.history.length - 1}
+                disabled={activeTab.historyIndex >= (activeTab.history || []).length - 1}
                 className="burp-btn text-xs py-0.5 px-2 disabled:opacity-40"
                 title="Next"
               >
                 <ChevronRight size={12} />
               </button>
               <span className="text-xs text-burp-text-muted ml-1">
-                {activeTab.history.length > 0
-                  ? `${activeTab.historyIndex + 1}/${activeTab.history.length}`
+                {(activeTab.history || []).length > 0
+                  ? `${activeTab.historyIndex + 1}/${(activeTab.history || []).length}`
                   : 'No history'}
               </span>
             </div>

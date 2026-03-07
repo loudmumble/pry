@@ -255,7 +255,7 @@ export function HttpHistory() {
           <Trash2 size={12} />
           Clear
         </button>
-        <span className="ml-auto text-xs text-burp-text-muted">{history.length} requests</span>
+        <span className="ml-auto text-xs text-burp-text-muted">{(history || []).length} requests</span>
       </div>
 
       {/* Split: table + detail */}

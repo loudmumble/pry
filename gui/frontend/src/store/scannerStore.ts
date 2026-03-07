@@ -36,8 +36,8 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   severityFilter: 'all',
 
   addFinding: (finding) =>
-    set((state) => ({ findings: [finding, ...state.findings] })),
-  setFindings: (findings) => set({ findings }),
+    set((state) => ({ findings: [finding, ...(state.findings || [])] })),
+  setFindings: (findings) => set({ findings: findings || [] }),
   setSelectedFinding: (finding) => set({ selectedFinding: finding }),
   setSeverityFilter: (filter) => set({ severityFilter: filter }),
   setError: (error) => set({ error }),
@@ -46,7 +46,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
     if (typeof window === 'undefined' || !(window as any).go) return
     try {
       const findings = await GetFindings()
-      set({ findings })
+      set({ findings: findings || [] })
     } catch (e) {
       set({ error: String(e) })
     }
@@ -56,8 +56,8 @@ export const useScannerStore = create<ScannerStore>((set) => ({
     if (typeof window === 'undefined' || !(window as any).go) return
     try {
       set({ scanning: true, error: null })
-      const findings = await ScanURL(url)
-      set((state) => ({ findings: [...findings, ...state.findings], scanning: false }))
+      const findings = (await ScanURL(url)) || []
+      set((state) => ({ findings: [...findings, ...(state.findings || [])], scanning: false }))
     } catch (e) {
       set({ error: String(e), scanning: false })
     }

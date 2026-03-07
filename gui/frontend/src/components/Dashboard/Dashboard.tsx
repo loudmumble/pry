@@ -78,11 +78,11 @@ export function Dashboard() {
   const { findings } = useScannerStore()
   const { extensions } = useExtensionStore()
 
-  const recentHistory = history.slice(0, 10)
+  const recentHistory = (history || []).slice(0, 10)
 
   // Build request rate data (last 60 requests bucketed)
   const rateData = useMemo(() => {
-    const last60 = history.slice(0, 60).reverse()
+    const last60 = (history || []).slice(0, 60).reverse()
     const buckets: Array<{ timestamp: string; count: number }> = []
     for (let i = 0; i < last60.length; i++) {
       buckets.push({ timestamp: String(last60[i].timestamp), count: i + 1 })
@@ -92,14 +92,14 @@ export function Dashboard() {
 
   const findingsBySeverity = useMemo(() => {
     const map: Record<string, number> = {}
-    for (const f of findings) {
+    for (const f of (findings || [])) {
       const sev = f.severity.toLowerCase()
       map[sev] = (map[sev] || 0) + 1
     }
     return map
   }, [findings])
 
-  const enabledExtensions = extensions.filter((e) => e.enabled).length
+  const enabledExtensions = (extensions || []).filter((e) => e.enabled).length
 
   return (
     <div className="h-full overflow-y-auto p-4 space-y-5">
