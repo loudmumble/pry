@@ -78,6 +78,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
   },
 
   sendRequest: async (id) => {
+    if (typeof window === 'undefined' || !(window as any).go) return
     const { tabs, updateTab } = get()
     const tab = tabs.find((t) => t.id === id)
     if (!tab) return

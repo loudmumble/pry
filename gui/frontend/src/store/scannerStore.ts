@@ -43,6 +43,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   setError: (error) => set({ error }),
 
   fetchFindings: async () => {
+    if (typeof window === 'undefined' || !(window as any).go) return
     try {
       const findings = await GetFindings()
       set({ findings })
@@ -52,6 +53,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   },
 
   scanURL: async (url) => {
+    if (typeof window === 'undefined' || !(window as any).go) return
     try {
       set({ scanning: true, error: null })
       const findings = await ScanURL(url)
@@ -62,6 +64,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   },
 
   fetchPassiveScanEnabled: async () => {
+    if (typeof window === 'undefined' || !(window as any).go) return
     try {
       const enabled = await GetPassiveScanEnabled()
       set({ passiveScanEnabled: enabled })
@@ -71,6 +74,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   },
 
   togglePassiveScan: async (enabled) => {
+    if (typeof window === 'undefined' || !(window as any).go) return
     try {
       await SetPassiveScanEnabled(enabled)
       set({ passiveScanEnabled: enabled })

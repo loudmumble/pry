@@ -70,6 +70,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   incrementProgress: () => set((state) => ({ progress: state.progress + 1 })),
 
   startAttack: async () => {
+    if (typeof window === 'undefined' || !(window as any).go) return
     const state = get()
     const payloadList = state.payloads
       .split('\n')
@@ -93,6 +94,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   },
 
   stopAttack: async () => {
+    if (typeof window === 'undefined' || !(window as any).go) return
     const { attackId } = get()
     if (!attackId) return
     try {

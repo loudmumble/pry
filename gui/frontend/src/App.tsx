@@ -5,9 +5,8 @@ import { useScannerStore } from './store/scannerStore'
 import { useExtensionStore } from './store/extensionStore'
 import { useIntruderStore } from './store/intruderStore'
 import type { IntruderResult } from './store/intruderStore'
-import { EventsOn } from '../wailsjs/runtime/runtime'
-import { proxy, main, scanner } from '../wailsjs/go/models'
 
+import { proxy, main, scanner } from '../wailsjs/go/models'
 export function App() {
   const {
     fetchStatus,
@@ -32,48 +31,48 @@ export function App() {
     fetchPassiveScanEnabled()
     fetchExtensions()
 
-    // Subscribe to Wails events
-    const offRequest = EventsOn('proxy:request', (data: { entry: proxy.RequestEntry }) => {
-      if (data?.entry) {
-        addHistoryEntry(data.entry)
-        const cur = useProxyStore.getState().status
-        setStatus({ ...cur, request_count: cur.request_count + 1 })
-      }
-    })
+    // Safe Wails event registration
+    let unsubs: Array<() => void> = []
+    
+    if (typeof window !== 'undefined' && (window as any).runtime && (window as any).runtime.EventsOn) {
+      const EventsOn = (window as any).runtime.EventsOn
+      
+      unsubs.push(EventsOn('proxy:request', (data: { entry: proxy.RequestEntry }) => {
+        if (data?.entry) {
+          addHistoryEntry(data.entry)
+          const cur = useProxyStore.getState().status
+          setStatus({ ...cur, request_count: cur.request_count + 1 })
+        }
+      }))
 
-    const offInterceptQueued = EventsOn('intercept:queued', (data: { item: main.InterceptQueueItem }) => {
-      if (data?.item) addToQueue(data.item)
-    })
+      unsubs.push(EventsOn('intercept:queued', (data: { item: main.InterceptQueueItem }) => {
+        if (data?.item) addToQueue(data.item)
+      }))
 
-    const offInterceptCleared = EventsOn('intercept:cleared', (data: { id: string } | string) => {
-      const id = typeof data === 'string' ? data : data?.id
-      if (id) removeFromQueue(id)
-    })
+      unsubs.push(EventsOn('intercept:cleared', (data: { id: string } | string) => {
+        const id = typeof data === 'string' ? data : data?.id
+        if (id) removeFromQueue(id)
+      }))
 
-    const offScannerFinding = EventsOn('scanner:finding', (data: { finding: scanner.Finding }) => {
-      if (data?.finding) addFinding(data.finding)
-    })
+      unsubs.push(EventsOn('scanner:finding', (data: { finding: scanner.Finding }) => {
+        if (data?.finding) addFinding(data.finding)
+      }))
 
-    const offExtensionOutput = EventsOn('extension:output', (data: { id: string; message: string; level: string }) => {
-      if (data) addLog({ extensionId: data.id || 'unknown', message: data.message || '', level: data.level || 'info' })
-    })
+      unsubs.push(EventsOn('extension:output', (data: { id: string; message: string; level: string }) => {
+        if (data) addLog({ extensionId: data.id || 'unknown', message: data.message || '', level: data.level || 'info' })
+      }))
 
-    const offProxyStatus = EventsOn('proxy:status', (data: main.ProxyStatus) => {
-      if (data) setStatus(data)
-    })
+      unsubs.push(EventsOn('proxy:status', (data: main.ProxyStatus) => {
+        if (data) setStatus(data)
+      }))
 
-    const offIntruderResult = EventsOn('intruder:result', (data: IntruderResult & { attackId: string }) => {
-      if (data) addResult(data)
-    })
+      unsubs.push(EventsOn('intruder:result', (data: IntruderResult & { attackId: string }) => {
+        if (data) addResult(data)
+      }))
+    }
 
     return () => {
-      offRequest()
-      offInterceptQueued()
-      offInterceptCleared()
-      offScannerFinding()
-      offExtensionOutput()
-      offProxyStatus()
-      offIntruderResult()
+      unsubs.forEach(fn => fn && fn())
     }
   }, [])
 
