@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import clsx from 'clsx'
 import { GetCACertPEM, GetCAFingerprint, ExportCACert } from '../../../wailsjs/go/main/App'
 import { useProxyStore } from '../../store/proxyStore'
-
+import { useToastStore } from '../../store/toastStore'
 type SettingsTab = 'proxy' | 'certificates' | 'network' | 'display'
 
 export function SettingsTool() {
@@ -105,7 +105,7 @@ function CertificateSettings() {
   useEffect(() => {
     Promise.all([GetCACertPEM(), GetCAFingerprint()])
       .then(([p, fp]) => { setPem(p); setFingerprint(fp) })
-      .catch(() => {})
+      .catch((e: unknown) => { useToastStore.getState().addToast(`Failed to load certificate: ${e}`, 'error') })
   }, [])
 
   return (
@@ -138,7 +138,7 @@ function CertificateSettings() {
               try {
                 await ExportCACert()
               } catch (e) {
-                console.error("Export failed", e)
+                useToastStore.getState().addToast(`Export failed: ${e}`, 'error')
               }
             }}
             className="burp-btn text-xs py-1"

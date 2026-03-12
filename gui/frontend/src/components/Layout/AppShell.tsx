@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { TitleBar } from './TitleBar'
 import { ToolSidebar, ToolId } from './ToolSidebar'
 import { StatusBar } from './StatusBar'
+import { TabErrorBoundary } from '../Common/TabErrorBoundary'
+import { ToastContainer } from '../Common/ToastContainer'
 import { ProxyTool } from '../Proxy/ProxyTool'
 import { SiteMap } from '../Target/SiteMap'
 import { RepeaterTool } from '../Repeater/RepeaterTool'
@@ -13,23 +15,42 @@ import { ExtensionsTool } from '../Extensions/ExtensionsTool'
 import { SettingsTool } from '../Settings/SettingsTool'
 import { Dashboard } from '../Dashboard/Dashboard'
 
+const toolNames: Record<ToolId, string> = {
+  dashboard: 'Dashboard',
+  proxy: 'Proxy',
+  target: 'Target',
+  repeater: 'Repeater',
+  intruder: 'Intruder',
+  scanner: 'Scanner',
+  decoder: 'Decoder',
+  comparer: 'Comparer',
+  extensions: 'Extensions',
+  settings: 'Settings',
+}
+
 export function AppShell() {
   const [activeTool, setActiveTool] = useState<ToolId>('dashboard')
 
   const renderTool = () => {
+    let component: React.ReactNode
     switch (activeTool) {
-      case 'dashboard': return <Dashboard />
-      case 'proxy': return <ProxyTool />
-      case 'target': return <SiteMap />
-      case 'repeater': return <RepeaterTool />
-      case 'intruder': return <IntruderTool />
-      case 'scanner': return <ScannerTool />
-      case 'decoder': return <DecoderTool />
-      case 'comparer': return <ComparerTool />
-      case 'extensions': return <ExtensionsTool />
-      case 'settings': return <SettingsTool />
-      default: return <Dashboard />
+      case 'dashboard': component = <Dashboard />; break
+      case 'proxy': component = <ProxyTool />; break
+      case 'target': component = <SiteMap />; break
+      case 'repeater': component = <RepeaterTool />; break
+      case 'intruder': component = <IntruderTool />; break
+      case 'scanner': component = <ScannerTool />; break
+      case 'decoder': component = <DecoderTool />; break
+      case 'comparer': component = <ComparerTool />; break
+      case 'extensions': component = <ExtensionsTool />; break
+      case 'settings': component = <SettingsTool />; break
+      default: component = <Dashboard />; break
     }
+    return (
+      <TabErrorBoundary key={activeTool} tabName={toolNames[activeTool] || activeTool}>
+        {component}
+      </TabErrorBoundary>
+    )
   }
 
   return (
@@ -42,6 +63,7 @@ export function AppShell() {
         </main>
       </div>
       <StatusBar />
+      <ToastContainer />
     </div>
   )
 }

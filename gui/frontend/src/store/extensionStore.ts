@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { main, marketplace } from '../../wailsjs/go/models'
+import { isWailsReady } from './wailsEnv'
 import {
   GetExtensions,
   LoadExtension,
@@ -66,7 +67,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
   setError: (error) => set({ error }),
 
   fetchExtensions: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ loading: true })
       const extensions = await GetExtensions()
@@ -77,7 +78,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
   },
 
   fetchMarketplace: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ loading: true })
       const items = await GetMarketplace()
@@ -88,7 +89,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
   },
 
   loadExtension: async (path) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await LoadExtension(path)
       const extensions = await GetExtensions()
@@ -99,7 +100,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
   },
 
   unloadExtension: async (id) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await UnloadExtension(id)
       set((state) => ({
@@ -111,7 +112,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
   },
 
   toggleExtension: async (id, enabled) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await ToggleExtension(id, enabled)
       set((state) => ({
@@ -125,7 +126,7 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
   },
 
   installFromMarketplace: async (id) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ installingId: id })
       await InstallFromMarketplace(id)

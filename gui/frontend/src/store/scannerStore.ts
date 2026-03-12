@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { scanner } from '../../wailsjs/go/models'
+import { isWailsReady } from './wailsEnv'
 import {
   GetFindings,
   ScanURL,
@@ -43,7 +44,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   setError: (error) => set({ error }),
 
   fetchFindings: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       const findings = await GetFindings()
       set({ findings: findings || [] })
@@ -53,7 +54,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   },
 
   scanURL: async (url) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ scanning: true, error: null })
       const findings = (await ScanURL(url)) || []
@@ -64,7 +65,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   },
 
   fetchPassiveScanEnabled: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       const enabled = await GetPassiveScanEnabled()
       set({ passiveScanEnabled: enabled })
@@ -74,7 +75,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   },
 
   togglePassiveScan: async (enabled) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await SetPassiveScanEnabled(enabled)
       set({ passiveScanEnabled: enabled })

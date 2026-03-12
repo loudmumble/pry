@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { proxy } from '../../wailsjs/go/models'
 import { StartIntruderAttack, StopIntruderAttack } from '../../wailsjs/go/main/App'
+import { isWailsReady } from './wailsEnv'
 
 export interface IntruderResult {
   index: number
@@ -35,6 +36,7 @@ interface IntruderStore {
   setSelectedResult: (result: IntruderResult | null) => void
   setActiveTab: (tab: IntruderStore['activeTab']) => void
   setError: (error: string | null) => void
+  setIsRunning: (running: boolean) => void
   incrementProgress: () => void
 
   startAttack: () => Promise<void>
@@ -67,10 +69,11 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   setSelectedResult: (result) => set({ selectedResult: result }),
   setActiveTab: (tab) => set({ activeTab: tab }),
   setError: (error) => set({ error }),
+  setIsRunning: (running) => set({ isRunning: running, attackId: running ? get().attackId : null }),
   incrementProgress: () => set((state) => ({ progress: state.progress + 1 })),
 
   startAttack: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     const state = get()
     const payloadList = state.payloads
       .split('\n')
@@ -94,7 +97,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   },
 
   stopAttack: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     const { attackId } = get()
     if (!attackId) return
     try {

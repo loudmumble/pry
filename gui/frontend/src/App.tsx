@@ -5,8 +5,10 @@ import { useScannerStore } from './store/scannerStore'
 import { useExtensionStore } from './store/extensionStore'
 import { useIntruderStore } from './store/intruderStore'
 import type { IntruderResult } from './store/intruderStore'
+import { setupErrorWatchers } from './store/errorWatcher'
 
 import { proxy, main, scanner } from '../wailsjs/go/models'
+
 export function App() {
   const {
     fetchStatus,
@@ -31,51 +33,125 @@ export function App() {
     fetchPassiveScanEnabled()
     fetchExtensions()
 
+    // Surface store errors as toasts
+    const cleanupErrorWatchers = setupErrorWatchers()
+
     // Safe Wails event registration
-    let unsubs: Array<() => void> = []
-    
-    if (typeof window !== 'undefined' && (window as any).runtime && (window as any).runtime.EventsOn) {
-      const EventsOn = (window as any).runtime.EventsOn
-      
-      unsubs.push(EventsOn('proxy:request', (data: { entry: proxy.RequestEntry }) => {
-        if (data?.entry) {
-          addHistoryEntry(data.entry)
+    const unsubs: Array<() => void> = []
+
+    if (typeof window !== 'undefined' && 'runtime' in window) {
+      const rt = (window as unknown as Record<string, Record<string, (...args: unknown[]) => () => void>>).runtime
+      if (typeof rt.EventsOn !== 'function') return
+
+      const EventsOn = rt.EventsOn.bind(rt)
+
+      // proxy:request — Go emits { entry: RequestEntry }
+      unsubs.push(EventsOn('proxy:request', (data: unknown) => {
+        const d = data as { entry?: proxy.RequestEntry } | null
+        if (d?.entry) {
+          addHistoryEntry(d.entry)
           const cur = useProxyStore.getState().status
           setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })
         }
       }))
 
-      unsubs.push(EventsOn('intercept:queued', (data: { item: main.InterceptQueueItem }) => {
-        if (data?.item) addToQueue(data.item)
+      // intercept:queued — Go emits InterceptQueueItem DIRECTLY (not wrapped)
+      unsubs.push(EventsOn('intercept:queued', (data: unknown) => {
+        const item = data as main.InterceptQueueItem | null
+        if (item?.id) {
+          addToQueue(item)
+        }
       }))
 
-      unsubs.push(EventsOn('intercept:cleared', (data: { id: string } | string) => {
-        const id = typeof data === 'string' ? data : data?.id
+      // intercept:cleared — Go emits the ID as a plain string
+      unsubs.push(EventsOn('intercept:cleared', (data: unknown) => {
+        const id = typeof data === 'string' ? data : (data as { id?: string })?.id
         if (id) removeFromQueue(id)
       }))
 
-      unsubs.push(EventsOn('scanner:finding', (data: { finding: scanner.Finding }) => {
-        if (data?.finding) addFinding(data.finding)
+      // scanner:finding — Go emits Finding DIRECTLY (not wrapped)
+      unsubs.push(EventsOn('scanner:finding', (data: unknown) => {
+        const finding = data as scanner.Finding | null
+        if (finding?.check_name) {
+          addFinding(finding)
+        }
       }))
 
-      unsubs.push(EventsOn('extension:output', (data: { id: string; message: string; level: string }) => {
-        if (data) addLog({ extensionId: data.id || 'unknown', message: data.message || '', level: data.level || 'info' })
+      // extension:output — Go emits { id, message, level }
+      unsubs.push(EventsOn('extension:output', (data: unknown) => {
+        const d = data as { id?: string; message?: string; level?: string } | null
+        if (d) {
+          addLog({
+            extensionId: d.id || 'unknown',
+            message: d.message || '',
+            level: d.level || 'info',
+          })
+        }
       }))
 
-      unsubs.push(EventsOn('proxy:status', (data: main.ProxyStatus) => {
-        if (data) {
-                  const currentStatus = useProxyStore.getState().status;
-                  setStatus({ ...currentStatus, ...data, request_count: data.request_count ?? currentStatus.request_count ?? 0 });
-                }
+      // proxy:status — Go emits partial ProxyStatus map
+      unsubs.push(EventsOn('proxy:status', (data: unknown) => {
+        const d = data as Partial<main.ProxyStatus> | null
+        if (d) {
+          const currentStatus = useProxyStore.getState().status
+          setStatus({
+            ...currentStatus,
+            ...d,
+            request_count: d.request_count ?? currentStatus.request_count ?? 0,
+          })
+        }
       }))
 
-      unsubs.push(EventsOn('intruder:result', (data: IntruderResult & { attackId: string }) => {
-        if (data) addResult(data)
-      }))
+      // intruder:result — Go emits to dynamic event "intruder:result:{attackId}"
+      // We need to subscribe when an attack starts. Subscribe to a generic
+      // event and also set up a watcher for attack ID changes.
+      const subscribeIntruderResults = () => {
+        const state = useIntruderStore.getState()
+        if (state.attackId) {
+          const eventName = `intruder:result:${state.attackId}`
+          const unsub = EventsOn(eventName, (data: unknown) => {
+            const d = data as (IntruderResult & { done?: boolean }) | null
+            if (d) {
+              if (d.done) {
+                useIntruderStore.getState().setIsRunning(false)
+              } else {
+                addResult(d)
+              }
+            }
+          })
+          return unsub
+        }
+        return null
+      }
+
+      // Subscribe to intruder store changes to catch new attacks
+      let intruderUnsub: (() => void) | null = null
+      const storeUnsub = useIntruderStore.subscribe((state, prevState) => {
+        if (state.attackId && state.attackId !== prevState.attackId) {
+          // Clean up previous subscription
+          if (intruderUnsub) intruderUnsub()
+          intruderUnsub = subscribeIntruderResults()
+        }
+        if (!state.attackId && prevState.attackId) {
+          if (intruderUnsub) {
+            intruderUnsub()
+            intruderUnsub = null
+          }
+        }
+      })
+
+      // Initial subscribe if attack already running
+      intruderUnsub = subscribeIntruderResults()
+
+      unsubs.push(() => {
+        storeUnsub()
+        if (intruderUnsub) intruderUnsub()
+      })
     }
 
     return () => {
-      unsubs.forEach(fn => fn && fn())
+      unsubs.forEach((fn) => fn && fn())
+      cleanupErrorWatchers()
     }
   }, [])
 

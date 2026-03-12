@@ -32,7 +32,7 @@ export function Intercept() {
 
     const firstLine = `${entry.method} ${entry.path} HTTP/1.1`
     const headerLines = Object.entries(headers)
-      .flatMap(([key, vals]) => vals.map((v: string) => `${key}: ${v}`))
+      .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
       .join('\r\n')
 
     return `${firstLine}\r\n${headerLines}\r\n\r\n${body}`

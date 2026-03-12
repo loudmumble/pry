@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { main } from '../../wailsjs/go/models'
 import { SendRepeat } from '../../wailsjs/go/main/App'
+import { isWailsReady } from './wailsEnv'
 
 export interface RepeaterTab {
   id: string
@@ -78,7 +79,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
   },
 
   sendRequest: async (id) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     const { tabs, updateTab } = get()
     const tab = tabs.find((t) => t.id === id)
     if (!tab) return

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { main, proxy } from '../../wailsjs/go/models'
+import { isWailsReady } from './wailsEnv'
 import {
   GetProxyStatus,
   GetHistory,
@@ -89,7 +90,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   setError: (error) => set({ error }),
 
   fetchStatus: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       const status = await GetProxyStatus()
       if (status) set({ status })
@@ -99,7 +100,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   fetchHistory: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ loading: true })
       const history = await GetHistory(200, 0)
@@ -110,7 +111,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   fetchQueue: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       const queue = await GetInterceptQueue()
       set({ interceptQueue: queue || [] })
@@ -120,7 +121,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   startProxy: async (addr, port) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ loading: true, error: null })
       await StartProxy(addr, port, '')
@@ -132,7 +133,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   stopProxy: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ loading: true, error: null })
       await StopProxy()
@@ -144,7 +145,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   forwardRequest: async (id) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await ForwardRequest(id)
       get().removeFromQueue(id)
@@ -154,7 +155,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   dropRequest: async (id) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await DropRequest(id)
       get().removeFromQueue(id)
@@ -164,7 +165,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   clearHistory: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await ClearHistory()
       set({ history: [], selectedEntry: null })
@@ -174,7 +175,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   searchHistory: async () => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       set({ loading: true })
       const filter = get().filter
@@ -186,7 +187,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   },
 
   setInterceptEnabled: async (enabled) => {
-    if (typeof window === 'undefined' || !(window as any).go) return
+    if (!isWailsReady()) return
     try {
       await SetInterceptEnabled(enabled)
       set((state) => ({

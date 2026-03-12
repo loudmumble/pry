@@ -89,7 +89,8 @@ export function DecoderTool() {
     try {
       const result = await SmartDecode(smartInput)
       setSmartResult(result)
-    } catch {
+    } catch (e) {
+      console.warn('Smart decode failed:', e)
       setSmartResult(null)
     } finally {
       setSmartLoading(false)
@@ -103,7 +104,8 @@ export function DecoderTool() {
     for (const algo of hashAlgos) {
       try {
         results[algo] = await HashFn(hashInput, algo)
-      } catch {
+      } catch (e) {
+        console.warn(`Hash ${algo} failed:`, e)
         results[algo] = 'Error'
       }
     }

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Plus, Trash2, Eye, Download } from 'lucide-react'
+import { useToastStore } from '../../store/toastStore'
 import {
   GetMatchReplaceRules,
   AddMatchReplaceRule,
@@ -16,6 +17,7 @@ import { proxy } from '../../../wailsjs/go/models'
 import { Modal } from '../Common/Modal'
 import clsx from 'clsx'
 
+const showError = (msg: string) => useToastStore.getState().addToast(msg, 'error')
 export function ProxyOptions() {
   const [matchRules, setMatchRules] = useState<proxy.MatchReplaceRule[]>([])
   const [scopePatterns, setScopePatterns] = useState('')
@@ -46,14 +48,14 @@ export function ProxyOptions() {
     try {
       const rules = await GetMatchReplaceRules()
       setMatchRules(rules || [])
-    } catch {}
+    } catch (e) { showError(`Failed to load match/replace rules: ${e}`) }
   }
 
   const loadScopePatterns = async () => {
     try {
       const patterns = await GetScopePatterns()
       setScopePatterns((patterns || []).join('\n'))
-    } catch {}
+    } catch (e) { showError(`Failed to load scope patterns: ${e}`) }
   }
 
   const loadCertInfo = async () => {
@@ -61,7 +63,7 @@ export function ProxyOptions() {
       const [pem, fp] = await Promise.all([GetCACertPEM(), GetCAFingerprint()])
       setCaPEM(pem)
       setCaFingerprint(fp)
-    } catch {}
+    } catch (e) { showError(`Failed to load certificate info: ${e}`) }
   }
 
   const handleAddRule = async () => {
@@ -71,36 +73,45 @@ export function ProxyOptions() {
       setAddRuleModal(false)
       setNewRule({ name: '', target: 'request', match: '', replace: '', is_regex: false, enabled: true })
     } catch (e) {
-      console.error(e)
+      showError(`Failed to add rule: ${e}`)
     }
   }
 
   const handleDeleteRule = async (id: string) => {
-    await DeleteMatchReplaceRule(id)
-    await loadMatchRules()
+    try {
+      await DeleteMatchReplaceRule(id)
+      await loadMatchRules()
+    } catch (e) { showError(`Failed to delete rule: ${e}`) }
   }
 
   const handleToggleRule = async (id: string, enabled: boolean) => {
-    await ToggleMatchReplaceRule(id, enabled)
-    await loadMatchRules()
+    try {
+      await ToggleMatchReplaceRule(id, enabled)
+      await loadMatchRules()
+    } catch (e) { showError(`Failed to toggle rule: ${e}`) }
   }
 
   const handleSaveScope = async () => {
-    const patterns = scopePatterns.split('\n').filter(Boolean)
-    await SetScopePatterns(patterns)
+    try {
+      const patterns = scopePatterns.split('\n').filter(Boolean)
+      await SetScopePatterns(patterns)
+    } catch (e) { showError(`Failed to save scope: ${e}`) }
   }
 
   const handleToggleScopeEnforced = async () => {
-    const next = !scopeEnforced
-    setScopeEnforced(next)
-    await SetScopeEnforced(next)
+    try {
+      const next = !scopeEnforced
+      setScopeEnforced(next)
+      await SetScopeEnforced(next)
+    } catch (e) { showError(`Failed to toggle scope: ${e}`) }
   }
 
   const handleTestScope = async () => {
     try {
       const result = await TestScope(testUrl)
       setTestResult(result)
-    } catch {
+    } catch (e) {
+      showError(`Scope test failed: ${e}`)
       setTestResult(false)
     }
   }

@@ -3,15 +3,15 @@
 
 const noop = () => {};
 
-export function safeEventsOn(eventName: string, callback: any) {
-  if (typeof window !== 'undefined' && (window as any).runtime?.EventsOnMultiple) {
+export function safeEventsOn(eventName: string, callback: (...args: unknown[]) => void) {
+  if (typeof window !== 'undefined' && 'runtime' in window && (window as Record<string, unknown>).runtime) {
     import('../wailsjs/runtime/runtime').then((runtime) => {
       runtime.EventsOn(eventName, callback);
     }).catch(console.error);
     
     return () => {
       // Return a cleanup function
-      if (typeof window !== 'undefined' && (window as any).runtime?.EventsOff) {
+      if (typeof window !== 'undefined' && 'runtime' in window && (window as Record<string, unknown>).runtime) {
         import('../wailsjs/runtime/runtime').then((runtime) => {
           runtime.EventsOff(eventName);
         }).catch(console.error);

@@ -4,7 +4,7 @@ import { Columns, Clipboard } from 'lucide-react'
 import { CompareText } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
-
+import { useToastStore } from '../../store/toastStore'
 export function ComparerTool() {
   const [textA, setTextA] = useState('')
   const [textB, setTextB] = useState('')
@@ -22,7 +22,7 @@ export function ComparerTool() {
       setChunks(result || [])
       setCompared(true)
     } catch (e) {
-      console.error(e)
+      useToastStore.getState().addToast(`Compare failed: ${e}`, 'error')
     } finally {
       setLoading(false)
     }
@@ -57,14 +57,14 @@ export function ComparerTool() {
     try {
       const text = await navigator.clipboard.readText()
       setTextA(text)
-    } catch {}
+    } catch (e) { useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn') }
   }
 
   const handlePasteB = async () => {
     try {
       const text = await navigator.clipboard.readText()
       setTextB(text)
-    } catch {}
+    } catch (e) { useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn') }
   }
 
   return (
