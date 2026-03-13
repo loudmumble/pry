@@ -37,8 +37,8 @@ func TestCheckNamesNotEmpty(t *testing.T) {
 func TestCheckNamesCount(t *testing.T) {
 	s := New(1, 5*time.Second)
 	names := s.CheckNames()
-	if len(names) != 36 {
-		t.Errorf("CheckNames returned %d, want 36", len(names))
+	if len(names) != 52 {
+		t.Errorf("CheckNames returned %d, want 52", len(names))
 	}
 }
 
@@ -185,7 +185,8 @@ func TestCheckCategories(t *testing.T) {
 		"redirect": true, "ssti": true, "header": true, "cors": true, "info": true,
 		"ssrf": true, "xxe": true, "authz": true, "misconfig": true, "csrf": true,
 		"cache": true, "smuggling": true, "jwt": true, "idor": true, "ratelimit": true,
-		"graphql": true,
+		"graphql": true, "passive": true, "rce": true, "injection": true, "nosqli": true,
+		"upload": true, "transform": true,
 	}
 	for _, c := range s.Checks {
 		if !validCategories[c.Category] {
@@ -583,10 +584,601 @@ func TestNewCheckNamesIncludesNew(t *testing.T) {
 		"http-method-override", "security-misconfig", "csrf-missing",
 		"cache-poisoning", "http-smuggling", "jwt-weakness", "idor", "rate-limit-missing",
 		"graphql-introspection", "graphql-batching", "graphql-depth-limit", "graphql-field-suggestions",
+		"security-headers", "blind-ssrf", "blind-xss", "blind-xxe", "blind-cmdi",
+		"shellshock", "el-injection", "perl-open", "ruby-open",
+		"esi-injection", "nosql-injection", "log4shell", "deserialization",
+		"file-upload", "stored-xss-probe", "suspect-transform",
 	}
 	for _, c := range newChecks {
 		if !names[c] {
 			t.Errorf("missing new check: %s", c)
 		}
+	}
+}
+
+func TestCheckSecurityHeaders(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Server", "Apache/2.4.41")
+		w.Header().Set("X-Powered-By", "PHP/7.4")
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"security-headers"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected security header findings, got none")
+	}
+	foundMissing := false
+	foundServer := false
+	foundPoweredBy := false
+	for _, f := range findings {
+		if f.CheckName != "security-headers" {
+			t.Errorf("unexpected check name: %q", f.CheckName)
+		}
+		if strings.Contains(f.Evidence, "Header missing:") {
+			foundMissing = true
+		}
+		if strings.Contains(f.Evidence, "Server:") {
+			foundServer = true
+		}
+		if strings.Contains(f.Evidence, "X-Powered-By:") {
+			foundPoweredBy = true
+		}
+	}
+	if !foundMissing {
+		t.Error("expected missing header finding")
+	}
+	if !foundServer {
+		t.Error("expected Server version leak finding")
+	}
+	if !foundPoweredBy {
+		t.Error("expected X-Powered-By finding")
+	}
+}
+
+func TestCheckSecurityHeadersAllPresent(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=()")
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"security-headers"})
+	findings := s.Scan(ts.URL)
+	for _, f := range findings {
+		if strings.Contains(f.Evidence, "Header missing:") {
+			t.Errorf("unexpected missing header finding: %s", f.Evidence)
+		}
+	}
+}
+
+func TestCheckBlindSSRFNoOOB(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"blind-ssrf"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings without OOB client, got %d", len(findings))
+	}
+}
+
+func TestCheckBlindXXENoOOB(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"blind-xxe"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings without OOB client, got %d", len(findings))
+	}
+}
+
+func TestCheckBlindCmdINoOOB(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"blind-cmdi"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings without OOB client, got %d", len(findings))
+	}
+}
+
+func TestCheckBlindXSSNoOOB(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"blind-xss"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings without OOB client, got %d", len(findings))
+	}
+}
+
+func TestCheckESIInjection(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		if q != "" {
+			fmt.Fprintf(w, "Result: %s", q)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"esi-injection"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected ESI injection finding, got none")
+	}
+	if findings[0].CheckName != "esi-injection" {
+		t.Errorf("check name = %q, want esi-injection", findings[0].CheckName)
+	}
+}
+
+func TestCheckNoSQLi(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if strings.Contains(id, "$gt") {
+			fmt.Fprint(w, strings.Repeat("MongoDB found documents matching query with bson results ", 5))
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"nosql-injection"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected NoSQL injection finding, got none")
+	}
+	if findings[0].CheckName != "nosql-injection" {
+		t.Errorf("check name = %q, want nosql-injection", findings[0].CheckName)
+	}
+}
+
+func TestCheckLog4Shell(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ua := r.Header.Get("User-Agent")
+		if strings.Contains(ua, "jndi") {
+			fmt.Fprint(w, "Error: JNDI lookup failed for ldap://")
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"log4shell"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected Log4Shell finding, got none")
+	}
+	if findings[0].CheckName != "log4shell" {
+		t.Errorf("check name = %q, want log4shell", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityCritical {
+		t.Errorf("severity = %q, want critical", findings[0].Severity)
+	}
+}
+
+func TestCheckDeserialization(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			body := make([]byte, 64)
+			r.Body.Read(body)
+			if body[0] == 0xac && body[1] == 0xed {
+				fmt.Fprint(w, "java.io.InvalidClassException: ClassNotFoundException for Test")
+				return
+			}
+			if strings.Contains(string(body), "O:4:") {
+				fmt.Fprint(w, "Warning: unserialize(): Error at offset 0")
+				return
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"deserialization"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected deserialization finding, got none")
+	}
+	if findings[0].CheckName != "deserialization" {
+		t.Errorf("check name = %q, want deserialization", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityCritical {
+		t.Errorf("severity = %q, want critical", findings[0].Severity)
+	}
+}
+
+func TestCheckFileUpload(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && strings.Contains(r.Header.Get("Content-Type"), "multipart") {
+			r.ParseMultipartForm(1 << 20)
+			if r.MultipartForm != nil {
+				for _, fhs := range r.MultipartForm.File {
+					for _, fh := range fhs {
+						f, _ := fh.Open()
+						data := make([]byte, 256)
+						n, _ := f.Read(data)
+						f.Close()
+						fmt.Fprintf(w, "Uploaded: %s content: %s", fh.Filename, string(data[:n]))
+						return
+					}
+				}
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"file-upload"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected file upload finding, got none")
+	}
+	if findings[0].CheckName != "file-upload" {
+		t.Errorf("check name = %q, want file-upload", findings[0].CheckName)
+	}
+}
+
+func TestCheckStoredXSSProbe(t *testing.T) {
+	var storedValue string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			r.ParseForm()
+			if v := r.PostFormValue("comment"); v != "" {
+				storedValue = v
+			}
+			fmt.Fprint(w, "saved")
+			return
+		}
+		fmt.Fprintf(w, "Comments: %s", storedValue)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"stored-xss-probe"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected stored XSS probe finding, got none")
+	}
+	if findings[0].CheckName != "stored-xss-probe" {
+		t.Errorf("check name = %q, want stored-xss-probe", findings[0].CheckName)
+	}
+}
+
+func TestCheckSuspectTransform(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		if q == "{{7*7}}" {
+			fmt.Fprint(w, "Result: 49")
+			return
+		}
+		if q != "" {
+			fmt.Fprintf(w, "Result: %s", q)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"suspect-transform"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected suspect transform finding, got none")
+	}
+	if findings[0].CheckName != "suspect-transform" {
+		t.Errorf("check name = %q, want suspect-transform", findings[0].CheckName)
+	}
+}
+
+func TestCheckReflectedXSSPostBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			r.ParseForm()
+			q := r.PostFormValue("q")
+			if q != "" {
+				fmt.Fprintf(w, "Search: %s", q)
+				return
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"xss-reflected"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected XSS reflected via POST, got none")
+	}
+	if findings[0].Parameter != "q (POST body)" {
+		t.Errorf("parameter = %q, want 'q (POST body)'", findings[0].Parameter)
+	}
+}
+
+func TestCheckErrorSQLiPostBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			r.ParseForm()
+			id := r.PostFormValue("id")
+			if strings.Contains(id, "'") {
+				fmt.Fprint(w, "You have an error in your SQL syntax near")
+				return
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"sqli-error"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected SQLi error via POST, got none")
+	}
+	if findings[0].Parameter != "id (POST body)" {
+		t.Errorf("parameter = %q, want 'id (POST body)'", findings[0].Parameter)
+	}
+}
+
+func TestCheckLinuxTraversalPostBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			r.ParseForm()
+			file := r.PostFormValue("file")
+			if strings.Contains(file, "etc/passwd") {
+				fmt.Fprint(w, "root:x:0:0:root:/root:/bin/bash")
+				return
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"traversal-linux"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected Linux traversal via POST, got none")
+	}
+	if findings[0].Parameter != "file (POST body)" {
+		t.Errorf("parameter = %q, want 'file (POST body)'", findings[0].Parameter)
+	}
+}
+
+func TestCheckCmdInjectionPostBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			r.ParseForm()
+			cmd := r.PostFormValue("cmd")
+			if strings.Contains(cmd, "|id") {
+				fmt.Fprint(w, "uid=1000(user) gid=1000(user)")
+				return
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"cmdi-pipe"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected cmd injection via POST, got none")
+	}
+	if findings[0].Parameter != "cmd (POST body)" {
+		t.Errorf("parameter = %q, want 'cmd (POST body)'", findings[0].Parameter)
+	}
+}
+
+func TestCheckJinjaSSTIPostBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			r.ParseForm()
+			name := r.PostFormValue("name")
+			if name == "{{7*7}}" {
+				fmt.Fprint(w, "Hello 49!")
+				return
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"ssti-jinja"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected Jinja SSTI via POST, got none")
+	}
+	if findings[0].Parameter != "name (POST body)" {
+		t.Errorf("parameter = %q, want 'name (POST body)'", findings[0].Parameter)
+	}
+}
+
+func TestInjectBodyParam(t *testing.T) {
+	got := injectBodyParam(nil, "q", "test")
+	if got != "q=test" {
+		t.Errorf("injectBodyParam(nil, q, test) = %q, want q=test", got)
+	}
+
+	got = injectBodyParam(map[string]string{"a": "1"}, "b", "2")
+	if !strings.Contains(got, "a=1") || !strings.Contains(got, "b=2") {
+		t.Errorf("injectBodyParam with existing params = %q, want a=1&b=2", got)
+	}
+}
+
+func TestCheckLog4ShellNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"log4shell"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckDeserializationNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"deserialization"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckShellshockNoDelay(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"shellshock"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for non-delayed server, got %d", len(findings))
+	}
+}
+
+func TestCheckELInjectionNoDelay(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"el-injection"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for non-delayed server, got %d", len(findings))
+	}
+}
+
+func TestCheckPerlOpenNoDelay(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"perl-open"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for non-delayed server, got %d", len(findings))
+	}
+}
+
+func TestCheckRubyOpenNoDelay(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"ruby-open"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for non-delayed server, got %d", len(findings))
+	}
+}
+
+func TestCheckESIInjectionNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "safe content only")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"esi-injection"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckNoSQLiNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"nosql-injection"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckFileUploadNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"file-upload"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckSuspectTransformNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		if q != "" {
+			fmt.Fprintf(w, "You searched for: %s", q)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"suspect-transform"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings when input not transformed, got %d", len(findings))
 	}
 }

@@ -62,15 +62,15 @@ func TestGetProfile(t *testing.T) {
 
 func TestProfileQuickCheckCount(t *testing.T) {
 	p := GetProfile("quick")
-	if len(p.Checks) != 7 {
-		t.Errorf("quick profile has %d checks, want 7", len(p.Checks))
+	if len(p.Checks) != 8 {
+		t.Errorf("quick profile has %d checks, want 8", len(p.Checks))
 	}
 }
 
 func TestProfileNormalCheckCount(t *testing.T) {
 	p := GetProfile("normal")
-	if len(p.Checks) != 15 {
-		t.Errorf("normal profile has %d checks, want 15", len(p.Checks))
+	if len(p.Checks) != 19 {
+		t.Errorf("normal profile has %d checks, want 19", len(p.Checks))
 	}
 }
 
@@ -83,8 +83,8 @@ func TestProfileDeepCheckCount(t *testing.T) {
 
 func TestProfileAPICheckCount(t *testing.T) {
 	p := GetProfile("api")
-	if len(p.Checks) != 12 {
-		t.Errorf("api profile has %d checks, want 12", len(p.Checks))
+	if len(p.Checks) != 15 {
+		t.Errorf("api profile has %d checks, want 15", len(p.Checks))
 	}
 }
 
