@@ -1,12 +1,21 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Shield, Play, Square, Power } from 'lucide-react'
 import clsx from 'clsx'
 import { useProxyStore } from '../../store/proxyStore'
 
 export function TitleBar() {
   const { status, startProxy, stopProxy, setInterceptEnabled } = useProxyStore()
-  const [addr, setAddr] = useState('127.0.0.1')
-  const [port, setPort] = useState('8888')
+  const [addr, setAddr] = useState(status?.addr || '127.0.0.1')
+  const [port, setPort] = useState(status?.port ? String(status.port) : '8888')
+  const synced = useRef(false)
+
+  useEffect(() => {
+    if (!synced.current && status?.port && !status?.running) {
+      setAddr(status.addr || '127.0.0.1')
+      setPort(String(status.port))
+      synced.current = true
+    }
+  }, [status?.addr, status?.port, status?.running])
 
   const handleToggleProxy = async () => {
     if (status?.running) {

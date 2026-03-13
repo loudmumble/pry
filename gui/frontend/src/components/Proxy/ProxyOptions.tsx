@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Plus, Trash2, Eye, Download } from 'lucide-react'
 import { useToastStore } from '../../store/toastStore'
+import { useProxyStore } from '../../store/proxyStore'
 import {
   GetMatchReplaceRules,
   AddMatchReplaceRule,
@@ -19,6 +20,7 @@ import clsx from 'clsx'
 
 const showError = (msg: string) => useToastStore.getState().addToast(msg, 'error')
 export function ProxyOptions() {
+  const { status } = useProxyStore()
   const [matchRules, setMatchRules] = useState<proxy.MatchReplaceRule[]>([])
   const [scopePatterns, setScopePatterns] = useState('')
   const [excludePatterns, setExcludePatterns] = useState('')
@@ -133,10 +135,10 @@ export function ProxyOptions() {
             </thead>
             <tbody>
               <tr className="border-t border-burp-border">
-                <td className="px-3 py-2 font-mono text-burp-text">127.0.0.1</td>
-                <td className="px-3 py-2 font-mono text-burp-text">8888</td>
+                <td className="px-3 py-2 font-mono text-burp-text">{status?.addr || '127.0.0.1'}</td>
+                <td className="px-3 py-2 font-mono text-burp-text">{status?.port || 8888}</td>
                 <td className="px-3 py-2">
-                  <span className="text-burp-status-2xx">●</span>
+                  <span className={status?.running ? 'text-burp-status-2xx' : 'text-burp-text-muted'}>●</span>
                 </td>
                 <td className="px-3 py-2 text-right">
                   <button className="burp-btn text-xs py-0.5">Edit</button>

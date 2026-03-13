@@ -2,7 +2,14 @@
 package proxy
 
 import (
+	"github.com/loudmumble/proteus/internal/config"
 	internal "github.com/loudmumble/proteus/internal/proxy"
+)
+
+// Default configuration values from internal config, re-exported for GUI module access.
+const (
+	DefaultProxyPort = config.DefaultProxyPort
+	DefaultProxyAddr = config.DefaultProxyAddr
 )
 
 // Type aliases — these are identical to the internal types.

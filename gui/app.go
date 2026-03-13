@@ -277,12 +277,17 @@ func (a *App) StopProxy() error {
 }
 
 // GetProxyStatus returns the current proxy status.
+// When the proxy has not been started, returns the default configuration
+// from the backend config so the frontend always has valid defaults.
 func (a *App) GetProxyStatus() ProxyStatus {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	if a.proxyInst == nil {
-		return ProxyStatus{}
+		return ProxyStatus{
+			Port: proxy.DefaultProxyPort,
+			Addr: proxy.DefaultProxyAddr,
+		}
 	}
 	return ProxyStatus{
 		Running:          a.proxyInst.Running(),
@@ -804,27 +809,27 @@ func (a *App) ExportCACert() (string, error) {
 	if a.ca == nil {
 		return "", fmt.Errorf("CA not initialized")
 	}
-	
+
 	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title: "Export Proteus CA Certificate",
+		Title:           "Export Proteus CA Certificate",
 		DefaultFilename: "proteus-ca.pem",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "PEM Certificates (*.pem)", Pattern: "*.pem"},
 			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
 		},
 	})
-	
+
 	if err != nil {
 		return "", err
 	}
 	if path == "" {
 		return "", nil
 	}
-	
+
 	if err := os.WriteFile(path, a.ca.CertPEM(), 0644); err != nil {
 		return "", err
 	}
-	
+
 	return path, nil
 }
 

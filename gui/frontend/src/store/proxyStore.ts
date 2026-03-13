@@ -47,6 +47,7 @@ interface ProxyStore {
   setInterceptEnabled: (enabled: boolean) => Promise<void>
 }
 
+// Pre-fetch fallback; overwritten by fetchStatus() which reads backend-defined defaults
 const defaultStatus: main.ProxyStatus = {
   running: false,
   port: 8888,
