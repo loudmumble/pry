@@ -48,12 +48,17 @@ type (
 	GrepMatch            = internal.GrepMatch
 	GrepExtract          = internal.GrepExtract
 	PayloadCombination   = internal.PayloadCombination
+	WSFrame              = internal.WSFrame
+	WSFrameAction        = internal.WSFrameAction
+	WSInterceptDecision  = internal.WSInterceptDecision
+	WSInterceptHandler   = internal.WSInterceptHandler
 )
 
-// Constants
 const (
 	ActionForward = internal.ActionForward
 	ActionDrop    = internal.ActionDrop
+	WSForward     = internal.WSForward
+	WSDrop        = internal.WSDrop
 )
 
 // Constructor and factory functions
@@ -91,4 +96,5 @@ var (
 	WithMatchReplace = internal.WithMatchReplace
 	WithHistoryDB    = internal.WithHistoryDB
 	WithPassiveScan  = internal.WithPassiveScan
+	WithHTTP2        = internal.WithHTTP2
 )

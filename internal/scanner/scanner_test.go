@@ -37,8 +37,8 @@ func TestCheckNamesNotEmpty(t *testing.T) {
 func TestCheckNamesCount(t *testing.T) {
 	s := New(1, 5*time.Second)
 	names := s.CheckNames()
-	if len(names) != 32 {
-		t.Errorf("CheckNames returned %d, want 32", len(names))
+	if len(names) != 36 {
+		t.Errorf("CheckNames returned %d, want 36", len(names))
 	}
 }
 
@@ -185,6 +185,7 @@ func TestCheckCategories(t *testing.T) {
 		"redirect": true, "ssti": true, "header": true, "cors": true, "info": true,
 		"ssrf": true, "xxe": true, "authz": true, "misconfig": true, "csrf": true,
 		"cache": true, "smuggling": true, "jwt": true, "idor": true, "ratelimit": true,
+		"graphql": true,
 	}
 	for _, c := range s.Checks {
 		if !validCategories[c.Category] {
@@ -581,6 +582,7 @@ func TestNewCheckNamesIncludesNew(t *testing.T) {
 		"ssrf", "xxe", "host-header-injection", "redirect-advanced",
 		"http-method-override", "security-misconfig", "csrf-missing",
 		"cache-poisoning", "http-smuggling", "jwt-weakness", "idor", "rate-limit-missing",
+		"graphql-introspection", "graphql-batching", "graphql-depth-limit", "graphql-field-suggestions",
 	}
 	for _, c := range newChecks {
 		if !names[c] {

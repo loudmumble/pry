@@ -1,6 +1,11 @@
 package proxy
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"log"
@@ -9,8 +14,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/net/http2"
 )
 
 func TestNewProxy(t *testing.T) {
@@ -309,4 +317,500 @@ func TestProxyListenAddr(t *testing.T) {
 	if port == "0" {
 		t.Error("expected assigned port, got 0")
 	}
+}
+
+func TestWithHTTP2Option(t *testing.T) {
+	p := New()
+	if !p.http2Enabled {
+		t.Error("expected http2Enabled true by default")
+	}
+
+	p2 := New(WithHTTP2(false))
+	if p2.http2Enabled {
+		t.Error("expected http2Enabled false when set")
+	}
+}
+
+func TestHTTP2ALPNNegotiation(t *testing.T) {
+	ca, err := generateCA()
+	if err != nil {
+		t.Fatalf("generate CA: %v", err)
+	}
+
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Proto", r.Proto)
+		fmt.Fprint(w, "h2-backend-ok")
+	}))
+	backend.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
+	backend.StartTLS()
+	defer backend.Close()
+
+	backendURL, _ := url.Parse(backend.URL)
+	backendHost := backendURL.Host
+
+	p := New(WithAddr("127.0.0.1"), WithPort(0), WithCA(ca), WithHTTP2(true))
+	if err := p.Start(); err != nil {
+		t.Fatalf("proxy start: %v", err)
+	}
+	defer p.Stop()
+
+	proxyAddr := p.ListenAddr()
+
+	conn, err := net.DialTimeout("tcp", proxyAddr, 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer conn.Close()
+
+	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", backendHost, backendHost)
+	conn.Write([]byte(connectReq))
+
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read CONNECT response: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("CONNECT returned %d", resp.StatusCode)
+	}
+
+	tlsConn := tls.Client(conn, &tls.Config{
+		InsecureSkipVerify: true,
+		NextProtos:         []string{"h2", "http/1.1"},
+	})
+	if err := tlsConn.Handshake(); err != nil {
+		t.Fatalf("TLS handshake: %v", err)
+	}
+	defer tlsConn.Close()
+
+	negotiated := tlsConn.ConnectionState().NegotiatedProtocol
+	if negotiated != "h2" {
+		t.Errorf("expected h2 negotiated, got %q", negotiated)
+	}
+}
+
+func TestHTTP2ALPNDisabled(t *testing.T) {
+	ca, err := generateCA()
+	if err != nil {
+		t.Fatalf("generate CA: %v", err)
+	}
+
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	backend.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
+	backend.StartTLS()
+	defer backend.Close()
+
+	backendURL, _ := url.Parse(backend.URL)
+	backendHost := backendURL.Host
+
+	p := New(WithAddr("127.0.0.1"), WithPort(0), WithCA(ca), WithHTTP2(false))
+	if err := p.Start(); err != nil {
+		t.Fatalf("proxy start: %v", err)
+	}
+	defer p.Stop()
+
+	conn, err := net.DialTimeout("tcp", p.ListenAddr(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer conn.Close()
+
+	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", backendHost, backendHost)
+	conn.Write([]byte(connectReq))
+
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read CONNECT response: %v", err)
+	}
+	resp.Body.Close()
+
+	tlsConn := tls.Client(conn, &tls.Config{
+		InsecureSkipVerify: true,
+		NextProtos:         []string{"h2", "http/1.1"},
+	})
+	if err := tlsConn.Handshake(); err != nil {
+		t.Fatalf("TLS handshake: %v", err)
+	}
+	defer tlsConn.Close()
+
+	negotiated := tlsConn.ConnectionState().NegotiatedProtocol
+	if negotiated == "h2" {
+		t.Error("expected h2 NOT negotiated when HTTP/2 disabled")
+	}
+}
+
+func TestHTTP2MITMForwarding(t *testing.T) {
+	ca, err := generateCA()
+	if err != nil {
+		t.Fatalf("generate CA: %v", err)
+	}
+
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "reached")
+		fmt.Fprint(w, "h2-response-body")
+	}))
+	backend.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
+	backend.StartTLS()
+	defer backend.Close()
+
+	backendURL, _ := url.Parse(backend.URL)
+	backendHost := backendURL.Host
+
+	p := New(WithAddr("127.0.0.1"), WithPort(0), WithCA(ca), WithHTTP2(true))
+	if err := p.Start(); err != nil {
+		t.Fatalf("proxy start: %v", err)
+	}
+	defer p.Stop()
+
+	conn, err := net.DialTimeout("tcp", p.ListenAddr(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer conn.Close()
+
+	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", backendHost, backendHost)
+	conn.Write([]byte(connectReq))
+
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("CONNECT response: %v", err)
+	}
+	resp.Body.Close()
+
+	tlsConn := tls.Client(conn, &tls.Config{
+		InsecureSkipVerify: true,
+		NextProtos:         []string{"h2", "http/1.1"},
+	})
+	if err := tlsConn.Handshake(); err != nil {
+		t.Fatalf("TLS handshake: %v", err)
+	}
+	defer tlsConn.Close()
+
+	h2Transport := &http2.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+			return tlsConn, nil
+		},
+	}
+
+	h2Client := &http.Client{Transport: h2Transport, Timeout: 5 * time.Second}
+	h2Resp, err := h2Client.Get("https://" + backendHost + "/test-path")
+	if err != nil {
+		t.Fatalf("h2 request: %v", err)
+	}
+	defer h2Resp.Body.Close()
+
+	body, _ := io.ReadAll(h2Resp.Body)
+	if string(body) != "h2-response-body" {
+		t.Errorf("expected 'h2-response-body', got %q", string(body))
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	if p.HistoryCount() < 1 {
+		t.Error("expected h2 request captured in history")
+	}
+
+	entries := p.History(10, 0)
+	found := false
+	for _, e := range entries {
+		if e.Protocol == "h2" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected entry with protocol 'h2' in history")
+	}
+}
+
+func TestWSFrameInterception(t *testing.T) {
+	wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isWebSocketUpgrade(r) {
+			http.Error(w, "not ws", 400)
+			return
+		}
+
+		key := r.Header.Get("Sec-WebSocket-Key")
+		w.Header().Set("Upgrade", "websocket")
+		w.Header().Set("Connection", "Upgrade")
+		w.Header().Set("Sec-WebSocket-Accept", ComputeAcceptKey(key))
+		w.WriteHeader(http.StatusSwitchingProtocols)
+
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		conn, bufrw, _ := hj.Hijack()
+		defer conn.Close()
+		bufrw.Flush()
+
+		for {
+			_, payload, _, err := readWebSocketFrame(conn)
+			if err != nil {
+				return
+			}
+			echo := buildWebSocketFrame(0x1, payload, false)
+			conn.Write(echo)
+		}
+	}))
+	defer wsServer.Close()
+
+	p := New(WithAddr("127.0.0.1"), WithPort(0))
+
+	var interceptedFrames []*WSFrame
+	var mu sync.Mutex
+
+	p.SetWSInterceptEnabled(true)
+	p.SetWSInterceptHandler(func(frame *WSFrame) WSInterceptDecision {
+		mu.Lock()
+		interceptedFrames = append(interceptedFrames, frame)
+		mu.Unlock()
+
+		if string(frame.Payload) == "drop-me" {
+			return WSInterceptDecision{Action: WSDrop}
+		}
+		if string(frame.Payload) == "modify-me" {
+			return WSInterceptDecision{Action: WSForward, ModifiedPayload: []byte("modified-payload")}
+		}
+		return WSInterceptDecision{Action: WSForward}
+	})
+
+	if err := p.Start(); err != nil {
+		t.Fatalf("proxy start: %v", err)
+	}
+	defer p.Stop()
+
+	backendURL, _ := url.Parse(wsServer.URL)
+	backendHost := backendURL.Host
+
+	proxyConn, err := net.DialTimeout("tcp", p.ListenAddr(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer proxyConn.Close()
+
+	wsReq := fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", backendHost)
+	proxyConn.Write([]byte(wsReq))
+
+	reader := bufio.NewReader(proxyConn)
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("read WS response: %v", err)
+	}
+	if resp.StatusCode != 101 {
+		t.Fatalf("expected 101, got %d", resp.StatusCode)
+	}
+
+	sendTextFrame := func(msg string) {
+		frame := buildWebSocketFrame(0x1, []byte(msg), true)
+		proxyConn.Write(frame)
+	}
+
+	readTextFrame := func() (string, error) {
+		_, payload, _, err := readWebSocketFrame(reader)
+		if err != nil {
+			return "", err
+		}
+		return string(payload), nil
+	}
+
+	sendTextFrame("hello")
+	got, err := readTextFrame()
+	if err != nil {
+		t.Fatalf("read echo: %v", err)
+	}
+	if got != "hello" {
+		t.Errorf("expected 'hello' echo, got %q", got)
+	}
+
+	sendTextFrame("modify-me")
+	got, err = readTextFrame()
+	if err != nil {
+		t.Fatalf("read modified echo: %v", err)
+	}
+	if got != "modified-payload" {
+		t.Errorf("expected 'modified-payload' echo, got %q", got)
+	}
+
+	sendTextFrame("drop-me")
+	proxyConn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	_, err = readTextFrame()
+	if err == nil {
+		t.Error("expected timeout/error for dropped frame, but got a response")
+	}
+	proxyConn.SetReadDeadline(time.Time{})
+
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	interceptCount := len(interceptedFrames)
+	mu.Unlock()
+
+	if interceptCount < 3 {
+		t.Errorf("expected at least 3 intercepted frames (hello, modify-me, drop-me), got %d", interceptCount)
+	}
+
+	wsFrames := p.GetWSFrames(100, 0)
+	if len(wsFrames) < 3 {
+		t.Errorf("expected at least 3 stored WS frames, got %d", len(wsFrames))
+	}
+
+	foundDropped := false
+	for _, f := range wsFrames {
+		if f.Dropped {
+			foundDropped = true
+			break
+		}
+	}
+	if !foundDropped {
+		t.Error("expected at least one dropped frame in history")
+	}
+}
+
+func TestWSFrameHistory(t *testing.T) {
+	p := New()
+
+	for i := 0; i < 5; i++ {
+		p.addWSFrame(&WSFrame{
+			ID:        fmt.Sprintf("wsf-%d", i),
+			Direction: "client→server",
+			Opcode:    0x1,
+			OpcodeStr: "text",
+			Payload:   []byte(fmt.Sprintf("msg-%d", i)),
+			Timestamp: time.Now(),
+			URL:       "ws://test.com/ws",
+		})
+	}
+
+	frames := p.GetWSFrames(3, 0)
+	if len(frames) != 3 {
+		t.Errorf("expected 3 frames, got %d", len(frames))
+	}
+	if frames[0].ID != "wsf-0" {
+		t.Errorf("expected wsf-0, got %s", frames[0].ID)
+	}
+
+	frames = p.GetWSFrames(10, 3)
+	if len(frames) != 2 {
+		t.Errorf("expected 2 frames from offset 3, got %d", len(frames))
+	}
+
+	frames = p.GetWSFrames(10, 100)
+	if len(frames) != 0 {
+		t.Errorf("expected 0 frames from offset 100, got %d", len(frames))
+	}
+
+	p.ClearWSFrames()
+	frames = p.GetWSFrames(10, 0)
+	if len(frames) != 0 {
+		t.Errorf("expected 0 after clear, got %d", len(frames))
+	}
+}
+
+func TestWSFrameHistoryRingBuffer(t *testing.T) {
+	p := New()
+	for i := 0; i < 1050; i++ {
+		p.addWSFrame(&WSFrame{
+			ID:        fmt.Sprintf("wsf-%d", i),
+			Direction: "client→server",
+			Opcode:    0x1,
+			OpcodeStr: "text",
+			Payload:   []byte("x"),
+			Timestamp: time.Now(),
+			URL:       "ws://test.com/ws",
+		})
+	}
+
+	frames := p.GetWSFrames(2000, 0)
+	if len(frames) != 1000 {
+		t.Errorf("expected ring buffer capped at 1000, got %d", len(frames))
+	}
+
+	if frames[0].ID != "wsf-50" {
+		t.Errorf("expected oldest frame wsf-50 (first 50 evicted), got %s", frames[0].ID)
+	}
+}
+
+func TestBuildWebSocketFrame(t *testing.T) {
+	payload := []byte("hello world")
+	frame := buildWebSocketFrame(0x1, payload, false)
+
+	opcode, decoded, _, err := readWebSocketFrame(bytes.NewReader(frame))
+	if err != nil {
+		t.Fatalf("read back frame: %v", err)
+	}
+	if opcode != 0x1 {
+		t.Errorf("expected opcode 1, got %d", opcode)
+	}
+	if string(decoded) != "hello world" {
+		t.Errorf("expected 'hello world', got %q", string(decoded))
+	}
+
+	maskedFrame := buildWebSocketFrame(0x1, payload, true)
+	opcode, decoded, _, err = readWebSocketFrame(bytes.NewReader(maskedFrame))
+	if err != nil {
+		t.Fatalf("read masked frame: %v", err)
+	}
+	if opcode != 0x1 {
+		t.Errorf("expected opcode 1, got %d", opcode)
+	}
+	if string(decoded) != "hello world" {
+		t.Errorf("expected 'hello world' from masked frame, got %q", string(decoded))
+	}
+
+	bigPayload := make([]byte, 300)
+	for i := range bigPayload {
+		bigPayload[i] = 'A'
+	}
+	frame = buildWebSocketFrame(0x2, bigPayload, false)
+	opcode, decoded, _, err = readWebSocketFrame(bytes.NewReader(frame))
+	if err != nil {
+		t.Fatalf("read big frame: %v", err)
+	}
+	if opcode != 0x2 {
+		t.Errorf("expected opcode 2, got %d", opcode)
+	}
+	if len(decoded) != 300 {
+		t.Errorf("expected 300 byte payload, got %d", len(decoded))
+	}
+}
+
+func TestWSInterceptSetters(t *testing.T) {
+	p := New()
+	p.SetWSInterceptEnabled(true)
+
+	p.mu.RLock()
+	enabled := p.wsInterceptEnabled
+	p.mu.RUnlock()
+	if !enabled {
+		t.Error("expected WS intercept enabled")
+	}
+
+	called := false
+	p.SetWSInterceptHandler(func(frame *WSFrame) WSInterceptDecision {
+		called = true
+		return WSInterceptDecision{Action: WSForward}
+	})
+
+	p.mu.RLock()
+	handler := p.wsInterceptHandler
+	p.mu.RUnlock()
+	if handler == nil {
+		t.Error("expected WS intercept handler to be set")
+	}
+
+	handler(&WSFrame{})
+	if !called {
+		t.Error("expected handler to be called")
+	}
+}
+
+func newCertPool(cert *x509.Certificate) *x509.CertPool {
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return pool
 }

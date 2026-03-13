@@ -56,18 +56,31 @@ func New(concurrency int, timeout time.Duration) *Scanner {
 
 // Scan runs all checks against the target URL and returns findings.
 func (s *Scanner) Scan(targetURL string) []Finding {
+	return s.runChecks(targetURL, s.CheckNames(), s.Concurrency, s.client)
+}
+
+// runChecks runs the specified checks with given concurrency and client.
+func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency int, client *http.Client) []Finding {
+	nameSet := make(map[string]bool)
+	for _, n := range checkNames {
+		nameSet[strings.ToLower(n)] = true
+	}
+
 	var allFindings []Finding
 	var mu sync.Mutex
-	sem := make(chan struct{}, s.Concurrency)
+	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 
 	for _, check := range s.Checks {
+		if !nameSet[strings.ToLower(check.Name)] {
+			continue
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(c Check) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			findings := c.Run(targetURL, s.client)
+			findings := c.Run(targetURL, client)
 			if len(findings) > 0 {
 				mu.Lock()
 				allFindings = append(allFindings, findings...)
@@ -185,6 +198,12 @@ func (s *Scanner) registerChecks() {
 
 		// Rate Limiting
 		{Name: "rate-limit-missing", Category: "ratelimit", Run: s.checkRateLimit},
+
+		// GraphQL
+		{Name: "graphql-introspection", Category: "graphql", Run: s.checkGraphQLIntrospection},
+		{Name: "graphql-batching", Category: "graphql", Run: s.checkGraphQLBatching},
+		{Name: "graphql-depth-limit", Category: "graphql", Run: s.checkGraphQLDepthLimit},
+		{Name: "graphql-field-suggestions", Category: "graphql", Run: s.checkGraphQLFieldSuggestions},
 	}
 }
 

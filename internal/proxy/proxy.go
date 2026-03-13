@@ -90,14 +90,22 @@ type Proxy struct {
 	passiveScan      bool
 	autoFuzz         bool
 	upstreamCAs      *x509.CertPool
+	http2Enabled     bool
+
+	// WebSocket frame interception
+	wsInterceptEnabled bool
+	wsInterceptHandler WSInterceptHandler
+	wsFrames           []*WSFrame
+	wsFramesMu         sync.RWMutex
 }
 
 // New creates a new proxy instance.
 func New(opts ...Option) *Proxy {
 	p := &Proxy{
-		addr:   config.DefaultProxyAddr,
-		port:   config.DefaultProxyPort,
-		logger: log.Default(),
+		addr:         config.DefaultProxyAddr,
+		port:         config.DefaultProxyPort,
+		logger:       log.Default(),
+		http2Enabled: true,
 	}
 	for _, o := range opts {
 		o(p)
@@ -166,6 +174,11 @@ func WithAutoFuzz(enabled bool) Option {
 // WithUpstreamCAs sets additional trusted CA certificates for upstream connections.
 func WithUpstreamCAs(pool *x509.CertPool) Option {
 	return func(p *Proxy) { p.upstreamCAs = pool }
+}
+
+// WithHTTP2 enables or disables HTTP/2 ALPN negotiation in MITM mode.
+func WithHTTP2(enabled bool) Option {
+	return func(p *Proxy) { p.http2Enabled = enabled }
 }
 
 // Start begins listening for proxy connections.
@@ -392,7 +405,6 @@ func (p *Proxy) handleConnection(conn net.Conn) {
 	if req.Method == http.MethodConnect {
 		p.handleConnect(conn, req)
 	} else if isWebSocketUpgrade(req) {
-		// WebSocket upgrade over plain HTTP
 		targetHost := req.Host
 		if !strings.Contains(targetHost, ":") {
 			targetHost += ":80"
@@ -400,6 +412,11 @@ func (p *Proxy) handleConnection(conn net.Conn) {
 		relay := NewWebSocketRelay(p.logger)
 		relay.HistoryDB = p.historyDB
 		relay.RequestURL = "ws://" + targetHost + req.URL.String()
+		p.mu.RLock()
+		relay.InterceptEnabled = p.wsInterceptEnabled
+		relay.InterceptHandler = p.wsInterceptHandler
+		p.mu.RUnlock()
+		relay.FrameRecorder = p.addWSFrame
 		if err := relay.Relay(conn, req, targetHost); err != nil {
 			p.logger.Printf("WebSocket relay error: %v", err)
 		}
@@ -476,17 +493,20 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		return
 	}
 
-	// TLS handshake with client (we are the "server")
-	tlsClientConn := tls.Server(clientConn, &tls.Config{
+	clientTLSCfg := &tls.Config{
 		Certificates: []tls.Certificate{*leafCert},
-	})
+	}
+	if p.http2Enabled {
+		clientTLSCfg.NextProtos = []string{"h2", "http/1.1"}
+	}
+
+	tlsClientConn := tls.Server(clientConn, clientTLSCfg)
 	if err := tlsClientConn.Handshake(); err != nil {
 		p.logger.Printf("MITM client handshake failed for %s: %v", hostOnly, err)
 		return
 	}
 	defer tlsClientConn.Close()
 
-	// TLS connection to the real server
 	var rawTarget net.Conn
 	if p.upstreamProxy != "" {
 		rawTarget, err = p.dialViaUpstream(targetHost)
@@ -499,17 +519,27 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	}
 	defer rawTarget.Close()
 
-	tlsTargetConn := tls.Client(rawTarget, &tls.Config{
+	serverTLSCfg := &tls.Config{
 		ServerName:         hostOnly,
 		InsecureSkipVerify: true,
-	})
+	}
+	if p.http2Enabled {
+		serverTLSCfg.NextProtos = []string{"h2", "http/1.1"}
+	}
+
+	tlsTargetConn := tls.Client(rawTarget, serverTLSCfg)
 	if err := tlsTargetConn.Handshake(); err != nil {
 		p.logger.Printf("MITM target handshake failed for %s: %v", targetHost, err)
 		return
 	}
 	defer tlsTargetConn.Close()
 
-	// Read HTTP requests over decrypted client connection, forward, capture
+	clientProto := tlsClientConn.ConnectionState().NegotiatedProtocol
+	if clientProto == "h2" {
+		p.h2Proxy(tlsClientConn, tlsTargetConn, hostOnly)
+		return
+	}
+
 	clientBuf := bufio.NewReader(tlsClientConn)
 	for {
 		req, err := http.ReadRequest(clientBuf)
@@ -517,11 +547,15 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			return // client closed or bad request — done
 		}
 
-		// WebSocket upgrade — relay without HTTP proxying
 		if isWebSocketUpgrade(req) {
 			relay := NewWebSocketRelay(p.logger)
 			relay.HistoryDB = p.historyDB
 			relay.RequestURL = "wss://" + hostOnly + req.URL.String()
+			p.mu.RLock()
+			relay.InterceptEnabled = p.wsInterceptEnabled
+			relay.InterceptHandler = p.wsInterceptHandler
+			p.mu.RUnlock()
+			relay.FrameRecorder = p.addWSFrame
 			if err := relay.RelayTLS(tlsClientConn, tlsTargetConn, req); err != nil {
 				p.logger.Printf("WebSocket relay error for %s: %v", hostOnly, err)
 			}
@@ -554,7 +588,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			Protocol:       "https",
 			RequestHeaders: req.Header,
 			RequestBody:    reqBody,
-			Timestamp:       time.Now(),
+			Timestamp:      time.Now(),
 		}
 
 		// Check intercept
@@ -813,13 +847,13 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	var entryID string
 	if p.historyDB != nil {
 
-	// Notify frontend if a handler is attached
-	p.mu.RLock()
-	historyHandler := p.historyHandler
-	p.mu.RUnlock()
-	if historyHandler != nil {
-		go historyHandler(entry)
-	}
+		// Notify frontend if a handler is attached
+		p.mu.RLock()
+		historyHandler := p.historyHandler
+		p.mu.RUnlock()
+		if historyHandler != nil {
+			go historyHandler(entry)
+		}
 		if err := p.historyDB.SaveEntry(entry); err != nil {
 			p.logger.Printf("history save error: %v", err)
 		}
@@ -866,6 +900,161 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	// Auto-fuzz in background if enabled and method is POST/PUT/PATCH
 	if p.autoFuzz && (entry.Method == "POST" || entry.Method == "PUT" || entry.Method == "PATCH") && len(entry.RequestBody) > 0 {
 		go p.runAutoFuzz(entry)
+	}
+}
+
+func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string) {
+	h2Transport := &http2.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+			return serverConn, nil
+		},
+		AllowHTTP: true,
+	}
+
+	h2Server := &http2.Server{}
+	h2Server.ServeConn(clientConn, &http2.ServeConnOpts{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			start := time.Now()
+
+			var reqBody []byte
+			if req.Body != nil {
+				reqBody, _ = io.ReadAll(req.Body)
+				req.Body.Close()
+			}
+
+			targetURL := "https://" + host + req.URL.String()
+
+			p.mu.Lock()
+			p.requestCount++
+			reqID := fmt.Sprintf("req-%d-%d", time.Now().UnixNano(), p.requestCount)
+			p.mu.Unlock()
+
+			entry := &RequestEntry{
+				ID:             reqID,
+				Method:         req.Method,
+				URL:            targetURL,
+				Host:           host,
+				Path:           req.URL.Path,
+				Protocol:       "h2",
+				RequestHeaders: req.Header,
+				RequestBody:    reqBody,
+				Timestamp:      time.Now(),
+			}
+
+			if p.shouldIntercept(targetURL) {
+				entry.IsIntercepted = true
+				p.mu.RLock()
+				handler := p.interceptHandler
+				p.mu.RUnlock()
+
+				if handler != nil {
+					decision := handler(entry)
+					if decision.Action == ActionDrop {
+						w.WriteHeader(http.StatusForbidden)
+						w.Write([]byte("Request dropped by Proteus proxy"))
+						p.addHistory(entry)
+						return
+					}
+					if decision.ModifiedBody != nil {
+						reqBody = decision.ModifiedBody
+						entry.WasModified = true
+					}
+				}
+			}
+
+			entry.RequestBody = reqBody
+
+			if p.matchReplace != nil {
+				if p.matchReplace.ApplyRequestRules(entry) {
+					entry.WasModified = true
+				}
+			}
+
+			outReq, err := http.NewRequestWithContext(req.Context(), entry.Method, entry.URL, strings.NewReader(string(entry.RequestBody)))
+			if err != nil {
+				p.addHistory(entry)
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			outReq.Header = http.Header(entry.RequestHeaders).Clone()
+
+			resp, err := h2Transport.RoundTrip(outReq)
+			if err != nil {
+				p.logger.Printf("h2 forward error for %s: %v", targetURL, err)
+				p.addHistory(entry)
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+
+			respBody, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+
+			entry.ResponseStatus = resp.StatusCode
+			entry.ResponseHeaders = resp.Header
+			entry.ResponseBody = respBody
+			entry.DurationMs = time.Since(start).Milliseconds()
+
+			if p.matchReplace != nil {
+				if p.matchReplace.ApplyResponseRules(entry) {
+					entry.WasModified = true
+				}
+			}
+
+			p.addHistory(entry)
+
+			for k, vs := range entry.ResponseHeaders {
+				for _, v := range vs {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(entry.ResponseStatus)
+			w.Write(entry.ResponseBody)
+		}),
+	})
+}
+
+func (p *Proxy) SetWSInterceptEnabled(enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.wsInterceptEnabled = enabled
+}
+
+func (p *Proxy) SetWSInterceptHandler(h WSInterceptHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.wsInterceptHandler = h
+}
+
+func (p *Proxy) GetWSFrames(limit, offset int) []*WSFrame {
+	p.wsFramesMu.RLock()
+	defer p.wsFramesMu.RUnlock()
+
+	total := len(p.wsFrames)
+	if offset >= total {
+		return nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	result := make([]*WSFrame, end-offset)
+	copy(result, p.wsFrames[offset:end])
+	return result
+}
+
+func (p *Proxy) ClearWSFrames() {
+	p.wsFramesMu.Lock()
+	defer p.wsFramesMu.Unlock()
+	p.wsFrames = nil
+}
+
+func (p *Proxy) addWSFrame(frame *WSFrame) {
+	p.wsFramesMu.Lock()
+	defer p.wsFramesMu.Unlock()
+	p.wsFrames = append(p.wsFrames, frame)
+	if len(p.wsFrames) > 1000 {
+		p.wsFrames = p.wsFrames[len(p.wsFrames)-1000:]
 	}
 }
 

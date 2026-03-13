@@ -17,20 +17,28 @@ import { LoggerTool } from '../Logger/LoggerTool'
 import { ProjectTool } from '../Project/ProjectTool'
 import { SettingsTool } from '../Settings/SettingsTool'
 import { Dashboard } from '../Dashboard/Dashboard'
+import { CrawlerTool } from '../Crawler/CrawlerTool'
+import { MacroTool } from '../Macro/MacroTool'
+import { TrackerTool } from '../Tracker/TrackerTool'
+import { ReportTool } from '../Report/ReportTool'
 
 const toolNames: Record<ToolId, string> = {
   dashboard: 'Dashboard',
   proxy: 'Proxy',
   target: 'Target',
+  crawler: 'Crawler',
   repeater: 'Repeater',
   intruder: 'Intruder',
+  macros: 'Macros',
   scanner: 'Scanner',
+  tracker: 'Tracker',
   sequencer: 'Sequencer',
   decoder: 'Decoder',
   comparer: 'Comparer',
   extensions: 'Extensions',
   logger: 'Logger',
   project: 'Project',
+  report: 'Report',
   settings: 'Settings',
 }
 
@@ -43,15 +51,19 @@ export function AppShell() {
       case 'dashboard': component = <Dashboard />; break
       case 'proxy': component = <ProxyTool />; break
       case 'target': component = <SiteMap />; break
+      case 'crawler': component = <CrawlerTool />; break
       case 'repeater': component = <RepeaterTool />; break
       case 'intruder': component = <IntruderTool />; break
+      case 'macros': component = <MacroTool />; break
       case 'scanner': component = <ScannerTool />; break
+      case 'tracker': component = <TrackerTool />; break
       case 'sequencer': component = <SequencerTool />; break
       case 'decoder': component = <DecoderTool />; break
       case 'comparer': component = <ComparerTool />; break
       case 'extensions': component = <ExtensionsTool />; break
       case 'logger': component = <LoggerTool />; break
       case 'project': component = <ProjectTool />; break
+      case 'report': component = <ReportTool />; break
       case 'settings': component = <SettingsTool />; break
       default: component = <Dashboard />; break
     }

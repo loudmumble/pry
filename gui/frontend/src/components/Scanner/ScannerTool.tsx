@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import clsx from 'clsx'
 import { Search, ScanSearch, ExternalLink } from 'lucide-react'
 import { useScannerStore } from '../../store/scannerStore'
@@ -20,10 +20,19 @@ export function ScannerTool() {
     setSeverityFilter,
     scanURL,
     scanning,
+    profiles,
+    selectedProfile,
+    setSelectedProfile,
+    fetchProfiles,
+    scanWithProfile,
   } = useScannerStore()
 
   const [scanUrlInput, setScanUrlInput] = useState('')
   const [showScanModal, setShowScanModal] = useState(false)
+
+  useEffect(() => {
+    fetchProfiles()
+  }, [fetchProfiles])
 
   const filteredFindings =
     severityFilter === 'all'
@@ -35,7 +44,11 @@ export function ScannerTool() {
 
   const handleScan = async () => {
     if (!scanUrlInput.trim()) return
-    await scanURL(scanUrlInput.trim())
+    if (selectedProfile) {
+      await scanWithProfile(scanUrlInput.trim(), selectedProfile)
+    } else {
+      await scanURL(scanUrlInput.trim())
+    }
     setShowScanModal(false)
   }
 
@@ -157,6 +170,28 @@ export function ScannerTool() {
       {/* Scan URL modal */}
       <Modal isOpen={showScanModal} onClose={() => setShowScanModal(false)} title="Scan URL">
         <div className="space-y-3">
+          {profiles.length > 0 && (
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Scan Profile</label>
+              <select
+                value={selectedProfile ?? ''}
+                onChange={(e) => setSelectedProfile(e.target.value || null)}
+                className="burp-input w-full text-xs"
+              >
+                <option value="">— Default (all checks) —</option>
+                {profiles.map((p) => (
+                  <option key={p.Name} value={p.Name} title={p.Description}>
+                    {p.Name}{p.Description ? ` — ${p.Description}` : ''}
+                  </option>
+                ))}
+              </select>
+              {selectedProfile && (
+                <p className="text-[10px] text-burp-text-muted mt-0.5">
+                  {profiles.find((p) => p.Name === selectedProfile)?.Description ?? ''}
+                </p>
+              )}
+            </div>
+          )}
           <div>
             <label className="block text-xs text-burp-text-muted mb-1">Target URL</label>
             <div className="flex gap-2">
@@ -182,7 +217,7 @@ export function ScannerTool() {
               ) : (
                 <Search size={12} />
               )}
-              Scan
+              {selectedProfile ? `Scan with ${selectedProfile}` : 'Scan'}
             </button>
           </div>
         </div>

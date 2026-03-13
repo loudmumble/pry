@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
@@ -17,6 +18,31 @@ import (
 
 const websocketGUID = "258EAFA5-E914-47DA-95CA-5AB5DF11C855"
 
+type WSFrameAction int
+
+const (
+	WSForward WSFrameAction = iota
+	WSDrop
+)
+
+type WSInterceptDecision struct {
+	Action          WSFrameAction
+	ModifiedPayload []byte
+}
+
+type WSInterceptHandler func(frame *WSFrame) WSInterceptDecision
+
+type WSFrame struct {
+	ID        string    `json:"id"`
+	Direction string    `json:"direction"`
+	Opcode    byte      `json:"opcode"`
+	OpcodeStr string    `json:"opcode_str"`
+	Payload   []byte    `json:"payload"`
+	Timestamp time.Time `json:"timestamp"`
+	URL       string    `json:"url"`
+	Dropped   bool      `json:"dropped"`
+}
+
 // isWebSocketUpgrade detects whether an HTTP request is a WebSocket upgrade.
 func isWebSocketUpgrade(req *http.Request) bool {
 	return strings.EqualFold(req.Header.Get("Upgrade"), "websocket") &&
@@ -30,9 +56,12 @@ type WebSocketRelay struct {
 	logger interface {
 		Printf(format string, v ...interface{})
 	}
-	HistoryDB  *HistoryDB
-	RequestURL string
-	frameCount int64
+	HistoryDB        *HistoryDB
+	RequestURL       string
+	frameCount       int64
+	InterceptEnabled bool
+	InterceptHandler WSInterceptHandler
+	FrameRecorder    func(frame *WSFrame)
 }
 
 // NewWebSocketRelay creates a new WebSocket relay.
@@ -156,8 +185,7 @@ func (ws *WebSocketRelay) RelayTLS(clientConn, targetConn net.Conn, req *http.Re
 // relayFrames reads WebSocket frames from src, logs them if HistoryDB is set,
 // and writes them to dst. Falls back to raw io.Copy if frame parsing fails.
 func (ws *WebSocketRelay) relayFrames(src io.Reader, dst io.Writer, direction string) {
-	if ws.HistoryDB == nil {
-		// No history DB — fall back to raw byte copy for performance
+	if ws.HistoryDB == nil && !ws.InterceptEnabled && ws.FrameRecorder == nil {
 		io.Copy(dst, src)
 		return
 	}
@@ -168,12 +196,48 @@ func (ws *WebSocketRelay) relayFrames(src io.Reader, dst io.Writer, direction st
 			return
 		}
 
-		// Forward the raw frame to destination
+		frame := &WSFrame{
+			ID:        fmt.Sprintf("wsf-%d-%d", time.Now().UnixNano(), atomic.AddInt64(&ws.frameCount, 1)),
+			Direction: direction,
+			Opcode:    opcode,
+			OpcodeStr: opcodeString(opcode),
+			Payload:   payload,
+			Timestamp: time.Now(),
+			URL:       ws.RequestURL,
+		}
+
+		if ws.InterceptEnabled && ws.InterceptHandler != nil {
+			decision := ws.InterceptHandler(frame)
+			if decision.Action == WSDrop {
+				frame.Dropped = true
+				if ws.FrameRecorder != nil {
+					ws.FrameRecorder(frame)
+				}
+				ws.logFrame(direction, opcode, payload)
+				continue
+			}
+			if decision.ModifiedPayload != nil {
+				frame.Payload = decision.ModifiedPayload
+				masked := direction == "client→server"
+				rebuilt := buildWebSocketFrame(opcode, decision.ModifiedPayload, masked)
+				if _, err := dst.Write(rebuilt); err != nil {
+					return
+				}
+				if ws.FrameRecorder != nil {
+					ws.FrameRecorder(frame)
+				}
+				ws.logFrame(direction, opcode, decision.ModifiedPayload)
+				continue
+			}
+		}
+
 		if _, err := dst.Write(raw); err != nil {
 			return
 		}
 
-		// Log the frame to history
+		if ws.FrameRecorder != nil {
+			ws.FrameRecorder(frame)
+		}
 		ws.logFrame(direction, opcode, payload)
 	}
 }
@@ -314,8 +378,54 @@ func opcodeString(opcode byte) string {
 	}
 }
 
-// ComputeAcceptKey computes the Sec-WebSocket-Accept value for a given key.
-// This is useful for validating server responses.
+func buildWebSocketFrame(opcode byte, payload []byte, masked bool) []byte {
+	length := len(payload)
+	var buf []byte
+
+	firstByte := byte(0x80) | (opcode & 0x0F)
+
+	if length <= 125 {
+		maskBit := byte(0)
+		if masked {
+			maskBit = 0x80
+		}
+		buf = append(buf, firstByte, maskBit|byte(length))
+	} else if length <= 65535 {
+		maskBit := byte(0)
+		if masked {
+			maskBit = 0x80
+		}
+		buf = append(buf, firstByte, maskBit|126)
+		ext := make([]byte, 2)
+		binary.BigEndian.PutUint16(ext, uint16(length))
+		buf = append(buf, ext...)
+	} else {
+		maskBit := byte(0)
+		if masked {
+			maskBit = 0x80
+		}
+		buf = append(buf, firstByte, maskBit|127)
+		ext := make([]byte, 8)
+		binary.BigEndian.PutUint64(ext, uint64(length))
+		buf = append(buf, ext...)
+	}
+
+	if masked {
+		maskKey := make([]byte, 4)
+		rand.Read(maskKey)
+		buf = append(buf, maskKey...)
+		maskedPayload := make([]byte, length)
+		for i := range payload {
+			maskedPayload[i] = payload[i] ^ maskKey[i%4]
+		}
+		buf = append(buf, maskedPayload...)
+	} else {
+		buf = append(buf, payload...)
+	}
+
+	return buf
+}
+
 func ComputeAcceptKey(key string) string {
 	h := sha1.New()
 	h.Write([]byte(key + websocketGUID))

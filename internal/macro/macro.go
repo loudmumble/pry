@@ -1,0 +1,603 @@
+// Package macro implements session handling macros for recording and replaying
+// HTTP request sequences to maintain authentication during scanning.
+// This is the Proteus equivalent of Burp Suite Pro's Session Handling Rules.
+package macro
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Macro defines a recorded sequence of HTTP requests that can be replayed
+// to establish or maintain a session (e.g., login flows, CSRF token acquisition).
+type Macro struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Steps       []MacroStep       `json:"steps"`
+	Variables   map[string]string `json:"variables"` // extracted values carried between steps
+}
+
+// MacroStep is a single HTTP request within a macro, along with extraction
+// and validation rules to apply to the response.
+type MacroStep struct {
+	Method      string            `json:"method"`
+	URL         string            `json:"url"`
+	Headers     map[string]string `json:"headers"`
+	Body        string            `json:"body"`
+	Extractions []Extraction      `json:"extractions"` // values to extract from response
+	Validations []Validation      `json:"validations"` // check response meets expectations
+	Timeout     time.Duration     `json:"timeout"`
+}
+
+// Extraction defines how to pull a value from an HTTP response and store it
+// as a named variable for use in subsequent steps.
+type Extraction struct {
+	Name    string `json:"name"`    // variable name to store result
+	Source  string `json:"source"`  // "header", "body", "cookie", "status"
+	Pattern string `json:"pattern"` // regex with capture group, or header/cookie name
+	Group   int    `json:"group"`   // regex capture group (0 = whole match)
+}
+
+// Validation defines an assertion against the HTTP response to verify
+// the step produced the expected result.
+type Validation struct {
+	Source  string `json:"source"`  // "status", "header", "body"
+	Pattern string `json:"pattern"` // expected value or regex
+	IsRegex bool   `json:"is_regex"`
+	Negate  bool   `json:"negate"` // true = must NOT match
+}
+
+// MacroResult holds the aggregate outcome of executing all steps in a macro.
+type MacroResult struct {
+	StepResults []StepResult      `json:"step_results"`
+	Variables   map[string]string `json:"variables"`
+	Success     bool              `json:"success"`
+	Error       string            `json:"error,omitempty"`
+}
+
+// StepResult captures the outcome of a single macro step execution.
+type StepResult struct {
+	StepIndex   int                 `json:"step_index"`
+	StatusCode  int                 `json:"status_code"`
+	Headers     map[string][]string `json:"headers"`
+	Body        string              `json:"body"`
+	DurationMs  int64               `json:"duration_ms"`
+	Extractions map[string]string   `json:"extractions"` // extracted values
+	Validations []ValidationResult  `json:"validations"`
+	Error       string              `json:"error,omitempty"`
+}
+
+// ValidationResult records whether a single validation passed or failed.
+type ValidationResult struct {
+	Validation Validation `json:"validation"`
+	Passed     bool       `json:"passed"`
+	Actual     string     `json:"actual"`
+}
+
+// SessionHandler manages a collection of macros and session rules, providing
+// automatic macro execution based on request scope and response conditions.
+type SessionHandler struct {
+	Macros    []*Macro
+	CookieJar http.CookieJar
+	Rules     []SessionRule
+	mu        sync.Mutex
+}
+
+// SessionRule maps a URL scope pattern to a macro that should be executed
+// before (or in response to) matching requests.
+type SessionRule struct {
+	Scope   string `json:"scope"`    // URL regex pattern -- which requests trigger this rule
+	MacroID string `json:"macro_id"` // which macro to run before the request
+	RunWhen string `json:"run_when"` // "always", "on_401", "on_403", "on_invalid_session"
+}
+
+// generateID returns a short random hex identifier.
+func generateID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// NewMacro creates a new macro with the given name and a generated ID.
+func NewMacro(name string) *Macro {
+	return &Macro{
+		ID:        generateID(),
+		Name:      name,
+		Steps:     []MacroStep{},
+		Variables: make(map[string]string),
+	}
+}
+
+// AddStep appends a step to the macro.
+func (m *Macro) AddStep(step MacroStep) {
+	m.Steps = append(m.Steps, step)
+}
+
+// substituteVariables replaces {{variable_name}} placeholders in s with
+// values from the variables map.
+func substituteVariables(s string, vars map[string]string) string {
+	result := s
+	for k, v := range vars {
+		result = strings.ReplaceAll(result, "{{"+k+"}}", v)
+	}
+	return result
+}
+
+// Execute runs all steps in sequence using the provided HTTP client.
+// Variables extracted in earlier steps are substituted into later steps.
+func (m *Macro) Execute(client *http.Client) (*MacroResult, error) {
+	if client == nil {
+		return nil, fmt.Errorf("http client is required")
+	}
+	if len(m.Steps) == 0 {
+		return nil, fmt.Errorf("macro has no steps")
+	}
+
+	result := &MacroResult{
+		StepResults: make([]StepResult, 0, len(m.Steps)),
+		Variables:   make(map[string]string),
+		Success:     true,
+	}
+
+	// Seed with any pre-set variables.
+	for k, v := range m.Variables {
+		result.Variables[k] = v
+	}
+
+	for i, step := range m.Steps {
+		sr := m.executeStep(client, i, step, result.Variables)
+		result.StepResults = append(result.StepResults, sr)
+
+		if sr.Error != "" {
+			result.Success = false
+			result.Error = fmt.Sprintf("step %d failed: %s", i, sr.Error)
+			break
+		}
+
+		// Merge extracted values into running variable set.
+		for k, v := range sr.Extractions {
+			result.Variables[k] = v
+		}
+
+		// Check validations.
+		for _, vr := range sr.Validations {
+			if !vr.Passed {
+				result.Success = false
+				result.Error = fmt.Sprintf("step %d validation failed: source=%s pattern=%s actual=%s",
+					i, vr.Validation.Source, vr.Validation.Pattern, vr.Actual)
+				break
+			}
+		}
+		if !result.Success {
+			break
+		}
+	}
+
+	return result, nil
+}
+
+// executeStep sends a single request with variable substitution and processes the response.
+func (m *Macro) executeStep(client *http.Client, idx int, step MacroStep, vars map[string]string) StepResult {
+	sr := StepResult{
+		StepIndex:   idx,
+		Extractions: make(map[string]string),
+	}
+
+	// Apply variable substitution.
+	reqURL := substituteVariables(step.URL, vars)
+	reqBody := substituteVariables(step.Body, vars)
+	reqHeaders := make(map[string]string, len(step.Headers))
+	for k, v := range step.Headers {
+		reqHeaders[k] = substituteVariables(v, vars)
+	}
+
+	method := strings.ToUpper(step.Method)
+	if method == "" {
+		method = "GET"
+	}
+
+	var body io.Reader
+	if reqBody != "" {
+		body = strings.NewReader(reqBody)
+	}
+
+	req, err := http.NewRequest(method, reqURL, body)
+	if err != nil {
+		sr.Error = fmt.Sprintf("failed to create request: %v", err)
+		return sr
+	}
+
+	for k, v := range reqHeaders {
+		lk := strings.ToLower(k)
+		if lk == "host" {
+			req.Host = v
+			continue
+		}
+		if lk == "content-length" {
+			continue
+		}
+		req.Header.Set(k, v)
+	}
+
+	timeout := step.Timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+
+	// Use a per-step client with the appropriate timeout while preserving
+	// the original client's transport and cookie jar.
+	stepClient := &http.Client{
+		Transport:     client.Transport,
+		Jar:           client.Jar,
+		CheckRedirect: client.CheckRedirect,
+		Timeout:       timeout,
+	}
+
+	start := time.Now()
+	resp, err := stepClient.Do(req)
+	if err != nil {
+		sr.Error = fmt.Sprintf("request failed: %v", err)
+		sr.DurationMs = maxInt64(time.Since(start).Milliseconds(), 1)
+		return sr
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		sr.Error = fmt.Sprintf("failed to read response: %v", err)
+		sr.DurationMs = maxInt64(time.Since(start).Milliseconds(), 1)
+		return sr
+	}
+
+	sr.DurationMs = time.Since(start).Milliseconds()
+	sr.StatusCode = resp.StatusCode
+	sr.Body = string(respBody)
+	sr.Headers = make(map[string][]string)
+	for k, v := range resp.Header {
+		sr.Headers[k] = v
+	}
+
+	// Run extractions.
+	for _, ext := range step.Extractions {
+		val := runExtraction(ext, resp, sr.Body)
+		if val != "" {
+			sr.Extractions[ext.Name] = val
+		}
+	}
+
+	// Run validations.
+	for _, val := range step.Validations {
+		vr := runValidation(val, resp, sr.Body)
+		sr.Validations = append(sr.Validations, vr)
+	}
+
+	return sr
+}
+
+// runExtraction extracts a value from the response according to the Extraction rule.
+func runExtraction(ext Extraction, resp *http.Response, body string) string {
+	switch ext.Source {
+	case "body":
+		re, err := regexp.Compile(ext.Pattern)
+		if err != nil {
+			return ""
+		}
+		matches := re.FindStringSubmatch(body)
+		if ext.Group < len(matches) {
+			return matches[ext.Group]
+		}
+		return ""
+
+	case "header":
+		val := resp.Header.Get(ext.Pattern)
+		return val
+
+	case "cookie":
+		for _, c := range resp.Cookies() {
+			if c.Name == ext.Pattern {
+				return c.Value
+			}
+		}
+		return ""
+
+	case "status":
+		return fmt.Sprintf("%d", resp.StatusCode)
+	}
+	return ""
+}
+
+// runValidation checks whether the response satisfies the Validation rule.
+func runValidation(val Validation, resp *http.Response, body string) ValidationResult {
+	vr := ValidationResult{
+		Validation: val,
+	}
+
+	var actual string
+	switch val.Source {
+	case "status":
+		actual = fmt.Sprintf("%d", resp.StatusCode)
+	case "header":
+		// Pattern format for header validation: "Header-Name: expected"
+		// Or just check if header exists with the pattern as header name.
+		actual = resp.Header.Get(val.Pattern)
+		if actual == "" {
+			// Treat pattern as a header name check.
+			vr.Actual = ""
+			vr.Passed = val.Negate
+			return vr
+		}
+		vr.Actual = actual
+		vr.Passed = !val.Negate
+		return vr
+	case "body":
+		actual = body
+	default:
+		vr.Actual = ""
+		vr.Passed = val.Negate
+		return vr
+	}
+
+	vr.Actual = actual
+
+	if val.IsRegex {
+		re, err := regexp.Compile(val.Pattern)
+		if err != nil {
+			vr.Passed = val.Negate
+			return vr
+		}
+		matched := re.MatchString(actual)
+		if val.Negate {
+			vr.Passed = !matched
+		} else {
+			vr.Passed = matched
+		}
+	} else {
+		matched := strings.Contains(actual, val.Pattern)
+		if val.Negate {
+			vr.Passed = !matched
+		} else {
+			vr.Passed = matched
+		}
+	}
+
+	return vr
+}
+
+// NewSessionHandler creates a SessionHandler with an initialized cookie jar.
+func NewSessionHandler() *SessionHandler {
+	jar, _ := cookiejar.New(nil)
+	return &SessionHandler{
+		Macros:    []*Macro{},
+		CookieJar: jar,
+		Rules:     []SessionRule{},
+	}
+}
+
+// AddMacro registers a macro with the session handler.
+func (sh *SessionHandler) AddMacro(m *Macro) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	sh.Macros = append(sh.Macros, m)
+}
+
+// AddRule adds a session rule that maps URL patterns to macro executions.
+func (sh *SessionHandler) AddRule(rule SessionRule) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	sh.Rules = append(sh.Rules, rule)
+}
+
+// HandleRequest examines session rules and runs matching macros, applying
+// resulting cookies/tokens to the request. The statusCode parameter allows
+// callers to pass the status code from a prior response (use 0 on first call).
+func (sh *SessionHandler) HandleRequest(req *http.Request, statusCode int) error {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+
+	for _, rule := range sh.Rules {
+		if !sh.matchesScope(rule.Scope, req.URL.String()) {
+			continue
+		}
+
+		if !sh.shouldRun(rule.RunWhen, statusCode) {
+			continue
+		}
+
+		macro := sh.findMacro(rule.MacroID)
+		if macro == nil {
+			continue
+		}
+
+		client := &http.Client{
+			Jar:     sh.CookieJar,
+			Timeout: 30 * time.Second,
+		}
+
+		result, err := macro.Execute(client)
+		if err != nil {
+			return fmt.Errorf("macro %q execution failed: %w", macro.Name, err)
+		}
+		if !result.Success {
+			return fmt.Errorf("macro %q failed: %s", macro.Name, result.Error)
+		}
+
+		// Apply cookies from the jar to the outgoing request.
+		for _, c := range sh.CookieJar.Cookies(req.URL) {
+			req.AddCookie(c)
+		}
+
+		// Apply extracted variables as headers if they look like tokens.
+		for k, v := range result.Variables {
+			lk := strings.ToLower(k)
+			if strings.Contains(lk, "token") || strings.Contains(lk, "csrf") ||
+				strings.Contains(lk, "authorization") {
+				req.Header.Set(k, v)
+			}
+		}
+	}
+
+	return nil
+}
+
+// RunMacro manually executes a specific macro by ID.
+func (sh *SessionHandler) RunMacro(macroID string) (*MacroResult, error) {
+	sh.mu.Lock()
+	macro := sh.findMacro(macroID)
+	sh.mu.Unlock()
+
+	if macro == nil {
+		return nil, fmt.Errorf("macro %q not found", macroID)
+	}
+
+	client := &http.Client{
+		Jar:     sh.CookieJar,
+		Timeout: 30 * time.Second,
+	}
+
+	return macro.Execute(client)
+}
+
+// GetCookies returns cookies for the given URL from the shared jar.
+func (sh *SessionHandler) GetCookies(u *url.URL) []*http.Cookie {
+	return sh.CookieJar.Cookies(u)
+}
+
+// SetCookies sets cookies for the given URL in the shared jar.
+func (sh *SessionHandler) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	sh.CookieJar.SetCookies(u, cookies)
+}
+
+// SaveMacro serializes a macro to JSON and writes it to the given path.
+func SaveMacro(m *Macro, path string) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to marshal macro: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return fmt.Errorf("failed to write macro file: %w", err)
+	}
+	return nil
+}
+
+// LoadMacro reads a macro from a JSON file at the given path.
+func LoadMacro(path string) (*Macro, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read macro file: %w", err)
+	}
+	var m Macro
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("failed to parse macro file: %w", err)
+	}
+	if m.Variables == nil {
+		m.Variables = make(map[string]string)
+	}
+	return &m, nil
+}
+
+// ValidateMacro checks a macro for common configuration errors.
+func ValidateMacro(m *Macro) []string {
+	var errs []string
+
+	if m.Name == "" {
+		errs = append(errs, "macro name is required")
+	}
+	if len(m.Steps) == 0 {
+		errs = append(errs, "macro must have at least one step")
+	}
+
+	for i, step := range m.Steps {
+		if step.URL == "" {
+			errs = append(errs, fmt.Sprintf("step %d: URL is required", i))
+		}
+		if step.Method == "" {
+			errs = append(errs, fmt.Sprintf("step %d: method is required", i))
+		}
+		for j, ext := range step.Extractions {
+			if ext.Name == "" {
+				errs = append(errs, fmt.Sprintf("step %d extraction %d: name is required", i, j))
+			}
+			validSources := map[string]bool{"header": true, "body": true, "cookie": true, "status": true}
+			if !validSources[ext.Source] {
+				errs = append(errs, fmt.Sprintf("step %d extraction %d: invalid source %q (must be header, body, cookie, or status)", i, j, ext.Source))
+			}
+			if ext.Source == "body" && ext.Pattern != "" {
+				if _, err := regexp.Compile(ext.Pattern); err != nil {
+					errs = append(errs, fmt.Sprintf("step %d extraction %d: invalid regex pattern: %v", i, j, err))
+				}
+			}
+		}
+		for j, val := range step.Validations {
+			validSources := map[string]bool{"status": true, "header": true, "body": true}
+			if !validSources[val.Source] {
+				errs = append(errs, fmt.Sprintf("step %d validation %d: invalid source %q (must be status, header, or body)", i, j, val.Source))
+			}
+			if val.IsRegex && val.Pattern != "" {
+				if _, err := regexp.Compile(val.Pattern); err != nil {
+					errs = append(errs, fmt.Sprintf("step %d validation %d: invalid regex pattern: %v", i, j, err))
+				}
+			}
+		}
+	}
+
+	return errs
+}
+
+// matchesScope checks whether a URL matches the scope regex pattern.
+func (sh *SessionHandler) matchesScope(pattern, urlStr string) bool {
+	if pattern == "" {
+		return true
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return false
+	}
+	return re.MatchString(urlStr)
+}
+
+// shouldRun determines whether a macro should execute based on the RunWhen
+// condition and the current HTTP status code.
+func (sh *SessionHandler) shouldRun(runWhen string, statusCode int) bool {
+	switch runWhen {
+	case "always", "":
+		return true
+	case "on_401":
+		return statusCode == 401
+	case "on_403":
+		return statusCode == 403
+	case "on_invalid_session":
+		return statusCode == 401 || statusCode == 403
+	}
+	return false
+}
+
+// findMacro looks up a macro by its ID. Caller must hold sh.mu.
+func (sh *SessionHandler) findMacro(id string) *Macro {
+	for _, m := range sh.Macros {
+		if m.ID == id {
+			return m
+		}
+	}
+	return nil
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}

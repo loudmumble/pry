@@ -13,11 +13,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/loudmumble/proteus/pkg/crawler"
 	"github.com/loudmumble/proteus/pkg/logger"
+	"github.com/loudmumble/proteus/pkg/macro"
 	"github.com/loudmumble/proteus/pkg/project"
 	"github.com/loudmumble/proteus/pkg/proxy"
+	"github.com/loudmumble/proteus/pkg/report"
 	"github.com/loudmumble/proteus/pkg/scanner"
 	"github.com/loudmumble/proteus/pkg/sequencer"
+	"github.com/loudmumble/proteus/pkg/tracker"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"proteus-gui/internal/bcheck"
@@ -124,6 +128,10 @@ type App struct {
 	logger      *logger.Logger
 	projectFile *project.ProjectFile
 	projectMu   sync.Mutex
+
+	tracker      *tracker.Tracker
+	trackerMu    sync.Mutex
+	macroHandler *macro.SessionHandler
 }
 
 // NewApp creates a new App application struct.
@@ -1230,4 +1238,221 @@ func (a *App) ProjectLoadMetadata(key string) (string, error) {
 		return "", fmt.Errorf("no project open")
 	}
 	return a.projectFile.LoadMetadata(key)
+}
+
+// ========== CRAWLER ==========
+
+func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, scopePatterns, excludePatterns []string) (*crawler.CrawlGraph, error) {
+	config := crawler.CrawlConfig{
+		Seeds:           seeds,
+		MaxDepth:        maxDepth,
+		MaxPages:        maxPages,
+		Concurrency:     concurrency,
+		Timeout:         10 * time.Second,
+		ScopePatterns:   scopePatterns,
+		ExcludePatterns: excludePatterns,
+		FollowRedirects: true,
+		MaxRedirects:    5,
+	}
+	c := crawler.New(config)
+	return c.Start(context.Background())
+}
+
+// ========== MACROS ==========
+
+func (a *App) MacroCreate(name string) *macro.Macro {
+	return macro.NewMacro(name)
+}
+
+func (a *App) MacroExecute(m *macro.Macro) (*macro.MacroResult, error) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	return m.Execute(client)
+}
+
+func (a *App) MacroSave(m *macro.Macro, path string) error {
+	return macro.SaveMacro(m, path)
+}
+
+func (a *App) MacroLoad(path string) (*macro.Macro, error) {
+	return macro.LoadMacro(path)
+}
+
+func (a *App) MacroGetSessionHandler() *macro.SessionHandler {
+	if a.macroHandler == nil {
+		a.macroHandler = macro.NewSessionHandler()
+	}
+	return a.macroHandler
+}
+
+// ========== TRACKER ==========
+
+func (a *App) TrackerOpen(dbPath string) error {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker != nil {
+		a.tracker.Close()
+	}
+
+	t, err := tracker.OpenTracker(dbPath)
+	if err != nil {
+		return err
+	}
+	a.tracker = t
+	return nil
+}
+
+func (a *App) TrackerClose() error {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return nil
+	}
+	err := a.tracker.Close()
+	a.tracker = nil
+	return err
+}
+
+func (a *App) TrackerListIssues(filter tracker.IssueFilter, limit, offset int) ([]tracker.Issue, error) {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	return a.tracker.ListIssues(filter, limit, offset)
+}
+
+func (a *App) TrackerUpdateStatus(id string, status tracker.IssueStatus, notes string) error {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return a.tracker.UpdateStatus(id, status, notes)
+}
+
+func (a *App) TrackerMarkFalsePositive(id, reason string) error {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return a.tracker.MarkFalsePositive(id, reason)
+}
+
+func (a *App) TrackerCountByStatus() (map[tracker.IssueStatus]int, error) {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	return a.tracker.CountByStatus()
+}
+
+func (a *App) TrackerCountBySeverity() (map[string]int, error) {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	return a.tracker.CountBySeverity()
+}
+
+func (a *App) TrackerSearch(query string) ([]tracker.Issue, error) {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	return a.tracker.Search(query)
+}
+
+// ========== REPORT ==========
+
+func (a *App) ReportGenerate(title, author, target string, format string) (string, error) {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return "", fmt.Errorf("no tracker open — import findings first")
+	}
+
+	issues, err := a.tracker.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return "", err
+	}
+
+	data := report.ReportData{
+		Config: report.ReportConfig{
+			Title:           title,
+			Author:          author,
+			Target:          target,
+			IncludeEvidence: true,
+		},
+		Issues:     issues,
+		ScanDate:   time.Now(),
+		Statistics: report.ComputeStats(issues),
+	}
+
+	var output []byte
+	switch format {
+	case "json":
+		output, err = report.GenerateJSON(data)
+	case "csv":
+		output, err = report.GenerateCSV(issues)
+	default:
+		output, err = report.GenerateHTML(data)
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(output), nil
+}
+
+// ========== WEBSOCKET ==========
+
+func (a *App) WSSetInterceptEnabled(enabled bool) {
+	a.mu.RLock()
+	p := a.proxyInst
+	a.mu.RUnlock()
+	if p != nil {
+		p.SetWSInterceptEnabled(enabled)
+	}
+}
+
+func (a *App) WSGetFrames(limit, offset int) []*proxy.WSFrame {
+	a.mu.RLock()
+	p := a.proxyInst
+	a.mu.RUnlock()
+	if p != nil {
+		return p.GetWSFrames(limit, offset)
+	}
+	return nil
+}
+
+func (a *App) WSClearFrames() {
+	a.mu.RLock()
+	p := a.proxyInst
+	a.mu.RUnlock()
+	if p != nil {
+		p.ClearWSFrames()
+	}
+}
+
+// ========== SCAN PROFILES ==========
+
+func (a *App) ScanWithProfile(url string, profileName string) ([]scanner.Finding, error) {
+	s := scanner.New(5, 10*time.Second)
+	return s.ScanWithProfile(url, profileName)
+}
+
+func (a *App) GetScanProfiles() []scanner.ScanProfile {
+	return scanner.GetProfiles()
 }
