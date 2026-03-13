@@ -63,9 +63,9 @@ export function GetScopePatterns():Promise<Array<string>>;
 
 export function Hash(arg1:string,arg2:string):Promise<string>;
 
-export function ImportBCheckDir():Promise<number>;
+export function ImportBCheckDir():Promise<main.BCheckImportResult>;
 
-export function ImportBCheckFiles():Promise<number>;
+export function ImportBCheckFiles():Promise<main.BCheckImportResult>;
 
 export function InstallFromMarketplace(arg1:string):Promise<void>;
 

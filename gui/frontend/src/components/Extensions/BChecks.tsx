@@ -30,14 +30,28 @@ export function BChecks() {
 
   useEffect(() => { refresh() }, [refresh])
 
+  const handleImportResult = async (result: { imported: number; failed: number; errors: string[] } | null) => {
+    if (!result) return
+    if (result.imported > 0) {
+      addToast(`Imported ${result.imported} BCheck file(s)`, 'success')
+    }
+    if (result.failed > 0) {
+      const detail = result.errors?.length > 0
+        ? result.errors.slice(0, 3).join('\n') + (result.errors.length > 3 ? `\n...and ${result.errors.length - 3} more` : '')
+        : `${result.failed} file(s) could not be parsed`
+      addToast(`Failed to import ${result.failed} file(s):\n${detail}`, 'error')
+    }
+    if (result.imported === 0 && result.failed === 0) {
+      addToast('No BCheck files selected', 'warn')
+    }
+    await refresh()
+  }
+
   const handleImportFiles = async () => {
     setLoading(true)
     try {
-      const count = await ImportBCheckFiles()
-      if (count > 0) {
-        addToast(`Imported ${count} BCheck file(s)`, 'success')
-        await refresh()
-      }
+      const result = await ImportBCheckFiles()
+      await handleImportResult(result)
     } catch (e) {
       addToast(`Import failed: ${e}`, 'error')
     } finally {
@@ -48,11 +62,8 @@ export function BChecks() {
   const handleImportDir = async () => {
     setLoading(true)
     try {
-      const count = await ImportBCheckDir()
-      if (count > 0) {
-        addToast(`Imported ${count} BCheck(s) from directory`, 'success')
-        await refresh()
-      }
+      const result = await ImportBCheckDir()
+      await handleImportResult(result)
     } catch (e) {
       addToast(`Import failed: ${e}`, 'error')
     } finally {

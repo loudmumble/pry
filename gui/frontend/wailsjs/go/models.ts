@@ -50,6 +50,22 @@ export namespace main {
 	        this.auto_scroll = source["auto_scroll"];
 	    }
 	}
+	export class BCheckImportResult {
+	    imported: number;
+	    failed: number;
+	    errors: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BCheckImportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.imported = source["imported"];
+	        this.failed = source["failed"];
+	        this.errors = source["errors"];
+	    }
+	}
 	export class BCheckInfo {
 	    name: string;
 	    author: string;

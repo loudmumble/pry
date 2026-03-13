@@ -1938,96 +1938,110 @@ func (a *App) copyFileToBCheckDir(src string) (string, error) {
 	return destPath, nil
 }
 
-func (a *App) ImportBCheckFiles() (int, error) {
+// BCheckImportResult holds the result of a BCheck import operation.
+type BCheckImportResult struct {
+	Imported int      `json:"imported"`
+	Failed   int      `json:"failed"`
+	Errors   []string `json:"errors"`
+}
+
+func (a *App) ImportBCheckFiles() (*BCheckImportResult, error) {
 	files, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		Title: "Select BCheck Files",
 		Filters: []runtime.FileFilter{
-			{DisplayName: "BCheck Files", Pattern: "*.bcheck;*.yaml;*.yml"},
-			{DisplayName: "All Files", Pattern: "*.*"},
+			{DisplayName: "BCheck Files (*.bcheck, *.yaml, *.yml)", Pattern: "*.bcheck;*.yaml;*.yml"},
+			{DisplayName: "All Files", Pattern: "*"},
 		},
 	})
 	if err != nil {
-		return 0, fmt.Errorf("file dialog: %w", err)
+		return nil, fmt.Errorf("file dialog: %w", err)
+	}
+	if len(files) == 0 {
+		return &BCheckImportResult{}, nil
 	}
 
-	count := 0
+	result := &BCheckImportResult{}
 	a.bcheckMu.Lock()
 	defer a.bcheckMu.Unlock()
 
 	for _, f := range files {
 		bc, perr := bcheck.ParseFile(f)
 		if perr != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", filepath.Base(f), perr))
+			continue
+		}
+		if bc.Metadata.Name == "" {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: missing metadata.name field", filepath.Base(f)))
 			continue
 		}
 		destPath, cerr := a.copyFileToBCheckDir(f)
 		if cerr != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", filepath.Base(f), cerr))
 			continue
 		}
 		a.bchecks = append(a.bchecks, bc)
 		a.bcheckEnabled[bc.Metadata.Name] = true
 		a.bcheckFiles[bc.Metadata.Name] = destPath
-		count++
+		result.Imported++
 	}
-	return count, nil
+	return result, nil
 }
 
-func (a *App) ImportBCheckDir() (int, error) {
+func (a *App) ImportBCheckDir() (*BCheckImportResult, error) {
 	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
 		Title: "Select BCheck Directory",
 	})
 	if err != nil {
-		return 0, fmt.Errorf("directory dialog: %w", err)
+		return nil, fmt.Errorf("directory dialog: %w", err)
 	}
 	if dir == "" {
-		return 0, nil
-	}
-
-	parsed, err := bcheck.ParseDir(dir)
-	if err != nil {
-		return 0, fmt.Errorf("parse bcheck dir: %w", err)
+		return &BCheckImportResult{}, nil
 	}
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0, fmt.Errorf("read dir: %w", err)
+		return nil, fmt.Errorf("read dir: %w", err)
 	}
 
-	nameToFile := make(map[string]string)
+	result := &BCheckImportResult{}
+	a.bcheckMu.Lock()
+	defer a.bcheckMu.Unlock()
+
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
-		ext := strings.ToLower(entry.Name())
-		if !strings.HasSuffix(ext, ".bcheck") && !strings.HasSuffix(ext, ".yaml") && !strings.HasSuffix(ext, ".yml") {
+		name := strings.ToLower(entry.Name())
+		if !strings.HasSuffix(name, ".bcheck") && !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
 			continue
 		}
 		fp := filepath.Join(dir, entry.Name())
 		bc, perr := bcheck.ParseFile(fp)
 		if perr != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", entry.Name(), perr))
 			continue
 		}
-		nameToFile[bc.Metadata.Name] = fp
-	}
-
-	count := 0
-	a.bcheckMu.Lock()
-	defer a.bcheckMu.Unlock()
-
-	for _, bc := range parsed {
-		srcPath, ok := nameToFile[bc.Metadata.Name]
-		if !ok {
+		if bc.Metadata.Name == "" {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: missing metadata.name field", entry.Name()))
 			continue
 		}
-		destPath, cerr := a.copyFileToBCheckDir(srcPath)
+		destPath, cerr := a.copyFileToBCheckDir(fp)
 		if cerr != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", entry.Name(), cerr))
 			continue
 		}
 		a.bchecks = append(a.bchecks, bc)
 		a.bcheckEnabled[bc.Metadata.Name] = true
 		a.bcheckFiles[bc.Metadata.Name] = destPath
-		count++
+		result.Imported++
 	}
-	return count, nil
+	return result, nil
 }
 
 func (a *App) ToggleBCheck(name string, enabled bool) {
