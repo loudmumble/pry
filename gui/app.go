@@ -240,6 +240,12 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 		})
 	})
 
+	// Wire findings handler for passive scan persistence and UI events
+	p.SetFindingsHandler(func(findings []scanner.Finding, source string) {
+		for _, f := range findings {
+			runtime.EventsEmit(a.ctx, "scanner:finding", f)
+		}
+	})
 
 	if err := p.Start(); err != nil {
 		return err
@@ -613,9 +619,26 @@ func (a *App) StopIntruderAttack(attackID string) {
 
 // GetFindings returns all scanner findings from the history DB.
 func (a *App) GetFindings() []scanner.Finding {
-	// Scan findings are stored as annotations in the history DB.
-	// Return an empty slice if none available.
-	return []scanner.Finding{}
+	if a.historyDB == nil {
+		return []scanner.Finding{}
+	}
+	rows, err := a.historyDB.GetFindings(500)
+	if err != nil {
+		return []scanner.Finding{}
+	}
+	results := make([]scanner.Finding, 0, len(rows))
+	for _, r := range rows {
+		results = append(results, scanner.Finding{
+			CheckName:   r.CheckName,
+			Severity:    scanner.Severity(r.Severity),
+			URL:         r.URL,
+			Parameter:   r.Parameter,
+			Payload:     r.Payload,
+			Evidence:    r.Evidence,
+			Description: r.Description,
+		})
+	}
+	return results
 }
 
 // ScanURL runs an active vulnerability scan against the target URL.
@@ -625,6 +648,7 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 
 	for _, f := range findings {
 		runtime.EventsEmit(a.ctx, "scanner:finding", f)
+		a.persistFinding(f, "active")
 	}
 
 	return findings, nil
@@ -642,6 +666,20 @@ func (a *App) SetPassiveScanEnabled(enabled bool) {
 	a.mu.Lock()
 	a.passiveScan = enabled
 	a.mu.Unlock()
+}
+
+// persistFinding saves a scanner finding to the history database.
+func (a *App) persistFinding(f scanner.Finding, source string) {
+	if a.historyDB == nil {
+		return
+	}
+	if err := a.historyDB.SaveFinding(
+		f.CheckName, string(f.Severity), f.URL,
+		f.Parameter, f.Payload, f.Evidence, f.Description,
+		source,
+	); err != nil {
+		runtime.LogErrorf(a.ctx, "persist finding: %v", err)
+	}
 }
 
 // ========== ENCODER/DECODER ==========

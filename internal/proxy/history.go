@@ -39,6 +39,22 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE INDEX IF NOT EXISTS idx_requests_host ON requests(host);
 CREATE INDEX IF NOT EXISTS idx_requests_timestamp ON requests(timestamp);
 CREATE INDEX IF NOT EXISTS idx_requests_method ON requests(method);
+
+CREATE TABLE IF NOT EXISTS findings (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	check_name  TEXT NOT NULL,
+	severity    TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	parameter   TEXT DEFAULT '',
+	payload     TEXT DEFAULT '',
+	evidence    TEXT DEFAULT '',
+	description TEXT DEFAULT '',
+	source      TEXT NOT NULL DEFAULT 'active',
+	timestamp   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_findings_severity ON findings(severity);
+CREATE INDEX IF NOT EXISTS idx_findings_timestamp ON findings(timestamp);
 `
 
 const migrateAnnotations = `ALTER TABLE requests ADD COLUMN annotations TEXT DEFAULT ''`
@@ -378,4 +394,55 @@ func (h *HistoryDB) SearchBody(query string, limit int) ([]*RequestEntry, error)
 	defer rows.Close()
 
 	return scanEntries(rows)
+}
+
+// FindingRow represents a scanner finding persisted in the history database.
+type FindingRow struct {
+	ID          int64  `json:"id"`
+	CheckName   string `json:"check_name"`
+	Severity    string `json:"severity"`
+	URL         string `json:"url"`
+	Parameter   string `json:"parameter,omitempty"`
+	Payload     string `json:"payload,omitempty"`
+	Evidence    string `json:"evidence,omitempty"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+	Timestamp   string `json:"timestamp"`
+}
+
+// SaveFinding persists a scanner finding to the findings table.
+func (h *HistoryDB) SaveFinding(checkName, severity, url, parameter, payload, evidence, description, source string) error {
+	_, err := h.db.Exec(`
+		INSERT INTO findings (check_name, severity, url, parameter, payload, evidence, description, source, timestamp)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		checkName, severity, url, parameter, payload, evidence, description, source,
+		time.Now().Format(time.RFC3339Nano),
+	)
+	return err
+}
+
+// GetFindings retrieves all scanner findings ordered by timestamp descending.
+func (h *HistoryDB) GetFindings(limit int) ([]FindingRow, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := h.db.Query(`
+		SELECT id, check_name, severity, url, parameter, payload, evidence, description, source, timestamp
+		FROM findings
+		ORDER BY timestamp DESC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var findings []FindingRow
+	for rows.Next() {
+		var f FindingRow
+		if err := rows.Scan(&f.ID, &f.CheckName, &f.Severity, &f.URL, &f.Parameter, &f.Payload, &f.Evidence, &f.Description, &f.Source, &f.Timestamp); err != nil {
+			return nil, fmt.Errorf("scan finding row: %w", err)
+		}
+		findings = append(findings, f)
+	}
+	return findings, rows.Err()
 }

@@ -42,17 +42,22 @@ type Client struct {
 }
 
 // NewClient creates a new marketplace client.
+// Uses PROTEUS_EXTENSIONS_URL env var if set, otherwise the default GitLab URL.
 func NewClient() *Client {
+	url := os.Getenv("PROTEUS_EXTENSIONS_URL")
+	if url == "" {
+		url = defaultManifestURL
+	}
 	return &Client{
-		manifestURL: defaultManifestURL,
+		manifestURL: url,
 		httpClient: &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout: 10 * time.Second,
 		},
 	}
 }
 
 // GetItems fetches the list of available marketplace extensions.
-// Results are cached for 5 minutes.
+// Results are cached for 5 minutes. Returns an error if the registry is unreachable.
 func (c *Client) GetItems() ([]MarketplaceItem, error) {
 	if len(c.cachedItems) > 0 && time.Since(c.lastFetch) < 5*time.Minute {
 		return c.cachedItems, nil
@@ -60,11 +65,11 @@ func (c *Client) GetItems() ([]MarketplaceItem, error) {
 
 	items, err := c.fetchManifest()
 	if err != nil {
-		// Return bundled defaults on network failure
+		// Return cached items if available, otherwise a clear error
 		if len(c.cachedItems) > 0 {
 			return c.cachedItems, nil
 		}
-		return defaultItems(), nil
+		return nil, fmt.Errorf("extensions registry unreachable — set PROTEUS_EXTENSIONS_URL to configure: %w", err)
 	}
 
 	c.cachedItems = items
@@ -130,37 +135,7 @@ func (c *Client) fetchManifest() ([]MarketplaceItem, error) {
 	return manifest.Extensions, nil
 }
 
-func defaultItems() []MarketplaceItem {
-	return []MarketplaceItem{
-		{
-			ID:          "jwt-decoder",
-			Name:        "JWT Decoder",
-			Description: "Automatically decodes and displays JWT tokens in proxy traffic",
-			Author:      "mumble",
-			Version:     "1.0.0",
-			Tags:        []string{"jwt", "decoder", "auth"},
-			Downloads:   0,
-			Stars:       0,
-		},
-		{
-			ID:          "cors-scanner",
-			Name:        "CORS Scanner",
-			Description: "Passive scan check for CORS misconfigurations",
-			Author:      "mumble",
-			Version:     "1.0.0",
-			Tags:        []string{"cors", "scanner", "passive"},
-			Downloads:   0,
-			Stars:       0,
-		},
-		{
-			ID:          "auth-analyzer",
-			Name:        "Auth Analyzer",
-			Description: "Analyze authentication tokens and session management",
-			Author:      "mumble",
-			Version:     "1.0.0",
-			Tags:        []string{"auth", "session", "analyzer"},
-			Downloads:   0,
-			Stars:       0,
-		},
-	}
+// RegistryConfigured reports whether a custom extensions registry URL is set.
+func (c *Client) RegistryConfigured() bool {
+	return os.Getenv("PROTEUS_EXTENSIONS_URL") != ""
 }

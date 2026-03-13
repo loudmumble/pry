@@ -17,7 +17,7 @@ const tagColors: Record<string, string> = {
 type SortMode = 'popular' | 'newest' | 'alpha'
 
 export function Marketplace() {
-  const { marketplace, installingId, fetchMarketplace, installFromMarketplace, extensions } = useExtensionStore()
+  const { marketplace, installingId, fetchMarketplace, installFromMarketplace, extensions, error, loading } = useExtensionStore()
   const [search, setSearch] = useState('')
   const [sortMode, setSortMode] = useState<SortMode>('popular')
 
@@ -77,9 +77,17 @@ export function Marketplace() {
 
       {/* Grid */}
       <div className="flex-1 overflow-y-auto p-4">
-        {filtered.length === 0 ? (
+        {error ? (
+          <div className="flex flex-col items-center justify-center h-full gap-3 text-center px-8">
+            <div className="text-burp-text-muted text-sm">No extensions registry configured</div>
+            <p className="text-xs text-burp-text-muted/70 max-w-md leading-relaxed">
+              Set the <code className="text-burp-accent font-mono bg-burp-selected px-1.5 py-0.5 rounded">PROTEUS_EXTENSIONS_URL</code> environment
+              variable to a marketplace manifest URL to browse and install extensions.
+            </p>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
-            {marketplace.length === 0 ? 'Loading marketplace...' : 'No extensions match your search'}
+            {loading ? 'Loading marketplace...' : 'No extensions match your search'}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

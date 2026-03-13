@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { GetCACertPEM, GetCAFingerprint, ExportCACert } from '../../../wailsjs/go/main/App'
 import { useProxyStore } from '../../store/proxyStore'
 import { useToastStore } from '../../store/toastStore'
-type SettingsTab = 'proxy' | 'certificates' | 'network' | 'display'
+type SettingsTab = 'proxy' | 'certificates'
 
 export function SettingsTool() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('proxy')
@@ -11,8 +11,6 @@ export function SettingsTool() {
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: 'proxy', label: 'Proxy' },
     { id: 'certificates', label: 'Certificates' },
-    { id: 'network', label: 'Network' },
-    { id: 'display', label: 'Display' },
   ]
 
   return (
@@ -32,8 +30,6 @@ export function SettingsTool() {
       <div className="flex-1 overflow-y-auto p-6">
         {activeTab === 'proxy' && <ProxySettings />}
         {activeTab === 'certificates' && <CertificateSettings />}
-        {activeTab === 'network' && <NetworkSettings />}
-        {activeTab === 'display' && <DisplaySettings />}
       </div>
     </div>
   )
@@ -60,7 +56,6 @@ function ProxySettings() {
   const { status } = useProxyStore()
   const [addr, setAddr] = useState(status.addr || '127.0.0.1')
   const [port, setPort] = useState(String(status.port || 8080))
-  const [upstream, setUpstream] = useState('')
 
   return (
     <div className="max-w-xl space-y-6">
@@ -79,18 +74,6 @@ function ProxySettings() {
             value={port}
             onChange={(e) => setPort(e.target.value)}
             className="burp-input text-xs w-24"
-          />
-        </SettingRow>
-      </div>
-
-      <div>
-        <SectionTitle>Upstream Proxy</SectionTitle>
-        <SettingRow label="Proxy URL">
-          <input
-            value={upstream}
-            onChange={(e) => setUpstream(e.target.value)}
-            className="burp-input text-xs w-72"
-            placeholder="http://proxy.example.com:8080"
           />
         </SettingRow>
       </div>
@@ -167,98 +150,5 @@ function CertificateSettings() {
   )
 }
 
-function NetworkSettings() {
-  const [timeout, setTimeout] = useState('30')
-  const [followRedirects, setFollowRedirects] = useState(true)
-  const [maxRedirects, setMaxRedirects] = useState('10')
-  const [ua, setUa] = useState('PROTEUS/1.0')
-
-  return (
-    <div className="max-w-xl space-y-6">
-      <div>
-        <SectionTitle>Connection Settings</SectionTitle>
-        <SettingRow label="Request Timeout (s)">
-          <input
-            type="number"
-            value={timeout}
-            onChange={(e) => setTimeout(e.target.value)}
-            className="burp-input text-xs w-24"
-          />
-        </SettingRow>
-        <SettingRow label="Max Redirects">
-          <input
-            type="number"
-            value={maxRedirects}
-            onChange={(e) => setMaxRedirects(e.target.value)}
-            className="burp-input text-xs w-24"
-          />
-        </SettingRow>
-        <SettingRow label="Follow Redirects">
-          <input
-            type="checkbox"
-            checked={followRedirects}
-            onChange={(e) => setFollowRedirects(e.target.checked)}
-            className="accent-burp-accent"
-          />
-        </SettingRow>
-        <SettingRow label="User Agent">
-          <input
-            value={ua}
-            onChange={(e) => setUa(e.target.value)}
-            className="burp-input text-xs w-72"
-          />
-        </SettingRow>
-      </div>
-    </div>
-  )
-}
-
-function DisplaySettings() {
-  const [fontSize, setFontSize] = useState('12')
-  const [density, setDensity] = useState('dense')
-
-  return (
-    <div className="max-w-xl space-y-6">
-      <div>
-        <SectionTitle>Display Preferences</SectionTitle>
-        <SettingRow label="Editor Font Size">
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              value={fontSize}
-              onChange={(e) => setFontSize(e.target.value)}
-              min="10"
-              max="20"
-              className="burp-input text-xs w-20"
-            />
-            <span className="text-xs text-burp-text-muted">px</span>
-          </div>
-        </SettingRow>
-        <SettingRow label="Table Density">
-          <div className="flex items-center gap-3">
-            {['dense', 'comfortable'].map(m => (
-              <label key={m} className="flex items-center gap-1.5 text-xs text-burp-text cursor-pointer capitalize">
-                <input
-                  type="radio"
-                  name="tableMode"
-                  value={m}
-                  checked={density === m}
-                  onChange={() => setDensity(m)}
-                  className="accent-burp-accent"
-                />
-                {m}
-              </label>
-            ))}
-          </div>
-        </SettingRow>
-      </div>
-
-      <div>
-        <SectionTitle>Theme</SectionTitle>
-        <p className="text-xs text-burp-text-muted">
-          PROTEUS uses a fixed dark theme optimized for security work.
-        </p>
-      </div>
-    </div>
-  )
-}
+// Network and Display settings not yet implemented —
+// removed to avoid cosmetic-only UI that doesn't persist to the backend.

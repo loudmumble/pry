@@ -28,6 +28,7 @@ type (
 	SmartDecodeStep    = internal.SmartDecodeStep
 	DiffResult         = internal.DiffResult
 	DiffEntry          = internal.DiffEntry
+	FindingRow         = internal.FindingRow
 )
 
 // Constants

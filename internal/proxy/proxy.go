@@ -62,6 +62,7 @@ type InterceptDecision struct {
 // It receives the request entry and must return a decision.
 type InterceptHandler func(entry *RequestEntry) InterceptDecision
 type HistoryHandler func(entry *RequestEntry)
+type FindingsHandler func(findings []scanner.Finding, source string)
 
 // Proxy is an HTTP/HTTPS intercepting proxy server.
 type Proxy struct {
@@ -77,6 +78,7 @@ type Proxy struct {
 	requestCount     int64
 	interceptHandler InterceptHandler
 	historyHandler   HistoryHandler
+	findingsHandler  FindingsHandler
 	upstreamProxy    string
 	tlsConfig        *tls.Config
 	logger           *log.Logger
@@ -261,6 +263,13 @@ func (p *Proxy) SetInterceptHandler(h InterceptHandler) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.interceptHandler = h
+}
+
+// SetFindingsHandler sets the handler called when passive scan produces findings.
+func (p *Proxy) SetFindingsHandler(h FindingsHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.findingsHandler = h
 }
 
 // SetScope sets the scope filter.
@@ -829,9 +838,22 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 			}()
 			select {
 			case findings := <-done:
-				if len(findings) > 0 && p.historyDB != nil && id != "" {
-					if err := p.historyDB.AnnotateFindings(id, findings); err != nil {
-						p.logger.Printf("annotate findings error: %v", err)
+				if len(findings) > 0 {
+					if p.historyDB != nil && id != "" {
+						if err := p.historyDB.AnnotateFindings(id, findings); err != nil {
+							p.logger.Printf("annotate findings error: %v", err)
+						}
+						for _, f := range findings {
+							if err := p.historyDB.SaveFinding(f.CheckName, string(f.Severity), f.URL, f.Parameter, f.Payload, f.Evidence, f.Description, "passive"); err != nil {
+								p.logger.Printf("save passive finding: %v", err)
+							}
+						}
+					}
+					p.mu.RLock()
+					fh := p.findingsHandler
+					p.mu.RUnlock()
+					if fh != nil {
+						fh(findings, "passive")
 					}
 					p.logger.Printf("passive scan found %d findings for %s", len(findings), targetURL)
 				}
