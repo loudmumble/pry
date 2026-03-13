@@ -9,6 +9,7 @@ import { SiteMap } from '../Target/SiteMap'
 import { RepeaterTool } from '../Repeater/RepeaterTool'
 import { IntruderTool } from '../Intruder/IntruderTool'
 import { ScannerTool } from '../Scanner/ScannerTool'
+import { CollaboratorTool } from '../Collaborator/CollaboratorTool'
 import { SequencerTool } from '../Sequencer/SequencerTool'
 import { DecoderTool } from '../Decoder/DecoderTool'
 import { ComparerTool } from '../Comparer/ComparerTool'
@@ -23,6 +24,7 @@ import { TrackerTool } from '../Tracker/TrackerTool'
 import { ReportTool } from '../Report/ReportTool'
 
 const toolNames: Record<ToolId, string> = {
+  project: 'Project',
   dashboard: 'Dashboard',
   proxy: 'Proxy',
   target: 'Target',
@@ -31,13 +33,13 @@ const toolNames: Record<ToolId, string> = {
   intruder: 'Intruder',
   macros: 'Macros',
   scanner: 'Scanner',
+  collaborator: 'Collaborator',
   tracker: 'Tracker',
   sequencer: 'Sequencer',
   decoder: 'Decoder',
   comparer: 'Comparer',
   extensions: 'Extensions',
   logger: 'Logger',
-  project: 'Project',
   report: 'Report',
   settings: 'Settings',
 }
@@ -56,6 +58,7 @@ export function AppShell() {
       case 'intruder': component = <IntruderTool />; break
       case 'macros': component = <MacroTool />; break
       case 'scanner': component = <ScannerTool />; break
+      case 'collaborator': component = <CollaboratorTool />; break
       case 'tracker': component = <TrackerTool />; break
       case 'sequencer': component = <SequencerTool />; break
       case 'decoder': component = <DecoderTool />; break

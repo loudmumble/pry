@@ -17,9 +17,11 @@ import {
   Workflow,
   ClipboardCheck,
   FileBarChart,
+  Radio,
 } from 'lucide-react'
 
 export type ToolId =
+  | 'project'
   | 'dashboard'
   | 'proxy'
   | 'target'
@@ -28,13 +30,13 @@ export type ToolId =
   | 'intruder'
   | 'macros'
   | 'scanner'
+  | 'collaborator'
   | 'tracker'
   | 'sequencer'
   | 'decoder'
   | 'comparer'
   | 'extensions'
   | 'logger'
-  | 'project'
   | 'report'
   | 'settings'
 
@@ -45,6 +47,7 @@ interface Tool {
 }
 
 const tools: Tool[] = [
+  { id: 'project', label: 'Project', icon: <FolderOpen size={18} /> },
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
   { id: 'proxy', label: 'Proxy', icon: <Shield size={18} /> },
   { id: 'target', label: 'Target', icon: <Globe size={18} /> },
@@ -53,13 +56,13 @@ const tools: Tool[] = [
   { id: 'intruder', label: 'Intruder', icon: <Crosshair size={18} /> },
   { id: 'macros', label: 'Macros', icon: <Workflow size={18} /> },
   { id: 'scanner', label: 'Scanner', icon: <ScanSearch size={18} /> },
+  { id: 'collaborator', label: 'Collaborator', icon: <Radio size={18} /> },
   { id: 'tracker', label: 'Tracker', icon: <ClipboardCheck size={18} /> },
   { id: 'sequencer', label: 'Sequencer', icon: <Dices size={18} /> },
   { id: 'decoder', label: 'Decoder', icon: <Code size={18} /> },
   { id: 'comparer', label: 'Comparer', icon: <Columns size={18} /> },
   { id: 'extensions', label: 'Extensions', icon: <Puzzle size={18} /> },
   { id: 'logger', label: 'Logger', icon: <ScrollText size={18} /> },
-  { id: 'project', label: 'Project', icon: <FolderOpen size={18} /> },
   { id: 'report', label: 'Report', icon: <FileBarChart size={18} /> },
   { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
 ]

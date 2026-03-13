@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/loudmumble/proteus/pkg/crawler"
+	"github.com/loudmumble/proteus/pkg/interactsh"
 	"github.com/loudmumble/proteus/pkg/logger"
 	"github.com/loudmumble/proteus/pkg/macro"
 	"github.com/loudmumble/proteus/pkg/project"
@@ -132,6 +133,9 @@ type App struct {
 	tracker      *tracker.Tracker
 	trackerMu    sync.Mutex
 	macroHandler *macro.SessionHandler
+
+	collaborator   *interactsh.Client
+	collaboratorMu sync.Mutex
 }
 
 // NewApp creates a new App application struct.
@@ -1455,4 +1459,108 @@ func (a *App) ScanWithProfile(url string, profileName string) ([]scanner.Finding
 
 func (a *App) GetScanProfiles() []scanner.ScanProfile {
 	return scanner.GetProfiles()
+}
+
+// ========== COLLABORATOR (OOB TESTING) ==========
+
+type CollaboratorStatus struct {
+	Registered    bool   `json:"registered"`
+	ServerURL     string `json:"server_url"`
+	CorrelationID string `json:"correlation_id"`
+}
+
+type CollaboratorInteraction struct {
+	Protocol      string `json:"protocol"`
+	FullID        string `json:"full_id"`
+	UniqueID      string `json:"unique_id"`
+	RawRequest    string `json:"raw_request"`
+	RawResponse   string `json:"raw_response"`
+	RemoteAddress string `json:"remote_address"`
+	Timestamp     string `json:"timestamp"`
+}
+
+func (a *App) CollaboratorRegister(serverURL string) error {
+	a.collaboratorMu.Lock()
+	defer a.collaboratorMu.Unlock()
+
+	if a.collaborator != nil && a.collaborator.Registered() {
+		a.collaborator.Deregister()
+	}
+	a.collaborator = interactsh.New(serverURL)
+	return a.collaborator.Register()
+}
+
+func (a *App) CollaboratorDeregister() {
+	a.collaboratorMu.Lock()
+	defer a.collaboratorMu.Unlock()
+
+	if a.collaborator != nil {
+		a.collaborator.Deregister()
+		a.collaborator = nil
+	}
+}
+
+func (a *App) CollaboratorGetStatus() CollaboratorStatus {
+	a.collaboratorMu.Lock()
+	defer a.collaboratorMu.Unlock()
+
+	if a.collaborator == nil {
+		return CollaboratorStatus{}
+	}
+	return CollaboratorStatus{
+		Registered:    a.collaborator.Registered(),
+		ServerURL:     a.collaborator.ServerURL(),
+		CorrelationID: a.collaborator.CorrelationID(),
+	}
+}
+
+func (a *App) CollaboratorPoll() ([]CollaboratorInteraction, error) {
+	a.collaboratorMu.Lock()
+	c := a.collaborator
+	a.collaboratorMu.Unlock()
+
+	if c == nil {
+		return nil, fmt.Errorf("collaborator not registered")
+	}
+
+	interactions, err := c.Poll()
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]CollaboratorInteraction, 0, len(interactions))
+	for _, ix := range interactions {
+		result = append(result, CollaboratorInteraction{
+			Protocol:      ix.Protocol,
+			FullID:        ix.FullID,
+			UniqueID:      ix.UniqueID,
+			RawRequest:    ix.RawRequest,
+			RawResponse:   ix.RawResponse,
+			RemoteAddress: ix.RemoteAddress,
+			Timestamp:     ix.Timestamp.Format(time.RFC3339),
+		})
+	}
+	return result, nil
+}
+
+func (a *App) CollaboratorGeneratePayload(protocol string) string {
+	a.collaboratorMu.Lock()
+	c := a.collaborator
+	a.collaboratorMu.Unlock()
+
+	if c == nil {
+		return ""
+	}
+	return c.GeneratePayload(protocol)
+}
+
+func (a *App) CollaboratorGenerateAllPayloads() map[string]string {
+	a.collaboratorMu.Lock()
+	c := a.collaborator
+	a.collaboratorMu.Unlock()
+
+	if c == nil {
+		return map[string]string{}
+	}
+	return c.GenerateAllPayloads()
 }
