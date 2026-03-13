@@ -237,7 +237,7 @@ export function Dashboard() {
           <h3 className="text-sm font-semibold text-burp-text-bright mb-4">Quick Actions</h3>
           <div className="grid grid-cols-2 gap-3">
             <button
-              onClick={() => !status?.running && startProxy('127.0.0.1', 8080)}
+              onClick={() => !status?.running && startProxy('127.0.0.1', 8888)}
               className={clsx(
                 'flex flex-col items-center gap-2 p-4 rounded-lg border text-xs font-medium transition-all',
                 status?.running

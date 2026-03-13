@@ -49,7 +49,7 @@ interface ProxyStore {
 
 const defaultStatus: main.ProxyStatus = {
   running: false,
-  port: 8080,
+  port: 8888,
   addr: '127.0.0.1',
   intercept_enabled: false,
   request_count: 0,

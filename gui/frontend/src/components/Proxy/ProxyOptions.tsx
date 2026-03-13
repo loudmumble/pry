@@ -134,7 +134,7 @@ export function ProxyOptions() {
             <tbody>
               <tr className="border-t border-burp-border">
                 <td className="px-3 py-2 font-mono text-burp-text">127.0.0.1</td>
-                <td className="px-3 py-2 font-mono text-burp-text">8080</td>
+                <td className="px-3 py-2 font-mono text-burp-text">8888</td>
                 <td className="px-3 py-2">
                   <span className="text-burp-status-2xx">●</span>
                 </td>

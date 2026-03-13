@@ -6,7 +6,7 @@ import { useProxyStore } from '../../store/proxyStore'
 export function TitleBar() {
   const { status, startProxy, stopProxy, setInterceptEnabled } = useProxyStore()
   const [addr, setAddr] = useState('127.0.0.1')
-  const [port, setPort] = useState('8080')
+  const [port, setPort] = useState('8888')
 
   const handleToggleProxy = async () => {
     if (status?.running) {
@@ -66,7 +66,7 @@ export function TitleBar() {
           value={port}
           onChange={(e) => setPort(e.target.value)}
           className="w-16 text-xs bg-burp-bg border border-burp-border rounded px-2 py-1 text-burp-text focus:border-burp-accent focus:outline-none font-mono"
-          placeholder="8080"
+          placeholder="8888"
         />
 
         {/* Start/Stop */}

@@ -55,7 +55,7 @@ function SettingRow({ label, children }: { label: string; children: React.ReactN
 function ProxySettings() {
   const { status } = useProxyStore()
   const [addr, setAddr] = useState(status.addr || '127.0.0.1')
-  const [port, setPort] = useState(String(status.port || 8080))
+  const [port, setPort] = useState(String(status.port || 8888))
 
   return (
     <div className="max-w-xl space-y-6">
