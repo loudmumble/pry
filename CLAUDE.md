@@ -52,19 +52,23 @@ CGO_ENABLED=0 go build -o build/proteus .  # Manual
 # IMPORTANT: Do NOT run `go build ./gui/...` from repo root.
 # gui/ is a separate Go module. These are the correct commands:
 
-# One-time: install Linux system deps (Debian/Kali/Ubuntu)
-make install-gui-deps          # sudo apt install libgtk-3-dev libwebkit2gtk-4.0-dev
+# One-time: install Linux system deps (auto-detects webkit version)
+make install-gui-deps          # Installs libgtk-3-dev + libwebkit2gtk-4.0-dev or 4.1-dev
 
-# Build GUI (builds React frontend then Go binary)
+# Build GUI (auto-detects webkit version, builds React frontend then Go binary)
 make build-gui                 # → build/proteus-gui
 
 # Manual steps:
 cd gui/frontend && npm install && npm run build
 cd gui && go build -tags desktop,production -o ../build/proteus-gui .
+# On Kali/Ubuntu 24+ (only webkit2gtk-4.1 available):
+cd gui && go build -tags desktop,production,webkit2_41 -o ../build/proteus-gui .
 
 # Alternative (Wails CLI):
 go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
 cd gui && $(go env GOPATH)/bin/wails build
+# On Kali/Ubuntu 24+ add: -tags webkit2_41
+cd gui && $(go env GOPATH)/bin/wails build -tags webkit2_41
 ```
 
 ### Test + Clean
@@ -88,7 +92,7 @@ make clean
 ## Hard Rules
 
 - No CGO for CLI — static binary (CGO_ENABLED=0)
-- GUI needs GTK3 + WebKit2GTK on Linux (system libs)
+- GUI needs GTK3 + WebKit2GTK on Linux (4.0 or 4.1 — use `-tags webkit2_41` for 4.1)
 - No Docker — runs directly on host
 - No Python — Go only
 - Secrets from env only

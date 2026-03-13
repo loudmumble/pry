@@ -7,7 +7,14 @@ BUILD_DIR    := build
 VERSION      := 0.1.0
 LDFLAGS      := -s -w -X github.com/loudmumble/proteus/internal/config.Version=$(VERSION)
 GUI_LDFLAGS  := -s -w
-GUI_TAGS     := desktop,production
+# Auto-detect webkit2gtk: prefer 4.0, fall back to 4.1 (Kali/Ubuntu 24+)
+HAS_WEBKIT40 := $(shell pkg-config --exists webkit2gtk-4.0 2>/dev/null && echo yes)
+GUI_TAGS_BASE := desktop,production
+ifdef HAS_WEBKIT40
+GUI_TAGS     := $(GUI_TAGS_BASE)
+else
+GUI_TAGS     := $(GUI_TAGS_BASE),webkit2_41
+endif
 
 # ─────────────────────────────────────────────
 # CLI (CGO_ENABLED=0, fully static)
@@ -33,8 +40,11 @@ build-darwin:
 # ─────────────────────────────────────────────
 # GUI (Wails v2 desktop — requires GTK3+WebKit)
 # ─────────────────────────────────────────────
-# System deps (Debian/Kali/Ubuntu):
+# System deps (Debian/Ubuntu <24):
 #   sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+# System deps (Kali/Ubuntu 24+) — webkit2gtk-4.0 unavailable:
+#   sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+#   Build auto-detects and adds -tags webkit2_41
 # macOS: no extra deps needed (WebKit is built-in)
 
 build-frontend:
@@ -59,9 +69,15 @@ install-wails:
 	go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
 	@echo "Run: cd gui && \$$(go env GOPATH)/bin/wails build"
 
-# Install Linux GTK/WebKit system dependencies
+# Install Linux GTK/WebKit system dependencies (auto-detects available version)
 install-gui-deps:
-	sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+	@if apt-cache show libwebkit2gtk-4.0-dev >/dev/null 2>&1; then \
+		echo "Installing webkit2gtk-4.0-dev..."; \
+		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev; \
+	else \
+		echo "webkit2gtk-4.0 not available — installing 4.1 (Kali/Ubuntu 24+)..."; \
+		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev; \
+	fi
 
 # Build both CLI and GUI
 all: build-local build-gui
