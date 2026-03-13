@@ -1,12 +1,12 @@
 .PHONY: build build-local build-linux build-darwin build-gui build-gui-linux \
-        build-frontend install-gui-deps test clean all
+        build-frontend install-gui-deps install test clean all
 
 BINARY_NAME  := proteus
 GUI_NAME     := proteus-gui
 BUILD_DIR    := build
 VERSION      := 0.1.0
 LDFLAGS      := -s -w -X github.com/loudmumble/proteus/internal/config.Version=$(VERSION)
-GUI_LDFLAGS  := -s -w
+GUI_LDFLAGS  := -s -w -X github.com/loudmumble/proteus/internal/config.Version=$(VERSION)
 # Auto-detect webkit2gtk: prefer 4.0, fall back to 4.1 (Kali/Ubuntu 24+)
 HAS_WEBKIT40 := $(shell pkg-config --exists webkit2gtk-4.0 2>/dev/null && echo yes)
 GUI_TAGS_BASE := desktop,production
@@ -71,6 +71,10 @@ install-wails:
 
 # Install Linux GTK/WebKit system dependencies (auto-detects available version)
 install-gui-deps:
+	@if ! command -v apt-get >/dev/null 2>&1; then \
+		echo "Error: install-gui-deps requires apt (Debian/Ubuntu/Kali). Install GTK3+WebKit2GTK manually."; \
+		exit 1; \
+	fi
 	@if apt-cache show libwebkit2gtk-4.0-dev >/dev/null 2>&1; then \
 		echo "Installing webkit2gtk-4.0-dev..."; \
 		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev; \
@@ -78,6 +82,11 @@ install-gui-deps:
 		echo "webkit2gtk-4.0 not available — installing 4.1 (Kali/Ubuntu 24+)..."; \
 		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev; \
 	fi
+
+# Install CLI binary to system PATH
+install: build-local
+	install -m 755 $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/$(BINARY_NAME)
+	@echo "Installed: /usr/local/bin/$(BINARY_NAME)"
 
 # Build both CLI and GUI
 all: build-local build-gui
@@ -87,7 +96,7 @@ all: build-local build-gui
 # ─────────────────────────────────────────────
 
 test:
-	go test ./cmd/... ./internal/... -v -count=1
+	go test ./cmd/... ./internal/... ./pkg/... -v -count=1
 
 clean:
 	rm -rf $(BUILD_DIR)
