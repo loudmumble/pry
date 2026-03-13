@@ -155,7 +155,15 @@ function ScopeEditor({
 
         <div className="mt-4 pt-4 border-t border-burp-border flex items-center gap-3">
           <button
-            onClick={() => useToastStore.getState().addToast('Scope applied', 'success')}
+            onClick={async () => {
+              try {
+                const { SetScopePatterns } = await import('../../../wailsjs/go/main/App')
+                await SetScopePatterns(includeRules.filter(Boolean))
+                useToastStore.getState().addToast('Scope applied', 'success')
+              } catch (e) {
+                useToastStore.getState().addToast(`Failed to apply scope: ${e}`, 'error')
+              }
+            }}
             className="burp-btn text-xs py-1.5 px-4 flex items-center gap-1.5"
           >
             <CheckCircle size={13} />

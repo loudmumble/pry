@@ -1,8 +1,32 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
-import { GetCACertPEM, GetCAFingerprint, ExportCACert } from '../../../wailsjs/go/main/App'
+import { GetCACertPEM, GetCAFingerprint, ExportCACert, SaveSettings, LoadSettings } from '../../../wailsjs/go/main/App'
 import { useProxyStore } from '../../store/proxyStore'
 import { useToastStore } from '../../store/toastStore'
+
+interface AppSettings {
+  proxy_addr: string
+  proxy_port: number
+  scan_concurrency: number
+  scan_timeout: number
+  passive_scan: boolean
+  oob_server_url: string
+  upstream_type: string
+  upstream_proxy: string
+  ssl_verify: boolean
+  follow_redirects: boolean
+  max_redirects: number
+  cookie_jar: boolean
+  session_tokens: string[]
+  request_timeout: number
+  max_connections: number
+  dns_mode: string
+  custom_dns: string
+  font_size: number
+  show_timestamps: boolean
+  auto_scroll: boolean
+  [key: string]: unknown
+}
 
 type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display'
 
@@ -80,14 +104,26 @@ function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (
   )
 }
 
-function SaveButton() {
+function SaveButton({ onSave }: { onSave: () => Promise<void> }) {
+  const [saving, setSaving] = useState(false)
   return (
     <div className="pt-2">
       <button
-        onClick={() => useToastStore.getState().addToast('Settings saved', 'success')}
-        className="burp-btn text-xs py-1.5 px-4"
+        onClick={async () => {
+          setSaving(true)
+          try {
+            await onSave()
+            useToastStore.getState().addToast('Settings saved', 'success')
+          } catch (e) {
+            useToastStore.getState().addToast(`Failed to save: ${e}`, 'error')
+          } finally {
+            setSaving(false)
+          }
+        }}
+        disabled={saving}
+        className="burp-btn text-xs py-1.5 px-4 disabled:opacity-50"
       >
-        Save Settings
+        {saving ? 'Saving...' : 'Save Settings'}
       </button>
     </div>
   )
@@ -99,6 +135,22 @@ function ProxySettings() {
   const { status } = useProxyStore()
   const [addr, setAddr] = useState(status?.addr || '127.0.0.1')
   const [port, setPort] = useState(status?.port ? String(status.port) : '8888')
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.proxy_addr) setAddr(s.proxy_addr)
+      if (s.proxy_port) setPort(String(s.proxy_port))
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    await SaveSettings({
+      ...current,
+      proxy_addr: addr,
+      proxy_port: parseInt(port) || 8888,
+    })
+  }
 
   return (
     <div className="max-w-xl space-y-6">
@@ -120,6 +172,7 @@ function ProxySettings() {
           />
         </SettingRow>
       </div>
+      <SaveButton onSave={handleSave} />
     </div>
   )
 }
@@ -203,6 +256,26 @@ function ScannerSettings() {
   const [passiveScan, setPassiveScan] = useState(false)
   const [oobServerUrl, setOobServerUrl] = useState('')
 
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.scan_concurrency) setConcurrency(s.scan_concurrency)
+      if (s.scan_timeout) setScanTimeout(s.scan_timeout)
+      if (s.passive_scan !== undefined) setPassiveScan(s.passive_scan)
+      if (s.oob_server_url) setOobServerUrl(s.oob_server_url)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    await SaveSettings({
+      ...current,
+      scan_concurrency: concurrency,
+      scan_timeout: scanTimeout,
+      passive_scan: passiveScan,
+      oob_server_url: oobServerUrl,
+    })
+  }
+
   return (
     <div className="max-w-xl space-y-6">
       <div>
@@ -248,7 +321,7 @@ function ScannerSettings() {
         </SettingRow>
       </div>
 
-      <SaveButton />
+      <SaveButton onSave={handleSave} />
     </div>
   )
 }
@@ -262,6 +335,37 @@ function NetworkSettings() {
   const [sslVerify, setSslVerify] = useState(true)
   const [followRedirects, setFollowRedirects] = useState(true)
   const [maxRedirects, setMaxRedirects] = useState(10)
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.upstream_type) setProxyType(s.upstream_type as 'none' | 'http' | 'socks5')
+      if (s.upstream_proxy) {
+        const parts = s.upstream_proxy.split(':')
+        if (parts.length >= 2) {
+          setProxyHost(parts.slice(0, -1).join(':'))
+          setProxyPort(parts[parts.length - 1])
+        } else {
+          setProxyHost(s.upstream_proxy)
+        }
+      }
+      if (s.ssl_verify !== undefined) setSslVerify(s.ssl_verify)
+      if (s.follow_redirects !== undefined) setFollowRedirects(s.follow_redirects)
+      if (s.max_redirects !== undefined) setMaxRedirects(s.max_redirects)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const upstreamProxy = proxyHost && proxyPort ? `${proxyHost}:${proxyPort}` : ''
+    await SaveSettings({
+      ...current,
+      upstream_type: proxyType,
+      upstream_proxy: upstreamProxy,
+      ssl_verify: sslVerify,
+      follow_redirects: followRedirects,
+      max_redirects: maxRedirects,
+    })
+  }
 
   return (
     <div className="max-w-xl space-y-6">
@@ -327,7 +431,7 @@ function NetworkSettings() {
         )}
       </div>
 
-      <SaveButton />
+      <SaveButton onSave={handleSave} />
     </div>
   )
 }
@@ -339,6 +443,22 @@ function SessionSettings() {
   const [macroExecution, setMacroExecution] = useState(false)
   const [tokens, setTokens] = useState<string[]>(['session', 'token', 'csrf'])
   const [newToken, setNewToken] = useState('')
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.cookie_jar !== undefined) setCookieJar(s.cookie_jar)
+      if (s.session_tokens) setTokens(s.session_tokens)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    await SaveSettings({
+      ...current,
+      cookie_jar: cookieJar,
+      session_tokens: tokens,
+    })
+  }
 
   const addToken = () => {
     const trimmed = newToken.trim()
@@ -403,7 +523,7 @@ function SessionSettings() {
         </div>
       </div>
 
-      <SaveButton />
+      <SaveButton onSave={handleSave} />
     </div>
   )
 }
@@ -415,6 +535,26 @@ function ConnectionSettings() {
   const [maxConnections, setMaxConnections] = useState(10)
   const [dnsMode, setDnsMode] = useState<'system' | 'custom'>('system')
   const [customDns, setCustomDns] = useState('8.8.8.8')
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.request_timeout) setRequestTimeout(s.request_timeout)
+      if (s.max_connections) setMaxConnections(s.max_connections)
+      if (s.dns_mode) setDnsMode(s.dns_mode as 'system' | 'custom')
+      if (s.custom_dns) setCustomDns(s.custom_dns)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    await SaveSettings({
+      ...current,
+      request_timeout: requestTimeout,
+      max_connections: maxConnections,
+      dns_mode: dnsMode,
+      custom_dns: customDns,
+    })
+  }
 
   return (
     <div className="max-w-xl space-y-6">
@@ -478,7 +618,7 @@ function ConnectionSettings() {
         )}
       </div>
 
-      <SaveButton />
+      <SaveButton onSave={handleSave} />
     </div>
   )
 }
@@ -489,6 +629,24 @@ function DisplaySettings() {
   const [fontSize, setFontSize] = useState<number>(13)
   const [showTimestamps, setShowTimestamps] = useState(true)
   const [autoScroll, setAutoScroll] = useState(true)
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.font_size) setFontSize(s.font_size)
+      if (s.show_timestamps !== undefined) setShowTimestamps(s.show_timestamps)
+      if (s.auto_scroll !== undefined) setAutoScroll(s.auto_scroll)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    await SaveSettings({
+      ...current,
+      font_size: fontSize,
+      show_timestamps: showTimestamps,
+      auto_scroll: autoScroll,
+    })
+  }
 
   return (
     <div className="max-w-xl space-y-6">
@@ -535,7 +693,7 @@ function DisplaySettings() {
         </SettingRow>
       </div>
 
-      <SaveButton />
+      <SaveButton onSave={handleSave} />
     </div>
   )
 }

@@ -1,90 +1,83 @@
-import { useState } from 'react'
-import { Plus, Upload, CheckCircle } from 'lucide-react'
-import { Modal } from '../Common/Modal'
+import { useState, useEffect, useCallback } from 'react'
+import { Upload, FolderOpen, CheckCircle, RefreshCw } from 'lucide-react'
+import { GetBChecks, ImportBCheckFiles, ImportBCheckDir, ToggleBCheck, DeleteBCheck } from '../../../wailsjs/go/main/App'
+import { useToastStore } from '../../store/toastStore'
 import clsx from 'clsx'
 
-interface BCheck {
-  id: string
+interface BCheckInfo {
   name: string
   author: string
   description: string
   tags: string[]
   enabled: boolean
-  content: string
+  file_path: string
 }
 
-const SAMPLE_BCHECK = `metadata:
-  language: v2-beta
-  name: "My BCheck"
-  description: "Checks for XSS in URL parameters"
-  author: "Proteus User"
-  tags: xss
-
-given request then
-  if {latest.response} matches "alert(" then
-    report issue:
-      severity: high
-      confidence: firm
-      detail: "Possible XSS detected"
-      remediation: "Sanitize user input"
-  end if
-`
-
 export function BChecks() {
-  const [bchecks, setBchecks] = useState<BCheck[]>([])
-  const [showAddModal, setShowAddModal] = useState(false)
-  const [newContent, setNewContent] = useState(SAMPLE_BCHECK)
-  const [selectedBCheck, setSelectedBCheck] = useState<BCheck | null>(null)
+  const [bchecks, setBchecks] = useState<BCheckInfo[]>([])
+  const [selectedBCheck, setSelectedBCheck] = useState<BCheckInfo | null>(null)
+  const [loading, setLoading] = useState(false)
+  const addToast = useToastStore((s) => s.addToast)
 
-  const handleAdd = () => {
-    // Parse YAML name
-    const nameMatch = newContent.match(/name:\s+"?([^"\n]+)"?/)
-    const authorMatch = newContent.match(/author:\s+"?([^"\n]+)"?/)
-    const descMatch = newContent.match(/description:\s+"?([^"\n]+)"?/)
-    const tagsMatch = newContent.match(/tags:\s+([^\n]+)/)
-
-    const bc: BCheck = {
-      id: `bc-${Date.now()}`,
-      name: nameMatch?.[1] || 'Untitled BCheck',
-      author: authorMatch?.[1] || 'Unknown',
-      description: descMatch?.[1] || '',
-      tags: tagsMatch?.[1]?.split(',').map((t) => t.trim()) || [],
-      enabled: true,
-      content: newContent,
+  const refresh = useCallback(async () => {
+    try {
+      const items = await GetBChecks()
+      setBchecks(items || [])
+    } catch (e) {
+      addToast(`Failed to load BChecks: ${e}`, 'error')
     }
+  }, [addToast])
 
-    setBchecks((prev) => [...prev, bc])
-    setShowAddModal(false)
-    setNewContent(SAMPLE_BCHECK)
-  }
+  useEffect(() => { refresh() }, [refresh])
 
-  const toggleBCheck = (id: string) => {
-    setBchecks((prev) =>
-      prev.map((bc) => (bc.id === id ? { ...bc, enabled: !bc.enabled } : bc))
-    )
-  }
-
-  const deleteBCheck = (id: string) => {
-    setBchecks((prev) => prev.filter((bc) => bc.id !== id))
-    if (selectedBCheck?.id === id) setSelectedBCheck(null)
-  }
-
-  const handleLoadFile = () => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = '.yaml,.yml'
-    input.onchange = (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0]
-      if (file) {
-        const reader = new FileReader()
-        reader.onload = (ev) => {
-          setNewContent(ev.target?.result as string || SAMPLE_BCHECK)
-          setShowAddModal(true)
-        }
-        reader.readAsText(file)
+  const handleImportFiles = async () => {
+    setLoading(true)
+    try {
+      const count = await ImportBCheckFiles()
+      if (count > 0) {
+        addToast(`Imported ${count} BCheck file(s)`, 'success')
+        await refresh()
       }
+    } catch (e) {
+      addToast(`Import failed: ${e}`, 'error')
+    } finally {
+      setLoading(false)
     }
-    input.click()
+  }
+
+  const handleImportDir = async () => {
+    setLoading(true)
+    try {
+      const count = await ImportBCheckDir()
+      if (count > 0) {
+        addToast(`Imported ${count} BCheck(s) from directory`, 'success')
+        await refresh()
+      }
+    } catch (e) {
+      addToast(`Import failed: ${e}`, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleToggle = async (name: string, enabled: boolean) => {
+    try {
+      await ToggleBCheck(name, !enabled)
+      await refresh()
+    } catch (e) {
+      addToast(`Toggle failed: ${e}`, 'error')
+    }
+  }
+
+  const handleDelete = async (name: string) => {
+    try {
+      await DeleteBCheck(name)
+      if (selectedBCheck?.name === name) setSelectedBCheck(null)
+      await refresh()
+      addToast('BCheck deleted', 'success')
+    } catch (e) {
+      addToast(`Delete failed: ${e}`, 'error')
+    }
   }
 
   return (
@@ -92,18 +85,28 @@ export function BChecks() {
       {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
         <button
-          onClick={() => { setNewContent(SAMPLE_BCHECK); setShowAddModal(true) }}
-          className="burp-btn flex items-center gap-1.5 text-xs py-1"
-        >
-          <Plus size={12} />
-          Add BCheck
-        </button>
-        <button
-          onClick={handleLoadFile}
-          className="burp-btn flex items-center gap-1.5 text-xs py-1"
+          onClick={handleImportFiles}
+          disabled={loading}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1 disabled:opacity-50"
         >
           <Upload size={12} />
-          Load File
+          Import Files
+        </button>
+        <button
+          onClick={handleImportDir}
+          disabled={loading}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1 disabled:opacity-50"
+        >
+          <FolderOpen size={12} />
+          Import Directory
+        </button>
+        <button
+          onClick={() => refresh()}
+          disabled={loading}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1 disabled:opacity-50"
+        >
+          <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
+          Refresh
         </button>
         <span className="ml-auto text-xs text-burp-text-muted">{bchecks.length} BChecks</span>
       </div>
@@ -113,23 +116,24 @@ export function BChecks() {
         {bchecks.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-4 text-burp-text-muted">
             <div className="text-sm">No BChecks loaded</div>
-            <div className="text-xs">Add YAML-based active scan checks</div>
+            <div className="text-xs">Import YAML-based active scan checks</div>
             <button
-              onClick={() => { setNewContent(SAMPLE_BCHECK); setShowAddModal(true) }}
-              className="burp-btn-accent text-xs py-1 flex items-center gap-1.5"
+              onClick={handleImportFiles}
+              disabled={loading}
+              className="burp-btn-accent text-xs py-1 flex items-center gap-1.5 disabled:opacity-50"
             >
-              <Plus size={12} />
-              Add First BCheck
+              <Upload size={12} />
+              Import BCheck Files
             </button>
           </div>
         ) : (
           <div className="p-3 space-y-2">
             {bchecks.map((bc) => (
               <div
-                key={bc.id}
+                key={bc.name}
                 className={clsx(
                   'bg-burp-panel border rounded-lg p-3 cursor-pointer transition-colors hover:border-burp-accent/40',
-                  selectedBCheck?.id === bc.id ? 'border-burp-accent' : 'border-burp-border'
+                  selectedBCheck?.name === bc.name ? 'border-burp-accent' : 'border-burp-border'
                 )}
                 onClick={() => setSelectedBCheck(bc)}
               >
@@ -138,7 +142,7 @@ export function BChecks() {
                     <input
                       type="checkbox"
                       checked={bc.enabled}
-                      onChange={(e) => { e.stopPropagation(); toggleBCheck(bc.id) }}
+                      onChange={(e) => { e.stopPropagation(); handleToggle(bc.name, bc.enabled) }}
                       className="accent-burp-accent mt-0.5"
                     />
                     <div>
@@ -149,7 +153,7 @@ export function BChecks() {
                   <div className="flex items-center gap-2">
                     {bc.enabled && <CheckCircle size={14} className="text-burp-status-2xx" />}
                     <button
-                      onClick={(e) => { e.stopPropagation(); deleteBCheck(bc.id) }}
+                      onClick={(e) => { e.stopPropagation(); handleDelete(bc.name) }}
                       className="text-xs text-burp-text-muted hover:text-burp-method-delete"
                     >
                       ×
@@ -159,7 +163,7 @@ export function BChecks() {
                 {bc.description && (
                   <p className="text-xs text-burp-text-muted mt-1 ml-6">{bc.description}</p>
                 )}
-                {bc.tags.length > 0 && (
+                {bc.tags && bc.tags.length > 0 && (
                   <div className="flex gap-1 mt-2 ml-6">
                     {bc.tags.map((tag) => (
                       <span key={tag} className="px-1.5 py-0.5 bg-burp-selected rounded text-[10px] text-burp-text-muted">
@@ -173,29 +177,6 @@ export function BChecks() {
           </div>
         )}
       </div>
-
-      {/* Add BCheck modal */}
-      <Modal
-        isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        title="Add BCheck"
-        width="max-w-3xl"
-      >
-        <div className="space-y-3">
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">BCheck YAML</label>
-            <textarea
-              value={newContent}
-              onChange={(e) => setNewContent(e.target.value)}
-              className="burp-input w-full h-64 text-xs font-mono resize-none"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button onClick={() => setShowAddModal(false)} className="burp-btn text-xs py-1">Cancel</button>
-            <button onClick={handleAdd} className="burp-btn-accent text-xs py-1">Add BCheck</button>
-          </div>
-        </div>
-      </Modal>
     </div>
   )
 }

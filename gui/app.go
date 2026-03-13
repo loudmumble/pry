@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -113,6 +114,30 @@ type ExtensionInfo struct {
 	HasErrors   bool   `json:"has_errors"`
 }
 
+// AppSettings holds user-configurable settings persisted to ~/.proteus/settings.json.
+type AppSettings struct {
+	ProxyAddr       string   `json:"proxy_addr"`
+	ProxyPort       int      `json:"proxy_port"`
+	ScanConcurrency int      `json:"scan_concurrency"`
+	ScanTimeout     int      `json:"scan_timeout"`
+	PassiveScan     bool     `json:"passive_scan"`
+	OOBServerURL    string   `json:"oob_server_url"`
+	UpstreamProxy   string   `json:"upstream_proxy"`
+	UpstreamType    string   `json:"upstream_type"` // none, http, socks5
+	SSLVerify       bool     `json:"ssl_verify"`
+	FollowRedirects bool     `json:"follow_redirects"`
+	MaxRedirects    int      `json:"max_redirects"`
+	CookieJar       bool     `json:"cookie_jar"`
+	SessionTokens   []string `json:"session_tokens"`
+	RequestTimeout  int      `json:"request_timeout"`
+	MaxConnections  int      `json:"max_connections"`
+	DNSMode         string   `json:"dns_mode"` // system, custom
+	CustomDNS       string   `json:"custom_dns"`
+	FontSize        int      `json:"font_size"`
+	ShowTimestamps  bool     `json:"show_timestamps"`
+	AutoScroll      bool     `json:"auto_scroll"`
+}
+
 // App is the main application struct bound to the Wails frontend.
 type App struct {
 	ctx context.Context
@@ -147,6 +172,11 @@ type App struct {
 	tracker      *tracker.Tracker
 	trackerMu    sync.Mutex
 	macroHandler *macro.SessionHandler
+	settings     AppSettings
+
+	bcheckMu      sync.Mutex
+	bcheckEnabled map[string]bool
+	bcheckFiles   map[string]string
 
 	collaborator   *interactsh.Client
 	collaboratorMu sync.Mutex
@@ -161,6 +191,8 @@ func NewApp() *App {
 		extRegistry:            extensions.NewRegistry(),
 		marketClient:           marketplace.NewClient(),
 		logger:                 logger.New(10000),
+		bcheckEnabled:          make(map[string]bool),
+		bcheckFiles:            make(map[string]string),
 	}
 }
 
@@ -208,6 +240,28 @@ func (a *App) startup(ctx context.Context) {
 	} else {
 		a.bchecks = bchecks
 	}
+
+	// Build bcheck metadata maps
+	a.bcheckMu.Lock()
+	for _, bc := range a.bchecks {
+		a.bcheckEnabled[bc.Metadata.Name] = true
+	}
+	bcheckEntries, _ := os.ReadDir(bcheckDir)
+	for _, entry := range bcheckEntries {
+		if entry.IsDir() {
+			continue
+		}
+		fp := filepath.Join(bcheckDir, entry.Name())
+		parsed, perr := bcheck.ParseFile(fp)
+		if perr != nil {
+			continue
+		}
+		a.bcheckFiles[parsed.Metadata.Name] = fp
+	}
+	a.bcheckMu.Unlock()
+
+	// Load persisted settings
+	a.settings = a.LoadSettings()
 }
 
 // shutdown is called when the app is closing.
@@ -230,6 +284,8 @@ func (a *App) shutdown(ctx context.Context) {
 		cancel()
 	}
 	a.attacksMu.Unlock()
+
+	a.SaveSettings(a.settings)
 }
 
 // ========== PROXY CONTROL ==========
@@ -1729,4 +1785,261 @@ func (a *App) CollaboratorGenerateAllPayloads() map[string]string {
 		return map[string]string{}
 	}
 	return c.GenerateAllPayloads()
+}
+
+// ========== SETTINGS PERSISTENCE ==========
+
+func (a *App) settingsPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".proteus", "settings.json")
+}
+
+func (a *App) SaveSettings(s AppSettings) error {
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal settings: %w", err)
+	}
+	dir := filepath.Dir(a.settingsPath())
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("create settings dir: %w", err)
+	}
+	if err := os.WriteFile(a.settingsPath(), data, 0644); err != nil {
+		return fmt.Errorf("write settings: %w", err)
+	}
+	a.settings = s
+	return nil
+}
+
+func (a *App) LoadSettings() AppSettings {
+	defaults := AppSettings{
+		ProxyAddr:       "127.0.0.1",
+		ProxyPort:       8888,
+		ScanConcurrency: 10,
+		ScanTimeout:     30,
+		SSLVerify:       true,
+		FollowRedirects: true,
+		MaxRedirects:    10,
+		CookieJar:       true,
+		SessionTokens:   []string{"session", "token", "csrf"},
+		RequestTimeout:  30,
+		MaxConnections:  10,
+		DNSMode:         "system",
+		CustomDNS:       "8.8.8.8",
+		FontSize:        13,
+		ShowTimestamps:  true,
+		AutoScroll:      true,
+	}
+
+	data, err := os.ReadFile(a.settingsPath())
+	if err != nil {
+		a.settings = defaults
+		return defaults
+	}
+
+	var s AppSettings
+	if err := json.Unmarshal(data, &s); err != nil {
+		a.settings = defaults
+		return defaults
+	}
+
+	a.settings = s
+	return s
+}
+
+// ========== BCHECK MANAGEMENT ==========
+
+type BCheckInfo struct {
+	Name        string   `json:"name"`
+	Author      string   `json:"author"`
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+	Enabled     bool     `json:"enabled"`
+	FilePath    string   `json:"file_path"`
+}
+
+func (a *App) GetBChecks() []BCheckInfo {
+	a.bcheckMu.Lock()
+	defer a.bcheckMu.Unlock()
+
+	result := make([]BCheckInfo, 0, len(a.bchecks))
+	for _, bc := range a.bchecks {
+		var tags []string
+		if bc.Metadata.Tags != "" {
+			for _, t := range strings.Split(bc.Metadata.Tags, ",") {
+				trimmed := strings.TrimSpace(t)
+				if trimmed != "" {
+					tags = append(tags, trimmed)
+				}
+			}
+		}
+		if tags == nil {
+			tags = []string{}
+		}
+
+		enabled := a.bcheckEnabled[bc.Metadata.Name]
+		fp := a.bcheckFiles[bc.Metadata.Name]
+
+		result = append(result, BCheckInfo{
+			Name:        bc.Metadata.Name,
+			Author:      bc.Metadata.Author,
+			Description: bc.Metadata.Description,
+			Tags:        tags,
+			Enabled:     enabled,
+			FilePath:    fp,
+		})
+	}
+	return result
+}
+
+func (a *App) bcheckDestDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".proteus", "bchecks")
+}
+
+func (a *App) copyFileToBCheckDir(src string) (string, error) {
+	destDir := a.bcheckDestDir()
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return "", fmt.Errorf("create bchecks dir: %w", err)
+	}
+
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return "", fmt.Errorf("open source: %w", err)
+	}
+	defer srcFile.Close()
+
+	destPath := filepath.Join(destDir, filepath.Base(src))
+	destFile, err := os.Create(destPath)
+	if err != nil {
+		return "", fmt.Errorf("create dest: %w", err)
+	}
+	defer destFile.Close()
+
+	if _, err := io.Copy(destFile, srcFile); err != nil {
+		return "", fmt.Errorf("copy file: %w", err)
+	}
+	return destPath, nil
+}
+
+func (a *App) ImportBCheckFiles() (int, error) {
+	files, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select BCheck Files",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "BCheck YAML", Pattern: "*.yaml;*.yml"},
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("file dialog: %w", err)
+	}
+
+	count := 0
+	a.bcheckMu.Lock()
+	defer a.bcheckMu.Unlock()
+
+	for _, f := range files {
+		bc, perr := bcheck.ParseFile(f)
+		if perr != nil {
+			continue
+		}
+		destPath, cerr := a.copyFileToBCheckDir(f)
+		if cerr != nil {
+			continue
+		}
+		a.bchecks = append(a.bchecks, bc)
+		a.bcheckEnabled[bc.Metadata.Name] = true
+		a.bcheckFiles[bc.Metadata.Name] = destPath
+		count++
+	}
+	return count, nil
+}
+
+func (a *App) ImportBCheckDir() (int, error) {
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select BCheck Directory",
+	})
+	if err != nil {
+		return 0, fmt.Errorf("directory dialog: %w", err)
+	}
+	if dir == "" {
+		return 0, nil
+	}
+
+	parsed, err := bcheck.ParseDir(dir)
+	if err != nil {
+		return 0, fmt.Errorf("parse bcheck dir: %w", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, fmt.Errorf("read dir: %w", err)
+	}
+
+	nameToFile := make(map[string]string)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(entry.Name())
+		if !strings.HasSuffix(ext, ".yaml") && !strings.HasSuffix(ext, ".yml") {
+			continue
+		}
+		fp := filepath.Join(dir, entry.Name())
+		bc, perr := bcheck.ParseFile(fp)
+		if perr != nil {
+			continue
+		}
+		nameToFile[bc.Metadata.Name] = fp
+	}
+
+	count := 0
+	a.bcheckMu.Lock()
+	defer a.bcheckMu.Unlock()
+
+	for _, bc := range parsed {
+		srcPath, ok := nameToFile[bc.Metadata.Name]
+		if !ok {
+			continue
+		}
+		destPath, cerr := a.copyFileToBCheckDir(srcPath)
+		if cerr != nil {
+			continue
+		}
+		a.bchecks = append(a.bchecks, bc)
+		a.bcheckEnabled[bc.Metadata.Name] = true
+		a.bcheckFiles[bc.Metadata.Name] = destPath
+		count++
+	}
+	return count, nil
+}
+
+func (a *App) ToggleBCheck(name string, enabled bool) {
+	a.bcheckMu.Lock()
+	defer a.bcheckMu.Unlock()
+	a.bcheckEnabled[name] = enabled
+}
+
+func (a *App) DeleteBCheck(name string) error {
+	a.bcheckMu.Lock()
+	defer a.bcheckMu.Unlock()
+
+	idx := -1
+	for i, bc := range a.bchecks {
+		if bc.Metadata.Name == name {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return fmt.Errorf("bcheck not found: %s", name)
+	}
+
+	a.bchecks = append(a.bchecks[:idx], a.bchecks[idx+1:]...)
+
+	if fp, ok := a.bcheckFiles[name]; ok {
+		os.Remove(fp)
+		delete(a.bcheckFiles, name)
+	}
+	delete(a.bcheckEnabled, name)
+
+	return nil
 }
