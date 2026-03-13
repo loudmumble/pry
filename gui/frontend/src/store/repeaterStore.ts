@@ -117,13 +117,13 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
       const url = tab.url || `http://${host}${path}`
 
-      const req: main.RepeatRequest = {
+      const req = new main.RepeatRequest({
         method,
         url,
         headers,
         body,
         timeout: 30,
-      }
+      })
 
       const response = await SendRepeat(req)
 

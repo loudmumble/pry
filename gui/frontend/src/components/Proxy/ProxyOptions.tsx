@@ -70,7 +70,7 @@ export function ProxyOptions() {
 
   const handleAddRule = async () => {
     try {
-      await AddMatchReplaceRule(newRule as proxy.MatchReplaceRule)
+      await AddMatchReplaceRule(new proxy.MatchReplaceRule(newRule))
       await loadMatchRules()
       setAddRuleModal(false)
       setNewRule({ name: '', target: 'request', match: '', replace: '', is_regex: false, enabled: true })

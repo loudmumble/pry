@@ -80,12 +80,12 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       .map((p) => p.trim())
       .filter(Boolean)
 
-    const cfg: proxy.IntruderConfig = {
+    const cfg = new proxy.IntruderConfig({
       template: state.template,
       payloads: payloadList,
       attack_type: state.attackType,
       concurrency: state.concurrency,
-    }
+    })
 
     try {
       set({ isRunning: true, results: [], progress: 0, total: payloadList.length, error: null, activeTab: 'results' })

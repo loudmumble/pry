@@ -39,12 +39,17 @@ cd .. && $(go env GOPATH)/bin/wails build
 ```
 
 Features include:
-- **Proxy Dashboard**: Real-time traffic interception with modify/drop/forward capabilities
+- **Proxy Dashboard**: Real-time traffic interception with modify/drop/forward, HTTP/2 MITM (ALPN negotiation), WebSocket frame editing
 - **Intruder**: Visual payload configuration for Sniper, Battering-Ram, Pitchfork, and Cluster-Bomb attacks
 - **Repeater**: Tabbed interface for request manipulation and replay
 - **Decoder**: Multi-layer smart decoding (Base64, URL, Hex, HTML, JWT, etc.)
-- **Scanner**: Active/passive vulnerability findings dashboard
+- **Scanner**: Active/passive vulnerability scanner (36 checks + GraphQL introspection), 4 scan profiles (Quick/Normal/Deep/API)
 - **Comparer**: Side-by-side request/response diffing
+- **Sequencer**: Token randomness analysis (FIPS 140-2, Shannon entropy, chi-squared, Monte Carlo)
+- **Crawler/Spider**: Scope-aware web crawler with form extraction, crawl graph, and robots.txt support
+- **Session Macros**: Record/replay session handling with variable extraction and cookie jar
+- **Issue Tracker**: SQLite-backed issue management with status workflow and false positive marking
+- **Report Generator**: HTML, JSON, and CSV report generation with executive summary
 
 The CLI (`proteus`) and GUI (`proteus-gui`) are independent binaries — build either or both.
 
@@ -98,7 +103,11 @@ proteus compare "response1" "response2"    # Line-by-line diff
 ### Scanning
 
 ```bash
-proteus scan -u https://example.com        # Vulnerability scan
+proteus scan -u https://example.com                   # Vulnerability scan (normal profile)
+proteus scan -u https://example.com --profile deep    # Deep scan (all 36 checks)
+proteus scan -u https://example.com --profile quick   # Quick scan (critical checks only)
+proteus scan -u https://example.com --profile api     # API-focused scan
+proteus scan profiles                                 # List available scan profiles
 ```
 
 ### Intruder (Fuzzer)
@@ -112,6 +121,39 @@ proteus intruder --url URL --method POST --body '{"user":"§test§"}' -P admin -
 Attack types: `sniper` (one position at a time), `battering-ram` (same payload in all positions), `pitchfork` (lockstep iteration), `cluster-bomb` (cartesian product).
 
 Output formats: `table` (default), `json`, `csv`.
+
+### Crawler / Spider
+
+```bash
+proteus crawl -u https://example.com                 # Crawl with default settings
+proteus crawl -u https://example.com --depth 5       # Set max crawl depth
+proteus crawl -u https://example.com --scope strict   # Strict same-origin scope
+```
+
+### Session Macros
+
+```bash
+proteus macro list                                    # List saved macros
+proteus macro run --name login-flow                   # Execute a saved macro
+proteus macro record --name login-flow                # Record a new macro
+```
+
+### Issue Tracker
+
+```bash
+proteus tracker list                                  # List all tracked issues
+proteus tracker add --title "XSS in /search"          # Add a new issue
+proteus tracker update --id 1 --status confirmed      # Update issue status
+proteus tracker export --format json                  # Export issues
+```
+
+### Report Generation
+
+```bash
+proteus report generate --format html                 # Generate HTML report
+proteus report generate --format json                 # Generate JSON report
+proteus report generate --format csv                  # Generate CSV report
+```
 
 ### History
 
@@ -206,7 +248,7 @@ make test              # Run all tests
 go test ./...          # Direct
 ```
 
-218 tests across 8 packages.
+478 tests across 17 packages.
 
 ## Security Warning
 
@@ -229,3 +271,7 @@ Proprietary. Internal use only.
 | 1 | Proxy engine, interceptor, repeater, intruder, passive scanner, Wails GUI (46 bound methods) |
 | 2 | BCheck YAML runner, goja JS extension runtime, extension marketplace client |
 | 3 | SQLite-backed historydb (`internal/historydb/`) for persistent proxy request/response storage (modernc.org/sqlite, CGO_ENABLED=0 safe) |
+| 4 | Sequencer (token randomness analysis), scanner expansion (36 active checks), intruder enhancements (cluster-bomb, pitchfork), project save/load (SQLite), cross-tool logger |
+| 5 | Sprint 1 frontend — full GUI panels for Proxy, Intruder, Repeater, Scanner, Decoder, Comparer, Sequencer, Target SiteMap, Extensions, Logger, Project (84 bound methods) |
+| 6 | Crawler/spider, session macros, HTTP/2 MITM, WebSocket frame editing, issue tracker, report generation, scan profiles (Quick/Normal/Deep/API), GraphQL introspection scanner |
+| 7 | Sprint 2 frontend — Crawler, Macro, Tracker, Report panels, WebSocket history tab, scan profiles dropdown |
