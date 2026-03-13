@@ -18,6 +18,10 @@ export function Decode(arg1, arg2) {
   return window['go']['main']['App']['Decode'](arg1, arg2);
 }
 
+export function DeleteBCheck(arg1) {
+  return window['go']['main']['App']['DeleteBCheck'](arg1);
+}
+
 export function DeleteMatchReplaceRule(arg1) {
   return window['go']['main']['App']['DeleteMatchReplaceRule'](arg1);
 }
@@ -44,6 +48,10 @@ export function ForwardRequest(arg1) {
 
 export function ForwardResponse(arg1) {
   return window['go']['main']['App']['ForwardResponse'](arg1);
+}
+
+export function GetBChecks() {
+  return window['go']['main']['App']['GetBChecks']();
 }
 
 export function GetCACertPEM() {
@@ -110,6 +118,14 @@ export function Hash(arg1, arg2) {
   return window['go']['main']['App']['Hash'](arg1, arg2);
 }
 
+export function ImportBCheckDir() {
+  return window['go']['main']['App']['ImportBCheckDir']();
+}
+
+export function ImportBCheckFiles() {
+  return window['go']['main']['App']['ImportBCheckFiles']();
+}
+
 export function InstallFromMarketplace(arg1) {
   return window['go']['main']['App']['InstallFromMarketplace'](arg1);
 }
@@ -118,12 +134,20 @@ export function LoadExtension(arg1) {
   return window['go']['main']['App']['LoadExtension'](arg1);
 }
 
+export function LoadSettings() {
+  return window['go']['main']['App']['LoadSettings']();
+}
+
 export function ModifyAndForward(arg1, arg2) {
   return window['go']['main']['App']['ModifyAndForward'](arg1, arg2);
 }
 
 export function ModifyAndForwardResponse(arg1, arg2) {
   return window['go']['main']['App']['ModifyAndForwardResponse'](arg1, arg2);
+}
+
+export function SaveSettings(arg1) {
+  return window['go']['main']['App']['SaveSettings'](arg1);
 }
 
 export function ScanURL(arg1) {
@@ -180,6 +204,10 @@ export function StopProxy() {
 
 export function TestScope(arg1) {
   return window['go']['main']['App']['TestScope'](arg1);
+}
+
+export function ToggleBCheck(arg1, arg2) {
+  return window['go']['main']['App']['ToggleBCheck'](arg1, arg2);
 }
 
 export function ToggleExtension(arg1, arg2) {

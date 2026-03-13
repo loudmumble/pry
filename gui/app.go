@@ -329,8 +329,25 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 
 	// Wire history handler so UI updates live
 	p.SetHistoryHandler(func(entry *proxy.RequestEntry) {
+		evt := map[string]interface{}{
+			"id":               entry.ID,
+			"method":           entry.Method,
+			"url":              entry.URL,
+			"host":             entry.Host,
+			"path":             entry.Path,
+			"protocol":         entry.Protocol,
+			"request_headers":  entry.RequestHeaders,
+			"request_body":     string(entry.RequestBody),
+			"response_status":  entry.ResponseStatus,
+			"response_headers": entry.ResponseHeaders,
+			"response_body":    string(entry.ResponseBody),
+			"duration_ms":      entry.DurationMs,
+			"timestamp":        entry.Timestamp,
+			"is_intercepted":   entry.IsIntercepted,
+			"was_modified":     entry.WasModified,
+		}
 		runtime.EventsEmit(a.ctx, "proxy:request", map[string]interface{}{
-			"entry": entry,
+			"entry": evt,
 		})
 	})
 

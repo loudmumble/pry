@@ -919,17 +919,17 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	p.history = append(p.history, entry)
 	p.historyMu.Unlock()
 
+	// Notify frontend if a handler is attached (independent of DB availability)
+	p.mu.RLock()
+	historyHandler := p.historyHandler
+	p.mu.RUnlock()
+	if historyHandler != nil {
+		go historyHandler(entry)
+	}
+
 	// Persist to SQLite if available
 	var entryID string
 	if p.historyDB != nil {
-
-		// Notify frontend if a handler is attached
-		p.mu.RLock()
-		historyHandler := p.historyHandler
-		p.mu.RUnlock()
-		if historyHandler != nil {
-			go historyHandler(entry)
-		}
 		if err := p.historyDB.SaveEntry(entry); err != nil {
 			p.logger.Printf("history save error: %v", err)
 		}

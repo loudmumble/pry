@@ -7,13 +7,9 @@ import { ModifyAndForward } from '../../../wailsjs/go/main/App'
 import { MethodBadge } from '../Common/MethodBadge'
 import { main } from '../../../wailsjs/go/models'
 
-// ─── Body decode helper ───────────────────────────────────────────────────────
-
 function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
-  if (typeof bodyBytes === 'string') {
-    try { return atob(bodyBytes) } catch { return bodyBytes }
-  }
+  if (typeof bodyBytes === 'string') return bodyBytes
   if (Array.isArray(bodyBytes)) {
     if (bodyBytes.length === 0) return ''
     return new TextDecoder().decode(new Uint8Array(bodyBytes))

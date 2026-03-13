@@ -13,6 +13,8 @@ export function CompareText(arg1:string,arg2:string):Promise<Array<main.DiffChun
 
 export function Decode(arg1:string,arg2:string):Promise<string>;
 
+export function DeleteBCheck(arg1:string):Promise<void>;
+
 export function DeleteMatchReplaceRule(arg1:string):Promise<void>;
 
 export function DropRequest(arg1:string):Promise<void>;
@@ -26,6 +28,8 @@ export function ExportCACert():Promise<string>;
 export function ForwardRequest(arg1:string):Promise<void>;
 
 export function ForwardResponse(arg1:string):Promise<void>;
+
+export function GetBChecks():Promise<Array<main.BCheckInfo>>;
 
 export function GetCACertPEM():Promise<string>;
 
@@ -59,13 +63,21 @@ export function GetScopePatterns():Promise<Array<string>>;
 
 export function Hash(arg1:string,arg2:string):Promise<string>;
 
+export function ImportBCheckDir():Promise<number>;
+
+export function ImportBCheckFiles():Promise<number>;
+
 export function InstallFromMarketplace(arg1:string):Promise<void>;
 
 export function LoadExtension(arg1:string):Promise<void>;
 
+export function LoadSettings():Promise<main.AppSettings>;
+
 export function ModifyAndForward(arg1:string,arg2:string):Promise<void>;
 
 export function ModifyAndForwardResponse(arg1:string,arg2:string):Promise<void>;
+
+export function SaveSettings(arg1:main.AppSettings):Promise<void>;
 
 export function ScanURL(arg1:string):Promise<Array<scanner.Finding>>;
 
@@ -94,6 +106,8 @@ export function StopIntruderAttack(arg1:string):Promise<void>;
 export function StopProxy():Promise<void>;
 
 export function TestScope(arg1:string):Promise<boolean>;
+
+export function ToggleBCheck(arg1:string,arg2:boolean):Promise<void>;
 
 export function ToggleExtension(arg1:string,arg2:boolean):Promise<void>;
 

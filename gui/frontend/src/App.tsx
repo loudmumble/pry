@@ -51,10 +51,12 @@ export function App() {
 
       const EventsOn = rt.EventsOn.bind(rt)
 
-      // proxy:request — Go emits { entry: RequestEntry }
       unsubs.push(EventsOn('proxy:request', (data: unknown) => {
+        console.log('[proteus] proxy:request event:', JSON.stringify(data)?.substring(0, 500))
         const d = data as { entry?: proxy.RequestEntry } | null
         if (d?.entry) {
+          console.log('[proteus] request_body type:', typeof d.entry.request_body,
+            'value:', JSON.stringify(d.entry.request_body)?.substring(0, 200))
           addHistoryEntry(d.entry)
           const cur = useProxyStore.getState().status
           setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })

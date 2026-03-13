@@ -27,20 +27,9 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)}MB`
 }
 
-/**
- * Decode body bytes that may arrive as a number[] (from typed Wails API calls)
- * or as a base64 string (from Wails runtime.EventsEmit via map[string]interface{}).
- */
 function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
-  if (typeof bodyBytes === 'string') {
-    // Wails serialises []byte as base64 when wrapped in map[string]interface{}
-    try {
-      return atob(bodyBytes)
-    } catch {
-      return bodyBytes
-    }
-  }
+  if (typeof bodyBytes === 'string') return bodyBytes
   if (Array.isArray(bodyBytes)) {
     if (bodyBytes.length === 0) return ''
     return new TextDecoder().decode(new Uint8Array(bodyBytes))

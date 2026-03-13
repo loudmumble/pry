@@ -1,5 +1,77 @@
 export namespace main {
 	
+	export class AppSettings {
+	    proxy_addr: string;
+	    proxy_port: number;
+	    scan_concurrency: number;
+	    scan_timeout: number;
+	    passive_scan: boolean;
+	    oob_server_url: string;
+	    upstream_proxy: string;
+	    upstream_type: string;
+	    ssl_verify: boolean;
+	    follow_redirects: boolean;
+	    max_redirects: number;
+	    cookie_jar: boolean;
+	    session_tokens: string[];
+	    request_timeout: number;
+	    max_connections: number;
+	    dns_mode: string;
+	    custom_dns: string;
+	    font_size: number;
+	    show_timestamps: boolean;
+	    auto_scroll: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.proxy_addr = source["proxy_addr"];
+	        this.proxy_port = source["proxy_port"];
+	        this.scan_concurrency = source["scan_concurrency"];
+	        this.scan_timeout = source["scan_timeout"];
+	        this.passive_scan = source["passive_scan"];
+	        this.oob_server_url = source["oob_server_url"];
+	        this.upstream_proxy = source["upstream_proxy"];
+	        this.upstream_type = source["upstream_type"];
+	        this.ssl_verify = source["ssl_verify"];
+	        this.follow_redirects = source["follow_redirects"];
+	        this.max_redirects = source["max_redirects"];
+	        this.cookie_jar = source["cookie_jar"];
+	        this.session_tokens = source["session_tokens"];
+	        this.request_timeout = source["request_timeout"];
+	        this.max_connections = source["max_connections"];
+	        this.dns_mode = source["dns_mode"];
+	        this.custom_dns = source["custom_dns"];
+	        this.font_size = source["font_size"];
+	        this.show_timestamps = source["show_timestamps"];
+	        this.auto_scroll = source["auto_scroll"];
+	    }
+	}
+	export class BCheckInfo {
+	    name: string;
+	    author: string;
+	    description: string;
+	    tags: string[];
+	    enabled: boolean;
+	    file_path: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BCheckInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.author = source["author"];
+	        this.description = source["description"];
+	        this.tags = source["tags"];
+	        this.enabled = source["enabled"];
+	        this.file_path = source["file_path"];
+	    }
+	}
 	export class DiffChunk {
 	    type: string;
 	    text: string;
