@@ -14,9 +14,13 @@ export function App() {
     fetchStatus,
     fetchHistory,
     fetchQueue,
+    fetchResponseQueue,
+    fetchResponseInterceptEnabled,
     addHistoryEntry,
     addToQueue,
     removeFromQueue,
+    addToResponseQueue,
+    removeFromResponseQueue,
     setStatus,
   } = useProxyStore()
 
@@ -29,6 +33,8 @@ export function App() {
     fetchStatus()
     fetchHistory()
     fetchQueue()
+    fetchResponseQueue()
+    fetchResponseInterceptEnabled()
     fetchFindings()
     fetchPassiveScanEnabled()
     fetchExtensions()
@@ -63,13 +69,22 @@ export function App() {
         }
       }))
 
-      // intercept:cleared — Go emits the ID as a plain string
       unsubs.push(EventsOn('intercept:cleared', (data: unknown) => {
         const id = typeof data === 'string' ? data : (data as { id?: string })?.id
         if (id) removeFromQueue(id)
       }))
 
-      // scanner:finding — Go emits Finding DIRECTLY (not wrapped)
+      unsubs.push(EventsOn('intercept:response:queued', (data: unknown) => {
+        const item = data as main.ResponseInterceptQueueItem | null
+        if (item?.id) {
+          addToResponseQueue(item)
+        }
+      }))
+
+      unsubs.push(EventsOn('intercept:response:cleared', (data: unknown) => {
+        const id = typeof data === 'string' ? data : (data as { id?: string })?.id
+        if (id) removeFromResponseQueue(id)
+      }))
       unsubs.push(EventsOn('scanner:finding', (data: unknown) => {
         const finding = data as scanner.Finding | null
         if (finding?.check_name) {

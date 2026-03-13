@@ -26,6 +26,10 @@ export function DropRequest(arg1) {
   return window['go']['main']['App']['DropRequest'](arg1);
 }
 
+export function DropResponse(arg1) {
+  return window['go']['main']['App']['DropResponse'](arg1);
+}
+
 export function Encode(arg1, arg2) {
   return window['go']['main']['App']['Encode'](arg1, arg2);
 }
@@ -36,6 +40,10 @@ export function ExportCACert() {
 
 export function ForwardRequest(arg1) {
   return window['go']['main']['App']['ForwardRequest'](arg1);
+}
+
+export function ForwardResponse(arg1) {
+  return window['go']['main']['App']['ForwardResponse'](arg1);
 }
 
 export function GetCACertPEM() {
@@ -64,6 +72,14 @@ export function GetHistory(arg1, arg2) {
 
 export function GetInterceptQueue() {
   return window['go']['main']['App']['GetInterceptQueue']();
+}
+
+export function GetResponseInterceptEnabled() {
+  return window['go']['main']['App']['GetResponseInterceptEnabled']();
+}
+
+export function GetResponseInterceptQueue() {
+  return window['go']['main']['App']['GetResponseInterceptQueue']();
 }
 
 export function GetIntruderPositions(arg1) {
@@ -106,6 +122,10 @@ export function ModifyAndForward(arg1, arg2) {
   return window['go']['main']['App']['ModifyAndForward'](arg1, arg2);
 }
 
+export function ModifyAndForwardResponse(arg1, arg2) {
+  return window['go']['main']['App']['ModifyAndForwardResponse'](arg1, arg2);
+}
+
 export function ScanURL(arg1) {
   return window['go']['main']['App']['ScanURL'](arg1);
 }
@@ -120,6 +140,10 @@ export function SendRepeat(arg1) {
 
 export function SetInterceptEnabled(arg1) {
   return window['go']['main']['App']['SetInterceptEnabled'](arg1);
+}
+
+export function SetResponseInterceptEnabled(arg1) {
+  return window['go']['main']['App']['SetResponseInterceptEnabled'](arg1);
 }
 
 export function SetPassiveScanEnabled(arg1) {

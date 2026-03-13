@@ -56,10 +56,20 @@ type InterceptQueueItem struct {
 	Timestamp time.Time           `json:"timestamp"`
 }
 
-// interceptPending holds the channel and entry for a blocked intercept.
 type interceptPending struct {
 	entry    *proxy.RequestEntry
 	decision chan proxy.InterceptDecision
+}
+
+type responseInterceptPending struct {
+	entry    *proxy.RequestEntry
+	decision chan proxy.ResponseInterceptDecision
+}
+
+type ResponseInterceptQueueItem struct {
+	ID        string              `json:"id"`
+	Entry     *proxy.RequestEntry `json:"entry"`
+	Timestamp time.Time           `json:"timestamp"`
 }
 
 // RepeatRequest holds the parameters for a repeater request.
@@ -118,6 +128,10 @@ type App struct {
 	interceptQueue map[string]*interceptPending
 	interceptSeq   int
 
+	responseInterceptMu    sync.Mutex
+	responseInterceptQueue map[string]*responseInterceptPending
+	responseInterceptSeq   int
+
 	passiveScan bool
 	attacks     map[string]context.CancelFunc
 	attacksMu   sync.Mutex
@@ -141,11 +155,12 @@ type App struct {
 // NewApp creates a new App application struct.
 func NewApp() *App {
 	return &App{
-		interceptQueue: make(map[string]*interceptPending),
-		attacks:        make(map[string]context.CancelFunc),
-		extRegistry:    extensions.NewRegistry(),
-		marketClient:   marketplace.NewClient(),
-		logger:         logger.New(10000),
+		interceptQueue:         make(map[string]*interceptPending),
+		responseInterceptQueue: make(map[string]*responseInterceptPending),
+		attacks:                make(map[string]context.CancelFunc),
+		extRegistry:            extensions.NewRegistry(),
+		marketClient:           marketplace.NewClient(),
+		logger:                 logger.New(10000),
 	}
 }
 
@@ -252,6 +267,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 
 	// Wire intercept handler
 	p.SetInterceptHandler(a.handleIntercept)
+
+	// Wire response intercept handler
+	p.SetResponseInterceptHandler(a.handleResponseIntercept)
 
 	// Wire history handler so UI updates live
 	p.SetHistoryHandler(func(entry *proxy.RequestEntry) {
@@ -477,6 +495,154 @@ func (a *App) ModifyAndForward(id string, rawRequest string) error {
 		Action:       proxy.ActionForward,
 		ModifiedReq:  req,
 		ModifiedBody: modifiedBody,
+	}
+	return nil
+}
+
+// ========== RESPONSE INTERCEPT HANDLER ==========
+
+func (a *App) handleResponseIntercept(entry *proxy.RequestEntry) proxy.ResponseInterceptDecision {
+	a.responseInterceptMu.Lock()
+	a.responseInterceptSeq++
+	id := fmt.Sprintf("resp-%d-%d", time.Now().UnixMilli(), a.responseInterceptSeq)
+	ch := make(chan proxy.ResponseInterceptDecision, 1)
+	pending := &responseInterceptPending{entry: entry, decision: ch}
+	a.responseInterceptQueue[id] = pending
+	a.responseInterceptMu.Unlock()
+
+	runtime.EventsEmit(a.ctx, "intercept:response:queued", ResponseInterceptQueueItem{
+		ID:        id,
+		Entry:     entry,
+		Timestamp: time.Now(),
+	})
+
+	decision := <-ch
+
+	a.responseInterceptMu.Lock()
+	delete(a.responseInterceptQueue, id)
+	a.responseInterceptMu.Unlock()
+
+	runtime.EventsEmit(a.ctx, "intercept:response:cleared", id)
+	return decision
+}
+
+// ========== RESPONSE INTERCEPT QUEUE ==========
+
+func (a *App) GetResponseInterceptQueue() []ResponseInterceptQueueItem {
+	a.responseInterceptMu.Lock()
+	defer a.responseInterceptMu.Unlock()
+
+	items := make([]ResponseInterceptQueueItem, 0, len(a.responseInterceptQueue))
+	for id, pending := range a.responseInterceptQueue {
+		items = append(items, ResponseInterceptQueueItem{
+			ID:        id,
+			Entry:     pending.entry,
+			Timestamp: pending.entry.Timestamp,
+		})
+	}
+	return items
+}
+
+func (a *App) SetResponseInterceptEnabled(enabled bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	if a.proxyInst != nil {
+		a.proxyInst.SetResponseIntercept(enabled)
+	}
+}
+
+func (a *App) GetResponseInterceptEnabled() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	if a.proxyInst != nil {
+		return a.proxyInst.ResponseInterceptEnabled()
+	}
+	return false
+}
+
+func (a *App) ForwardResponse(id string) error {
+	a.responseInterceptMu.Lock()
+	pending, ok := a.responseInterceptQueue[id]
+	a.responseInterceptMu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("response intercept item %s not found", id)
+	}
+	pending.decision <- proxy.ResponseInterceptDecision{Action: proxy.ActionForward}
+	return nil
+}
+
+func (a *App) DropResponse(id string) error {
+	a.responseInterceptMu.Lock()
+	pending, ok := a.responseInterceptQueue[id]
+	a.responseInterceptMu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("response intercept item %s not found", id)
+	}
+	pending.decision <- proxy.ResponseInterceptDecision{Action: proxy.ActionDrop}
+	return nil
+}
+
+func (a *App) ModifyAndForwardResponse(id string, rawResponse string) error {
+	a.responseInterceptMu.Lock()
+	pending, ok := a.responseInterceptQueue[id]
+	a.responseInterceptMu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("response intercept item %s not found", id)
+	}
+
+	lines := strings.SplitN(rawResponse, "\r\n\r\n", 2)
+	if len(lines) < 2 {
+		lines = strings.SplitN(rawResponse, "\n\n", 2)
+	}
+
+	var modifiedBody []byte
+	if len(lines) >= 2 {
+		modifiedBody = []byte(lines[1])
+	}
+
+	headerSection := rawResponse
+	if len(lines) >= 2 {
+		headerSection = lines[0]
+	}
+	headerLines := strings.Split(headerSection, "\n")
+
+	modifiedStatus := 0
+	modifiedHeaders := make(map[string][]string)
+
+	if len(headerLines) > 0 {
+		statusLine := strings.TrimSpace(headerLines[0])
+		parts := strings.SplitN(statusLine, " ", 3)
+		if len(parts) >= 2 {
+			var code int
+			if _, err := fmt.Sscanf(parts[1], "%d", &code); err == nil {
+				modifiedStatus = code
+			}
+		}
+
+		for _, hl := range headerLines[1:] {
+			hl = strings.TrimSpace(hl)
+			if hl == "" {
+				break
+			}
+			colonIdx := strings.Index(hl, ":")
+			if colonIdx > 0 {
+				key := strings.TrimSpace(hl[:colonIdx])
+				val := strings.TrimSpace(hl[colonIdx+1:])
+				modifiedHeaders[key] = append(modifiedHeaders[key], val)
+			}
+		}
+	}
+
+	pending.decision <- proxy.ResponseInterceptDecision{
+		Action:          proxy.ActionForward,
+		ModifiedStatus:  modifiedStatus,
+		ModifiedHeaders: modifiedHeaders,
+		ModifiedBody:    modifiedBody,
 	}
 	return nil
 }

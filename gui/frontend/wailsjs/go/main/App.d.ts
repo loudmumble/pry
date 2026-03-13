@@ -17,11 +17,15 @@ export function DeleteMatchReplaceRule(arg1:string):Promise<void>;
 
 export function DropRequest(arg1:string):Promise<void>;
 
+export function DropResponse(arg1:string):Promise<void>;
+
 export function Encode(arg1:string,arg2:string):Promise<string>;
 
 export function ExportCACert():Promise<string>;
 
 export function ForwardRequest(arg1:string):Promise<void>;
+
+export function ForwardResponse(arg1:string):Promise<void>;
 
 export function GetCACertPEM():Promise<string>;
 
@@ -36,6 +40,10 @@ export function GetFindings():Promise<Array<scanner.Finding>>;
 export function GetHistory(arg1:number,arg2:number):Promise<Array<proxy.RequestEntry>>;
 
 export function GetInterceptQueue():Promise<Array<main.InterceptQueueItem>>;
+
+export function GetResponseInterceptEnabled():Promise<boolean>;
+
+export function GetResponseInterceptQueue():Promise<Array<main.ResponseInterceptQueueItem>>;
 
 export function GetIntruderPositions(arg1:string):Promise<Array<proxy.IntruderPosition>>;
 
@@ -57,6 +65,8 @@ export function LoadExtension(arg1:string):Promise<void>;
 
 export function ModifyAndForward(arg1:string,arg2:string):Promise<void>;
 
+export function ModifyAndForwardResponse(arg1:string,arg2:string):Promise<void>;
+
 export function ScanURL(arg1:string):Promise<Array<scanner.Finding>>;
 
 export function SearchHistory(arg1:main.HistorySearchFilter):Promise<Array<proxy.RequestEntry>>;
@@ -64,6 +74,8 @@ export function SearchHistory(arg1:main.HistorySearchFilter):Promise<Array<proxy
 export function SendRepeat(arg1:main.RepeatRequest):Promise<main.RepeatResponse>;
 
 export function SetInterceptEnabled(arg1:boolean):Promise<void>;
+
+export function SetResponseInterceptEnabled(arg1:boolean):Promise<void>;
 
 export function SetPassiveScanEnabled(arg1:boolean):Promise<void>;
 

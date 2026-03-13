@@ -17,6 +17,7 @@ type Extension struct {
 	Author      string `json:"author"`
 	Enabled     bool   `json:"enabled"`
 	HasErrors   bool   `json:"has_errors"`
+	Builtin     bool   `json:"builtin"`
 	Path        string `json:"path"`
 
 	runtime        *goja.Runtime
@@ -150,6 +151,134 @@ func LoadExtension(path string, api *ExtensionAPI) (*Extension, error) {
 
 	// Run the extension script
 	_, err = vm.RunString(string(src))
+	if err != nil {
+		ext.HasErrors = true
+		return ext, fmt.Errorf("execute extension: %w", err)
+	}
+
+	return ext, nil
+}
+
+// LoadExtensionFromSource loads a JavaScript extension from raw source bytes.
+// Used for loading embedded default extensions.
+func LoadExtensionFromSource(id string, src []byte, api *ExtensionAPI) (*Extension, error) {
+	ext := &Extension{
+		ID:      id,
+		Name:    id,
+		Enabled: true,
+		Builtin: true,
+		api:     api,
+	}
+
+	vm := goja.New()
+	ext.runtime = vm
+
+	// Inject console object
+	console := vm.NewObject()
+	console.Set("log", func(call goja.FunctionCall) goja.Value {
+		args := make([]string, len(call.Arguments))
+		for i, arg := range call.Arguments {
+			args[i] = arg.String()
+		}
+		msg := ""
+		for i, a := range args {
+			if i > 0 {
+				msg += " "
+			}
+			msg += a
+		}
+		api.AddOutput(msg, "info")
+		return goja.Undefined()
+	})
+	console.Set("error", func(call goja.FunctionCall) goja.Value {
+		args := make([]string, len(call.Arguments))
+		for i, arg := range call.Arguments {
+			args[i] = arg.String()
+		}
+		msg := ""
+		for i, a := range args {
+			if i > 0 {
+				msg += " "
+			}
+			msg += a
+		}
+		api.AddOutput(msg, "error")
+		return goja.Undefined()
+	})
+	vm.Set("console", console)
+
+	// Inject helpers object
+	helpers := vm.NewObject()
+	helpers.Set("base64Encode", api.Base64Encode)
+	helpers.Set("base64Decode", api.Base64Decode)
+	helpers.Set("urlEncode", api.URLEncode)
+	helpers.Set("urlDecode", api.URLDecode)
+	helpers.Set("analyzeRequest", api.AnalyzeRequest)
+	helpers.Set("analyzeResponse", api.AnalyzeResponse)
+	vm.Set("helpers", helpers)
+
+	// Inject registerExtenderCallbacks
+	vm.Set("registerExtenderCallbacks", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			return goja.Undefined()
+		}
+		cbObj := call.Arguments[0].ToObject(vm)
+
+		if name := cbObj.Get("extensionName"); name != nil && !goja.IsUndefined(name) {
+			ext.Name = name.String()
+		}
+		if desc := cbObj.Get("extensionDescription"); desc != nil && !goja.IsUndefined(desc) {
+			ext.Description = desc.String()
+		}
+		if ver := cbObj.Get("extensionVersion"); ver != nil && !goja.IsUndefined(ver) {
+			ext.Version = ver.String()
+		}
+		if author := cbObj.Get("extensionAuthor"); author != nil && !goja.IsUndefined(author) {
+			ext.Author = author.String()
+		}
+
+		return goja.Undefined()
+	})
+
+	// Callbacks object for Burp-style registration
+	callbacks := vm.NewObject()
+	callbacks.Set("setExtensionName", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 1 {
+			ext.Name = call.Arguments[0].String()
+		}
+		return goja.Undefined()
+	})
+	callbacks.Set("addProxyListener", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 1 {
+			ext.proxyListeners = append(ext.proxyListeners, call.Arguments[0])
+		}
+		return goja.Undefined()
+	})
+	callbacks.Set("addScannerCheck", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 1 {
+			ext.scannerChecks = append(ext.scannerChecks, call.Arguments[0])
+		}
+		return goja.Undefined()
+	})
+	callbacks.Set("getHelpers", func(call goja.FunctionCall) goja.Value {
+		return vm.ToValue(helpers)
+	})
+	callbacks.Set("printOutput", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 1 {
+			api.AddOutput(call.Arguments[0].String(), "info")
+		}
+		return goja.Undefined()
+	})
+	callbacks.Set("printError", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 1 {
+			api.AddOutput(call.Arguments[0].String(), "error")
+		}
+		return goja.Undefined()
+	})
+	vm.Set("callbacks", callbacks)
+
+	// Run the extension script
+	_, err := vm.RunString(string(src))
 	if err != nil {
 		ext.HasErrors = true
 		return ext, fmt.Errorf("execute extension: %w", err)

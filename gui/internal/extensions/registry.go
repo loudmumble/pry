@@ -2,8 +2,10 @@ package extensions
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -20,6 +22,39 @@ func NewRegistry() *ExtensionRegistry {
 		extensions: make(map[string]*Extension),
 		api:        NewExtensionAPI(),
 	}
+}
+
+// LoadDefaults loads all built-in extensions from the embedded filesystem.
+func (r *ExtensionRegistry) LoadDefaults() error {
+	entries, err := fs.ReadDir(DefaultExtensions, "defaults")
+	if err != nil {
+		return fmt.Errorf("read embedded defaults: %w", err)
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".js") {
+			continue
+		}
+		src, err := fs.ReadFile(DefaultExtensions, "defaults/"+entry.Name())
+		if err != nil {
+			r.api.AddOutput(fmt.Sprintf("Failed to read default extension %s: %v", entry.Name(), err), "error")
+			continue
+		}
+		ext, err := LoadExtensionFromSource(entry.Name(), src, r.api)
+		if err != nil {
+			r.api.AddOutput(fmt.Sprintf("Failed to load default extension %s: %v", entry.Name(), err), "error")
+			if ext != nil {
+				r.mu.Lock()
+				r.extensions[ext.ID] = ext
+				r.mu.Unlock()
+			}
+			continue
+		}
+		r.mu.Lock()
+		r.extensions[ext.ID] = ext
+		r.mu.Unlock()
+	}
+	return nil
 }
 
 // LoadFromDir loads all .js extensions from a directory.

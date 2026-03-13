@@ -41,26 +41,34 @@ type RequestEntry struct {
 	WasModified     bool                `json:"was_modified"`
 }
 
-// InterceptAction represents what to do with an intercepted request.
+// InterceptAction represents what to do with an intercepted request or response.
 type InterceptAction int
 
 const (
-	// ActionForward forwards the request.
 	ActionForward InterceptAction = iota
-	// ActionDrop drops the request.
 	ActionDrop
 )
 
 // InterceptDecision is sent by the intercept handler to decide on a request.
 type InterceptDecision struct {
 	Action       InterceptAction
-	ModifiedReq  *http.Request // nil means use original
-	ModifiedBody []byte        // nil means use original
+	ModifiedReq  *http.Request
+	ModifiedBody []byte
+}
+
+// ResponseInterceptDecision is sent by the response intercept handler.
+type ResponseInterceptDecision struct {
+	Action          InterceptAction
+	ModifiedStatus  int
+	ModifiedHeaders map[string][]string
+	ModifiedBody    []byte
 }
 
 // InterceptHandler is called when a request is intercepted.
-// It receives the request entry and must return a decision.
 type InterceptHandler func(entry *RequestEntry) InterceptDecision
+
+// ResponseInterceptHandler is called when a response is intercepted before delivery to client.
+type ResponseInterceptHandler func(entry *RequestEntry) ResponseInterceptDecision
 type HistoryHandler func(entry *RequestEntry)
 type FindingsHandler func(findings []scanner.Finding, source string)
 
@@ -92,7 +100,9 @@ type Proxy struct {
 	upstreamCAs      *x509.CertPool
 	http2Enabled     bool
 
-	// WebSocket frame interception
+	responseInterceptEnabled bool
+	responseInterceptHandler ResponseInterceptHandler
+
 	wsInterceptEnabled bool
 	wsInterceptHandler WSInterceptHandler
 	wsFrames           []*WSFrame
@@ -276,6 +286,68 @@ func (p *Proxy) SetInterceptHandler(h InterceptHandler) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.interceptHandler = h
+}
+
+func (p *Proxy) SetResponseIntercept(enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.responseInterceptEnabled = enabled
+}
+
+func (p *Proxy) ResponseInterceptEnabled() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.responseInterceptEnabled
+}
+
+func (p *Proxy) SetResponseInterceptHandler(h ResponseInterceptHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.responseInterceptHandler = h
+}
+
+func (p *Proxy) shouldInterceptResponse() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.responseInterceptEnabled && p.responseInterceptHandler != nil
+}
+
+func (p *Proxy) applyResponseIntercept(entry *RequestEntry) bool {
+	if !p.shouldInterceptResponse() {
+		return false
+	}
+	p.mu.RLock()
+	handler := p.responseInterceptHandler
+	p.mu.RUnlock()
+	if handler == nil {
+		return false
+	}
+
+	decision := handler(entry)
+	if decision.Action == ActionDrop {
+		entry.ResponseStatus = http.StatusForbidden
+		entry.ResponseHeaders = http.Header{"Content-Type": {"text/plain"}}
+		entry.ResponseBody = []byte("Response dropped by Proteus proxy")
+		entry.WasModified = true
+		return true
+	}
+	modified := false
+	if decision.ModifiedStatus > 0 {
+		entry.ResponseStatus = decision.ModifiedStatus
+		modified = true
+	}
+	if decision.ModifiedHeaders != nil {
+		entry.ResponseHeaders = decision.ModifiedHeaders
+		modified = true
+	}
+	if decision.ModifiedBody != nil {
+		entry.ResponseBody = decision.ModifiedBody
+		modified = true
+	}
+	if modified {
+		entry.WasModified = true
+	}
+	return modified
 }
 
 // SetFindingsHandler sets the handler called when passive scan produces findings.
@@ -662,6 +734,8 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			}
 		}
 
+		p.applyResponseIntercept(entry)
+
 		p.addHistory(entry)
 
 		// Write response back to client over TLS
@@ -801,6 +875,8 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 			entry.WasModified = true
 		}
 	}
+
+	p.applyResponseIntercept(entry)
 
 	p.addHistory(entry)
 
@@ -1000,6 +1076,8 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 					entry.WasModified = true
 				}
 			}
+
+			p.applyResponseIntercept(entry)
 
 			p.addHistory(entry)
 

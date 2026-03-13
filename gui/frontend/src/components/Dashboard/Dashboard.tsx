@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search } from 'lucide-react'
+import { useMemo, useState, useEffect } from 'react'
+import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, XCircle, Trash2 } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useExtensionStore } from '../../store/extensionStore'
@@ -8,6 +8,19 @@ import { StatusBadge } from '../Common/StatusBadge'
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { format } from 'date-fns'
 import clsx from 'clsx'
+
+// ─── Alert types ──────────────────────────────────────────────────────────────
+
+type AlertLevel = 'error' | 'warning' | 'info'
+
+interface SystemAlert {
+  id: string
+  level: AlertLevel
+  message: string
+  time: Date
+}
+
+// ─── Stat Card ────────────────────────────────────────────────────────────────
 
 function StatCard({
   icon,
@@ -34,7 +47,8 @@ function StatCard({
   )
 }
 
-// Simple SVG line chart
+// ─── Request chart ────────────────────────────────────────────────────────────
+
 function RequestChart({ history }: { history: Array<{ timestamp: string; count: number }> }) {
   const maxY = Math.max(...history.map((h) => h.count), 1)
   const width = 100
@@ -73,10 +87,45 @@ function RequestChart({ history }: { history: Array<{ timestamp: string; count: 
   )
 }
 
+// ─── Dashboard ────────────────────────────────────────────────────────────────
+
 export function Dashboard() {
   const { history, status, startProxy } = useProxyStore()
   const { findings } = useScannerStore()
   const { extensions } = useExtensionStore()
+
+  // Alerts state — subscribe to error fields in proxy and scanner stores
+  const [alerts, setAlerts] = useState<SystemAlert[]>([])
+  const proxyError = useProxyStore((s) => s.error)
+  const scannerError = useScannerStore((s) => s.error)
+
+  useEffect(() => {
+    if (proxyError) {
+      setAlerts((prev) => [
+        ...prev,
+        {
+          id: `alert-${Date.now()}-proxy`,
+          level: 'error',
+          message: `Proxy: ${proxyError}`,
+          time: new Date(),
+        },
+      ])
+    }
+  }, [proxyError])
+
+  useEffect(() => {
+    if (scannerError) {
+      setAlerts((prev) => [
+        ...prev,
+        {
+          id: `alert-${Date.now()}-scanner`,
+          level: 'error',
+          message: `Scanner: ${scannerError}`,
+          time: new Date(),
+        },
+      ])
+    }
+  }, [scannerError])
 
   const recentHistory = (history || []).slice(0, 10)
 
@@ -100,6 +149,9 @@ export function Dashboard() {
   }, [findings])
 
   const enabledExtensions = (extensions || []).filter((e) => e.enabled).length
+
+  // Most recent 50 findings for live feed
+  const liveFeed = useMemo(() => (findings || []).slice(0, 50), [findings])
 
   return (
     <div className="h-full overflow-y-auto p-4 space-y-5">
@@ -151,7 +203,7 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* Scanner findings */}
+        {/* Scanner findings summary */}
         <div className="bg-burp-panel border border-burp-border rounded-lg p-4">
           <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Scanner Findings</h3>
           {findings.length === 0 ? (
@@ -260,6 +312,116 @@ export function Dashboard() {
               <ScanSearch size={20} />
               View Findings
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Live Findings Feed + Alerts Panel ── */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        {/* Live Findings Feed — 2/3 width */}
+        <div className="xl:col-span-2 bg-burp-panel border border-burp-border rounded-lg overflow-hidden flex flex-col">
+          <div className="section-header flex items-center justify-between">
+            <span>Live Findings Feed</span>
+            <span className="text-burp-text-muted text-xs font-normal">
+              {liveFeed.length} / {findings.length} findings
+            </span>
+          </div>
+          <div className="flex-1 overflow-y-auto max-h-64">
+            {liveFeed.length === 0 ? (
+              <div className="flex items-center justify-center py-8 text-burp-text-muted text-xs">
+                No scanner findings yet — start a scan to see results here
+              </div>
+            ) : (
+              <table className="w-full text-xs border-collapse">
+                <thead className="bg-burp-sidebar sticky top-0">
+                  <tr>
+                    <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium w-20">Severity</th>
+                    <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium">Check</th>
+                    <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium">URL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {liveFeed.map((finding, i) => (
+                    <tr
+                      key={i}
+                      className="border-t border-burp-border/30 hover:bg-burp-selected/40 transition-colors cursor-pointer"
+                      onClick={() => useScannerStore.getState().setSelectedFinding(finding)}
+                    >
+                      <td className="px-3 py-1.5">
+                        <SeverityBadge severity={finding.severity} />
+                      </td>
+                      <td className="px-3 py-1.5 text-burp-text font-medium truncate max-w-[160px]">
+                        {finding.check_name}
+                      </td>
+                      <td className="px-3 py-1.5 text-burp-text-muted font-mono truncate max-w-[220px]" title={finding.url}>
+                        {finding.url}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        {/* Alerts Panel — 1/3 width */}
+        <div className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden flex flex-col">
+          <div className="section-header flex items-center justify-between">
+            <span>System Alerts</span>
+            {alerts.length > 0 && (
+              <button
+                onClick={() => setAlerts([])}
+                className="flex items-center gap-1 text-xs text-burp-text-muted hover:text-burp-text transition-colors font-normal"
+                title="Clear all alerts"
+              >
+                <Trash2 size={11} />
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="flex-1 overflow-y-auto max-h-64">
+            {alerts.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 gap-2 text-burp-text-muted text-xs">
+                <Info size={20} className="opacity-40" />
+                <span>No alerts</span>
+              </div>
+            ) : (
+              <div className="divide-y divide-burp-border/30">
+                {alerts.map((alert) => (
+                  <div
+                    key={alert.id}
+                    className={clsx(
+                      'flex items-start gap-2 px-3 py-2 text-xs',
+                      alert.level === 'error' && 'bg-red-950/20',
+                      alert.level === 'warning' && 'bg-yellow-950/20',
+                      alert.level === 'info' && 'bg-blue-950/20'
+                    )}
+                  >
+                    <div className="shrink-0 mt-0.5">
+                      {alert.level === 'error' && <XCircle size={13} className="text-red-400" />}
+                      {alert.level === 'warning' && <AlertTriangle size={13} className="text-yellow-400" />}
+                      {alert.level === 'info' && <Info size={13} className="text-blue-400" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div
+                        className={clsx(
+                          'font-medium leading-tight',
+                          alert.level === 'error' && 'text-red-300',
+                          alert.level === 'warning' && 'text-yellow-300',
+                          alert.level === 'info' && 'text-blue-300'
+                        )}
+                      >
+                        {alert.message}
+                      </div>
+                      <div className="text-burp-text-muted font-mono mt-0.5">
+                        {format(alert.time, 'HH:mm:ss')}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
