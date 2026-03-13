@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { ChevronRight, ChevronDown, Globe, RotateCcw, Target, ScanSearch, Copy, Plus, X, CheckCircle } from 'lucide-react'
+import { ChevronRight, ChevronDown, Globe, RotateCcw, Target, ScanSearch, Copy, Plus, X, CheckCircle, Terminal, FileCode, Shield } from 'lucide-react'
 import clsx from 'clsx'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
@@ -13,6 +13,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
+import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 
 function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
@@ -217,45 +218,82 @@ export function SiteMap() {
   }
 
   // Build context menu items for a given entry
-  const buildContextMenuItems = (entry: proxy.RequestEntry): ContextMenuItem[] => [
-    {
-      label: 'Send to Repeater',
-      icon: <RotateCcw size={12} />,
-      action: () => {
-        addRepeaterTab({
-          rawRequest: getEntryRawRequest(entry),
-          url: entry.url,
-          method: entry.method,
-        })
-        useToastStore.getState().addToast('Sent to Repeater', 'success')
+  const buildContextMenuItems = (entry: proxy.RequestEntry): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const body = decodeBody(entry.request_body)
+    const hasBody = body.length > 0
+
+    const buildHeadersObj = () =>
+      Object.entries(entry.request_headers || {})
+        .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
+        .reduce<Record<string, string>>((acc, [k, vs]) => {
+          acc[k] = (vs || []).join(', ')
+          return acc
+        }, {})
+
+    return [
+      {
+        label: 'Send to Repeater',
+        icon: <RotateCcw size={12} />,
+        action: () => {
+          addRepeaterTab({ rawRequest: getEntryRawRequest(entry), url: entry.url, method: entry.method })
+          toast('Sent to Repeater', 'success')
+        },
       },
-    },
-    {
-      label: 'Send to Intruder',
-      icon: <Target size={12} />,
-      action: () => {
-        setIntruderTemplate(getEntryRawRequest(entry))
-        useToastStore.getState().addToast('Sent to Intruder', 'success')
+      {
+        label: 'Send to Intruder',
+        icon: <Target size={12} />,
+        action: () => { setIntruderTemplate(getEntryRawRequest(entry)); toast('Sent to Intruder', 'success') },
       },
-    },
-    {
-      label: 'Send to Scanner',
-      icon: <ScanSearch size={12} />,
-      action: () => {
-        void scanURL(entry.url)
-        useToastStore.getState().addToast(`Scanning ${entry.url}`, 'info')
+      {
+        label: 'Send to Scanner',
+        icon: <ScanSearch size={12} />,
+        action: () => { void scanURL(entry.url); toast(`Scanning ${entry.url}`, 'info') },
       },
-    },
-    {
-      label: 'Copy URL',
-      divider: true,
-      icon: <Copy size={12} />,
-      action: () => {
-        void navigator.clipboard.writeText(entry.url)
-        useToastStore.getState().addToast('URL copied', 'success')
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { void navigator.clipboard.writeText(entry.url); toast('URL copied', 'success') },
       },
-    },
-  ]
+      {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => {
+          const curlHeaders = Object.entries(entry.request_headers || {})
+            .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
+            .join(' ')
+          let cmd = `curl -X ${entry.method} ${curlHeaders} '${entry.url}'`
+          if (hasBody) cmd += ` -d '${body.replace(/'/g, "'\\''")}'`
+          void navigator.clipboard.writeText(cmd)
+          toast('Copied as curl', 'success')
+        },
+      },
+      {
+        label: 'Copy as Python',
+        icon: <FileCode size={12} />,
+        action: () => {
+          const hdrs = buildHeadersObj()
+          const method = entry.method.toLowerCase()
+          let code = `import requests\n\nresponse = requests.${method}("${entry.url}", headers=${JSON.stringify(hdrs, null, 4)}`
+          if (hasBody) code += `, data="""${body}"""`
+          code += `)\nprint(response.text)`
+          void navigator.clipboard.writeText(code)
+          toast('Copied as Python', 'success')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          const hostPattern = entry.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          setIncludeRules((prev) => [...prev, `^https?://${hostPattern}/`])
+          toast(`Added ${entry.host} to scope`, 'success')
+        },
+      },
+    ]
+  }
 
   return (
     <div className="flex flex-col h-full" onContextMenu={(e) => e.preventDefault()}>
@@ -391,6 +429,14 @@ export function SiteMap() {
                         activePane === 'request'
                           ? getEntryRawRequest(selectedEntry)
                           : getEntryRawResponse(selectedEntry)
+                      }
+                      language={
+                        activePane === 'response'
+                          ? detectBodyLanguage(
+                              extractContentTypeFromMap(selectedEntry.response_headers as Record<string, string[]> | undefined),
+                              decodeBody(selectedEntry.response_body)
+                            )
+                          : 'plaintext'
                       }
                       readOnly
                       height="100%"

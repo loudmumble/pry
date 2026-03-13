@@ -18,11 +18,14 @@ import {
   ClipboardCheck,
   FileBarChart,
   Radio,
+  Bell,
 } from 'lucide-react'
+import { useAlertStore } from '../../store/alertStore'
 
 export type ToolId =
   | 'project'
   | 'dashboard'
+  | 'alerts'
   | 'proxy'
   | 'target'
   | 'crawler'
@@ -49,6 +52,7 @@ interface Tool {
 const tools: Tool[] = [
   { id: 'project', label: 'Project', icon: <FolderOpen size={18} /> },
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
+  { id: 'alerts', label: 'Alerts', icon: <Bell size={18} /> },
   { id: 'proxy', label: 'Proxy', icon: <Shield size={18} /> },
   { id: 'target', label: 'Target', icon: <Globe size={18} /> },
   { id: 'crawler', label: 'Crawler', icon: <Network size={18} /> },
@@ -73,6 +77,8 @@ interface Props {
 }
 
 export function ToolSidebar({ activeTool, onSelect }: Props) {
+  const unreadCount = useAlertStore((s) => s.unreadCount)
+
   return (
     <div className="flex flex-col w-14 bg-burp-sidebar border-r border-burp-border shrink-0">
       {tools.map((tool) => (
@@ -92,6 +98,11 @@ export function ToolSidebar({ activeTool, onSelect }: Props) {
           )}
           {tool.icon}
           <span className="text-[9px] mt-0.5 font-medium tracking-wide">{tool.label}</span>
+          {tool.id === 'alerts' && unreadCount > 0 && (
+            <span className="absolute top-1 right-1 min-w-[16px] h-4 flex items-center justify-center rounded-full bg-red-600 text-white text-[9px] font-bold px-1">
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
         </button>
       ))}
     </div>

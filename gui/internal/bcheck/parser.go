@@ -201,7 +201,7 @@ func ParseDir(dir string) ([]*BCheck, error) {
 			continue
 		}
 		ext := strings.ToLower(entry.Name())
-		if !strings.HasSuffix(ext, ".yaml") && !strings.HasSuffix(ext, ".yml") {
+		if !strings.HasSuffix(ext, ".bcheck") && !strings.HasSuffix(ext, ".yaml") && !strings.HasSuffix(ext, ".yml") {
 			continue
 		}
 		bc, err := ParseFile(fmt.Sprintf("%s/%s", dir, entry.Name()))

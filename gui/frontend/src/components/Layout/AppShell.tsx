@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { TitleBar } from './TitleBar'
 import { ToolSidebar, ToolId } from './ToolSidebar'
 import { StatusBar } from './StatusBar'
 import { TabErrorBoundary } from '../Common/TabErrorBoundary'
 import { ToastContainer } from '../Common/ToastContainer'
+import { InspectorPanel } from '../Common/InspectorPanel'
+import { CommandPalette } from '../Common/CommandPalette'
+import { useInspectorStore } from '../../store/inspectorStore'
 import { ProxyTool } from '../Proxy/ProxyTool'
 import { SiteMap } from '../Target/SiteMap'
 import { RepeaterTool } from '../Repeater/RepeaterTool'
@@ -22,10 +25,12 @@ import { CrawlerTool } from '../Crawler/CrawlerTool'
 import { MacroTool } from '../Macro/MacroTool'
 import { TrackerTool } from '../Tracker/TrackerTool'
 import { ReportTool } from '../Report/ReportTool'
+import { AlertsPanel } from '../Dashboard/AlertsPanel'
 
 const toolNames: Record<ToolId, string> = {
   project: 'Project',
   dashboard: 'Dashboard',
+  alerts: 'Alerts',
   proxy: 'Proxy',
   target: 'Target',
   crawler: 'Crawler',
@@ -46,11 +51,53 @@ const toolNames: Record<ToolId, string> = {
 
 export function AppShell() {
   const [activeTool, setActiveTool] = useState<ToolId>('dashboard')
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  const inspectorOpen = useInspectorStore((s) => s.panelOpen)
+
+  const handleSetActiveTool = useCallback((tool: ToolId) => {
+    setActiveTool(tool)
+  }, [])
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      // Ctrl+K / Cmd+K → Command Palette
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+        e.preventDefault()
+        setCommandPaletteOpen((prev) => !prev)
+        return
+      }
+      // Ctrl+Shift shortcuts for tool switching
+      if (e.ctrlKey && e.shiftKey) {
+        switch (e.key) {
+          case 'R':
+            e.preventDefault()
+            setActiveTool('repeater')
+            break
+          case 'P':
+            e.preventDefault()
+            setActiveTool('proxy')
+            break
+          case 'I':
+            e.preventDefault()
+            setActiveTool('intruder')
+            break
+          case 'S':
+            e.preventDefault()
+            setActiveTool('scanner')
+            break
+        }
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
 
   const renderTool = () => {
     let component: React.ReactNode
     switch (activeTool) {
       case 'dashboard': component = <Dashboard />; break
+      case 'alerts': component = <AlertsPanel />; break
       case 'proxy': component = <ProxyTool />; break
       case 'target': component = <SiteMap />; break
       case 'crawler': component = <CrawlerTool />; break
@@ -81,13 +128,20 @@ export function AppShell() {
     <div className="flex flex-col h-screen bg-burp-bg overflow-hidden">
       <TitleBar />
       <div className="flex flex-1 min-h-0">
-        <ToolSidebar activeTool={activeTool} onSelect={setActiveTool} />
+        <ToolSidebar activeTool={activeTool} onSelect={handleSetActiveTool} />
         <main className="flex-1 min-w-0 overflow-hidden">
           {renderTool()}
         </main>
+        {inspectorOpen && <InspectorPanel />}
       </div>
       <StatusBar />
       <ToastContainer />
+      {commandPaletteOpen && (
+        <CommandPalette
+          onClose={() => setCommandPaletteOpen(false)}
+          onNavigate={handleSetActiveTool}
+        />
+      )}
     </div>
   )
 }

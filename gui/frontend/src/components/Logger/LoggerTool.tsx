@@ -1,7 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
 import clsx from 'clsx'
-import { Search, Download, Trash2, RefreshCw, ChevronDown } from 'lucide-react'
+import { Search, Download, Trash2, RefreshCw, ChevronDown, Send, ExternalLink, Copy, Terminal } from 'lucide-react'
 import { useLoggerStore, type LogEntry } from '../../store/loggerStore'
+import { useRepeaterStore } from '../../store/repeaterStore'
+import { useIntruderStore } from '../../store/intruderStore'
+import { useToastStore } from '../../store/toastStore'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
 const METHOD_OPTIONS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']
@@ -131,8 +135,46 @@ export function LoggerTool() {
     count,
   } = useLoggerStore()
 
+  const { addTab: addRepeaterTab } = useRepeaterStore()
+  const { setTemplate: setIntruderTemplate } = useIntruderStore()
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry } | null>(null)
+
+  const getLoggerContextItems = (entry: LogEntry): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const rawReq = `${entry.method} ${new URL(entry.url).pathname} HTTP/1.1\r\nHost: ${new URL(entry.url).host}\r\n\r\n`
+    return [
+      {
+        label: 'Send to Repeater',
+        icon: <Send size={12} />,
+        action: () => {
+          addRepeaterTab({ rawRequest: rawReq, url: entry.url, method: entry.method })
+          toast('Sent to Repeater', 'success')
+        },
+      },
+      {
+        label: 'Send to Intruder',
+        icon: <ExternalLink size={12} />,
+        action: () => { setIntruderTemplate(rawReq); toast('Sent to Intruder', 'success') },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { void navigator.clipboard.writeText(entry.url); toast('URL copied', 'success') },
+      },
+      {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => {
+          const cmd = `curl -X ${entry.method} '${entry.url}'`
+          void navigator.clipboard.writeText(cmd)
+          toast('Copied as curl', 'success')
+        },
+      },
+    ]
+  }
 
   useEffect(() => {
     fetchEntries()
@@ -267,6 +309,7 @@ export function LoggerTool() {
               <tr
                 key={entry.id}
                 onClick={() => setSelectedEntry(selectedEntry?.id === entry.id ? null : entry)}
+                onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, entry }) }}
                 className={clsx(
                   'border-b border-burp-border/30 cursor-pointer transition-colors hover:bg-burp-selected/60',
                   statusRowClass(entry.status),
@@ -319,6 +362,15 @@ export function LoggerTool() {
           <span className="ml-auto text-burp-text-muted truncate max-w-xs font-mono">{selectedEntry.url}</span>
         )}
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getLoggerContextItems(contextMenu.entry)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

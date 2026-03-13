@@ -1,5 +1,6 @@
 import Editor, { OnMount, loader } from '@monaco-editor/react'
 import { useRef, useEffect } from 'react'
+import { useInspectorStore } from '../../store/inspectorStore'
 
 // Configure Monaco to use dark theme
 loader.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.44.0/min/vs' } })
@@ -27,6 +28,15 @@ export function MonacoEditor({
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor
+
+    // Wire up selection listener for Inspector panel
+    const setSelectedText = useInspectorStore.getState().setSelectedText
+    editor.onDidChangeCursorSelection((e) => {
+      const selection = editor.getModel()?.getValueInRange(e.selection)
+      if (selection && selection.length > 0) {
+        setSelectedText(selection, language)
+      }
+    })
 
     // Define custom dark theme matching Burp
     monaco.editor.defineTheme('proteus-dark', {

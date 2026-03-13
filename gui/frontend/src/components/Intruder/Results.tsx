@@ -8,15 +8,66 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Square, ArrowUpDown } from 'lucide-react'
+import { Square, ArrowUpDown, Send, Copy } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
+import { useRepeaterStore } from '../../store/repeaterStore'
+import { useToastStore } from '../../store/toastStore'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
+import { MonacoEditor } from '../Common/MonacoEditor'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { detectBodyLanguage, extractContentType } from '../../utils/detectLanguage'
 
 export function Results() {
   const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId } =
     useIntruderStore()
+  const { addTab: addRepeaterTab } = useRepeaterStore()
   const [sorting, setSorting] = useState<SortingState>([])
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
+
+  const handleRowContextMenu = (e: React.MouseEvent, result: IntruderResult) => {
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, result })
+  }
+
+  const getResultContextItems = (result: IntruderResult): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    return [
+      {
+        label: 'Send to Repeater',
+        icon: <Send size={12} />,
+        action: () => {
+          if (result.request) {
+            addRepeaterTab({ rawRequest: result.request })
+            toast('Sent to Repeater', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => {
+          const urlMatch = result.request?.match(/(?:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(\S+)/)
+          if (urlMatch) void navigator.clipboard.writeText(urlMatch[1])
+          toast('URL copied', 'success')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy request',
+        icon: <Copy size={12} />,
+        action: () => { if (result.request) void navigator.clipboard.writeText(result.request); toast('Request copied', 'success') },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy response',
+        icon: <Copy size={12} />,
+        action: () => { if (result.response) void navigator.clipboard.writeText(result.response); toast('Response copied', 'success') },
+        disabled: !result.response,
+      },
+    ]
+  }
 
   const columns: ColumnDef<IntruderResult>[] = [
     {
@@ -150,6 +201,7 @@ export function Results() {
                       selectedResult?.index === row.original.index && 'bg-burp-selected border-l-2 border-l-burp-accent'
                     )}
                     onClick={() => setSelectedResult(row.original)}
+                    onContextMenu={(e) => handleRowContextMenu(e, row.original)}
                   >
                     {row.getVisibleCells().map((cell) => (
                       <td key={cell.id} className="px-2 py-1 truncate max-w-0">
@@ -176,9 +228,11 @@ export function Results() {
                 <div className="flex-1 flex flex-col border-r border-burp-border">
                   <div className="section-header">Request</div>
                   <div className="flex-1 min-h-0">
-                    <pre className="text-xs font-mono text-burp-text p-3 overflow-auto h-full">
-                      {selectedResult.request || 'Request data not available'}
-                    </pre>
+                    <MonacoEditor
+                      value={selectedResult.request || 'Request data not available'}
+                      readOnly
+                      height="100%"
+                    />
                   </div>
                 </div>
                 <div className="flex-1 flex flex-col">
@@ -191,9 +245,15 @@ export function Results() {
                     )}
                   </div>
                   <div className="flex-1 min-h-0">
-                    <pre className="text-xs font-mono text-burp-text p-3 overflow-auto h-full">
-                      {selectedResult.response || 'Response data not available'}
-                    </pre>
+                    <MonacoEditor
+                      value={selectedResult.response || 'Response data not available'}
+                      language={detectBodyLanguage(
+                        extractContentType(selectedResult.response || ''),
+                        selectedResult.response
+                      )}
+                      readOnly
+                      height="100%"
+                    />
                   </div>
                 </div>
               </div>
@@ -205,6 +265,15 @@ export function Results() {
           </div>
         </SplitPane>
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getResultContextItems(contextMenu.result)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

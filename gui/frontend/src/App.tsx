@@ -6,6 +6,8 @@ import { useExtensionStore } from './store/extensionStore'
 import { useIntruderStore } from './store/intruderStore'
 import type { IntruderResult } from './store/intruderStore'
 import { setupErrorWatchers } from './store/errorWatcher'
+import { useAlertStore } from './store/alertStore'
+import { useToastStore } from './store/toastStore'
 
 import { proxy, main, scanner } from '../wailsjs/go/models'
 
@@ -27,6 +29,8 @@ export function App() {
   const { addFinding, fetchFindings, fetchPassiveScanEnabled } = useScannerStore()
   const { fetchExtensions, addLog } = useExtensionStore()
   const { addResult } = useIntruderStore()
+  const addAlert = useAlertStore((s) => s.addAlert)
+  const addToast = useToastStore((s) => s.addToast)
 
   useEffect(() => {
     // Initial data load
@@ -91,6 +95,15 @@ export function App() {
         const finding = data as scanner.Finding | null
         if (finding?.check_name) {
           addFinding(finding)
+          addAlert({
+            type: 'finding',
+            title: finding.check_name || 'Unknown Finding',
+            detail: finding.description || finding.evidence || '',
+            severity: finding.severity as 'critical' | 'high' | 'medium' | 'low' | 'info' | undefined,
+            url: finding.url,
+          })
+          const sevLevel = finding.severity === 'critical' || finding.severity === 'high' ? 'warn' : 'info'
+          addToast(`Finding: ${finding.check_name}`, sevLevel)
         }
       }))
 

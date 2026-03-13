@@ -6,6 +6,7 @@ import { MonacoEditor } from '../Common/MonacoEditor'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { main } from '../../../wailsjs/go/models'
+import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 
 function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
@@ -185,6 +186,14 @@ export function ResponseIntercept() {
               <MonacoEditor
                 value={editedResponse || (currentItem ? getRawResponse(currentItem) : '')}
                 onChange={setEditedResponse}
+                language={
+                  currentItem?.entry
+                    ? detectBodyLanguage(
+                        extractContentTypeFromMap(currentItem.entry.response_headers as Record<string, string[]> | undefined),
+                        decodeBody(currentItem.entry.response_body)
+                      )
+                    : 'plaintext'
+                }
                 height="100%"
               />
             </div>

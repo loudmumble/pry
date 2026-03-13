@@ -1942,7 +1942,8 @@ func (a *App) ImportBCheckFiles() (int, error) {
 	files, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		Title: "Select BCheck Files",
 		Filters: []runtime.FileFilter{
-			{DisplayName: "BCheck YAML", Pattern: "*.yaml;*.yml"},
+			{DisplayName: "BCheck Files", Pattern: "*.bcheck;*.yaml;*.yml"},
+			{DisplayName: "All Files", Pattern: "*.*"},
 		},
 	})
 	if err != nil {
@@ -1997,7 +1998,7 @@ func (a *App) ImportBCheckDir() (int, error) {
 			continue
 		}
 		ext := strings.ToLower(entry.Name())
-		if !strings.HasSuffix(ext, ".yaml") && !strings.HasSuffix(ext, ".yml") {
+		if !strings.HasSuffix(ext, ".bcheck") && !strings.HasSuffix(ext, ".yaml") && !strings.HasSuffix(ext, ".yml") {
 			continue
 		}
 		fp := filepath.Join(dir, entry.Name())

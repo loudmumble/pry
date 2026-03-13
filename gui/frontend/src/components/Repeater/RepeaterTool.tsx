@@ -1,14 +1,108 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Plus, X, Send, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
+import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, Terminal, FileCode, ExternalLink, Globe, Copy } from 'lucide-react'
 import { useRepeaterStore } from '../../store/repeaterStore'
+import { useIntruderStore } from '../../store/intruderStore'
+import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
+
+interface RepeaterContextState {
+  x: number
+  y: number
+  pane: 'request' | 'response'
+}
 
 export function RepeaterTool() {
   const { tabs, activeTabId, addTab, closeTab, setActiveTab, updateTab, sendRequest } = useRepeaterStore()
+  const { setTemplate: setIntruderTemplate } = useIntruderStore()
   const [showHeaders, setShowHeaders] = useState(true)
+  const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
+
+  const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, pane })
+  }, [])
+
+  const getRepeaterContextItems = useCallback((): ContextMenuItem[] => {
+    const tab = tabs.find((t) => t.id === activeTabId)
+    if (!tab) return []
+    const toast = useToastStore.getState().addToast
+
+    const buildHeadersObj = () => {
+      if (!tab.response?.headers) return {}
+      return Object.entries(tab.response.headers)
+        .reduce<Record<string, string>>((acc, [k, vs]) => {
+          acc[k] = (vs || []).join(', ')
+          return acc
+        }, {})
+    }
+
+    return [
+      {
+        label: 'Send to Intruder',
+        icon: <ExternalLink size={12} />,
+        action: () => { setIntruderTemplate(tab.rawRequest); toast('Sent to Intruder', 'success') },
+      },
+      {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => {
+          const lines = tab.rawRequest.split(/\r?\n/)
+          const parts = (lines[0] || '').split(' ')
+          const method = parts[0] || 'GET'
+          const headers: string[] = []
+          for (let i = 1; i < lines.length; i++) {
+            if (lines[i] === '') break
+            headers.push(`-H '${lines[i]}'`)
+          }
+          const cmd = `curl -X ${method} ${headers.join(' ')} '${tab.url}'`
+          void navigator.clipboard.writeText(cmd)
+          toast('Copied as curl', 'success')
+        },
+      },
+      {
+        label: 'Copy as Python',
+        icon: <FileCode size={12} />,
+        action: () => {
+          const hdrs = buildHeadersObj()
+          const code = `import requests\n\nresponse = requests.${tab.method?.toLowerCase() || 'get'}("${tab.url}", headers=${JSON.stringify(hdrs, null, 4)})\nprint(response.text)`
+          void navigator.clipboard.writeText(code)
+          toast('Copied as Python', 'success')
+        },
+      },
+      {
+        label: 'Copy as fetch',
+        icon: <Globe size={12} />,
+        action: () => {
+          const code = `fetch("${tab.url}", {\n  method: "${tab.method || 'GET'}"\n})\n.then(r => r.text())\n.then(console.log)`
+          void navigator.clipboard.writeText(code)
+          toast('Copied as fetch', 'success')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy request',
+        icon: <Copy size={12} />,
+        action: () => { void navigator.clipboard.writeText(tab.rawRequest); toast('Request copied', 'success') },
+      },
+      {
+        label: 'Copy response',
+        icon: <Copy size={12} />,
+        disabled: !tab.response,
+        action: () => {
+          if (tab.response) {
+            const respText = `HTTP/1.1 ${tab.response.status}\n${Object.entries(tab.response.headers || {}).flatMap(([k, vs]) => (vs || []).map((v) => `${k}: ${v}`)).join('\n')}\n\n${tab.response.body}`
+            void navigator.clipboard.writeText(respText)
+            toast('Response copied', 'success')
+          }
+        },
+      },
+    ]
+  }, [tabs, activeTabId, setIntruderTemplate])
 
   // Set default active tab
   useEffect(() => {
@@ -169,7 +263,7 @@ export function RepeaterTool() {
           <div className="flex-1 min-h-0">
             <SplitPane defaultSizes={[50, 50]}>
               {/* Request */}
-              <div className="h-full flex flex-col">
+              <div className="h-full flex flex-col" onContextMenu={(e) => handleEditorContextMenu(e, 'request')}>
                 <div className="section-header">Request</div>
                 <div className="flex-1 min-h-0">
                   <MonacoEditor
@@ -181,7 +275,7 @@ export function RepeaterTool() {
               </div>
 
               {/* Response */}
-              <div className="h-full flex flex-col">
+              <div className="h-full flex flex-col" onContextMenu={(e) => handleEditorContextMenu(e, 'response')}>
                 <div className="flex items-center section-header gap-3">
                   <span>Response</span>
                   {activeTab.response && (
@@ -214,6 +308,14 @@ export function RepeaterTool() {
                           ? `HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`
                           : activeTab.response.body
                       }
+                      language={
+                        showHeaders
+                          ? 'plaintext'
+                          : detectBodyLanguage(
+                              extractContentTypeFromMap(activeTab.response.headers),
+                              activeTab.response.body
+                            )
+                      }
                       readOnly
                       height="100%"
                     />
@@ -227,6 +329,15 @@ export function RepeaterTool() {
             </SplitPane>
           </div>
         </div>
+      )}
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getRepeaterContextItems()}
+          onClose={() => setContextMenu(null)}
+        />
       )}
     </div>
   )

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -8,10 +8,12 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Search, Trash2, Send, Copy, ExternalLink, ArrowUpDown, Terminal, FileCode, Bug } from 'lucide-react'
+import { Search, Trash2, Send, Copy, ExternalLink, ArrowUpDown, Terminal, FileCode, Bug, ScanSearch, Globe, X as XIcon } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
+import { useScannerStore } from '../../store/scannerStore'
+import { useToastStore } from '../../store/toastStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { MonacoEditor } from '../Common/MonacoEditor'
@@ -19,6 +21,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { SplitPane } from '../Common/SplitPane'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
+import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 
 function formatBytes(n: number): string {
   if (!n) return '—'
@@ -189,29 +192,41 @@ export function HttpHistory() {
     const cookie = extractCookie(entry)
     const hasBody = body.length > 0
     const curlHeaders = buildCurlHeaders(entry)
+    const toast = useToastStore.getState().addToast
+    const scanURL = useScannerStore.getState().scanURL
+
+    const buildHeadersObj = () =>
+      Object.entries(entry.request_headers || {})
+        .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
+        .reduce<Record<string, string>>((acc, [k, vs]) => {
+          acc[k] = (vs || []).join(', ')
+          return acc
+        }, {})
 
     return [
       {
         label: 'Send to Repeater',
         icon: <Send size={12} />,
         action: () => {
-          addTab({
-            rawRequest: getEntryRawRequest(entry),
-            url,
-            method: entry.method,
-          })
+          addTab({ rawRequest: getEntryRawRequest(entry), url, method: entry.method })
+          toast('Sent to Repeater', 'success')
         },
       },
       {
         label: 'Send to Intruder',
         icon: <ExternalLink size={12} />,
-        action: () => setTemplate(getEntryRawRequest(entry)),
+        action: () => { setTemplate(getEntryRawRequest(entry)); toast('Sent to Intruder', 'success') },
+      },
+      {
+        label: 'Send to Scanner',
+        icon: <ScanSearch size={12} />,
+        action: () => { void scanURL(url); toast(`Scanning ${url}`, 'info') },
       },
       { label: '', action: () => {}, divider: true },
       {
         label: 'Copy URL',
         icon: <Copy size={12} />,
-        action: () => { navigator.clipboard.writeText(url) },
+        action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') },
       },
       {
         label: 'Copy as curl',
@@ -219,8 +234,55 @@ export function HttpHistory() {
         action: () => {
           let cmd = `curl -X ${entry.method} ${curlHeaders} '${url}'`
           if (hasBody) cmd += ` -d '${body.replace(/'/g, "'\\''")}'`
-          navigator.clipboard.writeText(cmd)
+          void navigator.clipboard.writeText(cmd)
+          toast('Copied as curl', 'success')
         },
+      },
+      {
+        label: 'Copy as fetch',
+        icon: <Globe size={12} />,
+        action: () => {
+          const hdrs = buildHeadersObj()
+          let code = `fetch("${url}", {\n  method: "${entry.method}",\n  headers: ${JSON.stringify(hdrs, null, 4)}`
+          if (hasBody) code += `,\n  body: ${JSON.stringify(body)}`
+          code += '\n})\n.then(r => r.text())\n.then(console.log)'
+          void navigator.clipboard.writeText(code)
+          toast('Copied as fetch', 'success')
+        },
+      },
+      {
+        label: 'Copy as wget',
+        icon: <Terminal size={12} />,
+        action: () => {
+          let cmd = `wget --method=${entry.method} ${Object.entries(entry.request_headers || {})
+            .flatMap(([k, vs]) => (vs || []).map((v: string) => `--header='${k}: ${v}'`))
+            .join(' ')} '${url}'`
+          if (hasBody) cmd += ` --body-data='${body.replace(/'/g, "'\\''")}'`
+          void navigator.clipboard.writeText(cmd)
+          toast('Copied as wget', 'success')
+        },
+      },
+      {
+        label: 'Copy as PowerShell',
+        icon: <Terminal size={12} />,
+        action: () => {
+          const hdrs = buildHeadersObj()
+          let code = `$headers = @{\n${Object.entries(hdrs).map(([k, v]) => `    "${k}" = "${v}"`).join('\n')}\n}\n`
+          code += `Invoke-WebRequest -Uri "${url}" -Method ${entry.method} -Headers $headers`
+          if (hasBody) code += ` -Body '${body.replace(/'/g, "''")}'`
+          void navigator.clipboard.writeText(code)
+          toast('Copied as PowerShell', 'success')
+        },
+      },
+      {
+        label: 'Copy request',
+        icon: <Copy size={12} />,
+        action: () => { void navigator.clipboard.writeText(getEntryRawRequest(entry)); toast('Request copied', 'success') },
+      },
+      {
+        label: 'Copy response',
+        icon: <Copy size={12} />,
+        action: () => { void navigator.clipboard.writeText(getEntryRawResponse(entry)); toast('Response copied', 'success') },
       },
       { label: '', action: () => {}, divider: true },
       {
@@ -235,7 +297,7 @@ export function HttpHistory() {
             .filter(([k]) => k.toLowerCase() !== 'cookie' && k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
             .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
             .join(' ')}`)
-          navigator.clipboard.writeText(cmd.replace(/\s+/g, ' ').trim())
+          void navigator.clipboard.writeText(cmd.replace(/\s+/g, ' ').trim())
         },
       },
       {
@@ -246,7 +308,7 @@ export function HttpHistory() {
           if (cookie) cmd += ` -c '${cookie}'`
           const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
           if (ua) cmd += ` -a '${ua}'`
-          navigator.clipboard.writeText(cmd)
+          void navigator.clipboard.writeText(cmd)
         },
       },
       {
@@ -257,7 +319,7 @@ export function HttpHistory() {
           if (cookie) cmd += ` --cookie='${cookie}'`
           const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
           if (ua) cmd += ` --user-agent='${ua}'`
-          navigator.clipboard.writeText(cmd)
+          void navigator.clipboard.writeText(cmd)
         },
       },
       { label: '', action: () => {}, divider: true },
@@ -269,20 +331,14 @@ export function HttpHistory() {
           if (hasBody) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
           if (cookie) cmd += ` --cookie='${cookie}'`
           cmd += ' --batch --random-agent'
-          navigator.clipboard.writeText(cmd)
+          void navigator.clipboard.writeText(cmd)
         },
       },
-      { label: '', action: () => {}, divider: true },
       {
         label: 'Copy as Python requests',
         icon: <FileCode size={12} />,
         action: () => {
-          const hdrs = Object.entries(entry.request_headers || {})
-            .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
-            .reduce<Record<string, string>>((acc, [k, vs]) => {
-              acc[k] = (vs || []).join(', ')
-              return acc
-            }, {})
+          const hdrs = buildHeadersObj()
           const headersStr = JSON.stringify(hdrs, null, 4)
           const method = entry.method.toLowerCase()
           let code = `import requests\n\nurl = "${url}"\nheaders = ${headersStr}\n\n`
@@ -293,7 +349,18 @@ export function HttpHistory() {
             code += `response = requests.${method}(url, headers=headers)\n`
           }
           code += `print(response.status_code)\nprint(response.text)`
-          navigator.clipboard.writeText(code)
+          void navigator.clipboard.writeText(code)
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Delete item',
+        icon: <XIcon size={12} />,
+        action: () => {
+          const store = useProxyStore.getState()
+          store.setHistory((store.history || []).filter((h) => h.id !== entry.id))
+          if (store.selectedEntry?.id === entry.id) store.setSelectedEntry(null)
+          toast('Item deleted', 'info')
         },
       },
     ]
@@ -462,6 +529,14 @@ export function HttpHistory() {
                       activePane === 'request'
                         ? getEntryRawRequest(selectedEntry)
                         : getEntryRawResponse(selectedEntry)
+                    }
+                    language={
+                      activePane === 'response'
+                        ? detectBodyLanguage(
+                            extractContentTypeFromMap(selectedEntry.response_headers as Record<string, string[]> | undefined),
+                            decodeBody(selectedEntry.response_body)
+                          )
+                        : 'plaintext'
                     }
                     readOnly
                     height="100%"
