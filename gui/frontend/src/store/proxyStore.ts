@@ -76,7 +76,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
 
   setStatus: (status) => { if (status) set({ status }) },
   addHistoryEntry: (entry) =>
-    set((state) => ({ history: [entry, ...(state.history || [])].slice(0, 5000) })),
+    set((state) => ({ history: [...(state.history || []), entry].slice(-5000) })),
   setHistory: (entries) => set({ history: entries || [] }),
   setInterceptQueue: (queue) => set({ interceptQueue: queue || [] }),
   addToQueue: (item) =>
@@ -105,7 +105,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
     try {
       set({ loading: true })
       const history = await GetHistory(200, 0)
-      set({ history: history || [], loading: false })
+      set({ history: (history || []).reverse(), loading: false })
     } catch (e) {
       set({ error: String(e), loading: false })
     }
@@ -181,7 +181,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
       set({ loading: true })
       const filter = get().filter
       const results = await SearchHistory(filter)
-      set({ history: results || [], loading: false })
+      set({ history: (results || []).reverse(), loading: false })
     } catch (e) {
       set({ error: String(e), loading: false })
     }

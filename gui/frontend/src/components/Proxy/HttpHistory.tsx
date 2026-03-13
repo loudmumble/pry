@@ -8,7 +8,7 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Search, Trash2, Send, Copy, ExternalLink, ArrowUpDown } from 'lucide-react'
+import { Search, Trash2, Send, Copy, ExternalLink, ArrowUpDown, Terminal, FileCode, Bug } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
@@ -27,10 +27,30 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)}MB`
 }
 
+/**
+ * Decode body bytes that may arrive as a number[] (from typed Wails API calls)
+ * or as a base64 string (from Wails runtime.EventsEmit via map[string]interface{}).
+ */
+function decodeBody(bodyBytes: unknown): string {
+  if (!bodyBytes) return ''
+  if (typeof bodyBytes === 'string') {
+    // Wails serialises []byte as base64 when wrapped in map[string]interface{}
+    try {
+      return atob(bodyBytes)
+    } catch {
+      return bodyBytes
+    }
+  }
+  if (Array.isArray(bodyBytes)) {
+    if (bodyBytes.length === 0) return ''
+    return new TextDecoder().decode(new Uint8Array(bodyBytes))
+  }
+  return ''
+}
+
 function getEntryRawRequest(entry: proxy.RequestEntry): string {
   const headers = entry.request_headers || {}
-  const bodyBytes = entry.request_body || []
-  const body = new TextDecoder().decode(new Uint8Array(bodyBytes))
+  const body = decodeBody(entry.request_body)
   const firstLine = `${entry.method} ${entry.path} HTTP/1.1`
   const headerLines = Object.entries(headers)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
@@ -40,8 +60,7 @@ function getEntryRawRequest(entry: proxy.RequestEntry): string {
 
 function getEntryRawResponse(entry: proxy.RequestEntry): string {
   const headers = entry.response_headers || {}
-  const bodyBytes = entry.response_body || []
-  const body = new TextDecoder().decode(new Uint8Array(bodyBytes))
+  const body = decodeBody(entry.response_body)
   const statusLine = `HTTP/1.1 ${entry.response_status}`
   const headerLines = Object.entries(headers)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
@@ -114,7 +133,7 @@ export function HttpHistory() {
       size: 80,
       cell: (info) => (
         <span className="text-burp-text-muted text-xs font-mono">
-          {formatBytes((info.row.original.response_body || []).length)}
+          {formatBytes(decodeBody(info.row.original.response_body).length)}
         </span>
       ),
     },
@@ -162,45 +181,134 @@ export function HttpHistory() {
     setContextMenu({ x: e.clientX, y: e.clientY, entry })
   }, [])
 
-  const getContextItems = (entry: proxy.RequestEntry): ContextMenuItem[] => [
-    {
-      label: 'Send to Repeater',
-      icon: <Send size={12} />,
-      action: () => {
-        addTab({
-          rawRequest: getEntryRawRequest(entry),
-          url: `${entry.protocol === 'HTTPS' ? 'https' : 'http'}://${entry.host}${entry.path}`,
-          method: entry.method,
-        })
+  const buildUrl = (e: proxy.RequestEntry): string =>
+    `${e.protocol === 'HTTPS' ? 'https' : 'http'}://${e.host}${e.path}`
+
+  const buildCurlHeaders = (e: proxy.RequestEntry): string =>
+    Object.entries(e.request_headers || {})
+      .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
+      .join(' ')
+
+  const extractCookie = (e: proxy.RequestEntry): string => {
+    const cookies = (e.request_headers || {})['Cookie'] || (e.request_headers || {})['cookie'] || []
+    return cookies.join('; ')
+  }
+
+  const getContextItems = (entry: proxy.RequestEntry): ContextMenuItem[] => {
+    const url = buildUrl(entry)
+    const body = decodeBody(entry.request_body)
+    const cookie = extractCookie(entry)
+    const hasBody = body.length > 0
+    const curlHeaders = buildCurlHeaders(entry)
+
+    return [
+      {
+        label: 'Send to Repeater',
+        icon: <Send size={12} />,
+        action: () => {
+          addTab({
+            rawRequest: getEntryRawRequest(entry),
+            url,
+            method: entry.method,
+          })
+        },
       },
-    },
-    {
-      label: 'Send to Intruder',
-      icon: <ExternalLink size={12} />,
-      action: () => setTemplate(getEntryRawRequest(entry)),
-    },
-    { label: '', action: () => {}, divider: true },
-    {
-      label: 'Copy URL',
-      icon: <Copy size={12} />,
-      action: () => {
-        const url = `${entry.protocol === 'HTTPS' ? 'https' : 'http'}://${entry.host}${entry.path}`
-        navigator.clipboard.writeText(url)
+      {
+        label: 'Send to Intruder',
+        icon: <ExternalLink size={12} />,
+        action: () => setTemplate(getEntryRawRequest(entry)),
       },
-    },
-    {
-      label: 'Copy as curl',
-      icon: <Copy size={12} />,
-      action: () => {
-        const method = entry.method
-        const url = `${entry.protocol === 'HTTPS' ? 'https' : 'http'}://${entry.host}${entry.path}`
-        const headers = Object.entries(entry.request_headers || {})
-          .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
-          .join(' ')
-        navigator.clipboard.writeText(`curl -X ${method} ${headers} '${url}'`)
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { navigator.clipboard.writeText(url) },
       },
-    },
-  ]
+      {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => {
+          let cmd = `curl -X ${entry.method} ${curlHeaders} '${url}'`
+          if (hasBody) cmd += ` -d '${body.replace(/'/g, "'\\''")}'`
+          navigator.clipboard.writeText(cmd)
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy as ffuf',
+        icon: <Terminal size={12} />,
+        action: () => {
+          const baseUrl = url.includes('?') ? url.replace(/=[^&]*/g, '=FUZZ') : `${url}/FUZZ`
+          let cmd = `ffuf -u '${baseUrl}' -w wordlist.txt`
+          if (hasBody) cmd += ` -X ${entry.method} -d '${body.replace(/'/g, "'\\''")}'`
+          if (cookie) cmd += ` -b '${cookie}'`
+          curlHeaders && (cmd += ` ${Object.entries(entry.request_headers || {})
+            .filter(([k]) => k.toLowerCase() !== 'cookie' && k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
+            .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
+            .join(' ')}`)
+          navigator.clipboard.writeText(cmd.replace(/\s+/g, ' ').trim())
+        },
+      },
+      {
+        label: 'Copy as gobuster',
+        icon: <Terminal size={12} />,
+        action: () => {
+          let cmd = `gobuster dir -u '${entry.protocol === 'HTTPS' ? 'https' : 'http'}://${entry.host}/' -w wordlist.txt`
+          if (cookie) cmd += ` -c '${cookie}'`
+          const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
+          if (ua) cmd += ` -a '${ua}'`
+          navigator.clipboard.writeText(cmd)
+        },
+      },
+      {
+        label: 'Copy as dirsearch',
+        icon: <Terminal size={12} />,
+        action: () => {
+          let cmd = `dirsearch -u '${entry.protocol === 'HTTPS' ? 'https' : 'http'}://${entry.host}/'`
+          if (cookie) cmd += ` --cookie='${cookie}'`
+          const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
+          if (ua) cmd += ` --user-agent='${ua}'`
+          navigator.clipboard.writeText(cmd)
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy as sqlmap',
+        icon: <Bug size={12} />,
+        action: () => {
+          let cmd = `sqlmap -u '${url}'`
+          if (hasBody) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
+          if (cookie) cmd += ` --cookie='${cookie}'`
+          cmd += ' --batch --random-agent'
+          navigator.clipboard.writeText(cmd)
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy as Python requests',
+        icon: <FileCode size={12} />,
+        action: () => {
+          const hdrs = Object.entries(entry.request_headers || {})
+            .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
+            .reduce<Record<string, string>>((acc, [k, vs]) => {
+              acc[k] = (vs || []).join(', ')
+              return acc
+            }, {})
+          const headersStr = JSON.stringify(hdrs, null, 4)
+          const method = entry.method.toLowerCase()
+          let code = `import requests\n\nurl = "${url}"\nheaders = ${headersStr}\n\n`
+          if (hasBody) {
+            code += `data = """${body}"""\n\n`
+            code += `response = requests.${method}(url, headers=headers, data=data)\n`
+          } else {
+            code += `response = requests.${method}(url, headers=headers)\n`
+          }
+          code += `print(response.status_code)\nprint(response.text)`
+          navigator.clipboard.writeText(code)
+        },
+      },
+    ]
+  }
 
   return (
     <div className="flex flex-col h-full">
