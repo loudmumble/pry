@@ -206,7 +206,7 @@ make test              # Run all tests
 go test ./...          # Direct
 ```
 
-211 tests across 8 packages.
+218 tests across 8 packages.
 
 ## Security Warning
 

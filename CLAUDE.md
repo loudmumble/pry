@@ -83,7 +83,7 @@ make clean
 
 ## Testing
 
-211 tests across 8 packages. All pass without external dependencies.
+218 tests across 8 packages. All pass without external dependencies.
 
 ## Hard Rules
 
