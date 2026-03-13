@@ -9,9 +9,12 @@ import { SiteMap } from '../Target/SiteMap'
 import { RepeaterTool } from '../Repeater/RepeaterTool'
 import { IntruderTool } from '../Intruder/IntruderTool'
 import { ScannerTool } from '../Scanner/ScannerTool'
+import { SequencerTool } from '../Sequencer/SequencerTool'
 import { DecoderTool } from '../Decoder/DecoderTool'
 import { ComparerTool } from '../Comparer/ComparerTool'
 import { ExtensionsTool } from '../Extensions/ExtensionsTool'
+import { LoggerTool } from '../Logger/LoggerTool'
+import { ProjectTool } from '../Project/ProjectTool'
 import { SettingsTool } from '../Settings/SettingsTool'
 import { Dashboard } from '../Dashboard/Dashboard'
 
@@ -22,9 +25,12 @@ const toolNames: Record<ToolId, string> = {
   repeater: 'Repeater',
   intruder: 'Intruder',
   scanner: 'Scanner',
+  sequencer: 'Sequencer',
   decoder: 'Decoder',
   comparer: 'Comparer',
   extensions: 'Extensions',
+  logger: 'Logger',
+  project: 'Project',
   settings: 'Settings',
 }
 
@@ -40,9 +46,12 @@ export function AppShell() {
       case 'repeater': component = <RepeaterTool />; break
       case 'intruder': component = <IntruderTool />; break
       case 'scanner': component = <ScannerTool />; break
+      case 'sequencer': component = <SequencerTool />; break
       case 'decoder': component = <DecoderTool />; break
       case 'comparer': component = <ComparerTool />; break
       case 'extensions': component = <ExtensionsTool />; break
+      case 'logger': component = <LoggerTool />; break
+      case 'project': component = <ProjectTool />; break
       case 'settings': component = <SettingsTool />; break
       default: component = <Dashboard />; break
     }

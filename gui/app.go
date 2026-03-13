@@ -13,8 +13,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/loudmumble/proteus/pkg/logger"
+	"github.com/loudmumble/proteus/pkg/project"
 	"github.com/loudmumble/proteus/pkg/proxy"
 	"github.com/loudmumble/proteus/pkg/scanner"
+	"github.com/loudmumble/proteus/pkg/sequencer"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"proteus-gui/internal/bcheck"
@@ -117,6 +120,10 @@ type App struct {
 	extRegistry  *extensions.ExtensionRegistry
 	marketClient *marketplace.Client
 	bchecks      []*bcheck.BCheck
+
+	logger      *logger.Logger
+	projectFile *project.ProjectFile
+	projectMu   sync.Mutex
 }
 
 // NewApp creates a new App application struct.
@@ -126,6 +133,7 @@ func NewApp() *App {
 		attacks:        make(map[string]context.CancelFunc),
 		extRegistry:    extensions.NewRegistry(),
 		marketClient:   marketplace.NewClient(),
+		logger:         logger.New(10000),
 	}
 }
 
@@ -1021,4 +1029,205 @@ func (a *App) InstallFromMarketplace(id string) error {
 	}
 
 	return a.extRegistry.Load(path)
+}
+
+// ========== SEQUENCER ==========
+
+// SequencerAnalyze runs token randomness analysis on the provided tokens.
+func (a *App) SequencerAnalyze(tokens []string) (*sequencer.AnalysisResult, error) {
+	return sequencer.AnalyzeTokens(tokens)
+}
+
+// SequencerCapture captures tokens from a URL by sending repeated requests.
+func (a *App) SequencerCapture(url string, location string, count int) ([]string, error) {
+	collector := sequencer.NewCollector()
+	parts := strings.SplitN(location, ":", 2)
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("location must be in format type:name (e.g., cookie:session)")
+	}
+	locType, locName := parts[0], parts[1]
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	for i := 0; i < count; i++ {
+		resp, err := client.Get(url)
+		if err != nil {
+			continue
+		}
+		var token string
+		switch locType {
+		case "cookie":
+			for _, c := range resp.Cookies() {
+				if c.Name == locName {
+					token = c.Value
+					break
+				}
+			}
+		case "header":
+			token = resp.Header.Get(locName)
+		}
+		resp.Body.Close()
+		if token != "" {
+			collector.Add(token)
+		}
+	}
+	return collector.Tokens(), nil
+}
+
+// ========== LOGGER ==========
+
+// LoggerGetEntries returns filtered log entries.
+func (a *App) LoggerGetEntries(limit, offset int) []logger.LogEntry {
+	return a.logger.GetEntries(limit, offset)
+}
+
+// LoggerSetFilter sets the logger filter.
+func (a *App) LoggerSetFilter(filter logger.LogFilter) {
+	a.logger.SetFilter(filter)
+}
+
+// LoggerGetFilter returns the current logger filter.
+func (a *App) LoggerGetFilter() logger.LogFilter {
+	return a.logger.GetFilter()
+}
+
+// LoggerSearch searches log entries by text.
+func (a *App) LoggerSearch(query string) []logger.LogEntry {
+	return a.logger.Search(query)
+}
+
+// LoggerExport exports all log entries in the specified format.
+func (a *App) LoggerExport(format string) (string, error) {
+	data, err := a.logger.Export(format)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// LoggerClear removes all log entries.
+func (a *App) LoggerClear() {
+	a.logger.Clear()
+}
+
+// LoggerCount returns the total number of log entries.
+func (a *App) LoggerCount() int {
+	return a.logger.Count()
+}
+
+// ========== PROJECT ==========
+
+// ProjectCreate creates a new .proteus project file.
+func (a *App) ProjectCreate(path, name string) error {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile != nil {
+		a.projectFile.Close()
+	}
+
+	pf, err := project.CreateProject(path, name)
+	if err != nil {
+		return err
+	}
+	a.projectFile = pf
+	return nil
+}
+
+// ProjectOpen opens an existing .proteus project file.
+func (a *App) ProjectOpen(path string) error {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile != nil {
+		a.projectFile.Close()
+	}
+
+	pf, err := project.OpenProject(path)
+	if err != nil {
+		return err
+	}
+	a.projectFile = pf
+	return nil
+}
+
+// ProjectClose closes the current project.
+func (a *App) ProjectClose() error {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile == nil {
+		return nil
+	}
+	err := a.projectFile.Close()
+	a.projectFile = nil
+	return err
+}
+
+// ProjectGetInfo returns info about the current project.
+func (a *App) ProjectGetInfo() (*project.ProjectInfo, error) {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile == nil {
+		return nil, fmt.Errorf("no project open")
+	}
+	info := a.projectFile.GetInfo()
+	return &info, nil
+}
+
+// ProjectSaveHistory saves proxy history entries to the project.
+func (a *App) ProjectSaveHistory() error {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile == nil {
+		return fmt.Errorf("no project open")
+	}
+
+	a.mu.RLock()
+	db := a.historyDB
+	a.mu.RUnlock()
+
+	if db == nil {
+		return fmt.Errorf("no history database")
+	}
+
+	entries, err := db.GetEntries(10000, 0)
+	if err != nil {
+		return err
+	}
+	return a.projectFile.SaveHistory(entries)
+}
+
+// ProjectLoadHistory loads history entries from the project.
+func (a *App) ProjectLoadHistory(limit, offset int) ([]*proxy.RequestEntry, error) {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile == nil {
+		return nil, fmt.Errorf("no project open")
+	}
+	return a.projectFile.LoadHistory(limit, offset)
+}
+
+// ProjectSaveMetadata saves a key-value pair to project metadata.
+func (a *App) ProjectSaveMetadata(key, value string) error {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile == nil {
+		return fmt.Errorf("no project open")
+	}
+	return a.projectFile.SaveMetadata(key, value)
+}
+
+// ProjectLoadMetadata loads a metadata value by key.
+func (a *App) ProjectLoadMetadata(key string) (string, error) {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+
+	if a.projectFile == nil {
+		return "", fmt.Errorf("no project open")
+	}
+	return a.projectFile.LoadMetadata(key)
 }

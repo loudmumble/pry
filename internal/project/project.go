@@ -1,0 +1,595 @@
+// Package project implements .proteus project file save/load using SQLite.
+// A project file persists all proxy state (history, findings, scope, match/replace
+// rules, and arbitrary metadata) into a single portable file.
+package project
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/loudmumble/proteus/internal/scanner"
+
+	_ "modernc.org/sqlite"
+)
+
+const projectSchema = `
+CREATE TABLE IF NOT EXISTS project_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS history (
+	id             TEXT PRIMARY KEY,
+	method         TEXT NOT NULL,
+	url            TEXT NOT NULL,
+	host           TEXT NOT NULL,
+	path           TEXT NOT NULL,
+	protocol       TEXT NOT NULL DEFAULT 'http',
+	req_headers    TEXT,
+	req_body       BLOB,
+	resp_status    INTEGER DEFAULT 0,
+	resp_headers   TEXT,
+	resp_body      BLOB,
+	duration_ms    INTEGER DEFAULT 0,
+	timestamp      TEXT NOT NULL,
+	is_intercepted INTEGER DEFAULT 0,
+	was_modified   INTEGER DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_history_host ON history(host);
+CREATE INDEX IF NOT EXISTS idx_history_timestamp ON history(timestamp);
+
+CREATE TABLE IF NOT EXISTS findings (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	check_name  TEXT NOT NULL,
+	severity    TEXT NOT NULL,
+	url         TEXT NOT NULL,
+	parameter   TEXT DEFAULT '',
+	payload     TEXT DEFAULT '',
+	evidence    TEXT DEFAULT '',
+	description TEXT DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_findings_severity ON findings(severity);
+
+CREATE TABLE IF NOT EXISTS scope_patterns (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	pattern TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS match_replace_rules (
+	id          TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	target      TEXT NOT NULL,
+	match_str   TEXT NOT NULL,
+	replace_str TEXT NOT NULL,
+	is_regex    INTEGER DEFAULT 0,
+	enabled     INTEGER DEFAULT 1,
+	comment     TEXT DEFAULT '',
+	header_name TEXT DEFAULT ''
+);
+`
+
+// ProjectFile represents an open .proteus project backed by SQLite.
+type ProjectFile struct {
+	db       *sql.DB
+	Path     string
+	Name     string
+	Created  time.Time
+	Modified time.Time
+}
+
+// ProjectInfo contains summary information about a project file.
+type ProjectInfo struct {
+	Name         string    `json:"name"`
+	Path         string    `json:"path"`
+	Created      time.Time `json:"created"`
+	Modified     time.Time `json:"modified"`
+	HistoryCount int       `json:"history_count"`
+	FindingCount int       `json:"finding_count"`
+	ScopeCount   int       `json:"scope_count"`
+	RuleCount    int       `json:"rule_count"`
+}
+
+// CreateProject creates a new .proteus project file at the given path.
+// The file must not already exist. Name is stored as project metadata.
+func CreateProject(path string, name string) (*ProjectFile, error) {
+	if !hasProteusSuffix(path) {
+		path += ".proteus"
+	}
+
+	// Ensure parent directory exists
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, fmt.Errorf("create project directory: %w", err)
+		}
+	}
+
+	// Fail if file already exists
+	if _, err := os.Stat(path); err == nil {
+		return nil, fmt.Errorf("project file already exists: %s", path)
+	}
+
+	db, err := openDB(path)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	pf := &ProjectFile{
+		db:       db,
+		Path:     path,
+		Name:     name,
+		Created:  now,
+		Modified: now,
+	}
+
+	// Store project metadata
+	if err := pf.SaveMetadata("name", name); err != nil {
+		db.Close()
+		os.Remove(path)
+		return nil, fmt.Errorf("save project name: %w", err)
+	}
+	if err := pf.SaveMetadata("created", now.Format(time.RFC3339Nano)); err != nil {
+		db.Close()
+		os.Remove(path)
+		return nil, fmt.Errorf("save created time: %w", err)
+	}
+	if err := pf.SaveMetadata("modified", now.Format(time.RFC3339Nano)); err != nil {
+		db.Close()
+		os.Remove(path)
+		return nil, fmt.Errorf("save modified time: %w", err)
+	}
+
+	return pf, nil
+}
+
+// OpenProject opens an existing .proteus project file.
+func OpenProject(path string) (*ProjectFile, error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil, fmt.Errorf("project file not found: %s", path)
+	}
+
+	db, err := openDB(path)
+	if err != nil {
+		return nil, err
+	}
+
+	pf := &ProjectFile{
+		db:   db,
+		Path: path,
+	}
+
+	// Load metadata
+	if name, err := pf.LoadMetadata("name"); err == nil {
+		pf.Name = name
+	}
+	if created, err := pf.LoadMetadata("created"); err == nil {
+		if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
+			pf.Created = t
+		}
+	}
+	if modified, err := pf.LoadMetadata("modified"); err == nil {
+		if t, err := time.Parse(time.RFC3339Nano, modified); err == nil {
+			pf.Modified = t
+		}
+	}
+
+	return pf, nil
+}
+
+// Close closes the project database and updates the modified timestamp.
+func (pf *ProjectFile) Close() error {
+	if pf.db == nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	pf.Modified = now
+	// Best-effort update modified time before closing
+	pf.SaveMetadata("modified", now.Format(time.RFC3339Nano)) //nolint:errcheck
+	return pf.db.Close()
+}
+
+// SaveHistory bulk-saves proxy history entries into the project file.
+func (pf *ProjectFile) SaveHistory(entries []*proxy.RequestEntry) error {
+	tx, err := pf.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	stmt, err := tx.Prepare(`
+		INSERT OR REPLACE INTO history
+			(id, method, url, host, path, protocol, req_headers, req_body,
+			 resp_status, resp_headers, resp_body, duration_ms, timestamp,
+			 is_intercepted, was_modified)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, e := range entries {
+		reqHeaders, _ := json.Marshal(e.RequestHeaders)
+		respHeaders, _ := json.Marshal(e.ResponseHeaders)
+
+		_, err := stmt.Exec(
+			e.ID,
+			e.Method,
+			e.URL,
+			e.Host,
+			e.Path,
+			e.Protocol,
+			string(reqHeaders),
+			e.RequestBody,
+			e.ResponseStatus,
+			string(respHeaders),
+			e.ResponseBody,
+			e.DurationMs,
+			e.Timestamp.Format(time.RFC3339Nano),
+			boolToInt(e.IsIntercepted),
+			boolToInt(e.WasModified),
+		)
+		if err != nil {
+			return fmt.Errorf("insert entry %s: %w", e.ID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadHistory restores proxy history entries from the project file with pagination.
+// Results are returned in reverse chronological order.
+func (pf *ProjectFile) LoadHistory(limit, offset int) ([]*proxy.RequestEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := pf.db.Query(`
+		SELECT id, method, url, host, path, protocol, req_headers, req_body,
+		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+		       is_intercepted, was_modified
+		FROM history
+		ORDER BY timestamp DESC
+		LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("query history: %w", err)
+	}
+	defer rows.Close()
+
+	return scanHistoryRows(rows)
+}
+
+// SaveFindings persists scanner findings into the project file.
+func (pf *ProjectFile) SaveFindings(findings []scanner.Finding) error {
+	tx, err := pf.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO findings (check_name, severity, url, parameter, payload, evidence, description)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, f := range findings {
+		_, err := stmt.Exec(
+			f.CheckName,
+			string(f.Severity),
+			f.URL,
+			f.Parameter,
+			f.Payload,
+			f.Evidence,
+			f.Description,
+		)
+		if err != nil {
+			return fmt.Errorf("insert finding %s: %w", f.CheckName, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadFindings restores all scanner findings from the project file.
+func (pf *ProjectFile) LoadFindings() ([]scanner.Finding, error) {
+	rows, err := pf.db.Query(`
+		SELECT check_name, severity, url, parameter, payload, evidence, description
+		FROM findings
+		ORDER BY id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query findings: %w", err)
+	}
+	defer rows.Close()
+
+	var findings []scanner.Finding
+	for rows.Next() {
+		var f scanner.Finding
+		var sev string
+		if err := rows.Scan(&f.CheckName, &sev, &f.URL, &f.Parameter, &f.Payload, &f.Evidence, &f.Description); err != nil {
+			return nil, fmt.Errorf("scan finding: %w", err)
+		}
+		f.Severity = scanner.Severity(sev)
+		findings = append(findings, f)
+	}
+	return findings, rows.Err()
+}
+
+// SaveScopePatterns persists scope regex patterns into the project file.
+// Existing patterns are replaced entirely.
+func (pf *ProjectFile) SaveScopePatterns(patterns []string) error {
+	tx, err := pf.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if _, err := tx.Exec("DELETE FROM scope_patterns"); err != nil {
+		return fmt.Errorf("clear scope patterns: %w", err)
+	}
+
+	stmt, err := tx.Prepare("INSERT INTO scope_patterns (pattern) VALUES (?)")
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, p := range patterns {
+		if _, err := stmt.Exec(p); err != nil {
+			return fmt.Errorf("insert pattern %q: %w", p, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadScopePatterns restores scope regex patterns from the project file.
+func (pf *ProjectFile) LoadScopePatterns() ([]string, error) {
+	rows, err := pf.db.Query("SELECT pattern FROM scope_patterns ORDER BY id ASC")
+	if err != nil {
+		return nil, fmt.Errorf("query scope patterns: %w", err)
+	}
+	defer rows.Close()
+
+	var patterns []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("scan pattern: %w", err)
+		}
+		patterns = append(patterns, p)
+	}
+	return patterns, rows.Err()
+}
+
+// SaveMatchReplaceRules persists match/replace rules into the project file.
+// Existing rules are replaced entirely.
+func (pf *ProjectFile) SaveMatchReplaceRules(rules []proxy.MatchReplaceRule) error {
+	tx, err := pf.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if _, err := tx.Exec("DELETE FROM match_replace_rules"); err != nil {
+		return fmt.Errorf("clear rules: %w", err)
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO match_replace_rules
+			(id, name, target, match_str, replace_str, is_regex, enabled, comment, header_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, r := range rules {
+		_, err := stmt.Exec(
+			r.ID,
+			r.Name,
+			string(r.Target),
+			r.Match,
+			r.Replace,
+			boolToInt(r.IsRegex),
+			boolToInt(r.Enabled),
+			r.Comment,
+			r.HeaderName,
+		)
+		if err != nil {
+			return fmt.Errorf("insert rule %s: %w", r.ID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadMatchReplaceRules restores match/replace rules from the project file.
+func (pf *ProjectFile) LoadMatchReplaceRules() ([]proxy.MatchReplaceRule, error) {
+	rows, err := pf.db.Query(`
+		SELECT id, name, target, match_str, replace_str, is_regex, enabled, comment, header_name
+		FROM match_replace_rules`)
+	if err != nil {
+		return nil, fmt.Errorf("query rules: %w", err)
+	}
+	defer rows.Close()
+
+	var rules []proxy.MatchReplaceRule
+	for rows.Next() {
+		var r proxy.MatchReplaceRule
+		var target string
+		var isRegex, enabled int
+		if err := rows.Scan(&r.ID, &r.Name, &target, &r.Match, &r.Replace, &isRegex, &enabled, &r.Comment, &r.HeaderName); err != nil {
+			return nil, fmt.Errorf("scan rule: %w", err)
+		}
+		r.Target = proxy.MatchReplaceTarget(target)
+		r.IsRegex = isRegex == 1
+		r.Enabled = enabled == 1
+		rules = append(rules, r)
+	}
+	return rules, rows.Err()
+}
+
+// SaveMetadata stores a key-value pair in the project metadata table.
+func (pf *ProjectFile) SaveMetadata(key, value string) error {
+	_, err := pf.db.Exec(
+		"INSERT OR REPLACE INTO project_meta (key, value) VALUES (?, ?)",
+		key, value,
+	)
+	if err != nil {
+		return fmt.Errorf("save metadata %q: %w", key, err)
+	}
+	return nil
+}
+
+// LoadMetadata retrieves a value from the project metadata table.
+// Returns an error if the key does not exist.
+func (pf *ProjectFile) LoadMetadata(key string) (string, error) {
+	var value string
+	err := pf.db.QueryRow(
+		"SELECT value FROM project_meta WHERE key = ?", key,
+	).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", fmt.Errorf("metadata key %q not found", key)
+	}
+	if err != nil {
+		return "", fmt.Errorf("load metadata %q: %w", key, err)
+	}
+	return value, nil
+}
+
+// GetInfo returns summary information about the project file.
+func (pf *ProjectFile) GetInfo() ProjectInfo {
+	info := ProjectInfo{
+		Name:     pf.Name,
+		Path:     pf.Path,
+		Created:  pf.Created,
+		Modified: pf.Modified,
+	}
+
+	pf.db.QueryRow("SELECT COUNT(*) FROM history").Scan(&info.HistoryCount)          //nolint:errcheck
+	pf.db.QueryRow("SELECT COUNT(*) FROM findings").Scan(&info.FindingCount)         //nolint:errcheck
+	pf.db.QueryRow("SELECT COUNT(*) FROM scope_patterns").Scan(&info.ScopeCount)     //nolint:errcheck
+	pf.db.QueryRow("SELECT COUNT(*) FROM match_replace_rules").Scan(&info.RuleCount) //nolint:errcheck
+
+	return info
+}
+
+// --- internal helpers ---
+
+func openDB(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_busy_timeout=5000")
+	if err != nil {
+		return nil, fmt.Errorf("open project db: %w", err)
+	}
+
+	for _, pragma := range []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA synchronous=NORMAL",
+		"PRAGMA cache_size=2000",
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set pragma: %w", err)
+		}
+	}
+
+	if _, err := db.Exec(projectSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create schema: %w", err)
+	}
+
+	return db, nil
+}
+
+func hasProteusSuffix(path string) bool {
+	return len(path) > 8 && path[len(path)-8:] == ".proteus"
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (pf *ProjectFile) touch() {
+	pf.Modified = time.Now().UTC()
+	pf.SaveMetadata("modified", pf.Modified.Format(time.RFC3339Nano)) //nolint:errcheck
+}
+
+func scanHistoryRows(rows *sql.Rows) ([]*proxy.RequestEntry, error) {
+	var entries []*proxy.RequestEntry
+	for rows.Next() {
+		var (
+			entry           proxy.RequestEntry
+			reqHeadersJSON  string
+			respHeadersJSON sql.NullString
+			timestampStr    string
+			isIntercepted   int
+			wasModified     int
+		)
+
+		err := rows.Scan(
+			&entry.ID,
+			&entry.Method,
+			&entry.URL,
+			&entry.Host,
+			&entry.Path,
+			&entry.Protocol,
+			&reqHeadersJSON,
+			&entry.RequestBody,
+			&entry.ResponseStatus,
+			&respHeadersJSON,
+			&entry.ResponseBody,
+			&entry.DurationMs,
+			&timestampStr,
+			&isIntercepted,
+			&wasModified,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan row: %w", err)
+		}
+
+		entry.IsIntercepted = isIntercepted == 1
+		entry.WasModified = wasModified == 1
+
+		if t, err := time.Parse(time.RFC3339Nano, timestampStr); err == nil {
+			entry.Timestamp = t
+		}
+
+		if reqHeadersJSON != "" {
+			json.Unmarshal([]byte(reqHeadersJSON), &entry.RequestHeaders) //nolint:errcheck
+		}
+		if respHeadersJSON.Valid && respHeadersJSON.String != "" {
+			json.Unmarshal([]byte(respHeadersJSON.String), &entry.ResponseHeaders) //nolint:errcheck
+		}
+
+		entries = append(entries, &entry)
+	}
+	return entries, rows.Err()
+}

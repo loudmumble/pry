@@ -139,6 +139,70 @@ var hashCmd = &cobra.Command{
 	},
 }
 
+var hmacInput string
+var hmacKey string
+var hmacAlgorithm string
+
+var hmacCmd = &cobra.Command{
+	Use:   "hmac",
+	Short: "Compute HMAC (hmac-sha1, hmac-sha256, hmac-sha512)",
+	Example: `  proteus hmac -i "message" --key "secret" --algorithm hmac-sha256
+  echo "data" | proteus hmac --key "mykey" --algorithm hmac-sha512`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		input := hmacInput
+		if input == "" && !isTerminal() {
+			data, err := io.ReadAll(os.Stdin)
+			if err == nil {
+				input = strings.TrimRight(string(data), "\n")
+			}
+		}
+		if input == "" {
+			return fmt.Errorf("--input or stdin required")
+		}
+		if hmacKey == "" {
+			return fmt.Errorf("--key is required for HMAC")
+		}
+		if hmacAlgorithm == "" {
+			hmacAlgorithm = "hmac-sha256"
+		}
+
+		result, err := proxy.HMAC(input, hmacKey, hmacAlgorithm)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), result)
+		return nil
+	},
+}
+
+var jwtInput string
+
+var jwtDecodeCmd = &cobra.Command{
+	Use:   "jwt-decode",
+	Short: "Decode a JWT token into header, payload, and signature",
+	Example: `  proteus jwt-decode -i "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+  echo "eyJ..." | proteus jwt-decode`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		input := jwtInput
+		if input == "" && !isTerminal() {
+			data, err := io.ReadAll(os.Stdin)
+			if err == nil {
+				input = strings.TrimRight(string(data), "\n")
+			}
+		}
+		if input == "" {
+			return fmt.Errorf("--input or stdin required")
+		}
+
+		result, err := proxy.JWTDecodeString(input)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), result)
+		return nil
+	},
+}
+
 var smartDecodeInput string
 
 var smartDecodeCmd = &cobra.Command{
@@ -192,4 +256,12 @@ func init() {
 
 	smartDecodeCmd.Flags().StringVarP(&smartDecodeInput, "input", "i", "", "Input string")
 	rootCmd.AddCommand(smartDecodeCmd)
+
+	hmacCmd.Flags().StringVarP(&hmacInput, "input", "i", "", "Input string")
+	hmacCmd.Flags().StringVar(&hmacKey, "key", "", "HMAC secret key")
+	hmacCmd.Flags().StringVar(&hmacAlgorithm, "algorithm", "hmac-sha256", "HMAC algorithm (hmac-sha1, hmac-sha256, hmac-sha512)")
+	rootCmd.AddCommand(hmacCmd)
+
+	jwtDecodeCmd.Flags().StringVarP(&jwtInput, "input", "i", "", "JWT token string")
+	rootCmd.AddCommand(jwtDecodeCmd)
 }

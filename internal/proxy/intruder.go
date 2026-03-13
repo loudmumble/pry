@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -30,12 +31,14 @@ type IntruderPosition struct {
 
 // IntruderResult is the result of a single intruder request.
 type IntruderResult struct {
-	ID       int    `json:"id"`
-	Payload  string `json:"payload"`
-	Status   int    `json:"status"`
-	Length   int    `json:"length"`
-	Duration int64  `json:"duration_ms"`
-	Error    string `json:"error,omitempty"`
+	ID               int               `json:"id"`
+	Payload          string            `json:"payload"`
+	Status           int               `json:"status"`
+	Length           int               `json:"length"`
+	Duration         int64             `json:"duration_ms"`
+	Error            string            `json:"error,omitempty"`
+	GrepMatchResults map[string]bool   `json:"grep_matches,omitempty"`
+	Extracts         map[string]string `json:"extracts,omitempty"`
 }
 
 // PayloadCombination is a set of values for template positions.
@@ -46,10 +49,363 @@ type PayloadCombination struct {
 
 // IntruderConfig configures an intruder attack.
 type IntruderConfig struct {
-	Template    string     `json:"template"`
-	Payloads    []string   `json:"payloads"`
-	AttackType  AttackType `json:"attack_type"`
-	Concurrency int        `json:"concurrency"`
+	Template     string            `json:"template"`
+	Payloads     []string          `json:"payloads"`
+	AttackType   AttackType        `json:"attack_type"`
+	Concurrency  int               `json:"concurrency"`
+	Processor    *PayloadProcessor `json:"processor,omitempty"`
+	Generator    PayloadGenerator  `json:"-"`
+	GrepMatches  []GrepMatch       `json:"grep_matches,omitempty"`
+	GrepExtracts []GrepExtract     `json:"grep_extracts,omitempty"`
+}
+
+// ProcessingRule defines a single transformation in the payload processing pipeline.
+type ProcessingRule struct {
+	Type  string `json:"type"`  // "prefix", "suffix", "match_replace", "encode", "decode", "hash", "skip_if_matches", "url_encode"
+	Value string `json:"value"` // the parameter for the rule
+}
+
+// PayloadProcessor applies a chain of transformations to each payload before insertion.
+type PayloadProcessor struct {
+	Rules []ProcessingRule `json:"rules"`
+}
+
+// Process applies all rules in sequence. Returns processed payload and whether to keep it (false = skip).
+func (p *PayloadProcessor) Process(payload string) (string, bool) {
+	if p == nil || len(p.Rules) == 0 {
+		return payload, true
+	}
+	result := payload
+	for _, rule := range p.Rules {
+		switch rule.Type {
+		case "prefix":
+			result = rule.Value + result
+		case "suffix":
+			result = result + rule.Value
+		case "match_replace":
+			parts := strings.SplitN(rule.Value, "/", 2)
+			if len(parts) == 2 {
+				re, err := regexp.Compile(parts[0])
+				if err == nil {
+					result = re.ReplaceAllString(result, parts[1])
+				}
+			}
+		case "encode":
+			encoded, err := Encode(result, rule.Value)
+			if err == nil {
+				result = encoded
+			}
+		case "decode":
+			decoded, err := Decode(result, rule.Value)
+			if err == nil {
+				result = decoded
+			}
+		case "hash":
+			hashed, err := Hash(result, rule.Value)
+			if err == nil {
+				result = hashed
+			}
+		case "skip_if_matches":
+			re, err := regexp.Compile(rule.Value)
+			if err == nil && re.MatchString(result) {
+				return result, false
+			}
+		case "url_encode":
+			encoded, err := Encode(result, "url")
+			if err == nil {
+				result = encoded
+			}
+		}
+	}
+	return result, true
+}
+
+// PayloadGenerator produces payloads programmatically as an alternative to static lists.
+type PayloadGenerator interface {
+	Next() (string, bool) // returns next payload and whether generator has more (false = exhausted)
+	Reset()
+}
+
+// NumberGenerator generates sequential numbers with configurable format and padding.
+type NumberGenerator struct {
+	From      float64
+	To        float64
+	Step      float64
+	Format    string // "decimal", "hex", "octal"
+	MinLength int
+	current   float64
+}
+
+// NewNumberGenerator creates a number generator.
+func NewNumberGenerator(from, to, step float64, format string, minLength int) *NumberGenerator {
+	if step == 0 {
+		step = 1
+	}
+	if format == "" {
+		format = "decimal"
+	}
+	return &NumberGenerator{From: from, To: to, Step: step, Format: format, MinLength: minLength, current: from}
+}
+
+func (g *NumberGenerator) Next() (string, bool) {
+	if (g.Step > 0 && g.current > g.To) || (g.Step < 0 && g.current < g.To) {
+		return "", false
+	}
+	val := g.current
+	g.current += g.Step
+
+	var s string
+	switch g.Format {
+	case "hex":
+		s = fmt.Sprintf("%x", int64(val))
+	case "octal":
+		s = fmt.Sprintf("%o", int64(val))
+	default:
+		if val == float64(int64(val)) {
+			s = fmt.Sprintf("%d", int64(val))
+		} else {
+			s = fmt.Sprintf("%g", val)
+		}
+	}
+	for len(s) < g.MinLength {
+		s = "0" + s
+	}
+	return s, true
+}
+
+func (g *NumberGenerator) Reset() { g.current = g.From }
+
+// DateGenerator generates dates in a range with configurable step and format.
+type DateGenerator struct {
+	From    time.Time
+	To      time.Time
+	Step    time.Duration
+	Format  string // Go time layout
+	current time.Time
+}
+
+// NewDateGenerator creates a date generator.
+func NewDateGenerator(from, to time.Time, step time.Duration, format string) *DateGenerator {
+	if format == "" {
+		format = "2006-01-02"
+	}
+	if step == 0 {
+		step = 24 * time.Hour
+	}
+	return &DateGenerator{From: from, To: to, Step: step, Format: format, current: from}
+}
+
+func (g *DateGenerator) Next() (string, bool) {
+	if (g.Step > 0 && g.current.After(g.To)) || (g.Step < 0 && g.current.Before(g.To)) {
+		return "", false
+	}
+	val := g.current
+	g.current = g.current.Add(g.Step)
+	return val.Format(g.Format), true
+}
+
+func (g *DateGenerator) Reset() { g.current = g.From }
+
+// BruteForceGenerator generates all combinations of a character set within length bounds.
+type BruteForceGenerator struct {
+	CharSet   string
+	MinLength int
+	MaxLength int
+	current   []int
+	curLen    int
+	done      bool
+}
+
+// NewBruteForceGenerator creates a brute force generator.
+func NewBruteForceGenerator(charset string, minLen, maxLen int) *BruteForceGenerator {
+	if minLen < 1 {
+		minLen = 1
+	}
+	if maxLen < minLen {
+		maxLen = minLen
+	}
+	if charset == "" {
+		charset = "abcdefghijklmnopqrstuvwxyz"
+	}
+	return &BruteForceGenerator{
+		CharSet:   charset,
+		MinLength: minLen,
+		MaxLength: maxLen,
+		curLen:    minLen,
+		current:   make([]int, minLen),
+	}
+}
+
+func (g *BruteForceGenerator) Next() (string, bool) {
+	if g.done {
+		return "", false
+	}
+	result := make([]byte, g.curLen)
+	for i, idx := range g.current {
+		result[i] = g.CharSet[idx]
+	}
+
+	// Increment indices
+	carry := true
+	for i := g.curLen - 1; i >= 0 && carry; i-- {
+		g.current[i]++
+		if g.current[i] >= len(g.CharSet) {
+			g.current[i] = 0
+		} else {
+			carry = false
+		}
+	}
+	if carry {
+		g.curLen++
+		if g.curLen > g.MaxLength {
+			g.done = true
+		} else {
+			g.current = make([]int, g.curLen)
+		}
+	}
+	return string(result), true
+}
+
+func (g *BruteForceGenerator) Reset() {
+	g.curLen = g.MinLength
+	g.current = make([]int, g.MinLength)
+	g.done = false
+}
+
+// UsernameGenerator generates common username variations from first and last name.
+type UsernameGenerator struct {
+	First    string
+	Last     string
+	variants []string
+	index    int
+}
+
+// NewUsernameGenerator creates a username generator.
+func NewUsernameGenerator(first, last string) *UsernameGenerator {
+	f := strings.ToLower(first)
+	l := strings.ToLower(last)
+	var variants []string
+	if f != "" && l != "" {
+		variants = []string{
+			f + l,           // johnsmith
+			f + "." + l,     // john.smith
+			f + "_" + l,     // john_smith
+			f[:1] + l,       // jsmith
+			f[:1] + "." + l, // j.smith
+			f[:1] + "_" + l, // j_smith
+			l + f,           // smithjohn
+			l + f[:1],       // smithj
+			l + "." + f[:1], // smith.j
+			l + "_" + f[:1], // smith_j
+			l + "." + f,     // smith.john
+			l + "_" + f,     // smith_john
+			f,               // john
+			l,               // smith
+		}
+	} else if f != "" {
+		variants = []string{f}
+	} else if l != "" {
+		variants = []string{l}
+	}
+	return &UsernameGenerator{First: first, Last: last, variants: variants}
+}
+
+func (g *UsernameGenerator) Next() (string, bool) {
+	if g.index >= len(g.variants) {
+		return "", false
+	}
+	v := g.variants[g.index]
+	g.index++
+	return v, true
+}
+
+func (g *UsernameGenerator) Reset() { g.index = 0 }
+
+// NullPayloadGenerator generates N empty strings for timing attacks.
+type NullPayloadGenerator struct {
+	Count   int
+	current int
+}
+
+// NewNullPayloadGenerator creates a null payload generator.
+func NewNullPayloadGenerator(count int) *NullPayloadGenerator {
+	return &NullPayloadGenerator{Count: count}
+}
+
+func (g *NullPayloadGenerator) Next() (string, bool) {
+	if g.current >= g.Count {
+		return "", false
+	}
+	g.current++
+	return "", true
+}
+
+func (g *NullPayloadGenerator) Reset() { g.current = 0 }
+
+// GrepMatch flags results where the response matches a pattern.
+type GrepMatch struct {
+	Pattern string `json:"pattern"`
+	IsRegex bool   `json:"is_regex"`
+}
+
+// GrepExtract extracts values from responses using regex capture groups.
+type GrepExtract struct {
+	Name    string `json:"name"`    // column name for extracted value
+	Pattern string `json:"pattern"` // regex with capture group
+	Group   int    `json:"group"`   // which capture group (0 = whole match, 1 = first group)
+}
+
+// drainGenerator converts a PayloadGenerator into a string slice.
+func drainGenerator(gen PayloadGenerator) []string {
+	var payloads []string
+	for {
+		p, ok := gen.Next()
+		if !ok {
+			break
+		}
+		payloads = append(payloads, p)
+		if len(payloads) >= 1000000 {
+			break
+		}
+	}
+	return payloads
+}
+
+// applyGrepMatches checks response body against all GrepMatch patterns.
+func applyGrepMatches(body string, matches []GrepMatch) map[string]bool {
+	results := make(map[string]bool, len(matches))
+	for _, gm := range matches {
+		if gm.IsRegex {
+			re, err := regexp.Compile(gm.Pattern)
+			if err != nil {
+				results[gm.Pattern] = false
+				continue
+			}
+			results[gm.Pattern] = re.MatchString(body)
+		} else {
+			results[gm.Pattern] = strings.Contains(body, gm.Pattern)
+		}
+	}
+	return results
+}
+
+// applyGrepExtracts extracts values from response body using GrepExtract patterns.
+func applyGrepExtracts(body string, extracts []GrepExtract) map[string]string {
+	results := make(map[string]string, len(extracts))
+	for _, ge := range extracts {
+		re, err := regexp.Compile(ge.Pattern)
+		if err != nil {
+			results[ge.Name] = ""
+			continue
+		}
+		matches := re.FindStringSubmatch(body)
+		if ge.Group < len(matches) {
+			results[ge.Name] = matches[ge.Group]
+		} else {
+			results[ge.Name] = ""
+		}
+	}
+	return results
 }
 
 // ExtractPositions finds all section-marker positions in a template string.
@@ -255,7 +611,12 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 		return fmt.Errorf("no §marker§ positions found in template")
 	}
 
-	combos := GenerateCombinations(positions, cfg.Payloads, cfg.AttackType)
+	payloads := cfg.Payloads
+	if cfg.Generator != nil {
+		payloads = drainGenerator(cfg.Generator)
+	}
+
+	combos := GenerateCombinations(positions, payloads, cfg.AttackType)
 
 	concurrency := cfg.Concurrency
 	if concurrency <= 0 {
@@ -268,6 +629,25 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 	var mu sync.Mutex
 
 	for _, combo := range combos {
+		processedValues := make([]string, len(combo.Values))
+		skip := false
+		for i, v := range combo.Values {
+			if cfg.Processor != nil {
+				processed, ok := cfg.Processor.Process(v)
+				if !ok {
+					skip = true
+					break
+				}
+				processedValues[i] = processed
+			} else {
+				processedValues[i] = v
+			}
+		}
+		if skip {
+			continue
+		}
+
+		c := PayloadCombination{Values: processedValues, Label: combo.Label}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(c PayloadCombination) {
@@ -304,10 +684,17 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 			} else {
 				result.Status = resp.Status
 				result.Length = resp.Size
+
+				if len(cfg.GrepMatches) > 0 {
+					result.GrepMatchResults = applyGrepMatches(resp.Body, cfg.GrepMatches)
+				}
+				if len(cfg.GrepExtracts) > 0 {
+					result.Extracts = applyGrepExtracts(resp.Body, cfg.GrepExtracts)
+				}
 			}
 
 			resultCh <- result
-		}(combo)
+		}(c)
 	}
 
 	wg.Wait()

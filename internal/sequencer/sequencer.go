@@ -1,0 +1,727 @@
+// Package sequencer provides token randomness analysis for web security testing.
+// It implements character-level entropy analysis, bit-level bias detection,
+// FIPS 140-2 statistical tests, compression analysis, and autocorrelation testing.
+// This is the Proteus equivalent of Burp Suite Pro's Sequencer tool.
+package sequencer
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// AnalysisResult holds the complete output of token randomness analysis.
+type AnalysisResult struct {
+	TokenCount       int            `json:"token_count"`
+	TokenLength      int            `json:"token_length"`
+	OverallScore     int            `json:"overall_score"`
+	OverallRating    string         `json:"overall_rating"`
+	CharAnalysis     []CharPosition `json:"char_analysis"`
+	BitAnalysis      []BitPosition  `json:"bit_analysis"`
+	FIPSResults      FIPSResult     `json:"fips_results"`
+	CompressionRatio float64        `json:"compression_ratio"`
+	Autocorrelation  float64        `json:"autocorrelation"`
+}
+
+// CharPosition holds per-position character frequency and entropy analysis.
+type CharPosition struct {
+	Position  int            `json:"position"`
+	Entropy   float64        `json:"entropy"`
+	MaxBits   float64        `json:"max_bits"`
+	CharCount map[string]int `json:"char_count"`
+}
+
+// BitPosition holds per-bit bias analysis.
+type BitPosition struct {
+	Position  int     `json:"position"`
+	ZeroCount int     `json:"zero_count"`
+	OneCount  int     `json:"one_count"`
+	Bias      float64 `json:"bias"` // deviation from 0.5 (0.0 = perfect, 0.5 = all same)
+}
+
+// FIPSResult holds the results of all FIPS 140-2 statistical tests.
+type FIPSResult struct {
+	MonobitTest  FIPSTestResult `json:"monobit_test"`
+	PokerTest    FIPSTestResult `json:"poker_test"`
+	RunsTest     FIPSTestResult `json:"runs_test"`
+	LongRunsTest FIPSTestResult `json:"long_runs_test"`
+	AllPassed    bool           `json:"all_passed"`
+}
+
+// FIPSTestResult holds the result of a single FIPS test.
+type FIPSTestResult struct {
+	Name    string  `json:"name"`
+	Passed  bool    `json:"passed"`
+	Value   float64 `json:"value"`
+	Min     float64 `json:"min"`
+	Max     float64 `json:"max"`
+	Details string  `json:"details"`
+}
+
+// RunBounds defines the acceptable bounds for run counts in the FIPS runs test.
+type RunBounds struct {
+	Min int
+	Max int
+}
+
+// Collector accumulates tokens for analysis.
+type Collector struct {
+	mu     sync.Mutex
+	tokens []string
+}
+
+// NewCollector creates a new empty Collector.
+func NewCollector() *Collector {
+	return &Collector{}
+}
+
+// Add appends a token to the collection. Thread-safe.
+func (c *Collector) Add(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tokens = append(c.tokens, token)
+}
+
+// Tokens returns a copy of the collected tokens.
+func (c *Collector) Tokens() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	result := make([]string, len(c.tokens))
+	copy(result, c.tokens)
+	return result
+}
+
+// Count returns the number of collected tokens.
+func (c *Collector) Count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.tokens)
+}
+
+// AnalyzeTokens performs complete randomness analysis on the provided tokens.
+// Returns nil with an error if fewer than 2 tokens are provided.
+func AnalyzeTokens(tokens []string) (*AnalysisResult, error) {
+	if len(tokens) < 2 {
+		return nil, fmt.Errorf("at least 2 tokens required for analysis, got %d", len(tokens))
+	}
+
+	// Normalize: trim whitespace, filter empty
+	var cleaned []string
+	for _, t := range tokens {
+		t = strings.TrimSpace(t)
+		if t != "" {
+			cleaned = append(cleaned, t)
+		}
+	}
+	if len(cleaned) < 2 {
+		return nil, fmt.Errorf("at least 2 non-empty tokens required, got %d", len(cleaned))
+	}
+
+	tokenLen := len(cleaned[0])
+	for i, t := range cleaned {
+		if len(t) != tokenLen {
+			return nil, fmt.Errorf("token length mismatch: token[0]=%d, token[%d]=%d", tokenLen, i, len(t))
+		}
+	}
+
+	result := &AnalysisResult{
+		TokenCount:  len(cleaned),
+		TokenLength: tokenLen,
+	}
+
+	result.CharAnalysis = characterAnalysis(cleaned, tokenLen)
+	result.BitAnalysis = bitAnalysis(cleaned)
+	result.FIPSResults = fipsTests(cleaned)
+	result.CompressionRatio = compressionAnalysis(cleaned)
+	result.Autocorrelation = autocorrelationTest(cleaned)
+	result.OverallScore, result.OverallRating = overallQuality(result)
+
+	return result, nil
+}
+
+// characterAnalysis computes per-position character frequency and Shannon entropy.
+func characterAnalysis(tokens []string, tokenLen int) []CharPosition {
+	positions := make([]CharPosition, tokenLen)
+
+	for pos := 0; pos < tokenLen; pos++ {
+		freq := make(map[string]int)
+		for _, tok := range tokens {
+			ch := string(tok[pos])
+			freq[ch]++
+		}
+
+		// Shannon entropy: H = -sum(p * log2(p))
+		total := float64(len(tokens))
+		entropy := 0.0
+		for _, count := range freq {
+			p := float64(count) / total
+			if p > 0 {
+				entropy -= p * math.Log2(p)
+			}
+		}
+
+		// Maximum possible entropy for this number of unique characters
+		uniqueCount := len(freq)
+		maxBits := 0.0
+		if uniqueCount > 1 {
+			maxBits = math.Log2(float64(uniqueCount))
+		}
+
+		positions[pos] = CharPosition{
+			Position:  pos,
+			Entropy:   entropy,
+			MaxBits:   maxBits,
+			CharCount: freq,
+		}
+	}
+
+	return positions
+}
+
+// tokensToBits converts hex or ASCII tokens into a flat bit slice.
+// For hex tokens, each hex char becomes 4 bits.
+// For non-hex tokens, each byte becomes 8 bits.
+func tokensToBits(tokens []string) []byte {
+	// Detect if tokens are hex-encoded
+	isHex := true
+	for _, t := range tokens {
+		if _, err := hex.DecodeString(t); err != nil {
+			isHex = false
+			break
+		}
+	}
+
+	var bits []byte
+	for _, tok := range tokens {
+		if isHex {
+			decoded, _ := hex.DecodeString(tok)
+			for _, b := range decoded {
+				for i := 7; i >= 0; i-- {
+					bits = append(bits, (b>>uint(i))&1)
+				}
+			}
+		} else {
+			for _, b := range []byte(tok) {
+				for i := 7; i >= 0; i-- {
+					bits = append(bits, (b>>uint(i))&1)
+				}
+			}
+		}
+	}
+	return bits
+}
+
+// bitsPerToken returns the number of bits per token based on encoding.
+func bitsPerToken(tokens []string) int {
+	if len(tokens) == 0 {
+		return 0
+	}
+	tok := tokens[0]
+	isHex := true
+	if _, err := hex.DecodeString(tok); err != nil {
+		isHex = false
+	}
+	if isHex {
+		return len(tok) * 4 // each hex char = 4 bits
+	}
+	return len(tok) * 8 // each ASCII byte = 8 bits
+}
+
+// bitAnalysis computes per-bit position bias across all tokens.
+func bitAnalysis(tokens []string) []BitPosition {
+	bpt := bitsPerToken(tokens)
+	if bpt == 0 {
+		return nil
+	}
+
+	positions := make([]BitPosition, bpt)
+	for i := range positions {
+		positions[i].Position = i
+	}
+
+	allBits := tokensToBits(tokens)
+	nTokens := len(tokens)
+
+	for i := 0; i < nTokens; i++ {
+		offset := i * bpt
+		for j := 0; j < bpt; j++ {
+			if offset+j >= len(allBits) {
+				break
+			}
+			if allBits[offset+j] == 1 {
+				positions[j].OneCount++
+			} else {
+				positions[j].ZeroCount++
+			}
+		}
+	}
+
+	// Compute bias: deviation from 50/50 (0.0 = perfect, 0.5 = maximally biased)
+	for i := range positions {
+		total := positions[i].ZeroCount + positions[i].OneCount
+		if total > 0 {
+			p := float64(positions[i].OneCount) / float64(total)
+			positions[i].Bias = math.Abs(p - 0.5)
+		}
+	}
+
+	return positions
+}
+
+// fipsTests runs the four FIPS 140-2 statistical randomness tests.
+// These tests require exactly 20,000 bits. If there are more, use the first 20,000.
+// If fewer, the tests still run but note the reduced sample in details.
+func fipsTests(tokens []string) FIPSResult {
+	allBits := tokensToBits(tokens)
+
+	result := FIPSResult{}
+
+	// FIPS 140-2 requires exactly 20,000 bits
+	const requiredBits = 20000
+	testBits := allBits
+	sufficientBits := len(testBits) >= requiredBits
+	if len(testBits) > requiredBits {
+		testBits = testBits[:requiredBits]
+	}
+
+	bitCount := len(testBits)
+	detail := ""
+	if !sufficientBits {
+		detail = fmt.Sprintf("only %d bits available (20000 required); results may not be statistically valid", bitCount)
+	}
+
+	result.MonobitTest = monobitTest(testBits, bitCount, detail)
+	result.PokerTest = pokerTest(testBits, bitCount, detail)
+	result.RunsTest = runsTest(testBits, bitCount, detail)
+	result.LongRunsTest = longRunsTest(testBits, bitCount, detail)
+
+	result.AllPassed = result.MonobitTest.Passed &&
+		result.PokerTest.Passed &&
+		result.RunsTest.Passed &&
+		result.LongRunsTest.Passed
+
+	return result
+}
+
+// monobitTest counts the number of 1-bits. For 20,000 bits, FIPS 140-2 requires
+// the count to be between 9,725 and 10,275.
+func monobitTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
+	ones := 0
+	for _, b := range bits {
+		if b == 1 {
+			ones++
+		}
+	}
+
+	// Scale bounds proportionally if we have fewer than 20,000 bits
+	ratio := float64(bitCount) / 20000.0
+	minBound := 9725.0 * ratio
+	maxBound := 10275.0 * ratio
+
+	passed := float64(ones) >= minBound && float64(ones) <= maxBound
+
+	details := fmt.Sprintf("ones=%d, expected [%.0f, %.0f] for %d bits", ones, minBound, maxBound, bitCount)
+	if baseDetail != "" {
+		details = baseDetail + "; " + details
+	}
+
+	return FIPSTestResult{
+		Name:    "Monobit Test",
+		Passed:  passed,
+		Value:   float64(ones),
+		Min:     minBound,
+		Max:     maxBound,
+		Details: details,
+	}
+}
+
+// pokerTest divides the bit stream into 4-bit segments and performs a chi-square test.
+// FIPS 140-2: for 5000 4-bit segments, test statistic must be between 2.16 and 46.17.
+func pokerTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
+	segmentLen := 4
+	numSegments := bitCount / segmentLen
+
+	if numSegments == 0 {
+		return FIPSTestResult{
+			Name:    "Poker Test",
+			Passed:  false,
+			Details: "insufficient bits for poker test",
+		}
+	}
+
+	// Count frequency of each 4-bit pattern (0-15)
+	freq := make([]int, 16)
+	for i := 0; i < numSegments; i++ {
+		val := 0
+		for j := 0; j < segmentLen; j++ {
+			idx := i*segmentLen + j
+			if idx < len(bits) {
+				val = (val << 1) | int(bits[idx])
+			}
+		}
+		freq[val]++
+	}
+
+	// Chi-square: X = (16/k) * sum(f_i^2) - k
+	// where k = number of segments
+	k := float64(numSegments)
+	sumSq := 0.0
+	for _, f := range freq {
+		sumSq += float64(f) * float64(f)
+	}
+	chi := (16.0/k)*sumSq - k
+
+	// Scale bounds proportionally: FIPS specifies 2.16-46.17 for 5000 segments
+	ratio := k / 5000.0
+	minBound := 2.16
+	maxBound := 46.17
+
+	// For significantly different sample sizes, the chi-square distribution shifts,
+	// but for FIPS compliance checking we keep the standard bounds when near 5000.
+	// For very different sizes, we relax proportionally.
+	if ratio < 0.5 || ratio > 2.0 {
+		minBound = 2.16 * ratio
+		maxBound = 46.17 * ratio
+	}
+
+	passed := chi >= minBound && chi <= maxBound
+
+	details := fmt.Sprintf("chi-square=%.4f, expected [%.2f, %.2f] for %d segments", chi, minBound, maxBound, numSegments)
+	if baseDetail != "" {
+		details = baseDetail + "; " + details
+	}
+
+	return FIPSTestResult{
+		Name:    "Poker Test",
+		Passed:  passed,
+		Value:   chi,
+		Min:     minBound,
+		Max:     maxBound,
+		Details: details,
+	}
+}
+
+// runsTest counts consecutive runs of identical bits and checks against FIPS bounds.
+// For 20,000 bits, the acceptable run counts are:
+//
+//	Length 1: 2,315 - 2,685
+//	Length 2: 1,114 - 1,386
+//	Length 3:   527 -   723
+//	Length 4:   240 -   384
+//	Length 5:   103 -   209
+//	Length 6+:  103 -   209
+func runsTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
+	if bitCount == 0 {
+		return FIPSTestResult{
+			Name:    "Runs Test",
+			Passed:  false,
+			Details: "no bits available",
+		}
+	}
+
+	// FIPS 140-2 run count bounds for 20,000 bits
+	fipsBounds := map[int]RunBounds{
+		1: {Min: 2315, Max: 2685},
+		2: {Min: 1114, Max: 1386},
+		3: {Min: 527, Max: 723},
+		4: {Min: 240, Max: 384},
+		5: {Min: 103, Max: 209},
+		6: {Min: 103, Max: 209}, // 6+ (runs of length 6 or more)
+	}
+
+	// Count runs by length, separately for 0-runs and 1-runs
+	zeroRuns := make(map[int]int)
+	oneRuns := make(map[int]int)
+
+	runLen := 1
+	for i := 1; i < bitCount; i++ {
+		if i >= len(bits) {
+			break
+		}
+		if bits[i] == bits[i-1] {
+			runLen++
+		} else {
+			rl := runLen
+			if rl > 6 {
+				rl = 6 // bucket 6+ together
+			}
+			if bits[i-1] == 0 {
+				zeroRuns[rl]++
+			} else {
+				oneRuns[rl]++
+			}
+			runLen = 1
+		}
+	}
+	// Count the final run
+	rl := runLen
+	if rl > 6 {
+		rl = 6
+	}
+	if len(bits) > 0 {
+		if bits[len(bits)-1] == 0 {
+			zeroRuns[rl]++
+		} else {
+			oneRuns[rl]++
+		}
+	}
+
+	// Scale bounds proportionally
+	ratio := float64(bitCount) / 20000.0
+
+	passed := true
+	var failDetails []string
+
+	for length := 1; length <= 6; length++ {
+		bounds := fipsBounds[length]
+		scaledMin := int(math.Floor(float64(bounds.Min) * ratio))
+		scaledMax := int(math.Ceil(float64(bounds.Max) * ratio))
+
+		totalRuns := zeroRuns[length] + oneRuns[length]
+		if totalRuns < scaledMin || totalRuns > scaledMax {
+			passed = false
+			failDetails = append(failDetails,
+				fmt.Sprintf("run-len=%d: count=%d, expected [%d, %d]", length, totalRuns, scaledMin, scaledMax))
+		}
+	}
+
+	details := "all run lengths within bounds"
+	if len(failDetails) > 0 {
+		details = strings.Join(failDetails, "; ")
+	}
+	if baseDetail != "" {
+		details = baseDetail + "; " + details
+	}
+
+	// Compute a representative value (total number of runs)
+	totalRuns := 0
+	for _, v := range zeroRuns {
+		totalRuns += v
+	}
+	for _, v := range oneRuns {
+		totalRuns += v
+	}
+
+	return FIPSTestResult{
+		Name:    "Runs Test",
+		Passed:  passed,
+		Value:   float64(totalRuns),
+		Min:     0,
+		Max:     0,
+		Details: details,
+	}
+}
+
+// longRunsTest checks that no run of 26 or more consecutive identical bits exists.
+func longRunsTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
+	if bitCount == 0 {
+		return FIPSTestResult{
+			Name:    "Long Runs Test",
+			Passed:  false,
+			Details: "no bits available",
+		}
+	}
+
+	maxRun := 1
+	runLen := 1
+
+	for i := 1; i < bitCount && i < len(bits); i++ {
+		if bits[i] == bits[i-1] {
+			runLen++
+			if runLen > maxRun {
+				maxRun = runLen
+			}
+		} else {
+			runLen = 1
+		}
+	}
+
+	// FIPS 140-2: no run of 26 or more bits
+	const longRunThreshold = 26
+	passed := maxRun < longRunThreshold
+
+	details := fmt.Sprintf("longest run=%d, threshold=%d", maxRun, longRunThreshold)
+	if baseDetail != "" {
+		details = baseDetail + "; " + details
+	}
+
+	return FIPSTestResult{
+		Name:    "Long Runs Test",
+		Passed:  passed,
+		Value:   float64(maxRun),
+		Min:     0,
+		Max:     float64(longRunThreshold - 1),
+		Details: details,
+	}
+}
+
+// compressionAnalysis concatenates all tokens and compresses with gzip.
+// The compression ratio indicates entropy: ratio close to 1.0 = high entropy (good randomness),
+// ratio significantly below 1.0 = low entropy (poor randomness/predictable patterns).
+func compressionAnalysis(tokens []string) float64 {
+	concatenated := strings.Join(tokens, "")
+	if len(concatenated) == 0 {
+		return 0
+	}
+
+	var buf bytes.Buffer
+	w, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return 0
+	}
+	if _, err := w.Write([]byte(concatenated)); err != nil {
+		return 0
+	}
+	w.Close()
+
+	compressedSize := float64(buf.Len())
+	originalSize := float64(len(concatenated))
+
+	// Ratio > 1.0 is possible with gzip overhead on small/random data
+	ratio := compressedSize / originalSize
+	return ratio
+}
+
+// autocorrelationTest computes the normalized autocorrelation of the bit sequence
+// across multiple lag values. Returns the average absolute correlation.
+// Values close to 0 indicate good randomness; values near 1 indicate predictable patterns.
+func autocorrelationTest(tokens []string) float64 {
+	bits := tokensToBits(tokens)
+	n := len(bits)
+	if n < 10 {
+		return 0
+	}
+
+	bpt := bitsPerToken(tokens)
+	if bpt == 0 {
+		return 0
+	}
+
+	// Test autocorrelation at lags that are multiples of the token bit length
+	// and some intermediate lags
+	lags := []int{1, 2, 4, 8, 16}
+	if bpt > 1 {
+		lags = append(lags, bpt)
+	}
+
+	// Sort and deduplicate lags
+	sort.Ints(lags)
+	var uniqueLags []int
+	seen := make(map[int]bool)
+	for _, l := range lags {
+		if l > 0 && l < n/2 && !seen[l] {
+			uniqueLags = append(uniqueLags, l)
+			seen[l] = true
+		}
+	}
+
+	if len(uniqueLags) == 0 {
+		return 0
+	}
+
+	totalCorr := 0.0
+	for _, lag := range uniqueLags {
+		// XOR bit sequence with shifted version, count matches
+		matches := 0
+		comparisons := n - lag
+		for i := 0; i < comparisons; i++ {
+			if bits[i] == bits[i+lag] {
+				matches++
+			}
+		}
+		// Normalized correlation: deviation from expected 50%
+		correlation := math.Abs(float64(matches)/float64(comparisons)-0.5) * 2.0
+		totalCorr += correlation
+	}
+
+	return totalCorr / float64(len(uniqueLags))
+}
+
+// overallQuality computes an aggregate score (0-100) based on all analysis results.
+func overallQuality(r *AnalysisResult) (int, string) {
+	score := 100.0
+
+	// Character entropy score (weight: 30%)
+	if len(r.CharAnalysis) > 0 {
+		avgEntropy := 0.0
+		avgMax := 0.0
+		for _, cp := range r.CharAnalysis {
+			avgEntropy += cp.Entropy
+			avgMax += cp.MaxBits
+		}
+		avgEntropy /= float64(len(r.CharAnalysis))
+		avgMax /= float64(len(r.CharAnalysis))
+
+		if avgMax > 0 {
+			entropyRatio := avgEntropy / avgMax
+			if entropyRatio < 1.0 {
+				score -= (1.0 - entropyRatio) * 30.0
+			}
+		}
+	}
+
+	// Bit bias score (weight: 25%)
+	if len(r.BitAnalysis) > 0 {
+		avgBias := 0.0
+		for _, bp := range r.BitAnalysis {
+			avgBias += bp.Bias
+		}
+		avgBias /= float64(len(r.BitAnalysis))
+		// avgBias ranges from 0 (perfect) to 0.5 (all same)
+		score -= avgBias * 2.0 * 25.0
+	}
+
+	// FIPS tests (weight: 25%)
+	fipsTests := []FIPSTestResult{
+		r.FIPSResults.MonobitTest,
+		r.FIPSResults.PokerTest,
+		r.FIPSResults.RunsTest,
+		r.FIPSResults.LongRunsTest,
+	}
+	fipsFailed := 0
+	for _, ft := range fipsTests {
+		if !ft.Passed {
+			fipsFailed++
+		}
+	}
+	score -= float64(fipsFailed) * (25.0 / 4.0)
+
+	// Compression ratio score (weight: 10%)
+	// Good random data should have compression ratio >= 0.9 (barely compressible)
+	if r.CompressionRatio > 0 && r.CompressionRatio < 0.9 {
+		score -= (0.9 - r.CompressionRatio) * 100.0 * 0.10
+	}
+
+	// Autocorrelation score (weight: 10%)
+	// Good random data should have autocorrelation close to 0
+	score -= r.Autocorrelation * 10.0
+
+	// Clamp to [0, 100]
+	if score < 0 {
+		score = 0
+	}
+	if score > 100 {
+		score = 100
+	}
+
+	intScore := int(math.Round(score))
+
+	var rating string
+	switch {
+	case intScore >= 80:
+		rating = "excellent"
+	case intScore >= 60:
+		rating = "good"
+	case intScore >= 40:
+		rating = "fair"
+	default:
+		rating = "poor"
+	}
+
+	return intScore, rating
+}

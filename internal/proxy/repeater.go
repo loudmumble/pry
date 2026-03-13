@@ -11,21 +11,31 @@ import (
 
 // RepeatRequest represents a request to be sent via the repeater.
 type RepeatRequest struct {
-	Method  string            `json:"method"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
-	Body    string            `json:"body"`
-	Timeout int               `json:"timeout"` // seconds
+	Method          string            `json:"method"`
+	URL             string            `json:"url"`
+	Headers         map[string]string `json:"headers"`
+	Body            string            `json:"body"`
+	Timeout         int               `json:"timeout"`          // seconds
+	FollowRedirects bool              `json:"follow_redirects"` // follow HTTP redirects
+	MaxRedirects    int               `json:"max_redirects"`    // 0 = default (10)
+}
+
+// RedirectHop records a single redirect in the chain.
+type RedirectHop struct {
+	URL        string `json:"url"`
+	Status     int    `json:"status"`
+	StatusText string `json:"status_text"`
 }
 
 // RepeatResponse holds the result of a repeated request.
 type RepeatResponse struct {
-	Status     int               `json:"status"`
-	StatusText string            `json:"status_text"`
-	Headers    map[string][]string `json:"headers"`
-	Body       string            `json:"body"`
-	Size       int               `json:"size"`
-	DurationMs int64             `json:"duration_ms"`
+	Status        int                 `json:"status"`
+	StatusText    string              `json:"status_text"`
+	Headers       map[string][]string `json:"headers"`
+	Body          string              `json:"body"`
+	Size          int                 `json:"size"`
+	DurationMs    int64               `json:"duration_ms"`
+	RedirectChain []RedirectHop       `json:"redirect_chain,omitempty"`
 }
 
 // Repeat sends an arbitrary HTTP request and returns the response.
@@ -66,13 +76,33 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 		req.Header.Set(k, v)
 	}
 
+	var redirectChain []RedirectHop
+	maxRedirects := rr.MaxRedirects
+	if maxRedirects <= 0 {
+		maxRedirects = 10
+	}
+
 	client := &http.Client{
 		Timeout: time.Duration(timeout) * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if !rr.FollowRedirects {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= maxRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			}
+			prev := via[len(via)-1]
+			if prev.Response != nil {
+				redirectChain = append(redirectChain, RedirectHop{
+					URL:        prev.URL.String(),
+					Status:     prev.Response.StatusCode,
+					StatusText: prev.Response.Status,
+				})
+			}
+			return nil
 		},
 	}
 
@@ -96,12 +126,13 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 	}
 
 	return &RepeatResponse{
-		Status:     resp.StatusCode,
-		StatusText: resp.Status,
-		Headers:    headers,
-		Body:       string(respBody),
-		Size:       len(respBody),
-		DurationMs: duration,
+		Status:        resp.StatusCode,
+		StatusText:    resp.Status,
+		Headers:       headers,
+		Body:          string(respBody),
+		Size:          len(respBody),
+		DurationMs:    duration,
+		RedirectChain: redirectChain,
 	}, nil
 }
 

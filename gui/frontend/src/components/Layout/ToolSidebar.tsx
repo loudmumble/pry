@@ -6,9 +6,12 @@ import {
   RotateCcw,
   Crosshair,
   ScanSearch,
+  Dices,
   Code,
   Columns,
   Puzzle,
+  ScrollText,
+  FolderOpen,
   Settings,
 } from 'lucide-react'
 
@@ -19,9 +22,12 @@ export type ToolId =
   | 'repeater'
   | 'intruder'
   | 'scanner'
+  | 'sequencer'
   | 'decoder'
   | 'comparer'
   | 'extensions'
+  | 'logger'
+  | 'project'
   | 'settings'
 
 interface Tool {
@@ -37,9 +43,12 @@ const tools: Tool[] = [
   { id: 'repeater', label: 'Repeater', icon: <RotateCcw size={18} /> },
   { id: 'intruder', label: 'Intruder', icon: <Crosshair size={18} /> },
   { id: 'scanner', label: 'Scanner', icon: <ScanSearch size={18} /> },
+  { id: 'sequencer', label: 'Sequencer', icon: <Dices size={18} /> },
   { id: 'decoder', label: 'Decoder', icon: <Code size={18} /> },
   { id: 'comparer', label: 'Comparer', icon: <Columns size={18} /> },
   { id: 'extensions', label: 'Extensions', icon: <Puzzle size={18} /> },
+  { id: 'logger', label: 'Logger', icon: <ScrollText size={18} /> },
+  { id: 'project', label: 'Project', icon: <FolderOpen size={18} /> },
   { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
 ]
 

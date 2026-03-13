@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"crypto/hmac"
 	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html"
 	"io"
@@ -251,6 +253,82 @@ func HashAll(input string) map[string]string {
 // SupportedHashAlgorithms returns supported hash algorithm names.
 func SupportedHashAlgorithms() []string {
 	return []string{"md5", "sha1", "sha256", "sha384", "sha512"}
+}
+
+// HMAC computes an HMAC of the input using the given key and algorithm.
+func HMAC(input, key, algorithm string) (string, error) {
+	keyBytes := []byte(key)
+	data := []byte(input)
+	switch algorithm {
+	case "hmac-sha1":
+		mac := hmac.New(sha1.New, keyBytes)
+		mac.Write(data)
+		return hex.EncodeToString(mac.Sum(nil)), nil
+	case "hmac-sha256":
+		mac := hmac.New(sha256.New, keyBytes)
+		mac.Write(data)
+		return hex.EncodeToString(mac.Sum(nil)), nil
+	case "hmac-sha512":
+		mac := hmac.New(sha512.New, keyBytes)
+		mac.Write(data)
+		return hex.EncodeToString(mac.Sum(nil)), nil
+	default:
+		return "", fmt.Errorf("unsupported HMAC algorithm: %s", algorithm)
+	}
+}
+
+// SupportedHMACAlgorithms returns supported HMAC algorithm names.
+func SupportedHMACAlgorithms() []string {
+	return []string{"hmac-sha1", "hmac-sha256", "hmac-sha512"}
+}
+
+// JWTDecode decodes a JWT token into its header and payload components.
+func JWTDecode(token string) (map[string]interface{}, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return nil, fmt.Errorf("not a valid JWT: expected at least 2 dot-separated parts")
+	}
+
+	result := make(map[string]interface{})
+	for i, name := range []string{"header", "payload"} {
+		if i >= len(parts) {
+			break
+		}
+		padded := parts[i]
+		if m := len(padded) % 4; m != 0 {
+			padded += strings.Repeat("=", 4-m)
+		}
+		decoded, err := base64.URLEncoding.DecodeString(padded)
+		if err != nil {
+			result[name] = fmt.Sprintf("decode error: %v", err)
+			continue
+		}
+		var parsed interface{}
+		if err := json.Unmarshal(decoded, &parsed); err != nil {
+			result[name] = string(decoded)
+		} else {
+			result[name] = parsed
+		}
+	}
+
+	if len(parts) >= 3 {
+		result["signature"] = parts[2]
+	}
+
+	return result, nil
+}
+
+// JWTDecodeString returns a pretty-printed JSON string of decoded JWT.
+func JWTDecodeString(token string) (string, error) {
+	decoded, err := JWTDecode(token)
+	if err != nil {
+		return "", err
+	}
+	out, err := json.MarshalIndent(decoded, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 // SmartDecodeStep records one auto-detection step.
