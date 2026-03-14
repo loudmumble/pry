@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { ChevronRight } from 'lucide-react'
 
@@ -22,17 +22,15 @@ function SubMenu({ item, parentRight, parentTop }: { item: ContextMenuItem; pare
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: parentRight, top: parentTop })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ref.current) return
     const rect = ref.current.getBoundingClientRect()
     let left = parentRight
     let top = parentTop
 
-    // Flip left if it would overflow the viewport
     if (left + rect.width > window.innerWidth) {
       left = parentRight - rect.width - 180
     }
-    // Clamp top
     if (top + rect.height > window.innerHeight) {
       top = window.innerHeight - rect.height - 8
     }
@@ -72,13 +70,14 @@ function SubMenu({ item, parentRight, parentTop }: { item: ContextMenuItem; pare
 }
 
 export function ContextMenu({ x, y, items, onClose }: Props) {
-  const ref = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const [hoveredSubmenu, setHoveredSubmenu] = useState<number | null>(null)
-  const [itemRects, setItemRects] = useState<Map<number, DOMRect>>(new Map())
+  const itemRectsRef = useRef<Map<number, DOMRect>>(new Map())
+  const buttonRefsMap = useRef<Map<number, HTMLButtonElement>>(new Map())
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose()
       }
     }
@@ -93,24 +92,26 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     }
   }, [onClose])
 
-  // Adjust position to stay in viewport
+  useLayoutEffect(() => {
+    buttonRefsMap.current.forEach((el, index) => {
+      itemRectsRef.current.set(index, el.getBoundingClientRect())
+    })
+  })
+
   const adjustedX = Math.min(x, window.innerWidth - 220)
   const adjustedY = Math.min(y, window.innerHeight - items.length * 32 - 16)
 
-  const handleItemRef = (el: HTMLButtonElement | null, index: number) => {
+  const setButtonRef = useCallback((el: HTMLButtonElement | null, index: number) => {
     if (el) {
-      const rect = el.getBoundingClientRect()
-      setItemRects((prev) => {
-        const next = new Map(prev)
-        next.set(index, rect)
-        return next
-      })
+      buttonRefsMap.current.set(index, el)
+    } else {
+      buttonRefsMap.current.delete(index)
     }
-  }
+  }, [])
 
   return (
     <div
-      ref={ref}
+      ref={menuRef}
       className="fixed z-[100] bg-burp-sidebar border border-burp-border rounded shadow-xl py-1 min-w-[180px]"
       style={{ left: adjustedX, top: adjustedY }}
     >
@@ -118,7 +119,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
         <React.Fragment key={i}>
           {item.divider && <div className="border-t border-burp-border my-1" />}
           <button
-            ref={(el) => { if (item.children) handleItemRef(el, i) }}
+            ref={item.children ? (el) => setButtonRef(el, i) : undefined}
             className={clsx(
               'w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors',
               item.disabled
@@ -139,15 +140,15 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
             <span className="flex-1">{item.label}</span>
             {item.children && <ChevronRight size={10} className="opacity-50" />}
           </button>
-          {item.children && hoveredSubmenu === i && itemRects.get(i) && (
+          {item.children && hoveredSubmenu === i && itemRectsRef.current.get(i) && (
             <div
               onMouseEnter={() => setHoveredSubmenu(i)}
               onMouseLeave={() => setHoveredSubmenu(null)}
             >
               <SubMenu
                 item={item}
-                parentRight={itemRects.get(i)!.right}
-                parentTop={itemRects.get(i)!.top}
+                parentRight={itemRectsRef.current.get(i)!.right}
+                parentTop={itemRectsRef.current.get(i)!.top}
               />
             </div>
           )}
