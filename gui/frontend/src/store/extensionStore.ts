@@ -8,6 +8,8 @@ import {
   ToggleExtension,
   GetMarketplace,
   InstallFromMarketplace,
+  GetExtensionProfiles,
+  ApplyExtensionProfile,
 } from '../../wailsjs/go/main/App'
 
 export interface ExtensionLog {
@@ -18,9 +20,18 @@ export interface ExtensionLog {
   timestamp: Date
 }
 
+export interface ExtensionProfile {
+  id: string
+  name: string
+  description: string
+  extensions: string[] | null
+}
+
 interface ExtensionStore {
   extensions: main.ExtensionInfo[]
   marketplace: marketplace.MarketplaceItem[]
+  profiles: ExtensionProfile[]
+  activeProfile: string | null
   logs: ExtensionLog[]
   selectedExtension: main.ExtensionInfo | null
   installingId: string | null
@@ -37,6 +48,8 @@ interface ExtensionStore {
 
   fetchExtensions: () => Promise<void>
   fetchMarketplace: () => Promise<void>
+  fetchProfiles: () => Promise<void>
+  applyProfile: (profileId: string) => Promise<void>
   loadExtension: (path: string) => Promise<void>
   unloadExtension: (id: string) => Promise<void>
   toggleExtension: (id: string, enabled: boolean) => Promise<void>
@@ -46,6 +59,8 @@ interface ExtensionStore {
 export const useExtensionStore = create<ExtensionStore>((set) => ({
   extensions: [],
   marketplace: [],
+  profiles: [],
+  activeProfile: null,
   logs: [],
   selectedExtension: null,
   installingId: null,
@@ -134,6 +149,27 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
       set({ extensions: extensions || [], installingId: null })
     } catch (e) {
       set({ error: String(e), installingId: null })
+    }
+  },
+
+  fetchProfiles: async () => {
+    if (!isWailsReady()) return
+    try {
+      const profiles = await GetExtensionProfiles()
+      set({ profiles: profiles || [] })
+    } catch (e) {
+      set({ error: String(e) })
+    }
+  },
+
+  applyProfile: async (profileId) => {
+    if (!isWailsReady()) return
+    try {
+      await ApplyExtensionProfile(profileId)
+      const extensions = await GetExtensions()
+      set({ extensions: extensions || [], activeProfile: profileId })
+    } catch (e) {
+      set({ error: String(e) })
     }
   },
 }))

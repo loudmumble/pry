@@ -1,7 +1,10 @@
-import { useState } from 'react'
-import { Plus, Zap, Hash } from 'lucide-react'
+import { useState, useCallback } from 'react'
+import { Plus, Zap, Hash, Copy, ClipboardPaste, Trash2 } from 'lucide-react'
 import { Encode, Decode, SmartDecode, Hash as HashFn } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
+import { useToastStore } from '../../store/toastStore'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { writeClipboard } from '../../utils/copyAs'
 
 type OpType = 'decode' | 'encode' | 'hash'
 
@@ -45,10 +48,71 @@ export function DecoderTool() {
   const [hashInput, setHashInput] = useState('')
   const [smartLoading, setSmartLoading] = useState(false)
   const [hashLoading, setHashLoading] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; target: 'smart' | 'hash' | { rowId: string; field: 'input' | 'output' } } | null>(null)
 
   const updateRow = (id: string, updates: Partial<DecoderRow>) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...updates } : r)))
   }
+
+  const getDecoderContextItems = useCallback((): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    if (!contextMenu) return []
+    const target = contextMenu.target
+
+    let text = ''
+    let clearFn: (() => void) | null = null
+    let pasteFn: ((t: string) => void) | null = null
+
+    if (target === 'smart') {
+      text = smartInput
+      clearFn = () => { setSmartInput(''); setSmartResult(null) }
+      pasteFn = (t) => setSmartInput(t)
+    } else if (target === 'hash') {
+      text = hashInput
+      clearFn = () => { setHashInput(''); setHashResults({}) }
+      pasteFn = (t) => setHashInput(t)
+    } else {
+      const row = rows.find((r) => r.id === target.rowId)
+      if (row) {
+        text = target.field === 'input' ? row.input : row.output
+        if (target.field === 'input') {
+          clearFn = () => updateRow(target.rowId, { input: '' })
+          pasteFn = (t) => updateRow(target.rowId, { input: t })
+        }
+      }
+    }
+
+    const items: ContextMenuItem[] = [
+      {
+        label: 'Copy',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(text); toast('Copied', 'success') },
+        disabled: !text,
+      },
+    ]
+
+    if (pasteFn) {
+      const paste = pasteFn
+      items.push({
+        label: 'Paste',
+        icon: <ClipboardPaste size={12} />,
+        action: () => {
+          void navigator.clipboard.readText().then((t) => paste(t)).catch(() => toast('Paste failed', 'warn'))
+        },
+      })
+    }
+
+    if (clearFn) {
+      const clear = clearFn
+      items.push({
+        label: 'Clear',
+        icon: <Trash2 size={12} />,
+        action: () => { clear(); toast('Cleared', 'info') },
+      })
+    }
+
+    return items
+  }, [contextMenu, smartInput, hashInput, rows, updateRow])
 
   const processRow = async (row: DecoderRow) => {
     updateRow(row.id, { loading: true, error: null, output: '' })
@@ -132,6 +196,7 @@ export function DecoderTool() {
             <textarea
               value={smartInput}
               onChange={(e) => setSmartInput(e.target.value)}
+              onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, target: 'smart' }) }}
               className="burp-input flex-1 h-16 text-xs font-mono resize-none"
               placeholder="Paste encoded text here..."
             />
@@ -217,6 +282,7 @@ export function DecoderTool() {
                 <textarea
                   value={row.input}
                   onChange={(e) => updateRow(row.id, { input: e.target.value })}
+                  onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, target: { rowId: row.id, field: 'input' } }) }}
                   className="burp-input w-full h-16 text-xs font-mono resize-none"
                   placeholder="Input text..."
                 />
@@ -230,8 +296,9 @@ export function DecoderTool() {
                     className={`font-mono text-xs p-2 rounded border break-all min-h-[2rem] ${
                       row.error
                         ? 'text-burp-method-delete bg-red-950/20 border-red-900/50'
-                        : 'text-burp-status-2xx bg-burp-bg border-burp-border'
+                        : 'text-burp-status-2xx bg-burp-bg border-burp-border cursor-pointer'
                     }`}
+                    onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, target: { rowId: row.id, field: 'output' } }) }}
                   >
                     {row.error || row.output}
                   </div>
@@ -269,6 +336,7 @@ export function DecoderTool() {
             <input
               value={hashInput}
               onChange={(e) => setHashInput(e.target.value)}
+              onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, target: 'hash' }) }}
               className="burp-input flex-1 text-xs font-mono"
               placeholder="Text to hash..."
               onKeyDown={(e) => e.key === 'Enter' && handleHashAll()}
@@ -311,6 +379,15 @@ export function DecoderTool() {
           )}
         </div>
       </section>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getDecoderContextItems()}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

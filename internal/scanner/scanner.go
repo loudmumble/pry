@@ -233,6 +233,20 @@ func (s *Scanner) registerChecks() {
 		{Name: "file-upload", Category: "upload", Run: s.checkFileUpload},
 		{Name: "stored-xss-probe", Category: "xss", Run: s.checkStoredXSSProbe},
 		{Name: "suspect-transform", Category: "transform", Run: s.checkSuspectTransform},
+
+		// Advanced Scanning
+		{Name: "iis-tilde", Category: "info", Run: s.checkIISTilde},
+		{Name: "backslash-powered", Category: "injection", Run: s.checkBackslashPowered},
+		{Name: "web-cache-deception", Category: "cache", Run: s.checkWebCacheDeception},
+		{Name: "php-object-injection", Category: "injection", Run: s.checkPHPObjectInjection},
+		{Name: "client-path-traversal", Category: "passive", Run: s.checkClientPathTraversal},
+		{Name: "httpoxy", Category: "header", Run: s.checkHTTPoxy},
+		{Name: "sri-check", Category: "passive", Run: s.checkSRICheck},
+		{Name: "dns-rebinding", Category: "header", Run: s.checkDNSRebinding},
+		{Name: "html5-audit", Category: "passive", Run: s.checkHTML5Audit},
+		{Name: "sqli-tamper", Category: "sqli", Run: s.checkSQLiTamper},
+		{Name: "type-confusion", Category: "injection", Run: s.checkTypeConfusion},
+		{Name: "padding-oracle", Category: "injection", Run: s.checkPaddingOracle},
 	}
 }
 
@@ -2129,6 +2143,509 @@ func (s *Scanner) checkSuspectTransform(target string, client *http.Client) []Fi
 					Description: "Suspect input transformation detected: server evaluates or transforms input suggesting code execution or template injection",
 				}}
 			}
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) checkIISTilde(target string, client *http.Client) []Finding {
+	_, baseResp, err := doGet(client, target+"/proteus-nonexistent-baseline-404")
+	if err != nil {
+		return nil
+	}
+	baseStatus := baseResp.StatusCode
+
+	tildePatterns := []string{"/~1", "/a~1", "/a~1.aspx", "/*~1*/.aspx"}
+	for _, pattern := range tildePatterns {
+		_, resp, err := doGet(client, target+pattern)
+		if err != nil {
+			continue
+		}
+		if resp.StatusCode != baseStatus && resp.StatusCode != http.StatusBadRequest {
+			return []Finding{{
+				CheckName:   "iis-tilde",
+				Severity:    SeverityMedium,
+				URL:         target + pattern,
+				Payload:     pattern,
+				Evidence:    fmt.Sprintf("Tilde pattern returned status %d (baseline=%d)", resp.StatusCode, baseStatus),
+				Description: "IIS short name enumeration: server responds differently to tilde (~) patterns, indicating Windows 8.3 short filename disclosure",
+			}}
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) checkBackslashPowered(target string, client *http.Client) []Finding {
+	baseBody, baseResp, err := doGet(client, target+"/")
+	if err != nil {
+		return nil
+	}
+	baseStatus := baseResp.StatusCode
+	baseLen := len(baseBody)
+
+	type bsProbe struct {
+		path string
+		desc string
+	}
+	probes := []bsProbe{
+		{"/%5c", "encoded backslash"},
+		{"/%5c..%5c", "encoded backslash traversal"},
+		{"/.%5c", "dot backslash"},
+		{"/..%5c..%5c", "double backslash traversal"},
+	}
+
+	for _, probe := range probes {
+		body, resp, err := doGet(client, target+probe.path)
+		if err != nil {
+			continue
+		}
+		lenDiff := len(body) - baseLen
+		if lenDiff < 0 {
+			lenDiff = -lenDiff
+		}
+		if resp.StatusCode != baseStatus || (baseLen > 0 && lenDiff > baseLen/2 && len(body) > 50) {
+			return []Finding{{
+				CheckName:   "backslash-powered",
+				Severity:    SeverityMedium,
+				URL:         target + probe.path,
+				Payload:     probe.path,
+				Evidence:    fmt.Sprintf("Path normalization via %s: status=%d (baseline=%d), len=%d (baseline=%d)", probe.desc, resp.StatusCode, baseStatus, len(body), baseLen),
+				Description: "Backslash-powered path normalization: server processes backslash differently, indicating potential path traversal or access control bypass",
+			}}
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) checkWebCacheDeception(target string, client *http.Client) []Finding {
+	baseBody, _, err := doGet(client, target)
+	if err != nil || len(baseBody) < 100 {
+		return nil
+	}
+
+	extensions := []string{".css", ".js", ".png", ".jpg", ".gif", ".ico"}
+	for _, ext := range extensions {
+		testURL := strings.TrimRight(target, "/") + "/nonexistent" + ext
+		body, resp, err := doGet(client, testURL)
+		if err != nil {
+			continue
+		}
+
+		cacheControl := resp.Header.Get("Cache-Control")
+		xCache := resp.Header.Get("X-Cache")
+		hasCaching := strings.Contains(cacheControl, "public") ||
+			strings.Contains(cacheControl, "max-age") ||
+			strings.Contains(strings.ToLower(xCache), "hit") ||
+			resp.Header.Get("Age") != ""
+
+		if hasCaching && len(body) > 100 && len(body) >= len(baseBody)/2 {
+			return []Finding{{
+				CheckName:   "web-cache-deception",
+				Severity:    SeverityHigh,
+				URL:         testURL,
+				Payload:     ext,
+				Evidence:    fmt.Sprintf("Cacheable response (Cache-Control: %s) with %d bytes for fake static path", cacheControl, len(body)),
+				Description: "Web cache deception: appending static file extensions returns authenticated content with caching headers, allowing attackers to steal cached sensitive data",
+			}}
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) checkPHPObjectInjection(target string, client *http.Client) []Finding {
+	phpPayloads := []string{
+		`O:8:"stdClass":0:{}`,
+		`a:1:{i:0;O:8:"stdClass":0:{}}`,
+		`O:3:"Foo":1:{s:3:"bar";s:4:"test";}`,
+	}
+	phpErrors := []string{
+		"unserialize()",
+		"__wakeup",
+		"__destruct",
+		"allowed_classes",
+		"is not a valid serialized",
+	}
+
+	params := []string{"data", "obj", "input", "payload", "token", "session"}
+	for _, param := range params {
+		for _, payload := range phpPayloads {
+			testURL := injectParam(target, param, payload)
+			body, _, err := doGet(client, testURL)
+			if err != nil {
+				continue
+			}
+			lower := strings.ToLower(body)
+			for _, indicator := range phpErrors {
+				if strings.Contains(lower, strings.ToLower(indicator)) {
+					return []Finding{{
+						CheckName:   "php-object-injection",
+						Severity:    SeverityCritical,
+						URL:         testURL,
+						Parameter:   param,
+						Payload:     payload,
+						Evidence:    truncate(body, 200),
+						Description: "PHP object injection: server processes serialized PHP objects, potentially leading to remote code execution via magic methods",
+					}}
+				}
+			}
+		}
+	}
+
+	for _, param := range params[:3] {
+		postBody := injectBodyParam(nil, param, phpPayloads[0])
+		body, _, err := doPost(client, target, "application/x-www-form-urlencoded", postBody)
+		if err != nil {
+			continue
+		}
+		lower := strings.ToLower(body)
+		for _, indicator := range phpErrors {
+			if strings.Contains(lower, strings.ToLower(indicator)) {
+				return []Finding{{
+					CheckName:   "php-object-injection",
+					Severity:    SeverityCritical,
+					URL:         target,
+					Parameter:   param + " (POST body)",
+					Payload:     phpPayloads[0],
+					Evidence:    truncate(body, 200),
+					Description: "PHP object injection: server processes serialized PHP objects in POST body, potentially leading to remote code execution",
+				}}
+			}
+		}
+	}
+
+	return nil
+}
+
+func (s *Scanner) checkClientPathTraversal(target string, client *http.Client) []Finding {
+	body, _, err := doGet(client, target)
+	if err != nil {
+		return nil
+	}
+
+	type cptPattern struct {
+		source string
+		sink   string
+		desc   string
+	}
+	patterns := []cptPattern{
+		{"location.hash", "innerHTML", "location.hash used with innerHTML"},
+		{"location.hash", "document.write", "location.hash used with document.write"},
+		{"location.pathname", "innerHTML", "location.pathname used with innerHTML"},
+		{"location.pathname", "document.write", "location.pathname used with document.write"},
+		{"location.search", "innerHTML", "location.search used with innerHTML"},
+		{"location.href", "innerHTML", "location.href used with innerHTML"},
+		{"window.name", "innerHTML", "window.name used with innerHTML"},
+		{"document.referrer", "innerHTML", "document.referrer used with innerHTML"},
+	}
+
+	for _, p := range patterns {
+		if strings.Contains(body, p.source) && strings.Contains(body, p.sink) {
+			return []Finding{{
+				CheckName:   "client-path-traversal",
+				Severity:    SeverityMedium,
+				URL:         target,
+				Evidence:    fmt.Sprintf("Source %q and sink %q both present: %s", p.source, p.sink, p.desc),
+				Description: "Client-side path traversal: JavaScript uses URL path components in DOM manipulation, enabling client-side attacks via crafted URLs",
+			}}
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) checkHTTPoxy(target string, client *http.Client) []Finding {
+	proxyHost := "proteus-httpoxy-test.invalid"
+	req, err := http.NewRequest("GET", target, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Proxy", "http://"+proxyHost)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body := string(bodyBytes)
+
+	if strings.Contains(body, proxyHost) {
+		return []Finding{{
+			CheckName:   "httpoxy",
+			Severity:    SeverityHigh,
+			URL:         target,
+			Payload:     "Proxy: http://" + proxyHost,
+			Evidence:    truncate(body, 200),
+			Description: "HTTPoxy vulnerability: application reflects or uses the Proxy header value, allowing attackers to intercept outgoing HTTP requests",
+		}}
+	}
+	return nil
+}
+
+func (s *Scanner) checkSRICheck(target string, client *http.Client) []Finding {
+	body, _, err := doGet(client, target)
+	if err != nil {
+		return nil
+	}
+	lower := strings.ToLower(body)
+
+	externalIndicators := []string{
+		"src=\"http", "src='http", "href=\"http", "href='http",
+		"src=\"//", "href=\"//",
+	}
+	hasExternal := false
+	for _, ind := range externalIndicators {
+		if strings.Contains(lower, ind) {
+			hasExternal = true
+			break
+		}
+	}
+	if !hasExternal {
+		return nil
+	}
+
+	if strings.Contains(lower, "integrity=") {
+		return nil
+	}
+
+	return []Finding{{
+		CheckName:   "sri-check",
+		Severity:    SeverityInfo,
+		URL:         target,
+		Evidence:    "External resources loaded without integrity attributes",
+		Description: "Missing Subresource Integrity: external scripts or stylesheets loaded without integrity attribute, risking supply-chain attacks if CDN is compromised",
+	}}
+}
+
+func (s *Scanner) checkDNSRebinding(target string, client *http.Client) []Finding {
+	baseBody, _, err := doGet(client, target)
+	if err != nil || len(baseBody) < 50 {
+		return nil
+	}
+
+	req, err := http.NewRequest("GET", target, nil)
+	if err != nil {
+		return nil
+	}
+	req.Host = "evil.proteus-rebind-test.com"
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	altBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	altBody := string(altBytes)
+
+	if resp.StatusCode == 200 && altBody == baseBody {
+		return []Finding{{
+			CheckName:   "dns-rebinding",
+			Severity:    SeverityMedium,
+			URL:         target,
+			Payload:     "Host: evil.proteus-rebind-test.com",
+			Evidence:    "Server returned identical content with altered Host header",
+			Description: "DNS rebinding susceptibility: server does not validate Host header, allowing DNS rebinding attacks to bypass same-origin policy",
+		}}
+	}
+	return nil
+}
+
+func (s *Scanner) checkHTML5Audit(target string, client *http.Client) []Finding {
+	body, _, err := doGet(client, target)
+	if err != nil {
+		return nil
+	}
+
+	type h5Pattern struct {
+		pattern string
+		desc    string
+	}
+	dangerousPatterns := []h5Pattern{
+		{"postMessage(", "postMessage without origin check"},
+		{"addEventListener('message'", "message event listener"},
+		{"addEventListener(\"message\"", "message event listener"},
+		{"localStorage.setItem", "localStorage usage for data storage"},
+		{"sessionStorage.setItem", "sessionStorage usage for data storage"},
+		{"eval(", "eval() usage"},
+		{"document.write(", "document.write() usage"},
+		{"new Function(", "Function constructor (eval equivalent)"},
+	}
+
+	var findings []Finding
+	for _, p := range dangerousPatterns {
+		if !strings.Contains(body, p.pattern) {
+			continue
+		}
+		if p.pattern == "postMessage(" {
+			if strings.Contains(body, "event.origin") || strings.Contains(body, "e.origin") {
+				continue
+			}
+		}
+		findings = append(findings, Finding{
+			CheckName:   "html5-audit",
+			Severity:    SeverityInfo,
+			URL:         target,
+			Evidence:    fmt.Sprintf("Dangerous HTML5 pattern: %s", p.desc),
+			Description: "HTML5 security audit: potentially dangerous HTML5 API usage detected that may lead to XSS or data exposure",
+		})
+	}
+	return findings
+}
+
+func (s *Scanner) checkSQLiTamper(target string, client *http.Client) []Finding {
+	type tamperPayload struct {
+		value string
+		desc  string
+	}
+	payloads := []tamperPayload{
+		{"1%252527", "double URL encoded quote"},
+		{"1'/**/OR/**/1=1--", "comment-based whitespace bypass"},
+		{"1' /*!OR*/ 1=1--", "MySQL version comment bypass"},
+		{"1'+UnIoN+SeLeCt+NuLl--", "mixed case UNION SELECT"},
+	}
+	sqlErrors := []string{
+		"you have an error in your sql syntax",
+		"unclosed quotation mark",
+		"syntax error",
+		"unexpected end of sql",
+		"sql command not properly ended",
+		"pg_query",
+		"sqlstate",
+		"ora-",
+		"microsoft ole db",
+		"odbc sql server driver",
+	}
+
+	params := []string{"id", "q", "search", "username"}
+	for _, param := range params {
+		for _, payload := range payloads {
+			testURL := injectParam(target, param, payload.value)
+			body, _, err := doGet(client, testURL)
+			if err != nil {
+				continue
+			}
+			lower := strings.ToLower(body)
+			for _, sqlErr := range sqlErrors {
+				if strings.Contains(lower, sqlErr) {
+					return []Finding{{
+						CheckName:   "sqli-tamper",
+						Severity:    SeverityHigh,
+						URL:         testURL,
+						Parameter:   param,
+						Payload:     payload.value,
+						Evidence:    truncate(body, 200),
+						Description: fmt.Sprintf("SQL injection with WAF bypass (%s): tampered payload triggered SQL error", payload.desc),
+					}}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) checkTypeConfusion(target string, client *http.Client) []Finding {
+	params := []string{"id", "admin", "role", "active", "verified"}
+
+	for _, param := range params {
+		baseURL := injectParam(target, param, "1")
+		baseBody, baseResp, err := doGet(client, baseURL)
+		if err != nil {
+			continue
+		}
+
+		type tcProbe struct {
+			value string
+			desc  string
+		}
+		typeProbes := []tcProbe{
+			{"true", "boolean true"},
+			{"0", "zero string"},
+			{"[]", "empty array"},
+			{"null", "null string"},
+			{"{}", "empty object"},
+			{"0e1", "scientific notation zero"},
+		}
+
+		for _, probe := range typeProbes {
+			testURL := injectParam(target, param, probe.value)
+			body, resp, err := doGet(client, testURL)
+			if err != nil {
+				continue
+			}
+
+			if resp.StatusCode != baseResp.StatusCode && resp.StatusCode == 200 && baseResp.StatusCode != 200 {
+				return []Finding{{
+					CheckName:   "type-confusion",
+					Severity:    SeverityMedium,
+					URL:         testURL,
+					Parameter:   param,
+					Payload:     probe.value,
+					Evidence:    fmt.Sprintf("Type-confused value %q changed status: %d->%d", probe.value, baseResp.StatusCode, resp.StatusCode),
+					Description: fmt.Sprintf("Type confusion: parameter accepts %s causing different behavior, indicating weak type checking", probe.desc),
+				}}
+			}
+
+			if len(body) > len(baseBody)*2 && len(body) > 100 {
+				return []Finding{{
+					CheckName:   "type-confusion",
+					Severity:    SeverityMedium,
+					URL:         testURL,
+					Parameter:   param,
+					Payload:     probe.value,
+					Evidence:    fmt.Sprintf("Type-confused value %q returned %d bytes vs baseline %d bytes", probe.value, len(body), len(baseBody)),
+					Description: fmt.Sprintf("Type confusion: parameter accepts %s returning different content, suggesting type coercion bypass", probe.desc),
+				}}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) checkPaddingOracle(target string, client *http.Client) []Finding {
+	_, baseResp, err := doGet(client, target)
+	if err != nil {
+		return nil
+	}
+
+	for _, cookie := range baseResp.Cookies() {
+		decoded, decErr := base64.StdEncoding.DecodeString(cookie.Value)
+		if decErr != nil || len(decoded) < 16 {
+			decoded, decErr = base64.URLEncoding.DecodeString(cookie.Value)
+			if decErr != nil || len(decoded) < 16 {
+				continue
+			}
+		}
+
+		modified := make([]byte, len(decoded))
+		copy(modified, decoded)
+
+		var responses []int
+		for i := 0; i < 3; i++ {
+			modified[len(modified)-1] = byte(i)
+			tampered := base64.StdEncoding.EncodeToString(modified)
+
+			req, reqErr := http.NewRequest("GET", target, nil)
+			if reqErr != nil {
+				continue
+			}
+			req.AddCookie(&http.Cookie{Name: cookie.Name, Value: tampered})
+			resp, doErr := client.Do(req)
+			if doErr != nil {
+				continue
+			}
+			resp.Body.Close()
+			responses = append(responses, resp.StatusCode)
+		}
+
+		if len(responses) >= 3 && (responses[0] != responses[1] || responses[1] != responses[2]) {
+			return []Finding{{
+				CheckName:   "padding-oracle",
+				Severity:    SeverityHigh,
+				URL:         target,
+				Parameter:   cookie.Name + " (cookie)",
+				Payload:     "Modified last byte of encrypted cookie",
+				Evidence:    fmt.Sprintf("Different responses for padding variations: status codes %v", responses),
+				Description: "Padding oracle detected: server responds differently to modified encrypted values, enabling decryption of sensitive data without the key",
+			}}
 		}
 	}
 	return nil

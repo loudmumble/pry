@@ -8,13 +8,14 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Search, Trash2, Send, Copy, ExternalLink, ArrowUpDown, Terminal, FileCode, Bug, ScanSearch, Globe, X as XIcon } from 'lucide-react'
+import { Search, Trash2, Send, Copy, ExternalLink, ArrowUpDown, Terminal, FileCode, Bug, ScanSearch, Globe, X as XIcon, Shield, ShieldOff, ArrowLeftRight } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { MonacoEditor } from '../Common/MonacoEditor'
@@ -23,6 +24,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
+import { changeMethodInRaw } from '../../utils/copyAs'
 
 function formatBytes(n: number): string {
   if (!n) return '—'
@@ -73,6 +75,7 @@ interface ContextMenuState {
   x: number
   y: number
   entry: proxy.RequestEntry
+  source?: 'table' | 'editor'
 }
 
 export function HttpHistory() {
@@ -171,8 +174,14 @@ export function HttpHistory() {
 
   const handleRowRightClick = useCallback((e: React.MouseEvent, entry: proxy.RequestEntry) => {
     e.preventDefault()
-    setContextMenu({ x: e.clientX, y: e.clientY, entry })
+    setContextMenu({ x: e.clientX, y: e.clientY, entry, source: 'table' })
   }, [])
+
+  const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {
+    if (!selectedEntry) return
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, entry: selectedEntry, source: 'editor' })
+  }, [selectedEntry])
 
   const buildUrl = (e: proxy.RequestEntry): string =>
     `${e.protocol === 'HTTPS' ? 'https' : 'http'}://${e.host}${e.path}`
@@ -357,6 +366,39 @@ export function HttpHistory() {
       },
       { label: '', action: () => {}, divider: true },
       {
+        label: 'Change Request Method',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => {},
+        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
+          label: m,
+          action: () => {
+            const raw = getEntryRawRequest(entry)
+            const updated = changeMethodInRaw(raw, m)
+            addTab({ rawRequest: updated, url, method: m })
+            highlight('repeater')
+            toast(`Sent to Repeater as ${m}`, 'success')
+          },
+        })),
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          useScopeStore.getState().addToScope(url)
+          toast(`Added ${entry.host} to scope`, 'success')
+        },
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(url)
+          toast(`Excluded ${entry.host} from scope`, 'success')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
         label: 'Delete item',
         icon: <XIcon size={12} />,
         action: () => {
@@ -532,7 +574,7 @@ export function HttpHistory() {
                     </div>
                   )}
                 </div>
-                <div className="flex-1 min-h-0">
+                <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
                   <MonacoEditor
                     value={
                       activePane === 'request'

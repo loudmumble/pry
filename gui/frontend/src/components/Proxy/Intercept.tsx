@@ -1,12 +1,13 @@
 import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { ChevronRight, Trash2, FastForward, ExternalLink, Terminal, FileCode, Globe, Copy, ScanSearch, ArrowLeftRight } from 'lucide-react'
+import { ChevronRight, Trash2, FastForward, ExternalLink, Terminal, FileCode, Globe, Copy, ScanSearch, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { ModifyAndForward } from '../../../wailsjs/go/main/App'
@@ -55,8 +56,9 @@ function decodeResponseBody(bodyBytes: unknown): string {
 interface InterceptContextState {
   x: number
   y: number
-  type: 'queue' | 'editor'
+  type: 'queue' | 'editor' | 'response_queue' | 'response_editor'
   item?: main.InterceptQueueItem
+  responseItem?: main.ResponseInterceptQueueItem
 }
 
 export function Intercept() {
@@ -350,6 +352,27 @@ export function Intercept() {
       )
     }
 
+    // Scope actions
+    baseItems.push(
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          useScopeStore.getState().addToScope(parsed.url)
+          toast('Added to scope', 'success')
+        },
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(parsed.url)
+          toast('Excluded from scope', 'success')
+        },
+      },
+    )
+
     // Queue-only: Delete
     if (contextMenu?.type === 'queue' && contextMenu.item) {
       const queueItem = contextMenu.item
@@ -368,6 +391,73 @@ export function Intercept() {
 
     return baseItems
   }, [contextMenu, currentItem, editedRequest, addRepeaterTab, setIntruderTemplate, scanURL, dropRequest])
+
+  const handleResponseQueueContextMenu = useCallback((e: React.MouseEvent, item: main.ResponseInterceptQueueItem) => {
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, type: 'response_queue', responseItem: item })
+  }, [])
+
+  const handleResponseEditorContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, type: 'response_editor' })
+  }, [])
+
+  const getResponseContextItems = useCallback((): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const item = contextMenu?.type === 'response_queue' ? contextMenu.responseItem : currentResponseItem
+    if (!item) return []
+
+    const raw = editedResponse || getRawResponse(item)
+    const url = item.entry ? `http://${item.entry.host}${item.entry.path}` : ''
+
+    return [
+      {
+        label: 'Copy response',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(raw); toast('Response copied', 'success') },
+      },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { if (url) writeClipboard(url); toast('URL copied', 'success') },
+        disabled: !url,
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          if (url) {
+            useScopeStore.getState().addToScope(url)
+            toast('Added to scope', 'success')
+          }
+        },
+        disabled: !url,
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          if (url) {
+            useScopeStore.getState().excludeFromScope(url)
+            toast('Excluded from scope', 'success')
+          }
+        },
+        disabled: !url,
+      },
+      ...(contextMenu?.type === 'response_queue' && contextMenu.responseItem ? [
+        { label: '', action: () => {}, divider: true },
+        {
+          label: 'Drop response',
+          icon: <Trash2 size={12} />,
+          action: () => {
+            void dropResponse(contextMenu.responseItem!.id)
+            toast('Response dropped', 'success')
+          },
+        },
+      ] : []),
+    ]
+  }, [contextMenu, currentResponseItem, editedResponse, dropResponse])
 
   return (
     <div className="flex flex-col h-full">
@@ -594,6 +684,7 @@ export function Intercept() {
                     <button
                       key={item.id}
                       onClick={() => handleSelectResponseItem(item)}
+                      onContextMenu={(e) => handleResponseQueueContextMenu(e, item)}
                       className={clsx(
                         'w-full text-left px-2 py-2 border-b border-burp-border/50 hover:bg-burp-selected transition-colors',
                         currentResponseItem?.id === item.id && 'bg-burp-selected border-l-2 border-l-orange-500'
@@ -610,7 +701,7 @@ export function Intercept() {
                 })}
               </div>
 
-              <div className="flex-1 flex flex-col min-h-0">
+              <div className="flex-1 flex flex-col min-h-0" onContextMenu={handleResponseEditorContextMenu}>
                 <div className="section-header flex items-center gap-2">
                   Response Editor
                   {currentResponseItem?.entry && (
@@ -644,7 +735,7 @@ export function Intercept() {
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={getContextItems()}
+          items={contextMenu.type === 'response_queue' || contextMenu.type === 'response_editor' ? getResponseContextItems() : getContextItems()}
           onClose={() => setContextMenu(null)}
         />
       )}

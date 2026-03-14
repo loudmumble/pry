@@ -1,8 +1,15 @@
-import { useState } from 'react'
+import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { Bug, Play, Trash2, ExternalLink, Link, FileText, Globe } from 'lucide-react'
+import { Bug, Play, Trash2, ExternalLink, Link, FileText, Globe, Send, Copy, Terminal, ScanSearch, Shield, ShieldOff } from 'lucide-react'
 import { useCrawlerStore, type CrawlResult } from '../../store/crawlerStore'
+import { useRepeaterStore } from '../../store/repeaterStore'
+import { useScannerStore } from '../../store/scannerStore'
+import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { SplitPane } from '../Common/SplitPane'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { copyAsCurl, writeClipboard } from '../../utils/copyAs'
 
 function StatusCodeColor(code: number): string {
   if (code >= 500) return 'text-burp-status-5xx'
@@ -102,6 +109,70 @@ export function CrawlerTool() {
   const [scopeInput, setScopeInput] = useState('')
   const [excludeInput, setExcludeInput] = useState('')
   const [selectedPage, setSelectedPage] = useState<CrawlResult | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; page: CrawlResult } | null>(null)
+
+  const getPageContextItems = useCallback((page: CrawlResult): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const highlight = useNavigationStore.getState().highlightTool
+    const { addTab: addRepeaterTab } = useRepeaterStore.getState()
+    const { scanURL } = useScannerStore.getState()
+    let pathname = '/'
+    let host = ''
+    try {
+      const parsed = new URL(page.URL)
+      pathname = parsed.pathname
+      host = parsed.host
+    } catch { /* use defaults */ }
+    const rawReq = `GET ${pathname} HTTP/1.1\r\nHost: ${host}\r\n\r\n`
+    return [
+      {
+        label: 'Send to Repeater',
+        icon: <Send size={12} />,
+        action: () => {
+          addRepeaterTab({ rawRequest: rawReq, url: page.URL, method: 'GET' })
+          highlight('repeater')
+          toast('Sent to Repeater', 'success')
+        },
+      },
+      {
+        label: 'Send to Scanner',
+        icon: <ScanSearch size={12} />,
+        action: () => {
+          void scanURL(page.URL)
+          highlight('scanner')
+          toast(`Scanning ${page.URL}`, 'info')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(page.URL); toast('URL copied', 'success') },
+      },
+      {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsCurl('GET', page.URL)); toast('Copied as curl', 'success') },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          useScopeStore.getState().addToScope(page.URL)
+          toast('Added to scope', 'success')
+        },
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(page.URL)
+          toast('Excluded from scope', 'success')
+        },
+      },
+    ]
+  }, [])
 
   const handleStart = async () => {
     const seeds = seedsInput.split('\n').map((s) => s.trim()).filter(Boolean)
@@ -258,6 +329,7 @@ export function CrawlerTool() {
                         <tr
                           key={i}
                           onClick={() => setSelectedPage(page)}
+                          onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, page }) }}
                           className={clsx(
                             'border-b border-burp-border/30 cursor-pointer transition-colors hover:bg-burp-selected/60',
                             selectedPage === page && 'bg-burp-selected border-l-2 border-l-burp-accent'
@@ -318,6 +390,15 @@ export function CrawlerTool() {
           )}
         </div>
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getPageContextItems(contextMenu.page)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

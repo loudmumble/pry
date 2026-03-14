@@ -1,10 +1,12 @@
 import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { Columns, Clipboard, RotateCcw, History, Trash2 } from 'lucide-react'
+import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed } from 'lucide-react'
 import { CompareText } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useToastStore } from '../../store/toastStore'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { writeClipboard } from '../../utils/copyAs'
 
 export function ComparerTool() {
   const [textA, setTextA] = useState('')
@@ -19,6 +21,36 @@ export function ComparerTool() {
   const [originalA, setOriginalA] = useState<string | null>(null)
   const [originalB, setOriginalB] = useState<string | null>(null)
   const [showSideBySide, setShowSideBySide] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; pane: 'a' | 'b' } | null>(null)
+
+  const getTextAreaContextItems = useCallback((pane: 'a' | 'b'): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const text = pane === 'a' ? textA : textB
+    const setText = pane === 'a' ? setTextA : setTextB
+    return [
+      {
+        label: 'Copy',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(text); toast('Copied', 'success') },
+        disabled: !text,
+      },
+      {
+        label: 'Paste',
+        icon: <ClipboardPaste size={12} />,
+        action: () => {
+          void navigator.clipboard.readText().then((t) => setText(t)).catch(() => toast('Paste failed', 'warn'))
+        },
+      },
+      {
+        label: 'Select All',
+        icon: <MousePointerSquareDashed size={12} />,
+        action: () => {
+          const el = document.querySelector<HTMLTextAreaElement>(`textarea[data-pane="${pane}"]`)
+          if (el) { el.focus(); el.select() }
+        },
+      },
+    ]
+  }, [textA, textB])
   const [sideBySideChunksA, setSideBySideChunksA] = useState<main.DiffChunk[]>([])
   const [sideBySideChunksB, setSideBySideChunksB] = useState<main.DiffChunk[]>([])
 
@@ -252,8 +284,10 @@ export function ComparerTool() {
             </button>
           </div>
           <textarea
+            data-pane="a"
             value={textA}
             onChange={(e) => setTextA(e.target.value)}
+            onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, pane: 'a' }) }}
             className="flex-1 bg-burp-bg text-burp-text text-xs font-mono p-3 resize-none outline-none border-0"
             placeholder="Paste text to compare..."
           />
@@ -269,8 +303,10 @@ export function ComparerTool() {
             </button>
           </div>
           <textarea
+            data-pane="b"
             value={textB}
             onChange={(e) => setTextB(e.target.value)}
+            onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, pane: 'b' }) }}
             className="flex-1 bg-burp-bg text-burp-text text-xs font-mono p-3 resize-none outline-none border-0"
             placeholder="Paste text to compare..."
           />
@@ -327,6 +363,15 @@ export function ComparerTool() {
           </div>
         )}
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getTextAreaContextItems(contextMenu.pane)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

@@ -39,6 +39,14 @@ export function GetEntry(arg1:string):Promise<proxy.RequestEntry>;
 
 export function GetExtensions():Promise<Array<main.ExtensionInfo>>;
 
+export function GetExtensionProfiles():Promise<Array<{id:string,name:string,description:string,extensions:string[]|null}>>;
+
+export function ApplyExtensionProfile(arg1:string):Promise<void>;
+
+export function GetWordlists():Promise<Array<{Name:string,Category:string,Count:number,Description:string}>>;
+
+export function GetWordlistContent(arg1:string):Promise<string>;
+
 export function GetFindings():Promise<Array<scanner.Finding>>;
 
 export function GetHistory(arg1:number,arg2:number):Promise<Array<proxy.RequestEntry>>;

@@ -70,6 +70,22 @@ export function GetExtensions() {
   return window['go']['main']['App']['GetExtensions']();
 }
 
+export function GetExtensionProfiles() {
+  return window['go']['main']['App']['GetExtensionProfiles']();
+}
+
+export function ApplyExtensionProfile(arg1) {
+  return window['go']['main']['App']['ApplyExtensionProfile'](arg1);
+}
+
+export function GetWordlists() {
+  return window['go']['main']['App']['GetWordlists']();
+}
+
+export function GetWordlistContent(arg1) {
+  return window['go']['main']['App']['GetWordlistContent'](arg1);
+}
+
 export function GetFindings() {
   return window['go']['main']['App']['GetFindings']();
 }

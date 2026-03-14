@@ -1,5 +1,127 @@
+import { useState, useEffect, useCallback, useRef } from 'react'
 import clsx from 'clsx'
+import { ChevronDown, BookOpen, Loader2 } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
+import { GetWordlists, GetWordlistContent } from '../../../wailsjs/go/main/App'
+import { isWailsReady } from '../../store/wailsEnv'
+
+interface WordlistInfo {
+  Name: string
+  Category: string
+  Count: number
+  Description: string
+}
+
+interface GroupedWordlists {
+  [category: string]: WordlistInfo[]
+}
+
+function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void }) {
+  const [wordlists, setWordlists] = useState<WordlistInfo[]>([])
+  const [isOpen, setIsOpen] = useState(false)
+  const [loading, setLoading] = useState<string | null>(null)
+  const [hoveredItem, setHoveredItem] = useState<WordlistInfo | null>(null)
+  const dropdownRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!isWailsReady()) return
+    GetWordlists().then(setWordlists).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setIsOpen(false)
+      }
+    }
+    if (isOpen) {
+      document.addEventListener('mousedown', handleClickOutside)
+      return () => document.removeEventListener('mousedown', handleClickOutside)
+    }
+  }, [isOpen])
+
+  const handleSelect = useCallback(async (name: string) => {
+    if (!isWailsReady()) return
+    setLoading(name)
+    try {
+      const content = await GetWordlistContent(name)
+      const lines = content
+        .split('\n')
+        .map((l: string) => l.trim())
+        .filter((l: string) => l && !l.startsWith('#'))
+        .join('\n')
+      onSelect(lines)
+      setIsOpen(false)
+    } catch {
+      // silently fail
+    } finally {
+      setLoading(null)
+    }
+  }, [onSelect])
+
+  const grouped: GroupedWordlists = {}
+  for (const wl of wordlists) {
+    if (!grouped[wl.Category]) grouped[wl.Category] = []
+    grouped[wl.Category].push(wl)
+  }
+
+  const categoryOrder = ['Credentials', 'Discovery', 'Injection']
+
+  return (
+    <div className="relative" ref={dropdownRef}>
+      <button
+        onClick={() => setIsOpen(!isOpen)}
+        className="burp-btn text-xs py-1 flex items-center gap-1.5"
+        disabled={wordlists.length === 0}
+      >
+        <BookOpen size={12} />
+        Load Wordlist
+        <ChevronDown size={11} className={clsx('transition-transform', isOpen && 'rotate-180')} />
+      </button>
+
+      {isOpen && wordlists.length > 0 && (
+        <div className="absolute left-0 top-full mt-1 z-50 w-80 max-h-96 overflow-y-auto bg-burp-panel border border-burp-border rounded-md shadow-xl">
+          {categoryOrder
+            .filter((cat) => grouped[cat])
+            .map((category) => (
+              <div key={category}>
+                <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-burp-accent bg-burp-bg/50 border-b border-burp-border sticky top-0">
+                  {category}
+                </div>
+                {grouped[category].map((wl) => (
+                  <button
+                    key={wl.Name}
+                    onClick={() => handleSelect(wl.Name)}
+                    onMouseEnter={() => setHoveredItem(wl)}
+                    onMouseLeave={() => setHoveredItem(null)}
+                    disabled={loading !== null}
+                    className={clsx(
+                      'w-full text-left px-3 py-2 text-xs border-b border-burp-border/30 transition-colors',
+                      'hover:bg-burp-selected/70',
+                      loading === wl.Name && 'opacity-60'
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-burp-text-bright font-medium">{wl.Name}</span>
+                      <span className="flex items-center gap-1.5">
+                        {loading === wl.Name && <Loader2 size={10} className="animate-spin" />}
+                        <span className="text-burp-text-muted text-[10px]">{wl.Count} entries</span>
+                      </span>
+                    </div>
+                    {hoveredItem?.Name === wl.Name && (
+                      <div className="text-[10px] text-burp-text-muted mt-0.5 leading-tight">
+                        {wl.Description}
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function Payloads() {
   const {
@@ -97,7 +219,8 @@ export function Payloads() {
               className="burp-input w-full h-48 text-xs font-mono resize-none"
               placeholder="One payload per line..."
             />
-            <div className="flex gap-2 mt-2">
+            <div className="flex gap-2 mt-2 flex-wrap">
+              <WordlistDropdown onSelect={(content) => updateActive({ payloads: content })} />
               <button
                 onClick={() => {
                   const input = document.createElement('input')
@@ -117,15 +240,6 @@ export function Payloads() {
                 Load from file
               </button>
               <button onClick={() => updateActive({ payloads: '' })} className="burp-btn text-xs py-1">Clear</button>
-              <button
-                onClick={() => {
-                  const common = 'admin\nroot\ntest\npassword\n123456\nguest\nuser\nadministrator\npassword123\nqwerty\nabc123\nletmein\nmonkey\ndragon\niloveyou'
-                  updateActive({ payloads: common })
-                }}
-                className="burp-btn text-xs py-1"
-              >
-                Common passwords
-              </button>
             </div>
           </div>
         ) : (

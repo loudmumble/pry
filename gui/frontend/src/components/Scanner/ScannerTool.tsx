@@ -1,10 +1,17 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Search, ScanSearch, ExternalLink } from 'lucide-react'
+import { Search, ScanSearch, ExternalLink, Send, Copy, Terminal, FileCode, Shield, ShieldOff } from 'lucide-react'
 import { useScannerStore } from '../../store/scannerStore'
+import { useRepeaterStore } from '../../store/repeaterStore'
+import { useIntruderStore } from '../../store/intruderStore'
+import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { copyAsCurl, copyAsPython, writeClipboard } from '../../utils/copyAs'
 import { scanner } from '../../../wailsjs/go/models'
 
 const severities = ['all', 'critical', 'high', 'medium', 'low', 'info']
@@ -29,6 +36,68 @@ export function ScannerTool() {
 
   const [scanUrlInput, setScanUrlInput] = useState('')
   const [showScanModal, setShowScanModal] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding } | null>(null)
+
+  const getFindingContextItems = useCallback((finding: scanner.Finding): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const highlight = useNavigationStore.getState().highlightTool
+    const { addTab: addRepeaterTab } = useRepeaterStore.getState()
+    const { setTemplate: setIntruderTemplate } = useIntruderStore.getState()
+    const rawReq = `GET ${(() => { try { return new URL(finding.url).pathname } catch { return '/' } })()} HTTP/1.1\r\nHost: ${(() => { try { return new URL(finding.url).host } catch { return '' } })()}\r\n\r\n`
+    return [
+      {
+        label: 'Send to Repeater',
+        icon: <Send size={12} />,
+        action: () => {
+          addRepeaterTab({ rawRequest: rawReq, url: finding.url, method: 'GET' })
+          highlight('repeater')
+          toast('Sent to Repeater', 'success')
+        },
+      },
+      {
+        label: 'Send to Intruder',
+        icon: <ExternalLink size={12} />,
+        action: () => {
+          setIntruderTemplate(rawReq)
+          highlight('intruder')
+          toast('Sent to Intruder', 'success')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(finding.url); toast('URL copied', 'success') },
+      },
+      {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsCurl('GET', finding.url)); toast('Copied as curl', 'success') },
+      },
+      {
+        label: 'Copy as Python',
+        icon: <FileCode size={12} />,
+        action: () => { writeClipboard(copyAsPython('GET', finding.url)); toast('Copied as Python', 'success') },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          useScopeStore.getState().addToScope(finding.url)
+          toast('Added to scope', 'success')
+        },
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(finding.url)
+          toast('Excluded from scope', 'success')
+        },
+      },
+    ]
+  }, [])
 
   useEffect(() => {
     fetchProfiles()
@@ -121,6 +190,7 @@ export function ScannerTool() {
                         selectedFinding === finding && 'bg-burp-selected border-l-2 border-l-burp-accent'
                       )}
                       onClick={() => setSelectedFinding(finding)}
+                      onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, finding }) }}
                     >
                       <td className="px-3 py-1.5">
                         <SeverityBadge severity={finding.severity} />
@@ -166,6 +236,15 @@ export function ScannerTool() {
           </div>
         </SplitPane>
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getFindingContextItems(contextMenu.finding)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
 
       {/* Scan URL modal */}
       <Modal isOpen={showScanModal} onClose={() => setShowScanModal(false)} title="Scan URL">

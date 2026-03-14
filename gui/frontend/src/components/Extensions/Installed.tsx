@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Upload, Trash2, CheckCircle, XCircle } from 'lucide-react'
+import { Upload, Trash2, CheckCircle, XCircle, Layers } from 'lucide-react'
 import { useExtensionStore, ExtensionLog } from '../../store/extensionStore'
 import { SplitPane } from '../Common/SplitPane'
 import clsx from 'clsx'
@@ -7,10 +7,14 @@ import clsx from 'clsx'
 export function Installed() {
   const {
     extensions,
+    profiles,
+    activeProfile,
     logs,
     selectedExtension,
     setSelectedExtension,
     fetchExtensions,
+    fetchProfiles,
+    applyProfile,
     loadExtension,
     unloadExtension,
     toggleExtension,
@@ -21,6 +25,7 @@ export function Installed() {
 
   useEffect(() => {
     fetchExtensions()
+    fetchProfiles()
   }, [])
 
   useEffect(() => {
@@ -63,6 +68,26 @@ export function Installed() {
           <Upload size={12} />
           Load Extension
         </button>
+
+        {profiles.length > 0 && (
+          <div className="flex items-center gap-1.5">
+            <Layers size={12} className="text-burp-text-muted" />
+            <select
+              value={activeProfile || ''}
+              onChange={(e) => {
+                if (e.target.value) applyProfile(e.target.value)
+              }}
+              className="burp-input text-xs py-1 px-2 min-w-[160px]"
+              title="Apply extension profile — enables/disables extensions by group"
+            >
+              <option value="">Profile: Custom</option>
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <span className="ml-auto text-xs text-burp-text-muted">{extensions.length} extension{extensions.length !== 1 ? 's' : ''} loaded</span>
       </div>
 

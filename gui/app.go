@@ -29,6 +29,7 @@ import (
 	"proteus-gui/internal/bcheck"
 	"proteus-gui/internal/extensions"
 	"proteus-gui/internal/marketplace"
+	"proteus-gui/internal/wordlists"
 )
 
 // ProxyStatus holds the current proxy state for the frontend.
@@ -349,12 +350,32 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 		runtime.EventsEmit(a.ctx, "proxy:request", map[string]interface{}{
 			"entry": evt,
 		})
+
+		// Feed the cross-tool logger so Logger tab shows all proxy traffic
+		a.logger.Log(logger.LogEntry{
+			Tool:        "proxy",
+			Method:      entry.Method,
+			URL:         entry.URL,
+			Status:      entry.ResponseStatus,
+			Length:      len(entry.ResponseBody),
+			Duration:    entry.DurationMs,
+			ReqHeaders:  entry.RequestHeaders,
+			RespHeaders: entry.ResponseHeaders,
+			ReqBody:     entry.RequestBody,
+			RespBody:    entry.ResponseBody,
+			Timestamp:   entry.Timestamp,
+		})
 	})
 
 	// Wire findings handler for passive scan persistence and UI events
 	p.SetFindingsHandler(func(findings []scanner.Finding, source string) {
 		for _, f := range findings {
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
+			a.logger.Log(logger.LogEntry{
+				Tool:   "scanner",
+				Method: "PASSIVE",
+				URL:    f.URL,
+			})
 		}
 	})
 
@@ -809,6 +830,15 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 		return RepeatResponse{}, err
 	}
 
+	a.logger.Log(logger.LogEntry{
+		Tool:     "repeater",
+		Method:   req.Method,
+		URL:      req.URL,
+		Status:   resp.Status,
+		Length:   resp.Size,
+		Duration: resp.DurationMs,
+	})
+
 	return RepeatResponse{
 		Status:     resp.Status,
 		Headers:    resp.Headers,
@@ -857,6 +887,12 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 					return
 				}
 				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, result)
+				a.logger.Log(logger.LogEntry{
+					Tool:     "intruder",
+					Status:   result.Status,
+					Length:   result.Length,
+					Duration: result.Duration,
+				})
 			}
 		}
 	}()
@@ -914,6 +950,14 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 		runtime.EventsEmit(a.ctx, "scanner:finding", f)
 		a.persistFinding(f, "active")
 	}
+
+	a.logger.Log(logger.LogEntry{
+		Tool:   "scanner",
+		Method: "SCAN",
+		URL:    targetURL,
+		Status: len(findings),
+		Length: len(findings),
+	})
 
 	return findings, nil
 }
@@ -1247,6 +1291,23 @@ func (a *App) UnloadExtension(id string) error {
 // ToggleExtension enables or disables an extension.
 func (a *App) ToggleExtension(id string, enabled bool) error {
 	return a.extRegistry.Toggle(id, enabled)
+}
+
+// GetExtensionProfiles returns all available extension profiles.
+func (a *App) GetExtensionProfiles() []extensions.ExtensionProfile {
+	return a.extRegistry.GetProfiles()
+}
+
+// ApplyExtensionProfile enables only the extensions in the named profile.
+func (a *App) ApplyExtensionProfile(profileID string) error {
+	profiles := a.extRegistry.GetProfiles()
+	for _, p := range profiles {
+		if p.ID == profileID {
+			a.extRegistry.ApplyProfile(p)
+			return nil
+		}
+	}
+	return fmt.Errorf("profile %q not found", profileID)
 }
 
 // GetMarketplace fetches available extensions from the marketplace.
@@ -2074,4 +2135,14 @@ func (a *App) DeleteBCheck(name string) error {
 	delete(a.bcheckEnabled, name)
 
 	return nil
+}
+
+// ========== WORDLISTS ==========
+
+func (a *App) GetWordlists() []wordlists.WordlistInfo {
+	return wordlists.ListWordlists()
+}
+
+func (a *App) GetWordlistContent(name string) (string, error) {
+	return wordlists.GetWordlist(name)
 }

@@ -37,8 +37,8 @@ func TestCheckNamesNotEmpty(t *testing.T) {
 func TestCheckNamesCount(t *testing.T) {
 	s := New(1, 5*time.Second)
 	names := s.CheckNames()
-	if len(names) != 52 {
-		t.Errorf("CheckNames returned %d, want 52", len(names))
+	if len(names) != 64 {
+		t.Errorf("CheckNames returned %d, want 64", len(names))
 	}
 }
 
@@ -588,6 +588,10 @@ func TestNewCheckNamesIncludesNew(t *testing.T) {
 		"shellshock", "el-injection", "perl-open", "ruby-open",
 		"esi-injection", "nosql-injection", "log4shell", "deserialization",
 		"file-upload", "stored-xss-probe", "suspect-transform",
+		"iis-tilde", "backslash-powered", "web-cache-deception",
+		"php-object-injection", "client-path-traversal", "httpoxy",
+		"sri-check", "dns-rebinding", "html5-audit",
+		"sqli-tamper", "type-confusion", "padding-oracle",
 	}
 	for _, c := range newChecks {
 		if !names[c] {
@@ -1180,5 +1184,505 @@ func TestCheckSuspectTransformNoMatch(t *testing.T) {
 	findings := s.Scan(ts.URL)
 	if len(findings) != 0 {
 		t.Errorf("expected no findings when input not transformed, got %d", len(findings))
+	}
+}
+
+func TestCheckIISTilde(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "~1") {
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, "found")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"iis-tilde"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected IIS tilde finding, got none")
+	}
+	if findings[0].CheckName != "iis-tilde" {
+		t.Errorf("check name = %q, want iis-tilde", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityMedium {
+		t.Errorf("severity = %q, want medium", findings[0].Severity)
+	}
+}
+
+func TestCheckIISTildeNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"iis-tilde"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckBackslashPowered(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw := r.RequestURI
+		if strings.Contains(raw, "%5c") || strings.Contains(raw, "%5C") {
+			fmt.Fprint(w, strings.Repeat("Directory listing: file1.txt file2.txt secret.txt ", 3))
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"backslash-powered"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected backslash-powered finding, got none")
+	}
+	if findings[0].CheckName != "backslash-powered" {
+		t.Errorf("check name = %q, want backslash-powered", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityMedium {
+		t.Errorf("severity = %q, want medium", findings[0].Severity)
+	}
+}
+
+func TestCheckBackslashPoweredNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"backslash-powered"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckWebCacheDeception(t *testing.T) {
+	content := strings.Repeat("Welcome back, admin! Your account balance is $12345. ", 3)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".css") || strings.HasSuffix(r.URL.Path, ".js") {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.Header().Set("X-Cache", "HIT")
+			fmt.Fprint(w, content)
+			return
+		}
+		fmt.Fprint(w, content)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"web-cache-deception"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected web cache deception finding, got none")
+	}
+	if findings[0].CheckName != "web-cache-deception" {
+		t.Errorf("check name = %q, want web-cache-deception", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityHigh {
+		t.Errorf("severity = %q, want high", findings[0].Severity)
+	}
+}
+
+func TestCheckWebCacheDeceptionNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		fmt.Fprint(w, strings.Repeat("private content here ", 10))
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"web-cache-deception"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for non-caching server, got %d", len(findings))
+	}
+}
+
+func TestCheckPHPObjectInjection(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data := r.URL.Query().Get("data")
+		if strings.Contains(data, "stdClass") {
+			fmt.Fprint(w, "Warning: unserialize(): Error at offset 0 of 25 bytes")
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"php-object-injection"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected PHP object injection finding, got none")
+	}
+	if findings[0].CheckName != "php-object-injection" {
+		t.Errorf("check name = %q, want php-object-injection", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityCritical {
+		t.Errorf("severity = %q, want critical", findings[0].Severity)
+	}
+}
+
+func TestCheckPHPObjectInjectionNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"php-object-injection"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckClientPathTraversal(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><body><script>
+			var path = location.hash.substring(1);
+			document.getElementById('content').innerHTML = path;
+		</script><div id="content"></div></body></html>`)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"client-path-traversal"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected client path traversal finding, got none")
+	}
+	if findings[0].CheckName != "client-path-traversal" {
+		t.Errorf("check name = %q, want client-path-traversal", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityMedium {
+		t.Errorf("severity = %q, want medium", findings[0].Severity)
+	}
+}
+
+func TestCheckClientPathTraversalNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<html><body>safe content</body></html>")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"client-path-traversal"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckHTTPoxy(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxy := r.Header.Get("Proxy")
+		if proxy != "" {
+			fmt.Fprintf(w, "Using proxy: %s to connect", proxy)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"httpoxy"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected HTTPoxy finding, got none")
+	}
+	if findings[0].CheckName != "httpoxy" {
+		t.Errorf("check name = %q, want httpoxy", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityHigh {
+		t.Errorf("severity = %q, want high", findings[0].Severity)
+	}
+}
+
+func TestCheckHTTPoxyNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"httpoxy"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckSRICheck(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head>
+			<script src="https://cdn.example.com/lib.js"></script>
+			<link href="https://cdn.example.com/style.css" rel="stylesheet">
+		</head><body>Hello</body></html>`)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"sri-check"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected SRI check finding, got none")
+	}
+	if findings[0].CheckName != "sri-check" {
+		t.Errorf("check name = %q, want sri-check", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityInfo {
+		t.Errorf("severity = %q, want info", findings[0].Severity)
+	}
+}
+
+func TestCheckSRICheckNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head>
+			<script src="https://cdn.example.com/lib.js" integrity="sha384-abc123"></script>
+		</head><body>Hello</body></html>`)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"sri-check"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings when integrity present, got %d", len(findings))
+	}
+}
+
+func TestCheckDNSRebinding(t *testing.T) {
+	content := strings.Repeat("This is a test page with enough content to pass checks. ", 2)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, content)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"dns-rebinding"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected DNS rebinding finding, got none")
+	}
+	if findings[0].CheckName != "dns-rebinding" {
+		t.Errorf("check name = %q, want dns-rebinding", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityMedium {
+		t.Errorf("severity = %q, want medium", findings[0].Severity)
+	}
+}
+
+func TestCheckDNSRebindingNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Host, "127.0.0.1") && !strings.Contains(r.Host, "localhost") {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, "Invalid host")
+			return
+		}
+		fmt.Fprint(w, strings.Repeat("This is a valid host page. ", 3))
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"dns-rebinding"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for host-validating server, got %d", len(findings))
+	}
+}
+
+func TestCheckHTML5Audit(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><body><script>
+			window.addEventListener('message', function(e) {
+				document.getElementById('output').innerHTML = e.data;
+			});
+			window.postMessage('test', '*');
+		</script></body></html>`)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"html5-audit"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected HTML5 audit finding, got none")
+	}
+	if findings[0].CheckName != "html5-audit" {
+		t.Errorf("check name = %q, want html5-audit", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityInfo {
+		t.Errorf("severity = %q, want info", findings[0].Severity)
+	}
+}
+
+func TestCheckHTML5AuditNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "<html><body>safe content only</body></html>")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"html5-audit"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckSQLiTamper(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if strings.Contains(id, "/**/") || strings.Contains(id, "UnIoN") || strings.Contains(id, "/*!OR*/") {
+			fmt.Fprint(w, "You have an error in your SQL syntax near 'OR 1=1' at line 1")
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"sqli-tamper"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected SQL injection tamper finding, got none")
+	}
+	if findings[0].CheckName != "sqli-tamper" {
+		t.Errorf("check name = %q, want sqli-tamper", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityHigh {
+		t.Errorf("severity = %q, want high", findings[0].Severity)
+	}
+}
+
+func TestCheckSQLiTamperNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"sqli-tamper"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckTypeConfusion(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		switch id {
+		case "1":
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, "access denied")
+		case "true":
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, strings.Repeat("Admin panel: secret data here with lots of content. ", 5))
+		default:
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, "access denied")
+		}
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"type-confusion"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected type confusion finding, got none")
+	}
+	if findings[0].CheckName != "type-confusion" {
+		t.Errorf("check name = %q, want type-confusion", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityMedium {
+		t.Errorf("severity = %q, want medium", findings[0].Severity)
+	}
+}
+
+func TestCheckTypeConfusionNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"type-confusion"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckPaddingOracle(t *testing.T) {
+	data := make([]byte, 32)
+	for i := range data {
+		data[i] = byte(i + 10)
+	}
+	cookieValue := base64.StdEncoding.EncodeToString(data)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: cookieValue})
+		c, err := r.Cookie("session")
+		if err == nil && c.Value != cookieValue {
+			decoded, decErr := base64.StdEncoding.DecodeString(c.Value)
+			if decErr == nil && len(decoded) >= 32 {
+				lastByte := decoded[len(decoded)-1]
+				switch lastByte {
+				case 0:
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				case 1:
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				default:
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"padding-oracle"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected padding oracle finding, got none")
+	}
+	if findings[0].CheckName != "padding-oracle" {
+		t.Errorf("check name = %q, want padding-oracle", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityHigh {
+		t.Errorf("severity = %q, want high", findings[0].Severity)
+	}
+}
+
+func TestCheckPaddingOracleNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"padding-oracle"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for server without cookies, got %d", len(findings))
 	}
 }

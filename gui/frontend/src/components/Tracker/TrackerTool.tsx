@@ -1,9 +1,15 @@
-import { useState } from 'react'
+import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { ClipboardCheck, Database, Search, RefreshCw, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react'
+import { ClipboardCheck, Database, Search, RefreshCw, AlertTriangle, ChevronDown, ChevronRight, Copy, Send, ScanSearch } from 'lucide-react'
 import { useTrackerStore, type Issue, type IssueStatus } from '../../store/trackerStore'
+import { useRepeaterStore } from '../../store/repeaterStore'
+import { useScannerStore } from '../../store/scannerStore'
+import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { Modal } from '../Common/Modal'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { writeClipboard } from '../../utils/copyAs'
 
 const STATUSES: IssueStatus[] = ['open', 'confirmed', 'in_progress', 'remediated', 'closed', 'false_positive']
 const SEVERITIES = ['', 'critical', 'high', 'medium', 'low', 'info']
@@ -26,10 +32,11 @@ const statusColor: Record<IssueStatus, string> = {
   false_positive: 'text-burp-text-muted',
 }
 
-function IssueRow({ issue, selected, onClick }: { issue: Issue; selected: boolean; onClick: () => void }) {
+function IssueRow({ issue, selected, onClick, onContextMenu }: { issue: Issue; selected: boolean; onClick: () => void; onContextMenu?: (e: React.MouseEvent) => void }) {
   return (
     <tr
       onClick={onClick}
+      onContextMenu={onContextMenu}
       className={clsx(
         'border-b border-burp-border/30 cursor-pointer transition-colors hover:bg-burp-selected/60',
         selected && 'bg-burp-selected border-l-2 border-l-burp-accent'
@@ -239,6 +246,48 @@ export function TrackerTool() {
 
   const [searchQuery, setSearchQuery] = useState('')
   const [dbPathInput, setDbPathInput] = useState(dbPath)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; issue: Issue } | null>(null)
+
+  const getIssueContextItems = useCallback((issue: Issue): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const highlight = useNavigationStore.getState().highlightTool
+    const { addTab: addRepeaterTab } = useRepeaterStore.getState()
+    const { scanURL } = useScannerStore.getState()
+    let pathname = '/'
+    let host = ''
+    try {
+      const parsed = new URL(issue.URL)
+      pathname = parsed.pathname
+      host = parsed.host
+    } catch { /* use defaults */ }
+    const rawReq = `GET ${pathname} HTTP/1.1\r\nHost: ${host}\r\n\r\n`
+    return [
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(issue.URL); toast('URL copied', 'success') },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Send to Repeater',
+        icon: <Send size={12} />,
+        action: () => {
+          addRepeaterTab({ rawRequest: rawReq, url: issue.URL, method: 'GET' })
+          highlight('repeater')
+          toast('Sent to Repeater', 'success')
+        },
+      },
+      {
+        label: 'Send to Scanner',
+        icon: <ScanSearch size={12} />,
+        action: () => {
+          void scanURL(issue.URL)
+          highlight('scanner')
+          toast(`Scanning ${issue.URL}`, 'info')
+        },
+      },
+    ]
+  }, [])
 
   const handleSearch = async () => {
     if (searchQuery.trim()) {
@@ -397,6 +446,7 @@ export function TrackerTool() {
                         issue={issue}
                         selected={selectedIssue?.ID === issue.ID}
                         onClick={() => setSelectedIssue(selectedIssue?.ID === issue.ID ? null : issue)}
+                        onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, issue }) }}
                       />
                     ))}
                     {issues.length === 0 && (
@@ -423,6 +473,15 @@ export function TrackerTool() {
             </div>
           </div>
         </div>
+      )}
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getIssueContextItems(contextMenu.issue)}
+          onClose={() => setContextMenu(null)}
+        />
       )}
     </div>
   )

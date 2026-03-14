@@ -1,8 +1,11 @@
 import { useState, useRef, useCallback } from 'react'
 import clsx from 'clsx'
-import { Play, Wand2, X, Plus } from 'lucide-react'
+import { Play, Wand2, X, Plus, ArrowLeftRight, Terminal, Copy } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
+import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { changeMethodInRaw, copyAsCurl, parseRawRequest, writeClipboard } from '../../utils/copyAs'
 import { GetIntruderPositions } from '../../../wailsjs/go/main/App'
 
 type AttackType = 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
@@ -34,6 +37,41 @@ export function Positions() {
   const { template, setTemplate, attackType, setAttackType, startAttack, setActiveTab, syncPayloadSetCount } = useIntruderStore()
   const [autoMarking, setAutoMarking] = useState(false)
   const editorSelectionRef = useRef<{ start: number; end: number } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
+
+  const getEditorContextItems = useCallback((): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const parsed = parseRawRequest(template)
+    return [
+      {
+        label: 'Change Request Method',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => {},
+        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
+          label: m,
+          action: () => {
+            const updated = changeMethodInRaw(template, m)
+            setTemplate(updated)
+            toast(`Method changed to ${m}`, 'success')
+          },
+        })),
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => {
+          writeClipboard(copyAsCurl(parsed.method, parsed.url, parsed.headers, parsed.body))
+          toast('Copied as curl', 'success')
+        },
+      },
+      {
+        label: 'Copy template',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(template); toast('Template copied', 'success') },
+      },
+    ]
+  }, [template, setTemplate])
 
   const handleAutoMark = async () => {
     setAutoMarking(true)
@@ -133,7 +171,7 @@ export function Positions() {
             Clear §
           </button>
         </div>
-        <div className="flex-1 min-h-0">
+        <div className="flex-1 min-h-0" onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY }) }}>
           <MonacoEditor
             value={template}
             onChange={handleTemplateChange}
@@ -175,6 +213,15 @@ export function Positions() {
           </button>
         </div>
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getEditorContextItems()}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

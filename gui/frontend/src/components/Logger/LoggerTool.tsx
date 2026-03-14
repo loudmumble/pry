@@ -1,11 +1,26 @@
 import { useState, useEffect, useRef } from 'react'
 import clsx from 'clsx'
-import { Search, Download, Trash2, RefreshCw, ChevronDown, Send, ExternalLink, Copy, Terminal } from 'lucide-react'
+import { Search, Download, Trash2, RefreshCw, ChevronDown, Send, ExternalLink, Copy, Terminal, FileCode, Globe, ScanSearch, Shield, ShieldOff } from 'lucide-react'
 import { useLoggerStore, type LogEntry } from '../../store/loggerStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
+import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import {
+  parseRawRequest,
+  copyAsCurl,
+  copyAsFetch,
+  copyAsWget,
+  copyAsPowershell,
+  copyAsPython,
+  copyAsFfuf,
+  copyAsGobuster,
+  copyAsSqlmap,
+  writeClipboard,
+} from '../../utils/copyAs'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
 const METHOD_OPTIONS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']
@@ -143,34 +158,73 @@ export function LoggerTool() {
 
   const getLoggerContextItems = (entry: LogEntry): ContextMenuItem[] => {
     const toast = useToastStore.getState().addToast
-    const rawReq = `${entry.method} ${new URL(entry.url).pathname} HTTP/1.1\r\nHost: ${new URL(entry.url).host}\r\n\r\n`
+    const highlight = useNavigationStore.getState().highlightTool
+    const { scanURL } = useScannerStore.getState()
+    let pathname = '/'
+    let host = ''
+    try {
+      const parsed = new URL(entry.url)
+      pathname = parsed.pathname
+      host = parsed.host
+    } catch { /* use defaults */ }
+    const rawReq = `${entry.method} ${pathname} HTTP/1.1\r\nHost: ${host}\r\n\r\n`
+    const parsed = parseRawRequest(rawReq, entry.url)
     return [
       {
         label: 'Send to Repeater',
         icon: <Send size={12} />,
         action: () => {
           addRepeaterTab({ rawRequest: rawReq, url: entry.url, method: entry.method })
+          highlight('repeater')
           toast('Sent to Repeater', 'success')
         },
       },
       {
         label: 'Send to Intruder',
         icon: <ExternalLink size={12} />,
-        action: () => { setIntruderTemplate(rawReq); toast('Sent to Intruder', 'success') },
+        action: () => { setIntruderTemplate(rawReq); highlight('intruder'); toast('Sent to Intruder', 'success') },
+      },
+      {
+        label: 'Send to Scanner',
+        icon: <ScanSearch size={12} />,
+        action: () => { void scanURL(entry.url); highlight('scanner'); toast(`Scanning ${entry.url}`, 'info') },
       },
       { label: '', action: () => {}, divider: true },
       {
         label: 'Copy URL',
         icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(entry.url); toast('URL copied', 'success') },
+        action: () => { writeClipboard(entry.url); toast('URL copied', 'success') },
       },
       {
-        label: 'Copy as curl',
+        label: 'Copy as',
         icon: <Terminal size={12} />,
+        action: () => {},
+        children: [
+          { label: 'curl', action: () => { writeClipboard(copyAsCurl(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as curl', 'success') } },
+          { label: 'fetch', action: () => { writeClipboard(copyAsFetch(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as fetch', 'success') } },
+          { label: 'wget', action: () => { writeClipboard(copyAsWget(parsed.url, parsed.headers)); toast('Copied as wget', 'success') } },
+          { label: 'PowerShell', action: () => { writeClipboard(copyAsPowershell(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as PowerShell', 'success') } },
+          { label: 'Python', action: () => { writeClipboard(copyAsPython(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as Python', 'success') } },
+          { label: 'ffuf', action: () => { writeClipboard(copyAsFfuf(parsed.url)); toast('Copied as ffuf', 'success') } },
+          { label: 'gobuster', action: () => { writeClipboard(copyAsGobuster(parsed.url)); toast('Copied as gobuster', 'success') } },
+          { label: 'sqlmap', action: () => { writeClipboard(copyAsSqlmap(parsed.url)); toast('Copied as sqlmap', 'success') } },
+        ],
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
         action: () => {
-          const cmd = `curl -X ${entry.method} '${entry.url}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as curl', 'success')
+          useScopeStore.getState().addToScope(entry.url)
+          toast('Added to scope', 'success')
+        },
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(entry.url)
+          toast('Excluded from scope', 'success')
         },
       },
     ]

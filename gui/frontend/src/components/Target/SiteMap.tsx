@@ -1,11 +1,12 @@
-import { useState, useMemo } from 'react'
-import { ChevronRight, ChevronDown, Globe, RotateCcw, Target, ScanSearch, Copy, Plus, X, CheckCircle, Terminal, FileCode, Shield } from 'lucide-react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
+import { ChevronRight, ChevronDown, Globe, RotateCcw, Target, ScanSearch, Copy, Plus, X, CheckCircle, Terminal, FileCode, Shield, ShieldOff } from 'lucide-react'
 import clsx from 'clsx'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
@@ -154,8 +155,7 @@ function ScopeEditor({
           <button
             onClick={async () => {
               try {
-                const { SetScopePatterns } = await import('../../../wailsjs/go/main/App')
-                await SetScopePatterns(includeRules.filter(Boolean))
+                await useScopeStore.getState().applyScope()
                 useToastStore.getState().addToast('Scope applied', 'success')
               } catch (e) {
                 useToastStore.getState().addToast(`Failed to apply scope: ${e}`, 'error')
@@ -183,6 +183,7 @@ export function SiteMap() {
   const { addTab: addRepeaterTab } = useRepeaterStore()
   const { setTemplate: setIntruderTemplate } = useIntruderStore()
   const { scanURL } = useScannerStore()
+  const { includeRules, excludeRules, setIncludeRules, setExcludeRules, fetchScope } = useScopeStore()
 
   const [expandedHosts, setExpandedHosts] = useState<Set<string>>(new Set())
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
@@ -190,12 +191,13 @@ export function SiteMap() {
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
-    entry: proxy.RequestEntry
+    entry?: proxy.RequestEntry
+    host?: string
   } | null>(null)
 
-  // Scope state
-  const [includeRules, setIncludeRules] = useState<string[]>([])
-  const [excludeRules, setExcludeRules] = useState<string[]>([])
+  useEffect(() => {
+    void fetchScope()
+  }, [fetchScope])
 
   // Group by host
   const siteMap = useMemo(() => {
@@ -217,8 +219,36 @@ export function SiteMap() {
     })
   }
 
-  // Build context menu items for a given entry
-  const buildContextMenuItems = (entry: proxy.RequestEntry): ContextMenuItem[] => {
+  const buildHostContextMenuItems = useCallback((host: string): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const url = `http://${host}/`
+    return [
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          useScopeStore.getState().addToScope(url)
+          toast(`Added ${host} to scope`, 'success')
+        },
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(url)
+          toast(`Excluded ${host} from scope`, 'success')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy host',
+        icon: <Copy size={12} />,
+        action: () => { void navigator.clipboard.writeText(host); toast('Host copied', 'success') },
+      },
+    ]
+  }, [])
+
+  const buildContextMenuItems = useCallback((entry: proxy.RequestEntry): ContextMenuItem[] => {
     const toast = useToastStore.getState().addToast
     const body = decodeBody(entry.request_body)
     const hasBody = body.length > 0
@@ -287,13 +317,26 @@ export function SiteMap() {
         label: 'Add to scope',
         icon: <Shield size={12} />,
         action: () => {
-          const hostPattern = entry.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-          setIncludeRules((prev) => [...prev, `^https?://${hostPattern}/`])
+          useScopeStore.getState().addToScope(entry.url)
           toast(`Added ${entry.host} to scope`, 'success')
         },
       },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(entry.url)
+          toast(`Excluded ${entry.host} from scope`, 'success')
+        },
+      },
     ]
-  }
+  }, [addRepeaterTab, setIntruderTemplate, scanURL])
+
+  const handleDetailPaneContextMenu = useCallback((e: React.MouseEvent) => {
+    if (!selectedEntry) return
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, entry: selectedEntry })
+  }, [selectedEntry])
 
   return (
     <div className="flex flex-col h-full" onContextMenu={(e) => e.preventDefault()}>
@@ -324,24 +367,20 @@ export function SiteMap() {
           <ScopeEditor
             includeRules={includeRules}
             excludeRules={excludeRules}
-            onIncludeAdd={() => setIncludeRules((r) => [...r, ''])}
-            onIncludeRemove={(i) => setIncludeRules((r) => r.filter((_, idx) => idx !== i))}
-            onIncludeUpdate={(i, v) =>
-              setIncludeRules((r) => {
-                const updated = [...r]
-                updated[i] = v
-                return updated
-              })
-            }
-            onExcludeAdd={() => setExcludeRules((r) => [...r, ''])}
-            onExcludeRemove={(i) => setExcludeRules((r) => r.filter((_, idx) => idx !== i))}
-            onExcludeUpdate={(i, v) =>
-              setExcludeRules((r) => {
-                const updated = [...r]
-                updated[i] = v
-                return updated
-              })
-            }
+            onIncludeAdd={() => setIncludeRules([...includeRules, ''])}
+            onIncludeRemove={(i) => setIncludeRules(includeRules.filter((_: string, idx: number) => idx !== i))}
+            onIncludeUpdate={(i, v) => {
+              const updated = [...includeRules]
+              updated[i] = v
+              setIncludeRules(updated)
+            }}
+            onExcludeAdd={() => setExcludeRules([...excludeRules, ''])}
+            onExcludeRemove={(i) => setExcludeRules(excludeRules.filter((_: string, idx: number) => idx !== i))}
+            onExcludeUpdate={(i, v) => {
+              const updated = [...excludeRules]
+              updated[i] = v
+              setExcludeRules(updated)
+            }}
           />
         </div>
       )}
@@ -362,6 +401,11 @@ export function SiteMap() {
                     <button
                       className="w-full flex items-center gap-2 px-2 py-1.5 hover:bg-burp-selected transition-colors text-left"
                       onClick={() => toggleHost(host)}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setContextMenu({ x: e.clientX, y: e.clientY, host })
+                      }}
                     >
                       {expandedHosts.has(host) ? (
                         <ChevronDown size={12} className="text-burp-text-muted shrink-0" />
@@ -423,7 +467,7 @@ export function SiteMap() {
                       </button>
                     ))}
                   </div>
-                  <div className="flex-1 min-h-0">
+                  <div className="flex-1 min-h-0" onContextMenu={handleDetailPaneContextMenu}>
                     <MonacoEditor
                       value={
                         activePane === 'request'
@@ -453,12 +497,11 @@ export function SiteMap() {
         </div>
       )}
 
-      {/* Context Menu (portal-style fixed positioning) */}
       {contextMenu && (
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={buildContextMenuItems(contextMenu.entry)}
+          items={contextMenu.entry ? buildContextMenuItems(contextMenu.entry) : contextMenu.host ? buildHostContextMenuItems(contextMenu.host) : []}
           onClose={() => setContextMenu(null)}
         />
       )}

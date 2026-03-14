@@ -8,7 +8,7 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Square, ArrowUpDown, Send, Copy, Terminal, FileCode, Globe, ScanSearch } from 'lucide-react'
+import { Square, ArrowUpDown, Send, Copy, Terminal, FileCode, Globe, ScanSearch, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useScannerStore } from '../../store/scannerStore'
@@ -30,7 +30,9 @@ import {
   copyAsSqlmap,
   writeClipboard,
   extractUrlFromRaw,
+  changeMethodInRaw,
 } from '../../utils/copyAs'
+import { useScopeStore } from '../../store/scopeStore'
 
 export function Results() {
   const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId } =
@@ -174,6 +176,47 @@ export function Results() {
         icon: <Copy size={12} />,
         action: () => { if (result.response) writeClipboard(result.response); toast('Response copied', 'success') },
         disabled: !result.response,
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Change Request Method',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => {},
+        disabled: !result.request,
+        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
+          label: m,
+          action: () => {
+            if (result.request) {
+              const updated = changeMethodInRaw(result.request, m)
+              addRepeaterTab({ rawRequest: updated })
+              highlight('repeater')
+              toast(`Sent to Repeater as ${m}`, 'success')
+            }
+          },
+        })),
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          if (url) {
+            useScopeStore.getState().addToScope(url)
+            toast('Added to scope', 'success')
+          }
+        },
+        disabled: !url,
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          if (url) {
+            useScopeStore.getState().excludeFromScope(url)
+            toast('Excluded from scope', 'success')
+          }
+        },
+        disabled: !url,
       },
     ]
   }
