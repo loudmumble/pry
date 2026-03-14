@@ -166,7 +166,15 @@ export const useInspectorStore = create<InspectorState>((set) => ({
 
   setSelectedText: (text, source) => {
     const results = detectAndDecode(text)
-    set({ selectedText: text, decodedResults: results, sourceEditor: source })
+    const updates: Partial<InspectorState> = {
+      selectedText: text,
+      decodedResults: results,
+      sourceEditor: source,
+    }
+    if (results.length > 0) {
+      updates.panelOpen = true
+    }
+    set(updates)
   },
 
   clearSelection: () =>

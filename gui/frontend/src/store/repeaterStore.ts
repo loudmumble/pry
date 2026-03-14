@@ -3,6 +3,24 @@ import { main } from '../../wailsjs/go/models'
 import { SendRepeat } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
 
+export interface VariableExtraction {
+  name: string
+  type: 'regex' | 'jsonpath'
+  pattern: string
+}
+
+export interface SequenceStep {
+  id: string
+  name: string
+  rawRequest: string
+  method: string
+  url: string
+  delayMs: number
+  extractions: VariableExtraction[]
+  response: main.RepeatResponse | null
+  error: string | null
+}
+
 export interface RepeaterTab {
   id: string
   name: string
@@ -14,6 +32,10 @@ export interface RepeaterTab {
   historyIndex: number
   loading: boolean
   error: string | null
+  sequenceMode: boolean
+  sequenceSteps: SequenceStep[]
+  sequenceRunning: boolean
+  extractedVariables: Record<string, string>
 }
 
 interface RepeaterStore {
@@ -25,9 +47,31 @@ interface RepeaterStore {
   setActiveTab: (id: string) => void
   updateTab: (id: string, updates: Partial<RepeaterTab>) => void
   sendRequest: (id: string) => Promise<void>
+  toggleSequenceMode: (id: string) => void
+  addSequenceStep: (tabId: string) => void
+  removeSequenceStep: (tabId: string, stepId: string) => void
+  updateSequenceStep: (tabId: string, stepId: string, updates: Partial<SequenceStep>) => void
+  runSequence: (tabId: string) => Promise<void>
 }
 
 let tabCounter = 0
+let stepCounter = 0
+
+const createStep = (overrides?: Partial<SequenceStep>): SequenceStep => {
+  stepCounter++
+  return {
+    id: `step-${Date.now()}-${stepCounter}`,
+    name: `Step ${stepCounter}`,
+    rawRequest: 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: PROTEUS/1.0\r\n\r\n',
+    method: 'GET',
+    url: '',
+    delayMs: 0,
+    extractions: [],
+    response: null,
+    error: null,
+    ...overrides,
+  }
+}
 
 const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
   tabCounter++
@@ -42,8 +86,90 @@ const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
     historyIndex: -1,
     loading: false,
     error: null,
+    sequenceMode: false,
+    sequenceSteps: [],
+    sequenceRunning: false,
+    extractedVariables: {},
     ...overrides,
   }
+}
+
+function applyVariables(rawRequest: string, variables: Record<string, string>): string {
+  let result = rawRequest
+  for (const [name, value] of Object.entries(variables)) {
+    result = result.replaceAll(`{{${name}}}`, value)
+  }
+  return result
+}
+
+function extractVariables(body: string, extractions: VariableExtraction[]): Record<string, string> {
+  const vars: Record<string, string> = {}
+  for (const ext of extractions) {
+    if (ext.type === 'regex') {
+      try {
+        const re = new RegExp(ext.pattern)
+        const match = body.match(re)
+        if (match) {
+          vars[ext.name] = match[1] || match[0]
+        }
+      } catch {
+        // invalid regex — skip
+      }
+    } else if (ext.type === 'jsonpath') {
+      try {
+        const json = JSON.parse(body)
+        const parts = ext.pattern.replace(/^\$\.?/, '').split('.')
+        let current: unknown = json
+        for (const part of parts) {
+          if (current && typeof current === 'object' && part in (current as Record<string, unknown>)) {
+            current = (current as Record<string, unknown>)[part]
+          } else {
+            current = undefined
+            break
+          }
+        }
+        if (current !== undefined) {
+          vars[ext.name] = String(current)
+        }
+      } catch {
+        // invalid JSON — skip
+      }
+    }
+  }
+  return vars
+}
+
+function parseRawRequest(rawRequest: string, fallbackUrl: string) {
+  const lines = rawRequest.split(/\r?\n/)
+  const firstLine = lines[0] || ''
+  const parts = firstLine.split(' ')
+  const method = parts[0] || 'GET'
+  const path = parts[1] || '/'
+
+  const headers: Record<string, string> = {}
+  let bodyStart = -1
+  let host = ''
+
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i] === '') {
+      bodyStart = i + 1
+      break
+    }
+    const colonIdx = lines[i].indexOf(':')
+    if (colonIdx > 0) {
+      const key = lines[i].substring(0, colonIdx).trim()
+      const value = lines[i].substring(colonIdx + 1).trim()
+      headers[key] = value
+      if (key.toLowerCase() === 'host') {
+        host = value
+      }
+    }
+  }
+
+  const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
+  const url = fallbackUrl || `http://${host}${path}`
+
+  return { method, url, headers, body }
 }
 
 export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
@@ -78,6 +204,52 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     }))
   },
 
+  toggleSequenceMode: (id) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => {
+        if (t.id !== id) return t
+        const entering = !t.sequenceMode
+        return {
+          ...t,
+          sequenceMode: entering,
+          sequenceSteps: entering && t.sequenceSteps.length === 0
+            ? [createStep({ rawRequest: t.rawRequest, url: t.url, method: t.method, name: 'Step 1' })]
+            : t.sequenceSteps,
+        }
+      }),
+    }))
+  },
+
+  addSequenceStep: (tabId) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId
+          ? { ...t, sequenceSteps: [...t.sequenceSteps, createStep({ name: `Step ${t.sequenceSteps.length + 1}` })] }
+          : t
+      ),
+    }))
+  },
+
+  removeSequenceStep: (tabId, stepId) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId
+          ? { ...t, sequenceSteps: t.sequenceSteps.filter((s) => s.id !== stepId) }
+          : t
+      ),
+    }))
+  },
+
+  updateSequenceStep: (tabId, stepId, updates) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId
+          ? { ...t, sequenceSteps: t.sequenceSteps.map((s) => (s.id === stepId ? { ...s, ...updates } : s)) }
+          : t
+      ),
+    }))
+  },
+
   sendRequest: async (id) => {
     if (!isWailsReady()) return
     const { tabs, updateTab } = get()
@@ -87,35 +259,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     updateTab(id, { loading: true, error: null })
 
     try {
-      // Parse raw request to extract method/url/headers/body
-      const lines = tab.rawRequest.split(/\r?\n/)
-      const firstLine = lines[0] || ''
-      const parts = firstLine.split(' ')
-      const method = parts[0] || tab.method
-      const path = parts[1] || '/'
-
-      const headers: Record<string, string> = {}
-      let bodyStart = -1
-      let host = tab.url
-
-      for (let i = 1; i < lines.length; i++) {
-        if (lines[i] === '') {
-          bodyStart = i + 1
-          break
-        }
-        const colonIdx = lines[i].indexOf(':')
-        if (colonIdx > 0) {
-          const key = lines[i].substring(0, colonIdx).trim()
-          const value = lines[i].substring(colonIdx + 1).trim()
-          headers[key] = value
-          if (key.toLowerCase() === 'host') {
-            host = value
-          }
-        }
-      }
-
-      const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
-      const url = tab.url || `http://${host}${path}`
+      const { method, url, headers, body } = parseRawRequest(tab.rawRequest, tab.url)
 
       const req = new main.RepeatRequest({
         method,
@@ -137,5 +281,51 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     } catch (e) {
       updateTab(id, { loading: false, error: String(e) })
     }
+  },
+
+  runSequence: async (tabId) => {
+    if (!isWailsReady()) return
+    const { tabs, updateTab, updateSequenceStep } = get()
+    const tab = tabs.find((t) => t.id === tabId)
+    if (!tab || tab.sequenceSteps.length === 0) return
+
+    updateTab(tabId, { sequenceRunning: true, error: null, extractedVariables: {} })
+
+    let variables: Record<string, string> = {}
+
+    for (const step of tab.sequenceSteps) {
+      updateSequenceStep(tabId, step.id, { response: null, error: null })
+
+      if (step.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, step.delayMs))
+      }
+
+      const interpolated = applyVariables(step.rawRequest, variables)
+      const { method, url, headers, body } = parseRawRequest(interpolated, step.url)
+
+      try {
+        const req = new main.RepeatRequest({
+          method,
+          url: applyVariables(url, variables),
+          headers,
+          body,
+          timeout: 30,
+        })
+
+        const response = await SendRepeat(req)
+        updateSequenceStep(tabId, step.id, { response })
+
+        if (step.extractions.length > 0 && response.body) {
+          const extracted = extractVariables(response.body, step.extractions)
+          variables = { ...variables, ...extracted }
+          updateTab(tabId, { extractedVariables: { ...variables } })
+        }
+      } catch (e) {
+        updateSequenceStep(tabId, step.id, { error: String(e) })
+        break
+      }
+    }
+
+    updateTab(tabId, { sequenceRunning: false })
   },
 }))

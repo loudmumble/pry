@@ -8,6 +8,7 @@ loader.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.44.0/
 interface Props {
   value: string
   onChange?: (value: string) => void
+  onSelectionChange?: (startOffset: number, endOffset: number) => void
   language?: string
   readOnly?: boolean
   height?: string
@@ -18,6 +19,7 @@ interface Props {
 export function MonacoEditor({
   value,
   onChange,
+  onSelectionChange,
   language = 'plaintext',
   readOnly = false,
   height = '100%',
@@ -25,16 +27,24 @@ export function MonacoEditor({
   minimap = false,
 }: Props) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
+  const onSelectionChangeRef = useRef(onSelectionChange)
+  onSelectionChangeRef.current = onSelectionChange
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor
 
-    // Wire up selection listener for Inspector panel
     const setSelectedText = useInspectorStore.getState().setSelectedText
     editor.onDidChangeCursorSelection((e) => {
-      const selection = editor.getModel()?.getValueInRange(e.selection)
+      const model = editor.getModel()
+      if (!model) return
+      const selection = model.getValueInRange(e.selection)
       if (selection && selection.length > 0) {
         setSelectedText(selection, language)
+      }
+      if (onSelectionChangeRef.current) {
+        const startOffset = model.getOffsetAt(e.selection.getStartPosition())
+        const endOffset = model.getOffsetAt(e.selection.getEndPosition())
+        onSelectionChangeRef.current(startOffset, endOffset)
       }
     })
 

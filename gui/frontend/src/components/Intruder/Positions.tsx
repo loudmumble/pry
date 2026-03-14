@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import clsx from 'clsx'
-import { Play, Wand2 } from 'lucide-react'
+import { Play, Wand2, X, Plus } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { GetIntruderPositions } from '../../../wailsjs/go/main/App'
@@ -31,16 +31,15 @@ const attackTypes: { id: AttackType; name: string; description: string }[] = [
 ]
 
 export function Positions() {
-  const { template, setTemplate, attackType, setAttackType, startAttack, setActiveTab } = useIntruderStore()
+  const { template, setTemplate, attackType, setAttackType, startAttack, setActiveTab, syncPayloadSetCount } = useIntruderStore()
   const [autoMarking, setAutoMarking] = useState(false)
+  const editorSelectionRef = useRef<{ start: number; end: number } | null>(null)
 
   const handleAutoMark = async () => {
     setAutoMarking(true)
     try {
       const positions = await GetIntruderPositions(template)
-      // Wrap detected parameters in § markers
       let result = template
-      // Process in reverse order to preserve indices
       for (const pos of [...positions].reverse()) {
         result =
           result.substring(0, pos.Index) +
@@ -50,6 +49,7 @@ export function Positions() {
           result.substring(pos.Index + pos.FullMatch.length)
       }
       setTemplate(result)
+      updatePositionCount(result)
     } catch (e) {
       console.error(e)
     } finally {
@@ -57,17 +57,49 @@ export function Positions() {
     }
   }
 
+  const handleClearMarkers = () => {
+    const cleaned = template.replace(/§/g, '')
+    setTemplate(cleaned)
+    syncPayloadSetCount(0)
+  }
+
+  const handleAddMarker = () => {
+    const sel = editorSelectionRef.current
+    if (sel && sel.start !== sel.end) {
+      const before = template.substring(0, sel.start)
+      const selected = template.substring(sel.start, sel.end)
+      const after = template.substring(sel.end)
+      const newTemplate = before + '§' + selected + '§' + after
+      setTemplate(newTemplate)
+      updatePositionCount(newTemplate)
+    } else {
+      const cursor = sel?.start ?? template.length
+      const newTemplate = template.substring(0, cursor) + '§§' + template.substring(cursor)
+      setTemplate(newTemplate)
+      updatePositionCount(newTemplate)
+    }
+  }
+
+  const updatePositionCount = (tmpl: string) => {
+    const count = (tmpl.match(/§/g) || []).length / 2
+    syncPayloadSetCount(count)
+  }
+
+  const handleTemplateChange = useCallback((value: string) => {
+    setTemplate(value)
+    const count = (value.match(/§/g) || []).length / 2
+    syncPayloadSetCount(count)
+  }, [setTemplate, syncPayloadSetCount])
+
   const handleStartAttack = async () => {
     await startAttack()
     setActiveTab('results')
   }
 
-  // Count markers
   const markerCount = (template.match(/§/g) || []).length / 2
 
   return (
     <div className="flex h-full">
-      {/* Editor */}
       <div className="flex-1 flex flex-col min-w-0">
         <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
           <span className="text-xs text-burp-text-muted">
@@ -85,22 +117,34 @@ export function Positions() {
             {autoMarking ? 'Marking...' : 'Auto §'}
           </button>
           <button
-            onClick={() => setTemplate('GET / HTTP/1.1\r\nHost: §example.com§\r\nUser-Agent: PROTEUS/1.0\r\n\r\n')}
-            className="burp-btn text-xs py-1"
+            onClick={handleAddMarker}
+            className="burp-btn flex items-center gap-1.5 text-xs py-1"
+            title="Wrap selection in § markers (or insert empty §§ at cursor)"
           >
-            Clear
+            <Plus size={12} />
+            Add §
+          </button>
+          <button
+            onClick={handleClearMarkers}
+            className="burp-btn flex items-center gap-1.5 text-xs py-1"
+            title="Remove all § markers from template"
+          >
+            <X size={12} />
+            Clear §
           </button>
         </div>
         <div className="flex-1 min-h-0">
           <MonacoEditor
             value={template}
-            onChange={setTemplate}
+            onChange={handleTemplateChange}
+            onSelectionChange={(start, end) => {
+              editorSelectionRef.current = { start, end }
+            }}
             height="100%"
           />
         </div>
       </div>
 
-      {/* Attack type selector */}
       <div className="w-64 border-l border-burp-border flex flex-col bg-burp-sidebar">
         <div className="section-header">Attack Type</div>
         <div className="p-3 space-y-2 flex-1">

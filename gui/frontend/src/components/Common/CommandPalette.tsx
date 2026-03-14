@@ -16,11 +16,26 @@ import {
   Unlock,
   Trash2,
   Network,
+  Plus,
+  Play,
+  Square,
+  FileBarChart,
+  Columns,
+  FolderOpen,
+  Workflow,
+  ClipboardCheck,
+  Dices,
+  Puzzle,
+  Radio,
 } from 'lucide-react'
 import clsx from 'clsx'
 import type { ToolId } from '../Layout/ToolSidebar'
 import { useProxyStore } from '../../store/proxyStore'
+import { useRepeaterStore } from '../../store/repeaterStore'
+import { useIntruderStore } from '../../store/intruderStore'
+import { useScannerStore } from '../../store/scannerStore'
 import { useInspectorStore } from '../../store/inspectorStore'
+import { useReportStore } from '../../store/reportStore'
 
 interface Command {
   id: string
@@ -42,6 +57,8 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const interceptEnabled = useProxyStore((s) => s.status?.intercept_enabled)
+  const responseInterceptEnabled = useProxyStore((s) => s.responseInterceptEnabled)
+  const proxyRunning = useProxyStore((s) => s.status?.running)
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -59,6 +76,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
   }, [onClose])
 
   const commands: Command[] = useMemo(() => [
+    // ── Navigation ──
     { id: 'nav-dashboard', label: 'Go to Dashboard', category: 'Navigation', icon: <LayoutDashboard size={14} />, action: () => onNavigate('dashboard') },
     { id: 'nav-alerts', label: 'Go to Alerts', category: 'Navigation', icon: <Bell size={14} />, action: () => onNavigate('alerts') },
     { id: 'nav-proxy', label: 'Go to Proxy', category: 'Navigation', icon: <Shield size={14} />, shortcut: 'Ctrl+Shift+P', action: () => onNavigate('proxy') },
@@ -69,13 +87,30 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
     { id: 'nav-target', label: 'Go to Target', category: 'Navigation', icon: <Globe size={14} />, action: () => onNavigate('target') },
     { id: 'nav-crawler', label: 'Go to Crawler', category: 'Navigation', icon: <Network size={14} />, action: () => onNavigate('crawler') },
     { id: 'nav-logger', label: 'Go to Logger', category: 'Navigation', icon: <ScrollText size={14} />, action: () => onNavigate('logger') },
+    { id: 'nav-comparer', label: 'Go to Comparer', category: 'Navigation', icon: <Columns size={14} />, action: () => onNavigate('comparer') },
+    { id: 'nav-sequencer', label: 'Go to Sequencer', category: 'Navigation', icon: <Dices size={14} />, action: () => onNavigate('sequencer') },
+    { id: 'nav-macros', label: 'Go to Macros', category: 'Navigation', icon: <Workflow size={14} />, action: () => onNavigate('macros') },
+    { id: 'nav-tracker', label: 'Go to Tracker', category: 'Navigation', icon: <ClipboardCheck size={14} />, action: () => onNavigate('tracker') },
+    { id: 'nav-collaborator', label: 'Go to Collaborator', category: 'Navigation', icon: <Radio size={14} />, action: () => onNavigate('collaborator') },
+    { id: 'nav-extensions', label: 'Go to Extensions', category: 'Navigation', icon: <Puzzle size={14} />, action: () => onNavigate('extensions') },
+    { id: 'nav-project', label: 'Go to Project', category: 'Navigation', icon: <FolderOpen size={14} />, action: () => onNavigate('project') },
+    { id: 'nav-report', label: 'Go to Report', category: 'Navigation', icon: <FileBarChart size={14} />, action: () => onNavigate('report') },
     { id: 'nav-settings', label: 'Go to Settings', category: 'Navigation', icon: <Settings size={14} />, action: () => onNavigate('settings') },
+
+    // ── Proxy ──
     {
       id: 'proxy-toggle-intercept',
       label: interceptEnabled ? 'Disable Intercept' : 'Enable Intercept',
       category: 'Proxy',
       icon: interceptEnabled ? <Unlock size={14} /> : <Lock size={14} />,
       action: () => { void useProxyStore.getState().setInterceptEnabled(!interceptEnabled) },
+    },
+    {
+      id: 'proxy-toggle-response-intercept',
+      label: responseInterceptEnabled ? 'Disable Response Intercept' : 'Enable Response Intercept',
+      category: 'Proxy',
+      icon: responseInterceptEnabled ? <Unlock size={14} /> : <Lock size={14} />,
+      action: () => { void useProxyStore.getState().setResponseInterceptEnabled(!responseInterceptEnabled) },
     },
     {
       id: 'proxy-forward',
@@ -98,13 +133,83 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
       },
     },
     {
+      id: 'proxy-clear-history',
+      label: 'Clear HTTP History',
+      category: 'Proxy',
+      icon: <Trash2 size={14} />,
+      action: () => { void useProxyStore.getState().clearHistory() },
+    },
+    {
+      id: 'proxy-start',
+      label: proxyRunning ? 'Stop Proxy' : 'Start Proxy',
+      category: 'Proxy',
+      icon: proxyRunning ? <Square size={14} /> : <Play size={14} />,
+      action: () => {
+        const state = useProxyStore.getState()
+        if (state.status?.running) {
+          void state.stopProxy()
+        } else {
+          void state.startProxy(state.status?.addr || '127.0.0.1', state.status?.port || 8888)
+        }
+      },
+    },
+
+    // ── Tools ──
+    {
+      id: 'tools-new-repeater-tab',
+      label: 'New Repeater Tab',
+      category: 'Tools',
+      icon: <Plus size={14} />,
+      action: () => {
+        useRepeaterStore.getState().addTab()
+        onNavigate('repeater')
+      },
+    },
+    {
+      id: 'tools-start-intruder',
+      label: 'Start Intruder Attack',
+      category: 'Tools',
+      icon: <Play size={14} />,
+      action: () => {
+        void useIntruderStore.getState().startAttack()
+        onNavigate('intruder')
+      },
+    },
+    {
+      id: 'tools-stop-intruder',
+      label: 'Stop Intruder Attack',
+      category: 'Tools',
+      icon: <Square size={14} />,
+      action: () => { void useIntruderStore.getState().stopAttack() },
+    },
+    {
+      id: 'tools-toggle-passive-scan',
+      label: useScannerStore.getState().passiveScanEnabled ? 'Disable Passive Scanner' : 'Enable Passive Scanner',
+      category: 'Tools',
+      icon: <ScanSearch size={14} />,
+      action: () => {
+        const s = useScannerStore.getState()
+        void s.togglePassiveScan(!s.passiveScanEnabled)
+      },
+    },
+    {
       id: 'tools-inspector',
       label: 'Toggle Inspector Panel',
       category: 'Tools',
       icon: <Search size={14} />,
       action: () => { useInspectorStore.getState().togglePanel() },
     },
-  ], [onNavigate, interceptEnabled])
+    {
+      id: 'tools-export-report',
+      label: 'Export Report (HTML)',
+      category: 'Tools',
+      icon: <FileBarChart size={14} />,
+      action: () => {
+        void useReportStore.getState().generateReport('Proteus Report', 'Proteus', '', 'html')
+        onNavigate('report')
+      },
+    },
+  ], [onNavigate, interceptEnabled, responseInterceptEnabled, proxyRunning])
 
   const filtered = useMemo(() => {
     if (!query) return commands

@@ -1,0 +1,171 @@
+/**
+ * Shared copy-as helpers for generating CLI/code snippets from HTTP request data.
+ * Used across all context menus (Intercept, Repeater, Intruder, HTTP History).
+ */
+
+interface CopyParams {
+  method: string
+  url: string
+  headers?: Record<string, string>
+  body?: string
+}
+
+/** Parse raw HTTP request into structured CopyParams */
+export function parseRawRequest(raw: string, fallbackUrl?: string): CopyParams {
+  const lines = raw.split(/\r?\n/)
+  const firstLine = lines[0] || ''
+  const parts = firstLine.split(' ')
+  const method = parts[0] || 'GET'
+  const path = parts[1] || '/'
+
+  const headers: Record<string, string> = {}
+  let bodyStart = -1
+  let host = ''
+
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i] === '') {
+      bodyStart = i + 1
+      break
+    }
+    const colonIdx = lines[i].indexOf(':')
+    if (colonIdx > 0) {
+      const key = lines[i].substring(0, colonIdx).trim()
+      const value = lines[i].substring(colonIdx + 1).trim()
+      headers[key] = value
+      if (key.toLowerCase() === 'host') {
+        host = value
+      }
+    }
+  }
+
+  const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
+  const url = fallbackUrl || (host ? `http://${host}${path}` : path)
+
+  return { method, url, headers, body }
+}
+
+export function copyAsCurl(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+  const parts: string[] = [`curl -X ${method}`]
+
+  if (headers) {
+    for (const [key, value] of Object.entries(headers)) {
+      parts.push(`-H '${key}: ${value}'`)
+    }
+  }
+
+  if (body && body.trim()) {
+    parts.push(`-d '${body.replace(/'/g, "'\\''")}'`)
+  }
+
+  parts.push(`'${url}'`)
+  return parts.join(' \\\n  ')
+}
+
+export function copyAsFetch(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+  const opts: string[] = [`  method: "${method}"`]
+
+  if (headers && Object.keys(headers).length > 0) {
+    const hdrs = Object.entries(headers)
+      .map(([k, v]) => `    "${k}": "${v}"`)
+      .join(',\n')
+    opts.push(`  headers: {\n${hdrs}\n  }`)
+  }
+
+  if (body && body.trim()) {
+    opts.push(`  body: ${JSON.stringify(body)}`)
+  }
+
+  return `fetch("${url}", {\n${opts.join(',\n')}\n})\n.then(r => r.text())\n.then(console.log)`
+}
+
+export function copyAsWget(url: string, headers?: Record<string, string>): string {
+  const parts: string[] = ['wget']
+
+  if (headers) {
+    for (const [key, value] of Object.entries(headers)) {
+      parts.push(`--header='${key}: ${value}'`)
+    }
+  }
+
+  parts.push(`'${url}'`)
+  return parts.join(' \\\n  ')
+}
+
+export function copyAsPowershell(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+  const lines: string[] = []
+
+  if (headers && Object.keys(headers).length > 0) {
+    lines.push('$headers = @{')
+    for (const [key, value] of Object.entries(headers)) {
+      lines.push(`    "${key}" = "${value}"`)
+    }
+    lines.push('}')
+  }
+
+  if (body && body.trim()) {
+    lines.push(`$body = '${body.replace(/'/g, "''")}'`)
+    lines.push(
+      `Invoke-WebRequest -Uri "${url}" -Method ${method}${headers && Object.keys(headers).length > 0 ? ' -Headers $headers' : ''} -Body $body`
+    )
+  } else {
+    lines.push(
+      `Invoke-WebRequest -Uri "${url}" -Method ${method}${headers && Object.keys(headers).length > 0 ? ' -Headers $headers' : ''}`
+    )
+  }
+
+  return lines.join('\n')
+}
+
+export function copyAsPython(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+  const lines: string[] = ['import requests', '']
+
+  const methodLower = method.toLowerCase()
+  const args: string[] = [`"${url}"`]
+
+  if (headers && Object.keys(headers).length > 0) {
+    args.push(`headers=${JSON.stringify(headers, null, 4)}`)
+  }
+
+  if (body && body.trim()) {
+    args.push(`data=${JSON.stringify(body)}`)
+  }
+
+  lines.push(`response = requests.${methodLower}(${args.join(', ')})`)
+  lines.push('print(response.status_code)')
+  lines.push('print(response.text)')
+
+  return lines.join('\n')
+}
+
+export function copyAsFfuf(url: string): string {
+  // Replace path with FUZZ placeholder
+  const fuzzUrl = url.replace(/\/[^/]*$/, '/FUZZ')
+  return `ffuf -u '${fuzzUrl}' -w /path/to/wordlist.txt -mc 200,301,302,403`
+}
+
+export function copyAsGobuster(url: string): string {
+  return `gobuster dir -u '${url}' -w /path/to/wordlist.txt -t 50 -o results.txt`
+}
+
+export function copyAsSqlmap(url: string): string {
+  return `sqlmap -u '${url}' --batch --level=3 --risk=2`
+}
+
+/** Write text to clipboard with a fallback */
+export function writeClipboard(text: string): void {
+  void navigator.clipboard.writeText(text)
+}
+
+/** Extract URL from a raw request string */
+export function extractUrlFromRaw(raw: string): string {
+  const match = raw.match(/(?:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(\S+)/)
+  const path = match?.[1] || '/'
+  const hostMatch = raw.match(/^Host:\s*(.+)$/im)
+  const host = hostMatch?.[1]?.trim() || ''
+  return host ? `http://${host}${path}` : path
+}
+
+/** Change HTTP method in a raw request string */
+export function changeMethodInRaw(raw: string, newMethod: string): string {
+  return raw.replace(/^(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s/, `${newMethod} `)
+}

@@ -1,7 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio } from 'lucide-react'
+import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio, Copy, FileJson } from 'lucide-react'
 import { useWebSocketStore, type WSFrame } from '../../store/websocketStore'
+import { useToastStore } from '../../store/toastStore'
+import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { writeClipboard } from '../../utils/copyAs'
 
 const OPCODE_NAMES: Record<number, string> = {
   0: 'Continuation',
@@ -97,9 +100,62 @@ export function WebSocketHistory() {
     clearFrames,
   } = useWebSocketStore()
 
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; frame: WSFrame } | null>(null)
+
   useEffect(() => {
     fetchFrames()
   }, [fetchFrames])
+
+  const handleFrameContextMenu = useCallback((e: React.MouseEvent, frame: WSFrame) => {
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, frame })
+  }, [])
+
+  const getFrameContextItems = useCallback((frame: WSFrame): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const payload = decodePayload(frame.Payload)
+    const opName = OPCODE_NAMES[frame.Opcode] ?? `0x${frame.Opcode.toString(16)}`
+
+    return [
+      {
+        label: 'Copy frame data',
+        icon: <Copy size={12} />,
+        action: () => {
+          writeClipboard(payload)
+          toast('Frame data copied', 'success')
+        },
+      },
+      {
+        label: 'Copy as JSON',
+        icon: <FileJson size={12} />,
+        action: () => {
+          const json = JSON.stringify({
+            direction: frame.Direction,
+            opcode: frame.Opcode,
+            opcodeName: opName,
+            masked: frame.Masked,
+            payload,
+            size: frame.Payload?.length ?? 0,
+            timestamp: frame.Timestamp,
+          }, null, 2)
+          writeClipboard(json)
+          toast('Copied as JSON', 'success')
+        },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy payload (hex)',
+        icon: <Copy size={12} />,
+        action: () => {
+          const hex = frame.Payload
+            ? Array.from(new Uint8Array(frame.Payload)).map((b) => b.toString(16).padStart(2, '0')).join(' ')
+            : ''
+          writeClipboard(hex)
+          toast('Hex payload copied', 'success')
+        },
+      },
+    ]
+  }, [])
 
   return (
     <div className="flex flex-col h-full">
@@ -167,6 +223,7 @@ export function WebSocketHistory() {
                 <div
                   key={frame.ID}
                   onClick={() => setSelectedFrame(isSelected ? null : frame)}
+                  onContextMenu={(e) => handleFrameContextMenu(e, frame)}
                   className={clsx(
                     'flex items-center border-b border-burp-border/30 cursor-pointer transition-colors hover:bg-burp-selected/60 text-xs',
                     isSelected && 'bg-burp-selected border-l-2 border-l-burp-accent'
@@ -206,6 +263,15 @@ export function WebSocketHistory() {
           </div>
         )}
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={getFrameContextItems(contextMenu.frame)}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   )
 }

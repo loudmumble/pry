@@ -1,24 +1,14 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useEffect } from 'react'
 import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, XCircle, Trash2 } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useExtensionStore } from '../../store/extensionStore'
+import { useAlertStore } from '../../store/alertStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { format } from 'date-fns'
 import clsx from 'clsx'
-
-// ─── Alert types ──────────────────────────────────────────────────────────────
-
-type AlertLevel = 'error' | 'warning' | 'info'
-
-interface SystemAlert {
-  id: string
-  level: AlertLevel
-  message: string
-  time: Date
-}
 
 // ─── Stat Card ────────────────────────────────────────────────────────────────
 
@@ -94,38 +84,21 @@ export function Dashboard() {
   const { findings } = useScannerStore()
   const { extensions } = useExtensionStore()
 
-  // Alerts state — subscribe to error fields in proxy and scanner stores
-  const [alerts, setAlerts] = useState<SystemAlert[]>([])
+  const { alerts, addAlert, clearAlerts } = useAlertStore()
   const proxyError = useProxyStore((s) => s.error)
   const scannerError = useScannerStore((s) => s.error)
 
   useEffect(() => {
     if (proxyError) {
-      setAlerts((prev) => [
-        ...prev,
-        {
-          id: `alert-${Date.now()}-proxy`,
-          level: 'error',
-          message: `Proxy: ${proxyError}`,
-          time: new Date(),
-        },
-      ])
+      addAlert({ type: 'error', title: 'Proxy Error', detail: proxyError })
     }
-  }, [proxyError])
+  }, [proxyError, addAlert])
 
   useEffect(() => {
     if (scannerError) {
-      setAlerts((prev) => [
-        ...prev,
-        {
-          id: `alert-${Date.now()}-scanner`,
-          level: 'error',
-          message: `Scanner: ${scannerError}`,
-          time: new Date(),
-        },
-      ])
+      addAlert({ type: 'error', title: 'Scanner Error', detail: scannerError })
     }
-  }, [scannerError])
+  }, [scannerError, addAlert])
 
   const recentHistory = (history || []).slice(0, 10)
 
@@ -370,7 +343,7 @@ export function Dashboard() {
             <span>System Alerts</span>
             {alerts.length > 0 && (
               <button
-                onClick={() => setAlerts([])}
+                onClick={() => clearAlerts()}
                 className="flex items-center gap-1 text-xs text-burp-text-muted hover:text-burp-text transition-colors font-normal"
                 title="Clear all alerts"
               >
@@ -393,29 +366,29 @@ export function Dashboard() {
                     key={alert.id}
                     className={clsx(
                       'flex items-start gap-2 px-3 py-2 text-xs',
-                      alert.level === 'error' && 'bg-red-950/20',
-                      alert.level === 'warning' && 'bg-yellow-950/20',
-                      alert.level === 'info' && 'bg-blue-950/20'
+                      alert.type === 'error' && 'bg-red-950/20',
+                      alert.type === 'warning' && 'bg-yellow-950/20',
+                      alert.type === 'info' && 'bg-blue-950/20'
                     )}
                   >
                     <div className="shrink-0 mt-0.5">
-                      {alert.level === 'error' && <XCircle size={13} className="text-red-400" />}
-                      {alert.level === 'warning' && <AlertTriangle size={13} className="text-yellow-400" />}
-                      {alert.level === 'info' && <Info size={13} className="text-blue-400" />}
+                      {alert.type === 'error' && <XCircle size={13} className="text-red-400" />}
+                      {alert.type === 'warning' && <AlertTriangle size={13} className="text-yellow-400" />}
+                      {alert.type === 'info' && <Info size={13} className="text-blue-400" />}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div
                         className={clsx(
                           'font-medium leading-tight',
-                          alert.level === 'error' && 'text-red-300',
-                          alert.level === 'warning' && 'text-yellow-300',
-                          alert.level === 'info' && 'text-blue-300'
+                          alert.type === 'error' && 'text-red-300',
+                          alert.type === 'warning' && 'text-yellow-300',
+                          alert.type === 'info' && 'text-blue-300'
                         )}
                       >
-                        {alert.message}
+                        {alert.title}{alert.detail ? `: ${alert.detail}` : ''}
                       </div>
                       <div className="text-burp-text-muted font-mono mt-0.5">
-                        {format(alert.time, 'HH:mm:ss')}
+                        {format(alert.timestamp, 'HH:mm:ss')}
                       </div>
                     </div>
                   </div>

@@ -14,6 +14,7 @@ import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { MonacoEditor } from '../Common/MonacoEditor'
@@ -21,7 +22,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { SplitPane } from '../Common/SplitPane'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
-import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
+import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 
 function formatBytes(n: number): string {
   if (!n) return '—'
@@ -194,6 +195,7 @@ export function HttpHistory() {
     const curlHeaders = buildCurlHeaders(entry)
     const toast = useToastStore.getState().addToast
     const scanURL = useScannerStore.getState().scanURL
+    const highlight = useNavigationStore.getState().highlightTool
 
     const buildHeadersObj = () =>
       Object.entries(entry.request_headers || {})
@@ -209,18 +211,19 @@ export function HttpHistory() {
         icon: <Send size={12} />,
         action: () => {
           addTab({ rawRequest: getEntryRawRequest(entry), url, method: entry.method })
+          highlight('repeater')
           toast('Sent to Repeater', 'success')
         },
       },
       {
         label: 'Send to Intruder',
         icon: <ExternalLink size={12} />,
-        action: () => { setTemplate(getEntryRawRequest(entry)); toast('Sent to Intruder', 'success') },
+        action: () => { setTemplate(getEntryRawRequest(entry)); highlight('intruder'); toast('Sent to Intruder', 'success') },
       },
       {
         label: 'Send to Scanner',
         icon: <ScanSearch size={12} />,
-        action: () => { void scanURL(url); toast(`Scanning ${url}`, 'info') },
+        action: () => { void scanURL(url); highlight('scanner'); toast(`Scanning ${url}`, 'info') },
       },
       { label: '', action: () => {}, divider: true },
       {
@@ -505,17 +508,23 @@ export function HttpHistory() {
                   {activePane === 'response' && (
                     <div className="flex items-center gap-1 pr-2">
                       <button
-                        onClick={() => addTab({
-                          rawRequest: getEntryRawRequest(selectedEntry),
-                          url: `${selectedEntry.protocol === 'HTTPS' ? 'https' : 'http'}://${selectedEntry.host}${selectedEntry.path}`,
-                          method: selectedEntry.method,
-                        })}
+                        onClick={() => {
+                          addTab({
+                            rawRequest: getEntryRawRequest(selectedEntry),
+                            url: `${selectedEntry.protocol === 'HTTPS' ? 'https' : 'http'}://${selectedEntry.host}${selectedEntry.path}`,
+                            method: selectedEntry.method,
+                          })
+                          useNavigationStore.getState().highlightTool('repeater')
+                        }}
                         className="burp-btn text-xs py-0.5 flex items-center gap-1"
                       >
                         <Send size={10} /> Repeater
                       </button>
                       <button
-                        onClick={() => setTemplate(getEntryRawRequest(selectedEntry))}
+                        onClick={() => {
+                          setTemplate(getEntryRawRequest(selectedEntry))
+                          useNavigationStore.getState().highlightTool('intruder')
+                        }}
                         className="burp-btn text-xs py-0.5 flex items-center gap-1"
                       >
                         <ExternalLink size={10} /> Intruder
@@ -532,11 +541,8 @@ export function HttpHistory() {
                     }
                     language={
                       activePane === 'response'
-                        ? detectBodyLanguage(
-                            extractContentTypeFromMap(selectedEntry.response_headers as Record<string, string[]> | undefined),
-                            decodeBody(selectedEntry.response_body)
-                          )
-                        : 'plaintext'
+                        ? detectRawResponseLanguage(getEntryRawResponse(selectedEntry))
+                        : detectRawRequestLanguage(getEntryRawRequest(selectedEntry))
                     }
                     readOnly
                     height="100%"

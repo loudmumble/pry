@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { Columns, Clipboard } from 'lucide-react'
+import { Columns, Clipboard, RotateCcw, History, Trash2 } from 'lucide-react'
 import { CompareText } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useToastStore } from '../../store/toastStore'
+
 export function ComparerTool() {
   const [textA, setTextA] = useState('')
   const [textB, setTextB] = useState('')
@@ -14,9 +15,17 @@ export function ComparerTool() {
   const [compared, setCompared] = useState(false)
   const { addTab } = useRepeaterStore()
 
+  // "Compare with original" feature — stores original text on first snapshot
+  const [originalA, setOriginalA] = useState<string | null>(null)
+  const [originalB, setOriginalB] = useState<string | null>(null)
+  const [showSideBySide, setShowSideBySide] = useState(false)
+  const [sideBySideChunksA, setSideBySideChunksA] = useState<main.DiffChunk[]>([])
+  const [sideBySideChunksB, setSideBySideChunksB] = useState<main.DiffChunk[]>([])
+
   const handleCompare = async () => {
     if (!textA.trim() && !textB.trim()) return
     setLoading(true)
+    setShowSideBySide(false)
     try {
       const result = await CompareText(textA, textB)
       setChunks(result || [])
@@ -27,6 +36,56 @@ export function ComparerTool() {
       setLoading(false)
     }
   }
+
+  const handleSnapshotOriginal = useCallback(() => {
+    const toast = useToastStore.getState().addToast
+    if (textA.trim()) setOriginalA(textA)
+    if (textB.trim()) setOriginalB(textB)
+    toast('Original snapshot saved — edit text then click "Compare vs Original"', 'success')
+  }, [textA, textB])
+
+  const handleCompareWithOriginal = useCallback(async () => {
+    const toast = useToastStore.getState().addToast
+    if (!originalA && !originalB) {
+      toast('No original snapshot — click "Save Original" first', 'warn')
+      return
+    }
+    setLoading(true)
+    setShowSideBySide(true)
+    try {
+      // Compare Item 1 current vs original
+      if (originalA && textA.trim()) {
+        const resultA = await CompareText(originalA, textA)
+        setSideBySideChunksA(resultA || [])
+      } else {
+        setSideBySideChunksA([])
+      }
+      // Compare Item 2 current vs original
+      if (originalB && textB.trim()) {
+        const resultB = await CompareText(originalB, textB)
+        setSideBySideChunksB(resultB || [])
+      } else {
+        setSideBySideChunksB([])
+      }
+      setCompared(true)
+    } catch (e) {
+      toast(`Compare failed: ${e}`, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }, [originalA, originalB, textA, textB])
+
+  const handleClearComparison = useCallback(() => {
+    setChunks([])
+    setCompared(false)
+    setShowSideBySide(false)
+    setSideBySideChunksA([])
+    setSideBySideChunksB([])
+    setOriginalA(null)
+    setOriginalB(null)
+    setTextA('')
+    setTextB('')
+  }, [])
 
   const stats = {
     equal: chunks.filter((c) => c.type === 'equal').length,
@@ -57,15 +116,33 @@ export function ComparerTool() {
     try {
       const text = await navigator.clipboard.readText()
       setTextA(text)
-    } catch (e) { useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn') }
+    } catch {
+      useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn')
+    }
   }
 
   const handlePasteB = async () => {
     try {
       const text = await navigator.clipboard.readText()
       setTextB(text)
-    } catch (e) { useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn') }
+    } catch {
+      useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn')
+    }
   }
+
+  const renderDiffChunks = (diffChunks: main.DiffChunk[]) => (
+    <div className="font-mono text-xs">
+      {diffChunks.map((chunk, i) => (
+        <div
+          key={i}
+          className={clsx('px-4 py-0.5 flex gap-2', getChunkStyle(chunk.type))}
+        >
+          <span className="shrink-0 w-4 text-center opacity-60">{getChunkPrefix(chunk.type)}</span>
+          <span className="whitespace-pre-wrap break-all">{chunk.text}</span>
+        </div>
+      ))}
+    </div>
+  )
 
   return (
     <div className="flex flex-col h-full">
@@ -101,13 +178,50 @@ export function ComparerTool() {
           Compare
         </button>
 
-        {compared && (
+        <div className="w-px h-5 bg-burp-border" />
+
+        <button
+          onClick={handleSnapshotOriginal}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1"
+          title="Save current text as the original for later comparison"
+        >
+          <History size={12} />
+          Save Original
+        </button>
+
+        <button
+          onClick={handleCompareWithOriginal}
+          disabled={loading || (!originalA && !originalB)}
+          className={clsx(
+            'burp-btn flex items-center gap-1.5 text-xs py-1 disabled:opacity-40',
+            (originalA || originalB) && 'border-burp-accent/50 text-burp-accent'
+          )}
+          title="Compare current text against the saved original"
+        >
+          <RotateCcw size={12} />
+          Compare vs Original
+        </button>
+
+        <button
+          onClick={handleClearComparison}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1"
+          title="Clear all text and reset comparison"
+        >
+          <Trash2 size={12} />
+          Reset
+        </button>
+
+        {compared && !showSideBySide && (
           <div className="flex items-center gap-3 text-xs ml-2">
             <span className="text-burp-text-muted">Equal: <span className="text-burp-text">{stats.equal}</span></span>
             <span className="text-yellow-400">Modified: {stats.modified}</span>
             <span className="text-green-400">Added: {stats.added}</span>
             <span className="text-red-400">Removed: {stats.removed}</span>
           </div>
+        )}
+
+        {(originalA || originalB) && (
+          <span className="text-[10px] text-burp-accent ml-auto">Original saved</span>
         )}
 
         <div className="flex-1" />
@@ -132,6 +246,7 @@ export function ComparerTool() {
         <div className="flex-1 flex flex-col border-r border-burp-border">
           <div className="section-header flex items-center gap-2">
             Item 1
+            {originalA && <span className="text-[9px] text-burp-accent bg-burp-accent/10 px-1.5 py-0.5 rounded">has original</span>}
             <button onClick={handlePasteA} className="ml-auto burp-btn text-xs py-0.5 flex items-center gap-1">
               <Clipboard size={10} /> Paste
             </button>
@@ -148,6 +263,7 @@ export function ComparerTool() {
         <div className="flex-1 flex flex-col">
           <div className="section-header flex items-center gap-2">
             Item 2
+            {originalB && <span className="text-[9px] text-burp-accent bg-burp-accent/10 px-1.5 py-0.5 rounded">has original</span>}
             <button onClick={handlePasteB} className="ml-auto burp-btn text-xs py-0.5 flex items-center gap-1">
               <Clipboard size={10} /> Paste
             </button>
@@ -164,7 +280,31 @@ export function ComparerTool() {
       {/* Diff output */}
       <div className="flex-1 min-h-0 overflow-y-auto">
         {compared ? (
-          chunks.length === 0 ? (
+          showSideBySide ? (
+            /* Side-by-side diff: original vs current for both items */
+            <div className="flex h-full">
+              <div className="flex-1 flex flex-col border-r border-burp-border overflow-y-auto">
+                <div className="section-header text-xs">Item 1: Original → Current</div>
+                {sideBySideChunksA.length === 0 ? (
+                  <div className="flex items-center justify-center flex-1 text-burp-text-muted text-sm">
+                    {originalA ? 'No differences — Item 1 unchanged' : 'No original saved for Item 1'}
+                  </div>
+                ) : (
+                  renderDiffChunks(sideBySideChunksA)
+                )}
+              </div>
+              <div className="flex-1 flex flex-col overflow-y-auto">
+                <div className="section-header text-xs">Item 2: Original → Current</div>
+                {sideBySideChunksB.length === 0 ? (
+                  <div className="flex items-center justify-center flex-1 text-burp-text-muted text-sm">
+                    {originalB ? 'No differences — Item 2 unchanged' : 'No original saved for Item 2'}
+                  </div>
+                ) : (
+                  renderDiffChunks(sideBySideChunksB)
+                )}
+              </div>
+            </div>
+          ) : chunks.length === 0 ? (
             <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
               No differences found — texts are identical
             </div>

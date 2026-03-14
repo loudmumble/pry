@@ -330,11 +330,56 @@ export namespace marketplace {
 
 export namespace proxy {
 	
+	export class ProcessingRule {
+	    type: string;
+	    value: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ProcessingRule(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.value = source["value"];
+	    }
+	}
+	export class PayloadProcessor {
+	    rules: ProcessingRule[];
+
+	    static createFrom(source: any = {}) {
+	        return new PayloadProcessor(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rules = source["rules"];
+	    }
+	}
+	export class GrepMatch {
+	    pattern: string;
+	    is_regex: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new GrepMatch(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pattern = source["pattern"];
+	        this.is_regex = source["is_regex"];
+	    }
+	}
 	export class IntruderConfig {
 	    template: string;
 	    payloads: string[];
+	    payload_sets?: string[][];
 	    attack_type: string;
 	    concurrency: number;
+	    processor?: PayloadProcessor;
+	    processors?: PayloadProcessor[];
+	    grep_matches?: GrepMatch[];
+	    request_group?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new IntruderConfig(source);
@@ -344,8 +389,13 @@ export namespace proxy {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.template = source["template"];
 	        this.payloads = source["payloads"];
+	        this.payload_sets = source["payload_sets"];
 	        this.attack_type = source["attack_type"];
 	        this.concurrency = source["concurrency"];
+	        this.processor = source["processor"];
+	        this.processors = source["processors"];
+	        this.grep_matches = source["grep_matches"];
+	        this.request_group = source["request_group"];
 	    }
 	}
 	export class IntruderPosition {

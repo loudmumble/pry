@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import clsx from 'clsx'
 import {
   LayoutDashboard,
@@ -21,6 +22,7 @@ import {
   Bell,
 } from 'lucide-react'
 import { useAlertStore } from '../../store/alertStore'
+import { useNavigationStore } from '../../store/navigationStore'
 
 export type ToolId =
   | 'project'
@@ -78,12 +80,40 @@ interface Props {
 
 export function ToolSidebar({ activeTool, onSelect }: Props) {
   const unreadCount = useAlertStore((s) => s.unreadCount)
+  const highlightedTool = useNavigationStore((s) => s.highlightedTool)
+  const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+
+  useEffect(() => {
+    if (!highlightedTool) return
+    const btn = buttonRefs.current[highlightedTool]
+    if (!btn) return
+
+    btn.classList.remove('tool-highlight-pulse')
+    void btn.offsetWidth // force reflow to retrigger CSS animation
+    btn.classList.add('tool-highlight-pulse')
+
+    const handleEnd = () => btn.classList.remove('tool-highlight-pulse')
+    btn.addEventListener('animationend', handleEnd, { once: true })
+    return () => btn.removeEventListener('animationend', handleEnd)
+  }, [highlightedTool])
 
   return (
     <div className="flex flex-col w-14 bg-burp-sidebar border-r border-burp-border shrink-0">
+      <style>{`
+        @keyframes toolHighlightPulse {
+          0% { color: var(--burp-accent, #e8612c); }
+          50% { color: #ff8c42; }
+          100% { color: var(--burp-accent, #e8612c); }
+        }
+        .tool-highlight-pulse {
+          animation: toolHighlightPulse 0.5s ease-in-out 3;
+          color: var(--burp-accent, #e8612c) !important;
+        }
+      `}</style>
       {tools.map((tool) => (
         <button
           key={tool.id}
+          ref={(el) => { buttonRefs.current[tool.id] = el }}
           onClick={() => onSelect(tool.id)}
           title={tool.label}
           className={clsx(

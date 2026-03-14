@@ -2,7 +2,6 @@
  * Detect Monaco editor language from Content-Type header or body sniffing.
  */
 export function detectBodyLanguage(contentType?: string, body?: string): string {
-  // Check Content-Type header
   if (contentType) {
     const ct = contentType.toLowerCase()
     if (ct.includes('json')) return 'json'
@@ -12,7 +11,6 @@ export function detectBodyLanguage(contentType?: string, body?: string): string 
     if (ct.includes('css')) return 'css'
     if (ct.includes('yaml') || ct.includes('yml')) return 'yaml'
   }
-  // Sniff body content
   if (body) {
     const trimmed = body.trimStart()
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) return 'json'
@@ -20,6 +18,41 @@ export function detectBodyLanguage(contentType?: string, body?: string): string 
     if (trimmed.startsWith('<?xml') || trimmed.startsWith('<')) return 'xml'
   }
   return 'plaintext'
+}
+
+/**
+ * Detect language for raw HTTP request text.
+ * Extracts Content-Type from request headers, then detects body language.
+ * Returns body language if body exists, otherwise 'plaintext'.
+ */
+export function detectRawRequestLanguage(rawRequest: string): string {
+  if (!rawRequest) return 'plaintext'
+  const headerEnd = rawRequest.indexOf('\r\n\r\n')
+  const headerEndAlt = rawRequest.indexOf('\n\n')
+  const splitIdx = headerEnd !== -1 ? headerEnd : headerEndAlt
+  if (splitIdx === -1) return 'plaintext'
+  const headerSection = rawRequest.substring(0, splitIdx)
+  const bodySection = rawRequest.substring(splitIdx).replace(/^[\r\n]+/, '')
+  if (!bodySection) return 'plaintext'
+  const ct = extractContentType(headerSection)
+  return detectBodyLanguage(ct, bodySection)
+}
+
+/**
+ * Detect language for raw HTTP response text (status + headers + body).
+ * Extracts Content-Type from response headers, then detects body language.
+ */
+export function detectRawResponseLanguage(rawResponse: string): string {
+  if (!rawResponse) return 'plaintext'
+  const headerEnd = rawResponse.indexOf('\r\n\r\n')
+  const headerEndAlt = rawResponse.indexOf('\n\n')
+  const splitIdx = headerEnd !== -1 ? headerEnd : headerEndAlt
+  if (splitIdx === -1) return 'plaintext'
+  const headerSection = rawResponse.substring(0, splitIdx)
+  const bodySection = rawResponse.substring(splitIdx).replace(/^[\r\n]+/, '')
+  if (!bodySection) return 'plaintext'
+  const ct = extractContentType(headerSection)
+  return detectBodyLanguage(ct, bodySection)
 }
 
 /**

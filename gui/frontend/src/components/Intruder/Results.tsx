@@ -8,20 +8,35 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Square, ArrowUpDown, Send, Copy } from 'lucide-react'
+import { Square, ArrowUpDown, Send, Copy, Terminal, FileCode, Globe, ScanSearch } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
+import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { detectBodyLanguage, extractContentType } from '../../utils/detectLanguage'
+import { detectBodyLanguage, extractContentType, detectRawRequestLanguage } from '../../utils/detectLanguage'
+import {
+  parseRawRequest,
+  copyAsCurl,
+  copyAsFetch,
+  copyAsPython,
+  copyAsWget,
+  copyAsPowershell,
+  copyAsFfuf,
+  copyAsSqlmap,
+  writeClipboard,
+  extractUrlFromRaw,
+} from '../../utils/copyAs'
 
 export function Results() {
   const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId } =
     useIntruderStore()
   const { addTab: addRepeaterTab } = useRepeaterStore()
+  const { scanURL } = useScannerStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
 
@@ -32,6 +47,10 @@ export function Results() {
 
   const getResultContextItems = (result: IntruderResult): ContextMenuItem[] => {
     const toast = useToastStore.getState().addToast
+    const highlight = useNavigationStore.getState().highlightTool
+    const parsed = result.request ? parseRawRequest(result.request) : null
+    const url = result.request ? extractUrlFromRaw(result.request) : ''
+
     return [
       {
         label: 'Send to Repeater',
@@ -39,7 +58,20 @@ export function Results() {
         action: () => {
           if (result.request) {
             addRepeaterTab({ rawRequest: result.request })
+            highlight('repeater')
             toast('Sent to Repeater', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Send to Scanner',
+        icon: <ScanSearch size={12} />,
+        action: () => {
+          if (url) {
+            void scanURL(url)
+            highlight('scanner')
+            toast('Sent to Scanner', 'success')
           }
         },
         disabled: !result.request,
@@ -48,22 +80,99 @@ export function Results() {
         label: 'Copy URL',
         icon: <Copy size={12} />,
         action: () => {
-          const urlMatch = result.request?.match(/(?:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(\S+)/)
-          if (urlMatch) void navigator.clipboard.writeText(urlMatch[1])
+          if (url) writeClipboard(url)
           toast('URL copied', 'success')
         },
       },
       { label: '', action: () => {}, divider: true },
       {
+        label: 'Copy as curl',
+        icon: <Terminal size={12} />,
+        action: () => {
+          if (parsed) {
+            writeClipboard(copyAsCurl(parsed.method, parsed.url, parsed.headers, parsed.body))
+            toast('Copied as curl', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy as Python',
+        icon: <FileCode size={12} />,
+        action: () => {
+          if (parsed) {
+            writeClipboard(copyAsPython(parsed.method, parsed.url, parsed.headers, parsed.body))
+            toast('Copied as Python', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy as fetch',
+        icon: <Globe size={12} />,
+        action: () => {
+          if (parsed) {
+            writeClipboard(copyAsFetch(parsed.method, parsed.url, parsed.headers, parsed.body))
+            toast('Copied as fetch', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy as wget',
+        icon: <Terminal size={12} />,
+        action: () => {
+          if (parsed) {
+            writeClipboard(copyAsWget(parsed.url, parsed.headers))
+            toast('Copied as wget', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy as PowerShell',
+        icon: <Terminal size={12} />,
+        action: () => {
+          if (parsed) {
+            writeClipboard(copyAsPowershell(parsed.method, parsed.url, parsed.headers, parsed.body))
+            toast('Copied as PowerShell', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy as ffuf',
+        icon: <Terminal size={12} />,
+        action: () => {
+          if (parsed) {
+            writeClipboard(copyAsFfuf(parsed.url))
+            toast('Copied as ffuf', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Copy as sqlmap',
+        icon: <Terminal size={12} />,
+        action: () => {
+          if (parsed) {
+            writeClipboard(copyAsSqlmap(parsed.url))
+            toast('Copied as sqlmap', 'success')
+          }
+        },
+        disabled: !result.request,
+      },
+      { label: '', action: () => {}, divider: true },
+      {
         label: 'Copy request',
         icon: <Copy size={12} />,
-        action: () => { if (result.request) void navigator.clipboard.writeText(result.request); toast('Request copied', 'success') },
+        action: () => { if (result.request) writeClipboard(result.request); toast('Request copied', 'success') },
         disabled: !result.request,
       },
       {
         label: 'Copy response',
         icon: <Copy size={12} />,
-        action: () => { if (result.response) void navigator.clipboard.writeText(result.response); toast('Response copied', 'success') },
+        action: () => { if (result.response) writeClipboard(result.response); toast('Response copied', 'success') },
         disabled: !result.response,
       },
     ]
@@ -230,6 +339,7 @@ export function Results() {
                   <div className="flex-1 min-h-0">
                     <MonacoEditor
                       value={selectedResult.request || 'Request data not available'}
+                      language={detectRawRequestLanguage(selectedResult.request || '')}
                       readOnly
                       height="100%"
                     />

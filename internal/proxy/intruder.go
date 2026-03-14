@@ -49,14 +49,17 @@ type PayloadCombination struct {
 
 // IntruderConfig configures an intruder attack.
 type IntruderConfig struct {
-	Template     string            `json:"template"`
-	Payloads     []string          `json:"payloads"`
-	AttackType   AttackType        `json:"attack_type"`
-	Concurrency  int               `json:"concurrency"`
-	Processor    *PayloadProcessor `json:"processor,omitempty"`
-	Generator    PayloadGenerator  `json:"-"`
-	GrepMatches  []GrepMatch       `json:"grep_matches,omitempty"`
-	GrepExtracts []GrepExtract     `json:"grep_extracts,omitempty"`
+	Template     string              `json:"template"`
+	Payloads     []string            `json:"payloads"`
+	PayloadSets  [][]string          `json:"payload_sets,omitempty"`
+	AttackType   AttackType          `json:"attack_type"`
+	Concurrency  int                 `json:"concurrency"`
+	Processor    *PayloadProcessor   `json:"processor,omitempty"`
+	Processors   []*PayloadProcessor `json:"processors,omitempty"`
+	Generator    PayloadGenerator    `json:"-"`
+	GrepMatches  []GrepMatch         `json:"grep_matches,omitempty"`
+	GrepExtracts []GrepExtract       `json:"grep_extracts,omitempty"`
+	RequestGroup []string            `json:"request_group,omitempty"`
 }
 
 // ProcessingRule defines a single transformation in the payload processing pipeline.
@@ -451,17 +454,27 @@ func FillTemplate(template string, positions []IntruderPosition, values []string
 
 // GenerateCombinations builds payload combinations based on attack type.
 func GenerateCombinations(positions []IntruderPosition, payloads []string, attackType AttackType) []PayloadCombination {
+	return GenerateCombinationsMulti(positions, [][]string{payloads}, attackType)
+}
+
+// GenerateCombinationsMulti builds payload combinations using per-position payload sets.
+// For Sniper/BatteringRam only the first set is used. For Pitchfork/ClusterBomb each
+// position gets its own set (cycling if fewer sets than positions).
+func GenerateCombinationsMulti(positions []IntruderPosition, payloadSets [][]string, attackType AttackType) []PayloadCombination {
+	if len(payloadSets) == 0 {
+		return nil
+	}
 	switch attackType {
 	case AttackSniper:
-		return generateSniper(positions, payloads)
+		return generateSniper(positions, payloadSets[0])
 	case AttackBatteringRam:
-		return generateBatteringRam(positions, payloads)
+		return generateBatteringRam(positions, payloadSets[0])
 	case AttackPitchfork:
-		return generatePitchfork(positions, payloads)
+		return generatePitchforkMulti(positions, payloadSets)
 	case AttackClusterBomb:
-		return generateClusterBomb(positions, payloads)
+		return generateClusterBombMulti(positions, payloadSets)
 	default:
-		return generateSniper(positions, payloads)
+		return generateSniper(positions, payloadSets[0])
 	}
 }
 
@@ -496,26 +509,49 @@ func generateBatteringRam(positions []IntruderPosition, payloads []string) []Pay
 }
 
 func generatePitchfork(positions []IntruderPosition, payloads []string) []PayloadCombination {
-	var combos []PayloadCombination
-	for i := range payloads {
-		values := make([]string, len(positions))
-		for j := range values {
-			values[j] = payloads[i]
+	return generatePitchforkMulti(positions, [][]string{payloads})
+}
+
+func generatePitchforkMulti(positions []IntruderPosition, payloadSets [][]string) []PayloadCombination {
+	if len(payloadSets) == 0 || len(positions) == 0 {
+		return nil
+	}
+	minLen := len(payloadSets[0])
+	for _, set := range payloadSets[1:] {
+		if len(set) < minLen {
+			minLen = len(set)
 		}
-		combos = append(combos, PayloadCombination{Values: values, Label: payloads[i]})
+	}
+	var combos []PayloadCombination
+	for i := 0; i < minLen; i++ {
+		values := make([]string, len(positions))
+		labels := make([]string, len(positions))
+		for j := range positions {
+			setIdx := j % len(payloadSets)
+			values[j] = payloadSets[setIdx][i]
+			labels[j] = payloadSets[setIdx][i]
+		}
+		combos = append(combos, PayloadCombination{
+			Values: values,
+			Label:  strings.Join(labels, " | "),
+		})
 	}
 	return combos
 }
 
 func generateClusterBomb(positions []IntruderPosition, payloads []string) []PayloadCombination {
+	return generateClusterBombMulti(positions, [][]string{payloads})
+}
+
+func generateClusterBombMulti(positions []IntruderPosition, payloadSets [][]string) []PayloadCombination {
 	n := len(positions)
-	if n == 0 {
+	if n == 0 || len(payloadSets) == 0 {
 		return nil
 	}
-	// Cartesian product
 	total := 1
 	for i := 0; i < n; i++ {
-		total *= len(payloads)
+		setIdx := i % len(payloadSets)
+		total *= len(payloadSets[setIdx])
 	}
 	combos := make([]PayloadCombination, 0, total)
 	indices := make([]int, n)
@@ -523,18 +559,19 @@ func generateClusterBomb(positions []IntruderPosition, payloads []string) []Payl
 		values := make([]string, n)
 		labels := make([]string, n)
 		for j := 0; j < n; j++ {
-			values[j] = payloads[indices[j]]
-			labels[j] = payloads[indices[j]]
+			setIdx := j % len(payloadSets)
+			values[j] = payloadSets[setIdx][indices[j]]
+			labels[j] = payloadSets[setIdx][indices[j]]
 		}
 		combos = append(combos, PayloadCombination{
 			Values: values,
 			Label:  strings.Join(labels, " | "),
 		})
-		// Increment indices
 		carry := true
 		for j := n - 1; j >= 0 && carry; j-- {
+			setIdx := j % len(payloadSets)
 			indices[j]++
-			if indices[j] >= len(payloads) {
+			if indices[j] >= len(payloadSets[setIdx]) {
 				indices[j] = 0
 			} else {
 				carry = false
@@ -604,7 +641,6 @@ func ParseHTTPTemplate(template string) (method, rawURL string, headers map[stri
 	return method, rawURL, headers, body
 }
 
-// RunIntruder executes an intruder attack and returns results.
 func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 	positions := ExtractPositions(cfg.Template)
 	if len(positions) == 0 {
@@ -616,11 +652,21 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 		payloads = drainGenerator(cfg.Generator)
 	}
 
-	combos := GenerateCombinations(positions, payloads, cfg.AttackType)
+	payloadSets := cfg.PayloadSets
+	if len(payloadSets) == 0 {
+		payloadSets = [][]string{payloads}
+	}
+
+	combos := GenerateCombinationsMulti(positions, payloadSets, cfg.AttackType)
 
 	concurrency := cfg.Concurrency
 	if concurrency <= 0 {
 		concurrency = 10
+	}
+
+	templates := []string{cfg.Template}
+	if len(cfg.RequestGroup) > 0 {
+		templates = append(templates, cfg.RequestGroup...)
 	}
 
 	var wg sync.WaitGroup
@@ -632,8 +678,12 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 		processedValues := make([]string, len(combo.Values))
 		skip := false
 		for i, v := range combo.Values {
-			if cfg.Processor != nil {
-				processed, ok := cfg.Processor.Process(v)
+			proc := cfg.Processor
+			if i < len(cfg.Processors) && cfg.Processors[i] != nil {
+				proc = cfg.Processors[i]
+			}
+			if proc != nil {
+				processed, ok := proc.Process(v)
 				if !ok {
 					skip = true
 					break
@@ -654,46 +704,48 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			mu.Lock()
-			resultID++
-			id := resultID
-			mu.Unlock()
+			for _, tmpl := range templates {
+				mu.Lock()
+				resultID++
+				id := resultID
+				mu.Unlock()
 
-			filled := FillTemplate(cfg.Template, positions, c.Values)
-			method, urlStr, headers, body := ParseHTTPTemplate(filled)
+				filled := FillTemplate(tmpl, positions, c.Values)
+				method, urlStr, headers, body := ParseHTTPTemplate(filled)
 
-			start := time.Now()
-			rr := RepeatRequest{
-				Method:  method,
-				URL:     urlStr,
-				Headers: headers,
-				Body:    body,
-				Timeout: 15,
-			}
-
-			resp, err := Repeat(rr)
-			duration := time.Since(start).Milliseconds()
-
-			result := IntruderResult{
-				ID:       id,
-				Payload:  c.Label,
-				Duration: duration,
-			}
-			if err != nil {
-				result.Error = err.Error()
-			} else {
-				result.Status = resp.Status
-				result.Length = resp.Size
-
-				if len(cfg.GrepMatches) > 0 {
-					result.GrepMatchResults = applyGrepMatches(resp.Body, cfg.GrepMatches)
+				start := time.Now()
+				rr := RepeatRequest{
+					Method:  method,
+					URL:     urlStr,
+					Headers: headers,
+					Body:    body,
+					Timeout: 15,
 				}
-				if len(cfg.GrepExtracts) > 0 {
-					result.Extracts = applyGrepExtracts(resp.Body, cfg.GrepExtracts)
-				}
-			}
 
-			resultCh <- result
+				resp, err := Repeat(rr)
+				duration := time.Since(start).Milliseconds()
+
+				result := IntruderResult{
+					ID:       id,
+					Payload:  c.Label,
+					Duration: duration,
+				}
+				if err != nil {
+					result.Error = err.Error()
+				} else {
+					result.Status = resp.Status
+					result.Length = resp.Size
+
+					if len(cfg.GrepMatches) > 0 {
+						result.GrepMatchResults = applyGrepMatches(resp.Body, cfg.GrepMatches)
+					}
+					if len(cfg.GrepExtracts) > 0 {
+						result.Extracts = applyGrepExtracts(resp.Body, cfg.GrepExtracts)
+					}
+				}
+
+				resultCh <- result
+			}
 		}(c)
 	}
 
