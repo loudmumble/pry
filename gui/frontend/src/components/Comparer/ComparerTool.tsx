@@ -1,12 +1,13 @@
 import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed } from 'lucide-react'
+import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed, Send, Terminal } from 'lucide-react'
 import { CompareText } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { writeClipboard } from '../../utils/copyAs'
+import { parseRawRequest, writeClipboard, extractUrlFromRaw } from '../../utils/copyAs'
 
 export function ComparerTool() {
   const [textA, setTextA] = useState('')
@@ -27,6 +28,10 @@ export function ComparerTool() {
     const toast = useToastStore.getState().addToast
     const text = pane === 'a' ? textA : textB
     const setText = pane === 'a' ? setTextA : setTextB
+    const isHttpRequest = text.startsWith('GET ') || text.startsWith('POST ') || text.startsWith('PUT ') || text.startsWith('DELETE ') || text.startsWith('PATCH ') || text.startsWith('OPTIONS ') || text.startsWith('HEAD ')
+    const parsed = isHttpRequest ? parseRawRequest(text) : null
+    const url = parsed?.url || (isHttpRequest ? extractUrlFromRaw(text) : '')
+
     return [
       {
         label: 'Copy',
@@ -49,6 +54,47 @@ export function ComparerTool() {
           if (el) { el.focus(); el.select() }
         },
       },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Clear',
+        icon: <Trash2 size={12} />,
+        action: () => { setText(''); toast('Cleared', 'info') },
+        disabled: !text,
+      },
+      ...(isHttpRequest && parsed ? [
+        { label: '', action: () => {}, divider: true },
+        {
+          label: 'Send to Repeater',
+          icon: <Send size={12} />,
+          action: () => {
+            const { addTab } = useRepeaterStore.getState()
+            addTab({ rawRequest: text, url, method: parsed.method })
+            useNavigationStore.getState().highlightTool('repeater')
+            toast('Sent to Repeater', 'success')
+          },
+        },
+        {
+          label: 'Copy URL',
+          icon: <Copy size={12} />,
+          action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') },
+        },
+        {
+          label: 'Copy as curl',
+          icon: <Terminal size={12} />,
+          action: () => {
+            let cmd = `curl -X ${parsed.method}`
+            Object.entries(parsed.headers || {}).forEach(([k, v]) => {
+              if (k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length') {
+                cmd += ` -H '${k}: ${v}'`
+              }
+            })
+            cmd += ` '${url}'`
+            if (parsed.body) cmd += ` -d '${parsed.body}'`
+            void navigator.clipboard.writeText(cmd)
+            toast('Copied as curl', 'success')
+          },
+        },
+      ] : []),
     ]
   }, [textA, textB])
   const [sideBySideChunksA, setSideBySideChunksA] = useState<main.DiffChunk[]>([])

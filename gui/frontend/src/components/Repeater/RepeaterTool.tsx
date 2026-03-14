@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, Terminal, FileCode, ExternalLink, Globe, Copy, ListOrdered, Trash2, ScanSearch, ArrowLeftRight } from 'lucide-react'
+import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, Terminal, FileCode, ExternalLink, Globe, Copy, ListOrdered, Trash2, ScanSearch, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
 import { useRepeaterStore, SequenceStep, VariableExtraction } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
@@ -23,6 +24,7 @@ import {
   copyAsSqlmap,
   writeClipboard,
   changeMethodInRaw,
+  extractUrlFromRaw,
 } from '../../utils/copyAs'
 
 interface RepeaterContextState {
@@ -173,6 +175,7 @@ export function RepeaterTool() {
     const { scanURL: scan } = useScannerStore.getState()
 
     const parsed = parseRawRequest(tab.rawRequest, tab.url)
+    const url = parsed.url || extractUrlFromRaw(tab.rawRequest)
 
     return [
       {
@@ -186,6 +189,11 @@ export function RepeaterTool() {
         action: () => { void scan(parsed.url); highlight('scanner'); toast('Sent to Scanner', 'success') },
       },
       { label: '', action: () => {}, divider: true },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') },
+      },
       {
         label: 'Copy as curl',
         icon: <Terminal size={12} />,
@@ -250,6 +258,21 @@ export function RepeaterTool() {
           toast('Copied as sqlmap', 'success')
         },
       },
+      {
+        label: 'Copy as dirsearch',
+        icon: <Terminal size={12} />,
+        action: () => {
+          const isHttps = url.toLowerCase().startsWith('https')
+          const host = parsed.headers?.Host || new URL(url).host
+          let cmd = `dirsearch -u '${isHttps ? 'https' : 'http'}://${host}/'`
+          const cookie = parsed.headers?.Cookie
+          if (cookie) cmd += ` --cookie='${cookie}'`
+          const ua = parsed.headers?.['User-Agent']
+          if (ua) cmd += ` --user-agent='${ua}'`
+          void navigator.clipboard.writeText(cmd)
+          toast('Copied as dirsearch', 'success')
+        },
+      },
       { label: '', action: () => {}, divider: true },
       {
         label: 'Copy request',
@@ -281,6 +304,23 @@ export function RepeaterTool() {
             toast(`Method changed to ${m}`, 'success')
           },
         })),
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Add to scope',
+        icon: <Shield size={12} />,
+        action: () => {
+          useScopeStore.getState().addToScope(url)
+          toast(`Added to scope`, 'success')
+        },
+      },
+      {
+        label: 'Exclude from scope',
+        icon: <ShieldOff size={12} />,
+        action: () => {
+          useScopeStore.getState().excludeFromScope(url)
+          toast(`Excluded from scope`, 'success')
+        },
       },
     ]
   }, [tabs, activeTabId, setIntruderTemplate, updateTab])
