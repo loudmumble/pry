@@ -30,12 +30,13 @@ export function detectRawRequestLanguage(rawRequest: string): string {
   const headerEnd = rawRequest.indexOf('\r\n\r\n')
   const headerEndAlt = rawRequest.indexOf('\n\n')
   const splitIdx = headerEnd !== -1 ? headerEnd : headerEndAlt
-  if (splitIdx === -1) return 'plaintext'
+  if (splitIdx === -1) return isRawHttp(rawRequest) ? 'http' : 'plaintext'
   const headerSection = rawRequest.substring(0, splitIdx)
   const bodySection = rawRequest.substring(splitIdx).replace(/^[\r\n]+/, '')
-  if (!bodySection) return 'plaintext'
+  if (!bodySection) return 'http'
   const ct = extractContentType(headerSection)
-  return detectBodyLanguage(ct, bodySection)
+  const bodyLang = detectBodyLanguage(ct, bodySection)
+  return bodyLang === 'plaintext' ? 'http' : bodyLang
 }
 
 /**
@@ -47,12 +48,19 @@ export function detectRawResponseLanguage(rawResponse: string): string {
   const headerEnd = rawResponse.indexOf('\r\n\r\n')
   const headerEndAlt = rawResponse.indexOf('\n\n')
   const splitIdx = headerEnd !== -1 ? headerEnd : headerEndAlt
-  if (splitIdx === -1) return 'plaintext'
+  if (splitIdx === -1) return isRawHttp(rawResponse) ? 'http' : 'plaintext'
   const headerSection = rawResponse.substring(0, splitIdx)
   const bodySection = rawResponse.substring(splitIdx).replace(/^[\r\n]+/, '')
-  if (!bodySection) return 'plaintext'
+  if (!bodySection) return 'http'
   const ct = extractContentType(headerSection)
-  return detectBodyLanguage(ct, bodySection)
+  const bodyLang = detectBodyLanguage(ct, bodySection)
+  return bodyLang === 'plaintext' ? 'http' : bodyLang
+}
+
+function isRawHttp(text: string): boolean {
+  const firstLine = text.split(/\r?\n/)[0] ?? ''
+  return /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|CONNECT)\s/.test(firstLine) ||
+    /^HTTP\/[\d.]+\s/.test(firstLine)
 }
 
 /**

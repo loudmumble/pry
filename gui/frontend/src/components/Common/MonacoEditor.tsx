@@ -1,9 +1,10 @@
 import Editor, { OnMount, loader } from '@monaco-editor/react'
+import * as monaco from 'monaco-editor'
 import { useRef, useEffect } from 'react'
 import { useInspectorStore } from '../../store/inspectorStore'
+import { registerHttpLanguage } from '../../utils/httpLanguage'
 
-// Configure Monaco to use dark theme
-loader.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.44.0/min/vs' } })
+loader.config({ monaco })
 
 interface Props {
   value: string
@@ -30,8 +31,9 @@ export function MonacoEditor({
   const onSelectionChangeRef = useRef(onSelectionChange)
   onSelectionChangeRef.current = onSelectionChange
 
-  const handleMount: OnMount = (editor, monaco) => {
+  const handleMount: OnMount = (editor, monacoInstance) => {
     editorRef.current = editor
+    registerHttpLanguage(monacoInstance)
 
     const setSelectedText = useInspectorStore.getState().setSelectedText
     editor.onDidChangeCursorSelection((e) => {
@@ -48,8 +50,7 @@ export function MonacoEditor({
       }
     })
 
-    // Define custom dark theme matching Burp
-    monaco.editor.defineTheme('proteus-dark', {
+    monacoInstance.editor.defineTheme('proteus-dark', {
       base: 'vs-dark',
       inherit: true,
       rules: [
@@ -77,7 +78,7 @@ export function MonacoEditor({
         'scrollbarSlider.activeBackground': '#e8612c80',
       },
     })
-    monaco.editor.setTheme('proteus-dark')
+    monacoInstance.editor.setTheme('proteus-dark')
   }
 
   useEffect(() => {
