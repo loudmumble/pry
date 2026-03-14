@@ -9,6 +9,7 @@ import {
   ScanSearch,
   Dices,
   Code,
+  Code2,
   Columns,
   Puzzle,
   ScrollText,
@@ -40,6 +41,7 @@ export type ToolId =
   | 'sequencer'
   | 'decoder'
   | 'comparer'
+  | 'dom'
   | 'extensions'
   | 'logger'
   | 'report'
@@ -67,6 +69,7 @@ const tools: Tool[] = [
   { id: 'sequencer', label: 'Sequencer', icon: <Dices size={18} /> },
   { id: 'decoder', label: 'Decoder', icon: <Code size={18} /> },
   { id: 'comparer', label: 'Comparer', icon: <Columns size={18} /> },
+  { id: 'dom', label: 'DOM Editor', icon: <Code2 size={18} /> },
   { id: 'extensions', label: 'Extensions', icon: <Puzzle size={18} /> },
   { id: 'logger', label: 'Logger', icon: <ScrollText size={18} /> },
   { id: 'report', label: 'Report', icon: <FileBarChart size={18} /> },

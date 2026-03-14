@@ -16,6 +16,7 @@ import { CollaboratorTool } from '../Collaborator/CollaboratorTool'
 import { SequencerTool } from '../Sequencer/SequencerTool'
 import { DecoderTool } from '../Decoder/DecoderTool'
 import { ComparerTool } from '../Comparer/ComparerTool'
+import { DomEditorTool } from '../Dom/DomEditorTool'
 import { ExtensionsTool } from '../Extensions/ExtensionsTool'
 import { LoggerTool } from '../Logger/LoggerTool'
 import { ProjectTool } from '../Project/ProjectTool'
@@ -43,6 +44,7 @@ const toolNames: Record<ToolId, string> = {
   sequencer: 'Sequencer',
   decoder: 'Decoder',
   comparer: 'Comparer',
+  dom: 'DOM Editor',
   extensions: 'Extensions',
   logger: 'Logger',
   report: 'Report',
@@ -110,6 +112,7 @@ export function AppShell() {
       case 'sequencer': component = <SequencerTool />; break
       case 'decoder': component = <DecoderTool />; break
       case 'comparer': component = <ComparerTool />; break
+      case 'dom': component = <DomEditorTool />; break
       case 'extensions': component = <ExtensionsTool />; break
       case 'logger': component = <LoggerTool />; break
       case 'project': component = <ProjectTool />; break

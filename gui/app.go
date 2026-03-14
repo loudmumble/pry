@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/loudmumble/proteus/pkg/crawler"
+	"github.com/loudmumble/proteus/pkg/dom"
 	"github.com/loudmumble/proteus/pkg/interactsh"
 	"github.com/loudmumble/proteus/pkg/logger"
 	"github.com/loudmumble/proteus/pkg/macro"
@@ -181,6 +182,10 @@ type App struct {
 
 	collaborator   *interactsh.Client
 	collaboratorMu sync.Mutex
+
+	domRules   []dom.Rule
+	domRulesMu sync.Mutex
+	domNextID  int
 }
 
 // NewApp creates a new App application struct.
@@ -2145,4 +2150,114 @@ func (a *App) GetWordlists() []wordlists.WordlistInfo {
 
 func (a *App) GetWordlistContent(name string) (string, error) {
 	return wordlists.GetWordlist(name)
+}
+
+// ========== DOM EDITOR ==========
+
+// DomGetRules returns all DOM manipulation rules.
+func (a *App) DomGetRules() []dom.Rule {
+	a.domRulesMu.Lock()
+	defer a.domRulesMu.Unlock()
+
+	if a.domRules == nil {
+		return []dom.Rule{}
+	}
+	result := make([]dom.Rule, len(a.domRules))
+	copy(result, a.domRules)
+	return result
+}
+
+// DomAddRule adds a new DOM manipulation rule and returns its assigned ID.
+func (a *App) DomAddRule(rule dom.Rule) int {
+	a.domRulesMu.Lock()
+	defer a.domRulesMu.Unlock()
+
+	a.domNextID++
+	rule.ID = a.domNextID
+	a.domRules = append(a.domRules, rule)
+	return rule.ID
+}
+
+// DomUpdateRule updates an existing DOM rule by ID.
+func (a *App) DomUpdateRule(rule dom.Rule) error {
+	a.domRulesMu.Lock()
+	defer a.domRulesMu.Unlock()
+
+	for i, r := range a.domRules {
+		if r.ID == rule.ID {
+			a.domRules[i] = rule
+			return nil
+		}
+	}
+	return fmt.Errorf("dom rule %d not found", rule.ID)
+}
+
+// DomDeleteRule removes a DOM rule by ID.
+func (a *App) DomDeleteRule(id int) error {
+	a.domRulesMu.Lock()
+	defer a.domRulesMu.Unlock()
+
+	for i, r := range a.domRules {
+		if r.ID == id {
+			a.domRules = append(a.domRules[:i], a.domRules[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("dom rule %d not found", id)
+}
+
+// DomToggleRule enables or disables a DOM rule by ID.
+func (a *App) DomToggleRule(id int, enabled bool) error {
+	a.domRulesMu.Lock()
+	defer a.domRulesMu.Unlock()
+
+	for i, r := range a.domRules {
+		if r.ID == id {
+			a.domRules[i].Enabled = enabled
+			return nil
+		}
+	}
+	return fmt.Errorf("dom rule %d not found", id)
+}
+
+// DomGetPresets returns all available DOM rule presets.
+func (a *App) DomGetPresets() []dom.Preset {
+	return dom.GetPresets()
+}
+
+// DomApplyRules applies all enabled DOM rules to the given HTML content and URL.
+func (a *App) DomApplyRules(htmlContent string, url string) dom.ApplyResult {
+	a.domRulesMu.Lock()
+	rules := make([]dom.Rule, len(a.domRules))
+	copy(rules, a.domRules)
+	a.domRulesMu.Unlock()
+
+	return dom.ApplyRules(htmlContent, url, rules)
+}
+
+// DomDetectInjectionPoints finds potential injection points in a response body.
+func (a *App) DomDetectInjectionPoints(responseBody string, targetURL string) []dom.InjectionPoint {
+	return dom.DetectInjectionPoints(responseBody, targetURL)
+}
+
+// DomAddPreset creates a new rule from a preset template.
+func (a *App) DomAddPreset(presetName string) (int, error) {
+	presets := dom.GetPresets()
+	for _, p := range presets {
+		if p.Name == presetName {
+			rule := dom.Rule{
+				Name:     p.Name,
+				RuleType: p.RuleType,
+				Action:   p.Action,
+				Payload:  p.Payload,
+				Position: p.Position,
+				Enabled:  true,
+			}
+			if p.Description != "" {
+				rule.Description = p.Description
+			}
+			return a.DomAddRule(rule), nil
+		}
+	}
+	return 0, fmt.Errorf("preset %q not found", presetName)
 }
