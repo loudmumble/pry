@@ -504,6 +504,111 @@ export namespace proxy {
 
 }
 
+export namespace dom {
+
+	export class Rule {
+	    id: number;
+	    name: string;
+	    description?: string;
+	    rule_type: string;
+	    target_url_pattern?: string;
+	    css_selector?: string;
+	    action: string;
+	    payload: string;
+	    position: string;
+	    enabled: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new Rule(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.rule_type = source["rule_type"];
+	        this.target_url_pattern = source["target_url_pattern"];
+	        this.css_selector = source["css_selector"];
+	        this.action = source["action"];
+	        this.payload = source["payload"];
+	        this.position = source["position"];
+	        this.enabled = source["enabled"];
+	    }
+	}
+	export class Preset {
+	    name: string;
+	    rule_type: string;
+	    action: string;
+	    payload: string;
+	    position?: string;
+	    description: string;
+
+	    static createFrom(source: any = {}) {
+	        return new Preset(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.rule_type = source["rule_type"];
+	        this.action = source["action"];
+	        this.payload = source["payload"];
+	        this.position = source["position"];
+	        this.description = source["description"];
+	    }
+	}
+	export class Modification {
+	    rule: string;
+	    type: string;
+
+	    static createFrom(source: any = {}) {
+	        return new Modification(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rule = source["rule"];
+	        this.type = source["type"];
+	    }
+	}
+	export class ApplyResult {
+	    html: string;
+	    modifications: Modification[];
+
+	    static createFrom(source: any = {}) {
+	        return new ApplyResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.html = source["html"];
+	        this.modifications = source["modifications"];
+	    }
+	}
+	export class InjectionPoint {
+	    type: string;
+	    location: string;
+	    parameter?: string;
+	    evidence?: string;
+	    confidence: string;
+
+	    static createFrom(source: any = {}) {
+	        return new InjectionPoint(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.location = source["location"];
+	        this.parameter = source["parameter"];
+	        this.evidence = source["evidence"];
+	        this.confidence = source["confidence"];
+	    }
+	}
+
+}
+
 export namespace scanner {
 	
 	export class Finding {

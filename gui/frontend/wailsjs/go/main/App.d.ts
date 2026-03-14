@@ -4,6 +4,7 @@ import {proxy} from '../models';
 import {main} from '../models';
 import {scanner} from '../models';
 import {marketplace} from '../models';
+import {dom} from '../models';
 
 export function AddMatchReplaceRule(arg1:proxy.MatchReplaceRule):Promise<void>;
 
@@ -124,3 +125,21 @@ export function ToggleMatchReplaceRule(arg1:string,arg2:boolean):Promise<void>;
 export function UnloadExtension(arg1:string):Promise<void>;
 
 export function UpdateMatchReplaceRule(arg1:proxy.MatchReplaceRule):Promise<void>;
+
+export function DomGetRules():Promise<Array<dom.Rule>>;
+
+export function DomAddRule(arg1:dom.Rule):Promise<number>;
+
+export function DomUpdateRule(arg1:dom.Rule):Promise<void>;
+
+export function DomDeleteRule(arg1:number):Promise<void>;
+
+export function DomToggleRule(arg1:number,arg2:boolean):Promise<void>;
+
+export function DomGetPresets():Promise<Array<dom.Preset>>;
+
+export function DomApplyRules(arg1:string,arg2:string):Promise<dom.ApplyResult>;
+
+export function DomDetectInjectionPoints(arg1:string,arg2:string):Promise<Array<dom.InjectionPoint>>;
+
+export function DomAddPreset(arg1:string):Promise<number>;

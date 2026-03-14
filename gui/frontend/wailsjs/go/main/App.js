@@ -241,3 +241,39 @@ export function UnloadExtension(arg1) {
 export function UpdateMatchReplaceRule(arg1) {
   return window['go']['main']['App']['UpdateMatchReplaceRule'](arg1);
 }
+
+export function DomGetRules() {
+  return window['go']['main']['App']['DomGetRules']();
+}
+
+export function DomAddRule(arg1) {
+  return window['go']['main']['App']['DomAddRule'](arg1);
+}
+
+export function DomUpdateRule(arg1) {
+  return window['go']['main']['App']['DomUpdateRule'](arg1);
+}
+
+export function DomDeleteRule(arg1) {
+  return window['go']['main']['App']['DomDeleteRule'](arg1);
+}
+
+export function DomToggleRule(arg1, arg2) {
+  return window['go']['main']['App']['DomToggleRule'](arg1, arg2);
+}
+
+export function DomGetPresets() {
+  return window['go']['main']['App']['DomGetPresets']();
+}
+
+export function DomApplyRules(arg1, arg2) {
+  return window['go']['main']['App']['DomApplyRules'](arg1, arg2);
+}
+
+export function DomDetectInjectionPoints(arg1, arg2) {
+  return window['go']['main']['App']['DomDetectInjectionPoints'](arg1, arg2);
+}
+
+export function DomAddPreset(arg1) {
+  return window['go']['main']['App']['DomAddPreset'](arg1);
+}
