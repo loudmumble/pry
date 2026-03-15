@@ -123,13 +123,14 @@ func (r *ExtensionRegistry) Unload(id string) error {
 // Toggle enables or disables an extension.
 func (r *ExtensionRegistry) Toggle(id string, enabled bool) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	ext, ok := r.extensions[id]
 	if !ok {
+		r.mu.Unlock()
 		return fmt.Errorf("extension %s not found", id)
 	}
 	ext.Enabled = enabled
-	r.SaveState()
+	r.mu.Unlock()
+	r.SaveState() // Save after dropping lock
 	return nil
 }
 
@@ -204,7 +205,6 @@ func (r *ExtensionRegistry) RestoreState(path string) error {
 	for id, enabled := range state {
 		if ext, ok := r.extensions[id]; ok {
 			ext.Enabled = enabled
-	r.SaveState()
 		}
 	}
 	return nil

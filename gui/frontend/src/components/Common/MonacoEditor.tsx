@@ -7,6 +7,7 @@ import { registerHttpLanguage } from '../../utils/httpLanguage'
 loader.config({ monaco })
 
 interface Props {
+  onContextMenu?: (e: React.MouseEvent) => void;
   value: string
   onChange?: (value: string) => void
   onSelectionChange?: (startOffset: number, endOffset: number) => void
@@ -26,12 +27,24 @@ export function MonacoEditor({
   height = '100%',
   lineNumbers = true,
   minimap = false,
+  onContextMenu,
 }: Props) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
   const onSelectionChangeRef = useRef(onSelectionChange)
   onSelectionChangeRef.current = onSelectionChange
 
   const handleMount: OnMount = (editor, monacoInstance) => {
+    editor.updateOptions({ contextmenu: false })
+    const domNode = editor.getDomNode()
+    if (domNode) {
+      domNode.addEventListener('contextmenu', (e) => {
+        if (onContextMenu) {
+          e.preventDefault()
+          e.stopPropagation()
+          onContextMenu(e as any)
+        }
+      })
+    }
     editorRef.current = editor
     registerHttpLanguage(monacoInstance)
 

@@ -74,7 +74,7 @@ type bcheckRaw struct {
 		Author      string `yaml:"author"`
 		Tags        string `yaml:"tags"`
 	} `yaml:"metadata"`
-	Given []string                 `yaml:"given"`
+	Given    interface{}            `yaml:"given"`
 	Then  []map[string]interface{} `yaml:"then"`
 }
 
@@ -89,6 +89,17 @@ func ParseFile(path string) (*BCheck, error) {
 
 // Parse parses BCheck YAML content.
 func Parse(data []byte) (*BCheck, error) {
+	// Pre-process non-standard 'given host' to 'given: host' if necessary
+	str := string(data)
+	lines := strings.Split(str, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "given ") && !strings.Contains(trimmed, ":") {
+			lines[i] = strings.Replace(line, "given ", "given: ", 1)
+		}
+	}
+	data = []byte(strings.Join(lines, "\n"))
+
 	var raw bcheckRaw
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse bcheck yaml: %w", err)
@@ -102,7 +113,18 @@ func Parse(data []byte) (*BCheck, error) {
 			Author:      raw.Metadata.Author,
 			Tags:        raw.Metadata.Tags,
 		},
-		Given: raw.Given,
+	}
+
+	// Handle 'given' which can be a single string or array of strings
+	switch g := raw.Given.(type) {
+	case string:
+		bc.Given = []string{g}
+	case []interface{}:
+		for _, item := range g {
+			if s, ok := item.(string); ok {
+				bc.Given = append(bc.Given, s)
+			}
+		}
 	}
 
 	for _, stepMap := range raw.Then {

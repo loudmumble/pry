@@ -237,12 +237,11 @@ func (a *App) startup(ctx context.Context) {
 	if err := a.extRegistry.LoadFromDir(extDir); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load extensions: %v", err)
 	}
-	
+
 	// Restore extension enablement state across restarts
 	statePath := filepath.Join(proteusDir, "extensions_state.json")
 	if err := a.extRegistry.RestoreState(statePath); err != nil {
 		runtime.LogDebugf(ctx, "No previous extension state found or failed to load: %v", err)
-		runtime.LogWarningf(ctx, "Failed to load extensions: %v", err)
 	}
 
 	// Load BChecks
