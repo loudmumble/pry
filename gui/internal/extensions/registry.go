@@ -2,6 +2,7 @@ package extensions
 
 import (
 	"fmt"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 // ExtensionRegistry manages loaded extensions and routes events.
 type ExtensionRegistry struct {
 	mu         sync.RWMutex
+	statePath  string
 	extensions map[string]*Extension
 	api        *ExtensionAPI
 }
@@ -127,6 +129,7 @@ func (r *ExtensionRegistry) Toggle(id string, enabled bool) error {
 		return fmt.Errorf("extension %s not found", id)
 	}
 	ext.Enabled = enabled
+	r.SaveState()
 	return nil
 }
 
@@ -183,4 +186,41 @@ func (r *ExtensionRegistry) RunPassiveScanChecks(req RequestInfo, resp ResponseI
 // DrainOutputs returns all pending output from extensions.
 func (r *ExtensionRegistry) DrainOutputs() []OutputEntry {
 	return r.api.DrainOutputs()
+}
+
+// RestoreState loads the enabled/disabled state from the given file
+func (r *ExtensionRegistry) RestoreState(path string) error {
+	r.statePath = path
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var state map[string]bool
+	if err := json.Unmarshal(data, &state); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, enabled := range state {
+		if ext, ok := r.extensions[id]; ok {
+			ext.Enabled = enabled
+	r.SaveState()
+		}
+	}
+	return nil
+}
+
+// SaveState writes the current enabled/disabled state to file
+func (r *ExtensionRegistry) SaveState() error {
+	if r.statePath == "" {
+		return nil
+	}
+	r.mu.RLock()
+	state := make(map[string]bool)
+	for id, ext := range r.extensions {
+		state[id] = ext.Enabled
+	}
+	r.mu.RUnlock()
+	data, _ := json.MarshalIndent(state, "", "  ")
+	return os.WriteFile(r.statePath, data, 0644)
 }
