@@ -48,6 +48,11 @@ type Logger struct {
 	maxSize int
 	filter  LogFilter
 	nextID  int64
+	// OnLog is an optional callback called after each new entry is stored.
+	// It is called outside the write mutex so the callback may safely call
+	// logger methods without deadlocking. It MUST be set before the first
+	// call to Log(); it is not concurrency-safe to set it later.
+	OnLog func(entry LogEntry)
 }
 
 // New creates a new Logger with the given maximum capacity.
@@ -66,7 +71,6 @@ func New(maxSize int) *Logger {
 // entry is overwritten. The entry's ID is auto-assigned if empty.
 func (l *Logger) Log(entry LogEntry) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 
 	l.nextID++
 	if entry.ID == "" {
@@ -80,6 +84,13 @@ func (l *Logger) Log(entry LogEntry) {
 	l.head = (l.head + 1) % l.maxSize
 	if l.count < l.maxSize {
 		l.count++
+	}
+	cb := l.OnLog
+	l.mu.Unlock()
+
+	// Fire callback outside the mutex to avoid deadlocks.
+	if cb != nil {
+		cb(entry)
 	}
 }
 

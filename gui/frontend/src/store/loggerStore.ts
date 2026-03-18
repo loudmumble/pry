@@ -10,6 +10,11 @@ export interface LogEntry {
   status: number
   length: number
   duration_ms: number
+  // Full request/response data
+  req_headers?: Record<string, string[]>
+  resp_headers?: Record<string, string[]>
+  req_body?: string  // base64-encoded bytes from Go
+  resp_body?: string // base64-encoded bytes from Go
 }
 
 export interface LogFilter {
@@ -35,6 +40,16 @@ function getGoApp(): LoggerGoApp {
   return w.go.main.App as LoggerGoApp
 }
 
+/** Decode base64 req_body/resp_body to UTF-8 string for display. */
+export function decodeBody(b64: string | undefined): string {
+  if (!b64) return ''
+  try {
+    return atob(b64)
+  } catch {
+    return b64
+  }
+}
+
 const defaultFilter: LogFilter = {
   tool: 'all',
   method: '',
@@ -54,6 +69,9 @@ interface LoggerStore {
   setFilter: (filter: Partial<LogFilter>) => void
   setCount: (count: number) => void
   setError: (error: string | null) => void
+
+  /** Subscribe to real-time logger:entry events. Call once from UI root. */
+  subscribeRealtime: () => () => void
 
   fetchEntries: (limit?: number, offset?: number) => Promise<void>
   applyFilter: (filter: Partial<LogFilter>) => Promise<void>
@@ -76,7 +94,34 @@ export const useLoggerStore = create<LoggerStore>((set, get) => ({
   setCount: (count) => set({ count }),
   setError: (error) => set({ error }),
 
-  fetchEntries: async (limit = 200, offset = 0) => {
+  /**
+   * Subscribe to real-time Wails logger:entry events.
+   * On each event, prepend the new entry to the list and increment count.
+   * Returns an unsubscribe function to call on component unmount.
+   */
+  subscribeRealtime: () => {
+    if (!isWailsReady()) return () => {}
+
+    // Wails runtime is available on window.runtime
+    const rt = (window as unknown as { runtime?: { EventsOn: (event: string, callback: (data: unknown) => void) => void; EventsOff: (...events: string[]) => void } }).runtime
+    if (!rt?.EventsOn) return () => {}
+
+    const handler = (data: unknown) => {
+      const entry = data as LogEntry
+      if (!entry?.id) return
+      set((state) => ({
+        entries: [entry, ...state.entries].slice(0, 5000), // cap at 5000
+        count: state.count + 1,
+      }))
+    }
+
+    rt.EventsOn('logger:entry', handler)
+    return () => {
+      rt.EventsOff('logger:entry')
+    }
+  },
+
+  fetchEntries: async (limit = 500, offset = 0) => {
     if (!isWailsReady()) return
     try {
       set({ loading: true, error: null })
@@ -103,7 +148,7 @@ export const useLoggerStore = create<LoggerStore>((set, get) => ({
         await app.LoggerSetFilter(newFilter)
       }
       if (app.LoggerGetEntries) {
-        const entries = await app.LoggerGetEntries(200, 0)
+        const entries = await app.LoggerGetEntries(500, 0)
         set({ entries: entries || [], loading: false })
       } else {
         set({ loading: false })

@@ -102,7 +102,25 @@ func Parse(data []byte) (*BCheck, error) {
 
 	var raw bcheckRaw
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("parse bcheck yaml: %w", err)
+		// If YAML fails, try simple extraction for name/description to at least allow import
+		name := ""
+		for _, line := range lines {
+			l := strings.TrimSpace(line)
+			if strings.HasPrefix(l, "name:") {
+				name = strings.Trim(strings.TrimPrefix(l, "name:"), " \"'")
+				break
+			}
+			if strings.HasPrefix(l, "name ") {
+				name = strings.Trim(strings.TrimPrefix(l, "name "), " \"'")
+				break
+			}
+		}
+		if name == "" {
+			return nil, fmt.Errorf("parse bcheck: invalid yaml and could not extract name")
+		}
+		return &BCheck{
+			Metadata: BCheckMetadata{Name: name, Language: "script-or-invalid-yaml"},
+		}, nil
 	}
 
 	bc := &BCheck{
