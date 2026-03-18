@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
+	"github.com/loudmumble/proteus/pkg/ai"
 	"github.com/loudmumble/proteus/pkg/crawler"
 	"github.com/loudmumble/proteus/pkg/dom"
 	"github.com/loudmumble/proteus/pkg/interactsh"
@@ -190,6 +191,8 @@ type App struct {
 	domRulesMu   sync.Mutex
 	domNextID    int
 	domRulesPath string
+
+	aiRegistry *ai.Registry
 }
 
 // NewApp creates a new App application struct.
@@ -300,6 +303,12 @@ func (a *App) startup(ctx context.Context) {
 		}
 	}
 
+	a.aiRegistry = ai.NewRegistry()
+	if err := a.aiRegistry.LoadConfig(proteusDir); err != nil {
+		runtime.LogWarningf(ctx, "Failed to load AI config: %v", err)
+	}
+	a.aiRegistry.InitProviders()
+
 	// Auto-open tracker at default path
 	trackerPath := filepath.Join(proteusDir, "tracker.db")
 	t, err := tracker.OpenTracker(trackerPath)
@@ -367,6 +376,23 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	}
 
 	p := proxy.New(opts...)
+
+	p.SetDomRulesHandler(func(requestURL string, body []byte) []byte {
+		a.domRulesMu.Lock()
+		rules := make([]dom.Rule, len(a.domRules))
+		copy(rules, a.domRules)
+		a.domRulesMu.Unlock()
+
+		if len(rules) == 0 {
+			return body
+		}
+
+		result := dom.ApplyRules(string(body), requestURL, rules)
+		if len(result.Modifications) > 0 {
+			return []byte(result.HTML)
+		}
+		return body
+	})
 
 	// Wire intercept handler
 	p.SetInterceptHandler(a.handleIntercept)
@@ -2655,4 +2681,51 @@ func (a *App) DomAddPreset(presetName string) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("preset %q not found", presetName)
+}
+
+// ========== AI ASSISTANT ==========
+
+func (a *App) AiChat(providerName, model, userMessage string, history []ai.Message) error {
+	provider := a.aiRegistry.Get(providerName)
+	if provider == nil {
+		provider = a.aiRegistry.Active()
+	}
+	if provider == nil {
+		return fmt.Errorf("no AI provider configured")
+	}
+
+	cfg := a.aiRegistry.Config()
+	messages := []ai.Message{{Role: "system", Content: cfg.SystemPrompt}}
+	messages = append(messages, history...)
+	messages = append(messages, ai.Message{Role: "user", Content: userMessage})
+
+	if model == "" {
+		if pc, ok := cfg.Providers[cfg.ActiveProvider]; ok {
+			model = pc.Model
+		}
+	}
+
+	return provider.Chat(a.ctx, messages, model, func(chunk ai.StreamChunk) {
+		runtime.EventsEmit(a.ctx, "ai:chunk", chunk)
+	})
+}
+
+func (a *App) AiListModels(providerName string) ([]string, error) {
+	provider := a.aiRegistry.Get(providerName)
+	if provider == nil {
+		return nil, fmt.Errorf("provider not found: %s", providerName)
+	}
+	return provider.ListModels(a.ctx)
+}
+
+func (a *App) AiGetConfig() ai.Config {
+	return a.aiRegistry.Config()
+}
+
+func (a *App) AiSaveConfig(cfg ai.Config) error {
+	a.aiRegistry.SetConfig(cfg)
+	a.aiRegistry.InitProviders()
+	proteusDir, _ := os.UserHomeDir()
+	proteusDir = filepath.Join(proteusDir, ".proteus")
+	return a.aiRegistry.SaveConfig(proteusDir)
 }
