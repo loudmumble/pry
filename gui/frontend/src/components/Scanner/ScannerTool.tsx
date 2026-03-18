@@ -156,6 +156,25 @@ export function ScannerTool() {
         </label>
 
         <button
+          onClick={async () => {
+            try {
+              const w = window as unknown as { go: { main: { App: { ExportReport: (fmt: string) => Promise<string> } } } }
+              const path = await w.go.main.App.ExportReport('html')
+              if (path) {
+                useToastStore.getState().addToast(`Report exported to ${path}`, 'success')
+              }
+            } catch (e) {
+              useToastStore.getState().addToast(`Export failed: ${e}`, 'error')
+            }
+          }}
+          disabled={findings.length === 0}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1"
+        >
+          <FileCode size={12} />
+          Export Report
+        </button>
+
+        <button
           onClick={() => setShowScanModal(true)}
           className="burp-btn-accent flex items-center gap-1.5 text-xs py-1"
         >
