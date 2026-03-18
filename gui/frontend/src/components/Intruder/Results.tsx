@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -221,6 +221,22 @@ export function Results() {
     ]
   }
 
+  const grepKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const r of results) {
+      if (r.grep_matches) Object.keys(r.grep_matches).forEach(k => keys.add(k))
+    }
+    return Array.from(keys)
+  }, [results])
+
+  const extractKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const r of results) {
+      if (r.extracts) Object.keys(r.extracts).forEach(k => keys.add(k))
+    }
+    return Array.from(keys)
+  }, [results])
+
   const columns: ColumnDef<IntruderResult>[] = [
     {
       accessorKey: 'index',
@@ -266,6 +282,28 @@ export function Results() {
         <span className="font-mono text-xs text-burp-text-muted">{info.getValue<number>()}ms</span>
       ),
     },
+    ...grepKeys.map((key): ColumnDef<IntruderResult> => ({
+      id: `grep_${key}`,
+      header: `✓ ${key}`,
+      size: 80,
+      cell: (info) => {
+        const matched = info.row.original.grep_matches?.[key]
+        return (
+          <span className={clsx('text-xs font-bold', matched ? 'text-burp-status-2xx' : 'text-burp-text-muted')}>
+            {matched ? '✓' : '—'}
+          </span>
+        )
+      },
+    })),
+    ...extractKeys.map((key): ColumnDef<IntruderResult> => ({
+      id: `ext_${key}`,
+      header: `⟨${key}⟩`,
+      size: 120,
+      cell: (info) => {
+        const val = info.row.original.extracts?.[key]
+        return <span className="font-mono text-xs text-burp-accent truncate">{val || '—'}</span>
+      },
+    })),
   ]
 
   const table = useReactTable({

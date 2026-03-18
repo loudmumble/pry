@@ -12,6 +12,8 @@ export interface IntruderResult {
   duration_ms: number
   request?: string
   response?: string
+  grep_matches?: Record<string, boolean>
+  extracts?: Record<string, string>
 }
 
 export interface PayloadSet {

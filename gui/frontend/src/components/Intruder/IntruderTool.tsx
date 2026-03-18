@@ -8,8 +8,11 @@ import { Results } from './Results'
 import { MonacoEditor } from '../Common/MonacoEditor'
 
 function RequestGroupOptions() {
-  const { requestGroup, setRequestGroup } = useIntruderStore()
+  const { requestGroup, setRequestGroup, concurrency, setConcurrency } = useIntruderStore()
   const [activeGroupIdx, setActiveGroupIdx] = useState(0)
+  const [throttleMs, setThrottleMs] = useState(0)
+  const [followRedirects, setFollowRedirects] = useState(true)
+  const [maxRedirects, setMaxRedirects] = useState(5)
 
   const addRequest = () => {
     const updated = [...requestGroup, 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: PROTEUS/1.0\r\n\r\n']
@@ -32,14 +35,72 @@ function RequestGroupOptions() {
   }
 
   return (
-    <div className="flex flex-col h-full p-4 gap-4">
-      <div>
+    <div className="flex flex-col h-full p-4 gap-4 overflow-y-auto">
+      <section>
+        <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Attack Engine</h3>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">Concurrent Threads</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={1}
+                max={50}
+                value={concurrency}
+                onChange={(e) => setConcurrency(Number(e.target.value))}
+                className="flex-1 accent-burp-accent"
+              />
+              <span className="text-xs font-mono text-burp-text-bright w-8 text-right">{concurrency}</span>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">Throttle (ms between requests)</label>
+            <input
+              type="number"
+              min={0}
+              max={10000}
+              value={throttleMs}
+              onChange={(e) => setThrottleMs(Number(e.target.value))}
+              className="burp-input w-full text-xs"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Request Handling</h3>
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+            <input
+              type="checkbox"
+              checked={followRedirects}
+              onChange={(e) => setFollowRedirects(e.target.checked)}
+              className="accent-burp-accent"
+            />
+            Follow redirects
+          </label>
+          {followRedirects && (
+            <div className="ml-6">
+              <label className="block text-xs text-burp-text-muted mb-1">Max redirects</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={maxRedirects}
+                onChange={(e) => setMaxRedirects(Number(e.target.value))}
+                className="burp-input w-24 text-xs"
+              />
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section>
         <h3 className="text-sm font-semibold text-burp-text-bright mb-1">Request Group</h3>
-        <p className="text-xs text-burp-text-muted">
+        <p className="text-xs text-burp-text-muted mb-3">
           Add additional request templates to send alongside the main template for each payload combination.
-          Each grouped request uses the same payload substitution as the primary template.
         </p>
-      </div>
+      </section>
 
       <div className="flex items-center gap-2">
         <button onClick={addRequest} className="burp-btn text-xs py-1 flex items-center gap-1">
