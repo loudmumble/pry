@@ -2,7 +2,23 @@ import { useState, useEffect } from 'react'
 import clsx from 'clsx'
 import { GetCACertPEM, GetCAFingerprint, ExportCACert, SaveSettings, LoadSettings } from '../../../wailsjs/go/main/App'
 import { useProxyStore } from '../../store/proxyStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { useToastStore } from '../../store/toastStore'
+
+interface RequestFilterRule {
+  enabled: boolean
+  method: string
+  host: string
+  path: string
+  contentType: string
+}
+
+interface ResponseFilterRule {
+  enabled: boolean
+  statusFrom: number
+  statusTo: number
+  contentType: string
+}
 
 interface AppSettings {
   proxy_addr: string
@@ -25,16 +41,29 @@ interface AppSettings {
   font_size: number
   show_timestamps: boolean
   auto_scroll: boolean
+  intercept_requests?: boolean
+  intercept_responses?: boolean
+  request_filter_rules?: RequestFilterRule[]
+  response_filter_rules?: ResponseFilterRule[]
+  log_traffic?: boolean
+  log_path?: string
+  log_format?: string
+  max_log_size?: number
+  log_request_bodies?: boolean
+  log_response_bodies?: boolean
   [key: string]: unknown
 }
 
-type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display'
+type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display' | 'scope' | 'intercept' | 'logging'
 
 export function SettingsTool() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('proxy')
 
   const tabs: { id: SettingsTab; label: string }[] = [
     { id: 'proxy', label: 'Proxy' },
+    { id: 'scope', label: 'Scope' },
+    { id: 'intercept', label: 'Intercept Rules' },
+    { id: 'logging', label: 'Logging' },
     { id: 'certificates', label: 'Certificates' },
     { id: 'scanner', label: 'Scanner' },
     { id: 'network', label: 'Network' },
@@ -65,6 +94,9 @@ export function SettingsTool() {
         {activeTab === 'sessions' && <SessionSettings />}
         {activeTab === 'connections' && <ConnectionSettings />}
         {activeTab === 'display' && <DisplaySettings />}
+        {activeTab === 'scope' && <ScopeSettings />}
+        {activeTab === 'intercept' && <InterceptRulesSettings />}
+        {activeTab === 'logging' && <LoggingSettings />}
       </div>
     </div>
   )
@@ -145,11 +177,20 @@ function ProxySettings() {
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
+    const newPort = parseInt(port) || 8888
+    const addrChanged = current.proxy_addr !== addr
+    const portChanged = current.proxy_port !== newPort
     await SaveSettings({
       ...current,
       proxy_addr: addr,
-      proxy_port: parseInt(port) || 8888,
+      proxy_port: newPort,
     })
+    if ((addrChanged || portChanged) && status.running) {
+      await useProxyStore.getState().stopProxy()
+      await new Promise<void>((r) => setTimeout(r, 500))
+      await useProxyStore.getState().startProxy(addr, newPort)
+      useToastStore.getState().addToast('Proxy restarted with new settings', 'info')
+    }
   }
 
   return (
@@ -690,6 +731,351 @@ function DisplaySettings() {
 
         <SettingRow label="Auto-scroll History">
           <Toggle checked={autoScroll} onChange={setAutoScroll} />
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Scope Settings ───────────────────────────────────────────────────────────
+
+function ScopeSettings() {
+  const { includeRules, excludeRules, enforced, setIncludeRules, setExcludeRules, applyScope, setEnforced } = useScopeStore()
+  const [includeText, setIncludeText] = useState(includeRules.join('\n'))
+  const [excludeText, setExcludeText] = useState(excludeRules.join('\n'))
+  const [includeAll, setIncludeAll] = useState(!enforced)
+
+  useEffect(() => {
+    setIncludeText(includeRules.join('\n'))
+  }, [includeRules])
+
+  useEffect(() => {
+    setExcludeText(excludeRules.join('\n'))
+  }, [excludeRules])
+
+  useEffect(() => {
+    setIncludeAll(!enforced)
+  }, [enforced])
+
+  const handleSave = async () => {
+    const incRules = includeText.split('\n').map((l) => l.trim()).filter(Boolean)
+    const excRules = excludeText.split('\n').map((l) => l.trim()).filter(Boolean)
+    setIncludeRules(incRules)
+    setExcludeRules(excRules)
+    await setEnforced(!includeAll)
+    await applyScope()
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Scope Configuration</SectionTitle>
+        <SettingRow label="Include all by default">
+          <Toggle checked={includeAll} onChange={setIncludeAll} />
+        </SettingRow>
+      </div>
+
+      <div>
+        <SectionTitle>In-Scope Patterns</SectionTitle>
+        <p className="text-xs text-burp-text-muted mb-2">
+          One regex pattern per line. Requests matching these patterns are in scope.
+        </p>
+        <textarea
+          value={includeText}
+          onChange={(e) => setIncludeText(e.target.value)}
+          rows={8}
+          placeholder={"^https?://example\\.com/\n^https?://api\\.example\\.com/"}
+          className="burp-input text-xs font-mono w-full resize-y"
+        />
+      </div>
+
+      <div>
+        <SectionTitle>Out-of-Scope Patterns</SectionTitle>
+        <p className="text-xs text-burp-text-muted mb-2">
+          One regex pattern per line. Requests matching these patterns are excluded.
+        </p>
+        <textarea
+          value={excludeText}
+          onChange={(e) => setExcludeText(e.target.value)}
+          rows={8}
+          placeholder={"^https?://fonts\\.googleapis\\.com/\n\\.woff2?$"}
+          className="burp-input text-xs font-mono w-full resize-y"
+        />
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Intercept Rules Settings ─────────────────────────────────────────────────
+
+function InterceptRulesSettings() {
+  const [interceptRequests, setInterceptRequests] = useState(false)
+  const [interceptResponses, setInterceptResponses] = useState(false)
+  const [requestRules, setRequestRules] = useState<RequestFilterRule[]>([])
+  const [responseRules, setResponseRules] = useState<ResponseFilterRule[]>([])
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.intercept_requests !== undefined) setInterceptRequests(s.intercept_requests)
+      if (s.intercept_responses !== undefined) setInterceptResponses(s.intercept_responses)
+      if (s.request_filter_rules) setRequestRules(s.request_filter_rules)
+      if (s.response_filter_rules) setResponseRules(s.response_filter_rules)
+    }).catch(() => {})
+  }, [])
+
+  const addRequestRule = () => {
+    setRequestRules([...requestRules, { enabled: true, method: '', host: '', path: '', contentType: '' }])
+  }
+
+  const removeRequestRule = (idx: number) => {
+    setRequestRules(requestRules.filter((_, i) => i !== idx))
+  }
+
+  const updateRequestRule = (idx: number, field: keyof RequestFilterRule, value: string | boolean) => {
+    setRequestRules(requestRules.map((r, i) => i === idx ? { ...r, [field]: value } : r))
+  }
+
+  const addResponseRule = () => {
+    setResponseRules([...responseRules, { enabled: true, statusFrom: 100, statusTo: 599, contentType: '' }])
+  }
+
+  const removeResponseRule = (idx: number) => {
+    setResponseRules(responseRules.filter((_, i) => i !== idx))
+  }
+
+  const updateResponseRule = (idx: number, field: keyof ResponseFilterRule, value: string | boolean | number) => {
+    setResponseRules(responseRules.map((r, i) => i === idx ? { ...r, [field]: value } : r))
+  }
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      intercept_requests: interceptRequests,
+      intercept_responses: interceptResponses,
+      request_filter_rules: requestRules,
+      response_filter_rules: responseRules,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-2xl space-y-6">
+      <div>
+        <SectionTitle>Intercept Master Toggles</SectionTitle>
+        <SettingRow label="Intercept Requests">
+          <Toggle checked={interceptRequests} onChange={setInterceptRequests} />
+        </SettingRow>
+        <SettingRow label="Intercept Responses">
+          <Toggle checked={interceptResponses} onChange={setInterceptResponses} />
+        </SettingRow>
+      </div>
+
+      <div>
+        <SectionTitle>Request Filter Rules</SectionTitle>
+        <div className="space-y-2 mb-3">
+          {requestRules.map((rule, i) => (
+            <div key={i} className="flex items-center gap-2 bg-burp-bg border border-burp-border rounded p-2">
+              <input
+                type="checkbox"
+                checked={rule.enabled}
+                onChange={(e) => updateRequestRule(i, 'enabled', e.target.checked)}
+                className="accent-burp-accent"
+              />
+              <select
+                value={rule.method}
+                onChange={(e) => updateRequestRule(i, 'method', e.target.value)}
+                className="burp-input text-xs w-24"
+              >
+                <option value="">Any Method</option>
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="DELETE">DELETE</option>
+                <option value="PATCH">PATCH</option>
+                <option value="OPTIONS">OPTIONS</option>
+                <option value="HEAD">HEAD</option>
+              </select>
+              <input
+                value={rule.host}
+                onChange={(e) => updateRequestRule(i, 'host', e.target.value)}
+                placeholder="Host"
+                className="burp-input text-xs w-32"
+              />
+              <input
+                value={rule.path}
+                onChange={(e) => updateRequestRule(i, 'path', e.target.value)}
+                placeholder="Path"
+                className="burp-input text-xs w-32"
+              />
+              <input
+                value={rule.contentType}
+                onChange={(e) => updateRequestRule(i, 'contentType', e.target.value)}
+                placeholder="Content-Type"
+                className="burp-input text-xs w-32"
+              />
+              <button
+                onClick={() => removeRequestRule(i)}
+                className="text-burp-text-muted hover:text-burp-severity-high transition-colors text-sm px-2 py-0.5 rounded hover:bg-burp-selected"
+                title="Remove rule"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+        <button onClick={addRequestRule} className="burp-btn text-xs py-1 px-3">
+          Add Rule
+        </button>
+      </div>
+
+      <div>
+        <SectionTitle>Response Filter Rules</SectionTitle>
+        <div className="space-y-2 mb-3">
+          {responseRules.map((rule, i) => (
+            <div key={i} className="flex items-center gap-2 bg-burp-bg border border-burp-border rounded p-2">
+              <input
+                type="checkbox"
+                checked={rule.enabled}
+                onChange={(e) => updateResponseRule(i, 'enabled', e.target.checked)}
+                className="accent-burp-accent"
+              />
+              <input
+                type="number"
+                value={rule.statusFrom}
+                onChange={(e) => updateResponseRule(i, 'statusFrom', Number(e.target.value))}
+                placeholder="From"
+                min={100}
+                max={599}
+                className="burp-input text-xs w-20"
+              />
+              <span className="text-xs text-burp-text-muted">to</span>
+              <input
+                type="number"
+                value={rule.statusTo}
+                onChange={(e) => updateResponseRule(i, 'statusTo', Number(e.target.value))}
+                placeholder="To"
+                min={100}
+                max={599}
+                className="burp-input text-xs w-20"
+              />
+              <input
+                value={rule.contentType}
+                onChange={(e) => updateResponseRule(i, 'contentType', e.target.value)}
+                placeholder="Content-Type"
+                className="burp-input text-xs w-40"
+              />
+              <button
+                onClick={() => removeResponseRule(i)}
+                className="text-burp-text-muted hover:text-burp-severity-high transition-colors text-sm px-2 py-0.5 rounded hover:bg-burp-selected"
+                title="Remove rule"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+        <button onClick={addResponseRule} className="burp-btn text-xs py-1 px-3">
+          Add Rule
+        </button>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Logging Settings ─────────────────────────────────────────────────────────
+
+function LoggingSettings() {
+  const [logTraffic, setLogTraffic] = useState(false)
+  const [logPath, setLogPath] = useState('~/.proteus/traffic.log')
+  const [logFormat, setLogFormat] = useState<'json' | 'plain'>('json')
+  const [maxLogSize, setMaxLogSize] = useState(100)
+  const [logRequestBodies, setLogRequestBodies] = useState(false)
+  const [logResponseBodies, setLogResponseBodies] = useState(false)
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.log_traffic !== undefined) setLogTraffic(s.log_traffic)
+      if (s.log_path) setLogPath(s.log_path)
+      if (s.log_format) setLogFormat(s.log_format as 'json' | 'plain')
+      if (s.max_log_size) setMaxLogSize(s.max_log_size)
+      if (s.log_request_bodies !== undefined) setLogRequestBodies(s.log_request_bodies)
+      if (s.log_response_bodies !== undefined) setLogResponseBodies(s.log_response_bodies)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      log_traffic: logTraffic,
+      log_path: logPath,
+      log_format: logFormat,
+      max_log_size: maxLogSize,
+      log_request_bodies: logRequestBodies,
+      log_response_bodies: logResponseBodies,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Traffic Logging</SectionTitle>
+
+        <SettingRow label="Log all traffic to file">
+          <Toggle checked={logTraffic} onChange={setLogTraffic} />
+        </SettingRow>
+
+        <SettingRow label="Log File Path">
+          <input
+            value={logPath}
+            onChange={(e) => setLogPath(e.target.value)}
+            className="burp-input text-xs w-72"
+            disabled={!logTraffic}
+          />
+        </SettingRow>
+
+        <SettingRow label="Log Format">
+          <select
+            value={logFormat}
+            onChange={(e) => setLogFormat(e.target.value as 'json' | 'plain')}
+            className="burp-input text-xs w-36"
+            disabled={!logTraffic}
+          >
+            <option value="json">JSON</option>
+            <option value="plain">Plain Text</option>
+          </select>
+        </SettingRow>
+
+        <SettingRow label="Max Log Size (MB)">
+          <input
+            type="number"
+            value={maxLogSize}
+            onChange={(e) => setMaxLogSize(Number(e.target.value))}
+            min={1}
+            max={10000}
+            className="burp-input text-xs w-24"
+            disabled={!logTraffic}
+          />
+        </SettingRow>
+      </div>
+
+      <div>
+        <SectionTitle>Body Logging</SectionTitle>
+
+        <SettingRow label="Log Request Bodies">
+          <Toggle checked={logRequestBodies} onChange={setLogRequestBodies} disabled={!logTraffic} />
+        </SettingRow>
+
+        <SettingRow label="Log Response Bodies">
+          <Toggle checked={logResponseBodies} onChange={setLogResponseBodies} disabled={!logTraffic} />
         </SettingRow>
       </div>
 
