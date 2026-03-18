@@ -694,7 +694,7 @@ func TestParseHTMLExtractsAllElements(t *testing.T) {
 	</html>`
 
 	base, _ := url.Parse("https://example.com/")
-	links, forms, comments, scripts := parseHTML(strings.NewReader(htmlContent), base)
+	links, _, forms, comments, scripts, _ := parseHTML(strings.NewReader(htmlContent), base)
 
 	// Links: /link1, /link2, /css/style.css, /img/photo.jpg, /embed
 	if len(links) < 5 {

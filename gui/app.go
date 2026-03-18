@@ -206,6 +206,12 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
+	// Wire up real-time logger push — fires a Wails event on every new entry
+	// so the Logger tab updates instantly without polling.
+	a.logger.OnLog = func(entry logger.LogEntry) {
+		runtime.EventsEmit(ctx, "logger:entry", entry)
+	}
+
 	home, _ := os.UserHomeDir()
 	proteusDir := filepath.Join(home, ".proteus")
 	os.MkdirAll(proteusDir, 0755)
@@ -1557,7 +1563,30 @@ func (a *App) ProjectLoadMetadata(key string) (string, error) {
 
 // ========== CRAWLER ==========
 
-func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, scopePatterns, excludePatterns []string) (*crawler.CrawlGraph, error) {
+type GUICrawlResult struct {
+	URL           string             `json:"URL"`
+	StatusCode    int                `json:"StatusCode"`
+	ContentType   string             `json:"ContentType"`
+	Title         string             `json:"Title"`
+	Depth         int                `json:"Depth"`
+	Forms         []crawler.FormInfo `json:"Forms"`
+	Links         []string           `json:"Links"`
+	ExternalLinks []string           `json:"ExternalLinks"`
+}
+
+type GUICrawlLink struct {
+	From string `json:"From"`
+	To   string `json:"To"`
+}
+
+type GUICrawlGraph struct {
+	Pages     []GUICrawlResult `json:"Pages"`
+	Links     []GUICrawlLink   `json:"Links"`
+	FormCount int              `json:"FormCount"`
+	TotalURLs int              `json:"TotalURLs"`
+}
+
+func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, scopePatterns, excludePatterns []string) (*GUICrawlGraph, error) {
 	config := crawler.CrawlConfig{
 		Seeds:           seeds,
 		MaxDepth:        maxDepth,
@@ -1570,7 +1599,35 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 		MaxRedirects:    5,
 	}
 	c := crawler.New(config)
-	return c.Start(context.Background())
+	graph, err := c.Start(context.Background())
+	if err != nil {
+		return nil, err
+	}
+
+	result := &GUICrawlGraph{
+		TotalURLs: len(graph.Nodes),
+	}
+	formCount := 0
+	for _, node := range graph.Nodes {
+		formCount += len(node.Forms)
+		result.Pages = append(result.Pages, GUICrawlResult{
+			URL:           node.URL,
+			StatusCode:    node.StatusCode,
+			ContentType:   node.ContentType,
+			Title:         node.Title,
+			Depth:         node.Depth,
+			Forms:         node.Forms,
+			Links:         node.Links,
+			ExternalLinks: node.ExternalLinks,
+		})
+	}
+	result.FormCount = formCount
+	for from, tos := range graph.Edges {
+		for _, to := range tos {
+			result.Links = append(result.Links, GUICrawlLink{From: from, To: to})
+		}
+	}
+	return result, nil
 }
 
 // ========== MACROS ==========
@@ -2021,7 +2078,7 @@ func (a *App) ImportBCheckFiles() (*BCheckImportResult, error) {
 	files, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		Title: "Select BCheck Files",
 		Filters: []runtime.FileFilter{
-			{DisplayName: "BCheck Files (*.bcheck, *.yaml, *.yml)", Pattern: "*.bcheck;*.yaml;*.yml"},
+			{DisplayName: "BCheck Files (*.bcheck, *.yaml, *.yml)", Pattern: "*.bcheck *.yaml *.yml"},
 			{DisplayName: "All Files", Pattern: "*"},
 		},
 	})

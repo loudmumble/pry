@@ -1,10 +1,16 @@
 import { create } from 'zustand'
 import { isWailsReady } from './wailsEnv'
 
+export interface FormField {
+  name: string
+  type: string
+  value: string
+}
+
 export interface FormInfo {
   action: string
   method: string
-  fields: string[]
+  fields: FormField[]
 }
 
 export interface CrawlResult {

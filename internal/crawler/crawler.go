@@ -35,17 +35,19 @@ type CrawlConfig struct {
 
 // CrawlResult holds data extracted from a single crawled page.
 type CrawlResult struct {
-	URL         string     `json:"url"`
-	Depth       int        `json:"depth"`
-	StatusCode  int        `json:"status_code"`
-	ContentType string     `json:"content_type"`
-	Links       []string   `json:"links"`
-	Forms       []FormInfo `json:"forms"`
-	Comments    []string   `json:"comments"`
-	Scripts     []string   `json:"scripts"`
-	Timestamp   time.Time  `json:"timestamp"`
-	DurationMs  int64      `json:"duration_ms"`
-	Error       string     `json:"error,omitempty"`
+	URL           string     `json:"url"`
+	Depth         int        `json:"depth"`
+	StatusCode    int        `json:"status_code"`
+	ContentType   string     `json:"content_type"`
+	Title         string     `json:"title"`
+	Links         []string   `json:"links"`
+	ExternalLinks []string   `json:"external_links"`
+	Forms         []FormInfo `json:"forms"`
+	Comments      []string   `json:"comments"`
+	Scripts       []string   `json:"scripts"`
+	Timestamp     time.Time  `json:"timestamp"`
+	DurationMs    int64      `json:"duration_ms"`
+	Error         string     `json:"error,omitempty"`
 }
 
 // FormInfo describes an HTML form element.
@@ -393,9 +395,11 @@ func (c *Crawler) crawlPage(ctx context.Context, item queueItem) CrawlResult {
 	// Parse HTML body — limit read to 10MB
 	bodyReader := io.LimitReader(resp.Body, 10*1024*1024)
 	baseURL, _ := url.Parse(item.url)
-	links, forms, comments, scripts := parseHTML(bodyReader, baseURL)
+	links, externalLinks, forms, comments, scripts, pageTitle := parseHTML(bodyReader, baseURL)
 
+	result.Title = pageTitle
 	result.Links = links
+	result.ExternalLinks = externalLinks
 	result.Forms = forms
 	result.Comments = comments
 	result.Scripts = scripts
@@ -494,37 +498,56 @@ func (c *Crawler) fetchRobotsTxt(host string) *robotsData {
 }
 
 // parseHTML extracts links, forms, comments, and scripts from HTML content.
-func parseHTML(r io.Reader, baseURL *url.URL) (links []string, forms []FormInfo, comments []string, scripts []string) {
+func parseHTML(r io.Reader, baseURL *url.URL) (links []string, externalLinks []string, forms []FormInfo, comments []string, scripts []string, title string) {
 	tokenizer := html.NewTokenizer(r)
 	seen := make(map[string]bool)
-
 	var currentForm *FormInfo
+	var inTitle bool
 
 	for {
 		tt := tokenizer.Next()
 		switch tt {
 		case html.ErrorToken:
-			// Flush any open form
 			if currentForm != nil {
 				forms = append(forms, *currentForm)
 				currentForm = nil
 			}
 			return
+		case html.TextToken:
+			if inTitle && title == "" {
+				title = strings.TrimSpace(tokenizer.Token().Data)
+			}
 		case html.CommentToken:
 			text := strings.TrimSpace(tokenizer.Token().Data)
 			if text != "" {
 				comments = append(comments, text)
+			}
+		case html.EndTagToken:
+			endTag := tokenizer.Token().Data
+			if endTag == "title" {
+				inTitle = false
+			}
+			if endTag == "form" && currentForm != nil {
+				forms = append(forms, *currentForm)
+				currentForm = nil
 			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			token := tokenizer.Token()
 			tagName := token.Data
 
 			switch tagName {
+			case "title":
+				inTitle = true
 			case "a":
 				if href := getAttr(token, "href"); href != "" {
 					if resolved := resolveURL(href, baseURL); resolved != "" && !seen[resolved] {
 						seen[resolved] = true
-						links = append(links, resolved)
+						parsedResolved, err := url.Parse(resolved)
+						if err == nil && parsedResolved.Host != baseURL.Host {
+							externalLinks = append(externalLinks, resolved)
+						} else {
+							links = append(links, resolved)
+						}
 					}
 				}
 			case "link":
@@ -578,12 +601,6 @@ func parseHTML(r io.Reader, baseURL *url.URL) (links []string, forms []FormInfo,
 						currentForm.Fields = append(currentForm.Fields, field)
 					}
 				}
-			}
-		case html.EndTagToken:
-			token := tokenizer.Token()
-			if token.Data == "form" && currentForm != nil {
-				forms = append(forms, *currentForm)
-				currentForm = nil
 			}
 		}
 	}
