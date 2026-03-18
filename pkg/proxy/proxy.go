@@ -54,6 +54,7 @@ type (
 	WSInterceptHandler        = internal.WSInterceptHandler
 	ResponseInterceptDecision = internal.ResponseInterceptDecision
 	ResponseInterceptHandler  = internal.ResponseInterceptHandler
+	DomRulesHandler           = internal.DomRulesHandler
 )
 
 const (
@@ -99,4 +100,5 @@ var (
 	WithHistoryDB    = internal.WithHistoryDB
 	WithPassiveScan  = internal.WithPassiveScan
 	WithHTTP2        = internal.WithHTTP2
+	WithDomRules     = internal.WithDomRules
 )

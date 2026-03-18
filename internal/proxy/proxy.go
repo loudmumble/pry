@@ -71,6 +71,7 @@ type InterceptHandler func(entry *RequestEntry) InterceptDecision
 type ResponseInterceptHandler func(entry *RequestEntry) ResponseInterceptDecision
 type HistoryHandler func(entry *RequestEntry)
 type FindingsHandler func(findings []scanner.Finding, source string)
+type DomRulesHandler func(url string, body []byte) []byte
 
 // Proxy is an HTTP/HTTPS intercepting proxy server.
 type Proxy struct {
@@ -99,6 +100,8 @@ type Proxy struct {
 	autoFuzz         bool
 	upstreamCAs      *x509.CertPool
 	http2Enabled     bool
+
+	domRulesHandler DomRulesHandler
 
 	responseInterceptEnabled bool
 	responseInterceptHandler ResponseInterceptHandler
@@ -184,6 +187,11 @@ func WithAutoFuzz(enabled bool) Option {
 // WithUpstreamCAs sets additional trusted CA certificates for upstream connections.
 func WithUpstreamCAs(pool *x509.CertPool) Option {
 	return func(p *Proxy) { p.upstreamCAs = pool }
+}
+
+// WithDomRules sets a DOM rules handler for modifying HTML responses.
+func WithDomRules(h DomRulesHandler) Option {
+	return func(p *Proxy) { p.domRulesHandler = h }
 }
 
 // WithHTTP2 enables or disables HTTP/2 ALPN negotiation in MITM mode.
@@ -348,6 +356,36 @@ func (p *Proxy) applyResponseIntercept(entry *RequestEntry) bool {
 		entry.WasModified = true
 	}
 	return modified
+}
+
+func (p *Proxy) SetDomRulesHandler(h DomRulesHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.domRulesHandler = h
+}
+
+func (p *Proxy) applyDomRules(entry *RequestEntry) {
+	p.mu.RLock()
+	handler := p.domRulesHandler
+	p.mu.RUnlock()
+	if handler == nil {
+		return
+	}
+	ct := ""
+	for k, vals := range entry.ResponseHeaders {
+		if strings.EqualFold(k, "Content-Type") && len(vals) > 0 {
+			ct = vals[0]
+			break
+		}
+	}
+	if !strings.Contains(ct, "text/html") {
+		return
+	}
+	modified := handler(entry.URL, entry.ResponseBody)
+	if modified != nil && string(modified) != string(entry.ResponseBody) {
+		entry.ResponseBody = modified
+		entry.WasModified = true
+	}
 }
 
 // SetFindingsHandler sets the handler called when passive scan produces findings.
@@ -734,6 +772,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			}
 		}
 
+		p.applyDomRules(entry)
 		p.applyResponseIntercept(entry)
 
 		p.addHistory(entry)
@@ -876,6 +915,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		}
 	}
 
+	p.applyDomRules(entry)
 	p.applyResponseIntercept(entry)
 
 	p.addHistory(entry)
@@ -1078,6 +1118,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				}
 			}
 
+			p.applyDomRules(entry)
 			p.applyResponseIntercept(entry)
 
 			p.addHistory(entry)

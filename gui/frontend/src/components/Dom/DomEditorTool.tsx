@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import {
   Code2,
   Shield,
@@ -12,8 +12,11 @@ import {
   ToggleRight,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
   Copy,
   AlertTriangle,
+  TreePine,
+  MousePointerClick,
 } from 'lucide-react'
 import {
   DomGetRules,
@@ -28,6 +31,7 @@ import {
 } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
+import { SplitPane } from '../Common/SplitPane'
 import { Modal } from '../Common/Modal'
 
 // ─── Local type definitions (match Wails-generated Go struct shapes) ──────────
@@ -330,7 +334,246 @@ function RuleForm({ form, onChange }: RuleFormProps) {
   )
 }
 
-// ─── Main component ───────────────────────────────────────────────────────────
+interface DiffLine {
+  type: 'equal' | 'added' | 'removed'
+  text: string
+  lineNum: number
+}
+
+function computeDiffLines(before: string, after: string): DiffLine[] {
+  const beforeLines = before.split('\n')
+  const afterLines = after.split('\n')
+  const result: DiffLine[] = []
+  let bIdx = 0
+  let aIdx = 0
+
+  while (bIdx < beforeLines.length || aIdx < afterLines.length) {
+    if (bIdx < beforeLines.length && aIdx < afterLines.length) {
+      if (beforeLines[bIdx] === afterLines[aIdx]) {
+        result.push({ type: 'equal', text: beforeLines[bIdx], lineNum: aIdx + 1 })
+        bIdx++
+        aIdx++
+      } else {
+        let foundAhead = false
+        for (let look = aIdx + 1; look < Math.min(aIdx + 5, afterLines.length); look++) {
+          if (beforeLines[bIdx] === afterLines[look]) {
+            for (let j = aIdx; j < look; j++) {
+              result.push({ type: 'added', text: afterLines[j], lineNum: j + 1 })
+            }
+            aIdx = look
+            foundAhead = true
+            break
+          }
+        }
+        if (!foundAhead) {
+          result.push({ type: 'removed', text: beforeLines[bIdx], lineNum: bIdx + 1 })
+          bIdx++
+        }
+      }
+    } else if (bIdx < beforeLines.length) {
+      result.push({ type: 'removed', text: beforeLines[bIdx], lineNum: bIdx + 1 })
+      bIdx++
+    } else {
+      result.push({ type: 'added', text: afterLines[aIdx], lineNum: aIdx + 1 })
+      aIdx++
+    }
+  }
+
+  return result
+}
+
+function DiffView({ before, after }: { before: string; after: string }) {
+  const lines = computeDiffLines(before, after)
+  const changedLines = lines.filter((l) => l.type !== 'equal')
+  if (changedLines.length === 0) return null
+
+  return (
+    <div className="border border-burp-border rounded overflow-hidden">
+      <div className="px-2 py-1 bg-burp-sidebar border-b border-burp-border text-xs text-burp-text-muted font-medium">
+        Diff ({changedLines.length} line(s) changed)
+      </div>
+      <div className="max-h-48 overflow-y-auto font-mono text-xs">
+        {lines.map((line, i) => {
+          if (line.type === 'equal') return null
+          const bg =
+            line.type === 'added'
+              ? 'bg-green-900/30 text-green-300'
+              : 'bg-red-900/30 text-red-300'
+          const prefix = line.type === 'added' ? '+' : '-'
+          return (
+            <div key={i} className={`px-2 py-0.5 ${bg} whitespace-pre`}>
+              <span className="opacity-50 mr-2 select-none">{prefix}</span>
+              {line.text}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+interface TreeNode {
+  tag: string
+  id: string
+  classes: string[]
+  textPreview: string
+  selector: string
+  children: TreeNode[]
+  expanded: boolean
+}
+
+function buildTreeFromHTML(html: string): TreeNode[] {
+  const parser = new DOMParser()
+  const doc = parser.parseFromString(html, 'text/html')
+  const result: TreeNode[] = []
+
+  function buildNode(el: Element): TreeNode {
+    const tag = el.tagName.toLowerCase()
+    const id = el.id || ''
+    const classes = el.className && typeof el.className === 'string'
+      ? el.className.split(/\s+/).filter(Boolean)
+      : []
+    let textContent = ''
+    for (let i = 0; i < el.childNodes.length; i++) {
+      const child = el.childNodes[i]
+      if (child.nodeType === Node.TEXT_NODE && child.textContent) {
+        textContent += child.textContent.trim()
+      }
+    }
+    const textPreview = textContent.length > 50 ? textContent.slice(0, 50) + '…' : textContent
+
+    let selector = tag
+    if (id) {
+      selector = `#${id}`
+    } else if (classes.length > 0) {
+      selector = `.${classes[0]}`
+    }
+
+    const children: TreeNode[] = []
+    for (let i = 0; i < el.children.length; i++) {
+      children.push(buildNode(el.children[i]))
+    }
+
+    return { tag, id, classes, textPreview, selector, children, expanded: false }
+  }
+
+  const body = doc.body
+  if (body) {
+    for (let i = 0; i < body.children.length; i++) {
+      result.push(buildNode(body.children[i]))
+    }
+  }
+
+  const head = doc.head
+  if (head && head.children.length > 0) {
+    const headNode = buildNode(head)
+    headNode.expanded = false
+    result.unshift(headNode)
+  }
+
+  return result
+}
+
+function DomTreeNodeView({
+  node,
+  depth,
+  onSelectSelector,
+}: {
+  node: TreeNode
+  depth: number
+  onSelectSelector: (sel: string) => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const hasChildren = node.children.length > 0
+
+  return (
+    <div>
+      <div
+        className="flex items-center gap-1 px-1 py-0.5 hover:bg-burp-selected cursor-pointer text-xs"
+        style={{ paddingLeft: `${depth * 16 + 4}px` }}
+      >
+        {hasChildren ? (
+          <button
+            onClick={() => setExpanded((v) => !v)}
+            className="p-0 w-4 h-4 flex items-center justify-center text-burp-text-muted hover:text-burp-text"
+          >
+            <ChevronRight
+              size={10}
+              className={`transition-transform ${expanded ? 'rotate-90' : ''}`}
+            />
+          </button>
+        ) : (
+          <span className="w-4" />
+        )}
+        <span className="text-burp-accent font-mono">&lt;{node.tag}</span>
+        {node.id && (
+          <span className="text-yellow-400 font-mono">#{node.id}</span>
+        )}
+        {node.classes.length > 0 && (
+          <span className="text-green-400 font-mono">
+            .{node.classes.join('.')}
+          </span>
+        )}
+        <span className="text-burp-accent font-mono">&gt;</span>
+        {node.textPreview && (
+          <span className="text-burp-text-muted truncate max-w-[200px]">
+            {node.textPreview}
+          </span>
+        )}
+        <button
+          onClick={(e) => {
+            e.stopPropagation()
+            onSelectSelector(node.selector)
+          }}
+          className="ml-auto p-0.5 rounded hover:bg-burp-accent/20 text-burp-text-muted hover:text-burp-accent transition-colors shrink-0"
+          title={`Use selector: ${node.selector}`}
+        >
+          <MousePointerClick size={10} />
+        </button>
+      </div>
+      {expanded &&
+        node.children.map((child, i) => (
+          <DomTreeNodeView
+            key={`${child.tag}-${i}`}
+            node={child}
+            depth={depth + 1}
+            onSelectSelector={onSelectSelector}
+          />
+        ))}
+    </div>
+  )
+}
+
+function DomTreeInspector({
+  html,
+  onSelectSelector,
+}: {
+  html: string
+  onSelectSelector: (sel: string) => void
+}) {
+  const tree = buildTreeFromHTML(html)
+  if (tree.length === 0) {
+    return (
+      <div className="p-4 text-center text-xs text-burp-text-muted">
+        <TreePine size={24} className="mx-auto mb-2 opacity-40" />
+        Paste HTML in the test input to inspect the DOM tree.
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-h-64 overflow-y-auto">
+      {tree.map((node, i) => (
+        <DomTreeNodeView
+          key={`${node.tag}-${i}`}
+          node={node}
+          depth={0}
+          onSelectSelector={onSelectSelector}
+        />
+      ))}
+    </div>
+  )
+}
 
 export function DomEditorTool() {
   const toast = useToastStore.getState().addToast
@@ -340,10 +583,10 @@ export function DomEditorTool() {
   const [presets, setPresets] = useState<DomPreset[]>([])
   const [loading, setLoading] = useState(true)
 
-  // Section collapse state
   const [rulesOpen, setRulesOpen] = useState(true)
   const [presetsOpen, setPresetsOpen] = useState(true)
   const [testOpen, setTestOpen] = useState(true)
+  const [treeOpen, setTreeOpen] = useState(true)
   const [injectOpen, setInjectOpen] = useState(true)
 
   // Add/Edit modal
@@ -525,6 +768,17 @@ export function DomEditorTool() {
     void navigator.clipboard.writeText(testResult.html)
     toast('Output copied to clipboard', 'success')
   }
+
+  const handleSelectorPick = useCallback((sel: string) => {
+    setForm((prev) => ({
+      ...prev,
+      css_selector: sel,
+      rule_type: 'replace_element' as RuleType,
+    }))
+    setEditingRule(null)
+    setShowAddModal(true)
+    toast(`Selector "${sel}" loaded into rule editor`, 'info')
+  }, [toast])
 
   // ── Injection Points ──
 
@@ -773,7 +1027,7 @@ export function DomEditorTool() {
         )}
       </section>
 
-      {/* ── 3. Test ── */}
+      {/* ── 3. Test Rules — Before / After Preview ── */}
       <section className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden">
         {renderSectionHeader(
           'Test Rules',
@@ -784,119 +1038,130 @@ export function DomEditorTool() {
 
         {testOpen && (
           <div className="p-3 space-y-3">
-            {/* URL input */}
-            <div>
-              <label className="block text-xs text-burp-text-muted mb-1">
-                Target URL (for pattern matching)
-              </label>
-              <input
-                value={testUrl}
-                onChange={(e) => setTestUrl(e.target.value)}
-                className="burp-input w-full text-xs font-mono"
-                placeholder="https://example.com/page"
-              />
-            </div>
-
-            {/* HTML Input */}
-            <div>
-              <label className="block text-xs text-burp-text-muted mb-1">
-                HTML Input
-              </label>
-              <div className="border border-burp-border rounded overflow-hidden">
-                <MonacoEditor
-                  value={testHtml}
-                  onChange={setTestHtml}
-                  language="html"
-                  height="200px"
-                  lineNumbers={false}
-                  minimap={false}
+            <div className="flex items-end gap-3">
+              <div className="flex-1">
+                <label className="block text-xs text-burp-text-muted mb-1">
+                  Target URL (for pattern matching)
+                </label>
+                <input
+                  value={testUrl}
+                  onChange={(e) => setTestUrl(e.target.value)}
+                  className="burp-input w-full text-xs font-mono"
+                  placeholder="https://example.com/page"
                 />
               </div>
+              <button
+                onClick={() => void handleTest()}
+                disabled={testing}
+                className="burp-btn-accent text-xs py-1.5 px-4 flex items-center gap-2 shrink-0"
+              >
+                {testing ? (
+                  <div className="w-3 h-3 border border-white border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <Play size={12} />
+                )}
+                Apply Rules
+              </button>
             </div>
 
-            <button
-              onClick={() => void handleTest()}
-              disabled={testing}
-              className="burp-btn-accent text-xs py-1.5 px-4 flex items-center gap-2"
-            >
-              {testing ? (
-                <div className="w-3 h-3 border border-white border-t-transparent rounded-full animate-spin" />
-              ) : (
-                <Play size={12} />
-              )}
-              Apply Rules
-            </button>
-
-            {/* Output */}
-            {testResult && (
-              <>
-                {/* Modifications list */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs text-burp-text-muted">
-                      Modifications ({testResult.modifications.length})
-                    </label>
+            {testResult && testResult.modifications.length > 0 && (
+              <div className="bg-burp-bg border border-burp-border rounded divide-y divide-burp-border">
+                {testResult.modifications.map((mod, i) => (
+                  <div
+                    key={i}
+                    className="flex items-center gap-2 px-2 py-1.5 text-xs"
+                  >
+                    <span className="text-burp-status-2xx font-mono">✓</span>
+                    <span className="text-burp-text-bright font-medium">
+                      {mod.rule}
+                    </span>
+                    <span className="text-burp-text-muted">·</span>
+                    <span className="text-burp-text-muted">{mod.type}</span>
                   </div>
-                  {testResult.modifications.length === 0 ? (
-                    <div className="text-xs text-burp-text-muted bg-burp-bg border border-burp-border rounded p-2">
-                      No modifications applied — no enabled rules matched this
-                      URL.
-                    </div>
-                  ) : (
-                    <div className="bg-burp-bg border border-burp-border rounded divide-y divide-burp-border">
-                      {testResult.modifications.map((mod, i) => (
-                        <div
-                          key={i}
-                          className="flex items-center gap-2 px-2 py-1.5 text-xs"
-                        >
-                          <span className="text-burp-status-2xx font-mono">
-                            ✓
-                          </span>
-                          <span className="text-burp-text-bright font-medium">
-                            {mod.rule}
-                          </span>
-                          <span className="text-burp-text-muted">·</span>
-                          <span className="text-burp-text-muted">
-                            {mod.type}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                ))}
+              </div>
+            )}
 
-                {/* Modified HTML output */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs text-burp-text-muted">
-                      Modified HTML Output
-                    </label>
-                    <button
-                      onClick={copyTestOutput}
-                      className="burp-btn text-xs py-0.5 px-2 flex items-center gap-1"
-                    >
-                      <Copy size={11} />
-                      Copy
-                    </button>
+            {testResult && testResult.modifications.length === 0 && (
+              <div className="text-xs text-burp-text-muted bg-burp-bg border border-burp-border rounded p-2">
+                No modifications applied — no enabled rules matched.
+              </div>
+            )}
+
+            <div className="border border-burp-border rounded overflow-hidden" style={{ height: '360px' }}>
+              <SplitPane defaultSizes={[50, 50]}>
+                <div className="flex flex-col h-full">
+                  <div className="flex items-center justify-between px-2 py-1 bg-burp-sidebar border-b border-burp-border">
+                    <span className="text-xs text-burp-text-muted font-medium">Before (Input HTML)</span>
                   </div>
-                  <div className="border border-burp-border rounded overflow-hidden">
+                  <div className="flex-1 overflow-hidden">
                     <MonacoEditor
-                      value={testResult.html}
+                      value={testHtml}
+                      onChange={setTestHtml}
                       language="html"
-                      readOnly
-                      height="200px"
+                      height="100%"
                       lineNumbers={false}
                       minimap={false}
                     />
                   </div>
                 </div>
-              </>
+                <div className="flex flex-col h-full">
+                  <div className="flex items-center justify-between px-2 py-1 bg-burp-sidebar border-b border-burp-border">
+                    <span className="text-xs text-burp-text-muted font-medium">
+                      After (Modified HTML)
+                      {testResult && testResult.modifications.length > 0 && (
+                        <span className="ml-2 text-burp-status-2xx">
+                          {testResult.modifications.length} change(s)
+                        </span>
+                      )}
+                    </span>
+                    <button
+                      onClick={copyTestOutput}
+                      disabled={!testResult?.html}
+                      className="burp-btn text-xs py-0.5 px-1.5 flex items-center gap-1 disabled:opacity-30"
+                    >
+                      <Copy size={10} />
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-hidden">
+                    <MonacoEditor
+                      value={testResult?.html ?? ''}
+                      language="html"
+                      readOnly
+                      height="100%"
+                      lineNumbers={false}
+                      minimap={false}
+                    />
+                  </div>
+                </div>
+              </SplitPane>
+            </div>
+
+            {testResult && testResult.modifications.length > 0 && (
+              <DiffView before={testHtml} after={testResult.html} />
             )}
           </div>
         )}
       </section>
 
-      {/* ── 4. Injection Points ── */}
+      {/* ── 4. DOM Tree Inspector ── */}
+      <section className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden">
+        {renderSectionHeader(
+          'DOM Tree Inspector',
+          <TreePine size={13} className="text-burp-accent" />,
+          treeOpen,
+          () => setTreeOpen((v) => !v)
+        )}
+
+        {treeOpen && (
+          <DomTreeInspector
+            html={testHtml}
+            onSelectSelector={handleSelectorPick}
+          />
+        )}
+      </section>
+
+      {/* ── 5. Injection Points ── */}
       <section className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden">
         {renderSectionHeader(
           'Injection Points',
