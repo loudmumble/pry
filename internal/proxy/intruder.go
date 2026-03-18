@@ -37,6 +37,8 @@ type IntruderResult struct {
 	Length           int               `json:"length"`
 	Duration         int64             `json:"duration_ms"`
 	Error            string            `json:"error,omitempty"`
+	Request          string            `json:"request,omitempty"`
+	Response         string            `json:"response,omitempty"`
 	GrepMatchResults map[string]bool   `json:"grep_matches,omitempty"`
 	Extracts         map[string]string `json:"extracts,omitempty"`
 }
@@ -729,12 +731,14 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 					ID:       id,
 					Payload:  c.Label,
 					Duration: duration,
+					Request:  filled,
 				}
 				if err != nil {
 					result.Error = err.Error()
 				} else {
 					result.Status = resp.Status
 					result.Length = resp.Size
+					result.Response = resp.Body
 
 					if len(cfg.GrepMatches) > 0 {
 						result.GrepMatchResults = applyGrepMatches(resp.Body, cfg.GrepMatches)
