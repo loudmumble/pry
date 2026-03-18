@@ -15,9 +15,10 @@ type RepeatRequest struct {
 	URL             string            `json:"url"`
 	Headers         map[string]string `json:"headers"`
 	Body            string            `json:"body"`
-	Timeout         int               `json:"timeout"`          // seconds
-	FollowRedirects bool              `json:"follow_redirects"` // follow HTTP redirects
-	MaxRedirects    int               `json:"max_redirects"`    // 0 = default (10)
+	Timeout         int               `json:"timeout"`
+	FollowRedirects bool              `json:"follow_redirects"`
+	MaxRedirects    int               `json:"max_redirects"`
+	ForceHTTP2      bool              `json:"force_http2"`
 }
 
 // RedirectHop records a single redirect in the chain.
@@ -31,6 +32,7 @@ type RedirectHop struct {
 type RepeatResponse struct {
 	Status        int                 `json:"status"`
 	StatusText    string              `json:"status_text"`
+	Protocol      string              `json:"protocol"`
 	Headers       map[string][]string `json:"headers"`
 	Body          string              `json:"body"`
 	Size          int                 `json:"size"`
@@ -82,11 +84,13 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 		maxRedirects = 10
 	}
 
+	transport := &http.Transport{
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		ForceAttemptHTTP2: rr.ForceHTTP2,
+	}
 	client := &http.Client{
-		Timeout: time.Duration(timeout) * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
+		Timeout:   time.Duration(timeout) * time.Second,
+		Transport: transport,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if !rr.FollowRedirects {
 				return http.ErrUseLastResponse
@@ -128,6 +132,7 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 	return &RepeatResponse{
 		Status:        resp.StatusCode,
 		StatusText:    resp.Status,
+		Protocol:      resp.Proto,
 		Headers:       headers,
 		Body:          string(respBody),
 		Size:          len(respBody),
