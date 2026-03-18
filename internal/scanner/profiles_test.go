@@ -11,15 +11,15 @@ import (
 
 func TestGetProfiles(t *testing.T) {
 	profiles := GetProfiles()
-	if len(profiles) != 4 {
-		t.Fatalf("GetProfiles() returned %d profiles, want 4", len(profiles))
+	if len(profiles) != 5 {
+		t.Fatalf("GetProfiles() returned %d profiles, want 5", len(profiles))
 	}
 
 	names := make(map[string]bool)
 	for _, p := range profiles {
 		names[p.Name] = true
 	}
-	for _, want := range []string{"quick", "normal", "deep", "api"} {
+	for _, want := range []string{"quick", "normal", "deep", "api", "passive"} {
 		if !names[want] {
 			t.Errorf("missing profile: %s", want)
 		}

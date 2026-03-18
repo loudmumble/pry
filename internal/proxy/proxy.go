@@ -944,7 +944,8 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 			sc := scanner.New(4, 10*time.Second)
 			done := make(chan []scanner.Finding, 1)
 			go func() {
-				done <- sc.Scan(targetURL)
+				findings, _ := sc.ScanWithProfile(targetURL, "passive")
+				done <- findings
 			}()
 			select {
 			case findings := <-done:

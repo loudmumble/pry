@@ -408,6 +408,35 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 			RespBody:    entry.ResponseBody,
 			Timestamp:   entry.Timestamp,
 		})
+
+		if a.passiveScan {
+			go func(e *proxy.RequestEntry) {
+				reqHeaders := flattenHeaders(e.RequestHeaders)
+				respHeaders := flattenHeaders(e.ResponseHeaders)
+				reqInfo := extensions.RequestInfo{
+					Method:  e.Method,
+					URL:     e.URL,
+					Headers: reqHeaders,
+					Body:    string(e.RequestBody),
+				}
+				respInfo := extensions.ResponseInfo{
+					Status:  e.ResponseStatus,
+					Headers: respHeaders,
+					Body:    string(e.ResponseBody),
+				}
+				issues := a.extRegistry.RunPassiveScanChecks(reqInfo, respInfo)
+				for _, issue := range issues {
+					f := scanner.Finding{
+						CheckName:   issue.Name,
+						Severity:    scanner.Severity(issue.Severity),
+						URL:         e.URL,
+						Description: issue.Detail,
+					}
+					runtime.EventsEmit(a.ctx, "scanner:finding", f)
+					a.importFindingToTracker(f)
+				}
+			}(entry)
+		}
 	})
 
 	// Wire findings handler for passive scan persistence and UI events
@@ -995,6 +1024,26 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 		a.importFindingToTracker(f)
 	}
 
+	a.bcheckMu.Lock()
+	for _, bc := range a.bchecks {
+		if !a.bcheckEnabled[bc.Metadata.Name] {
+			continue
+		}
+		result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
+		for _, issue := range result.Issues {
+			f := scanner.Finding{
+				CheckName:   "bcheck:" + bc.Metadata.Name,
+				Severity:    scanner.Severity(issue.Severity),
+				URL:         targetURL,
+				Description: issue.Detail,
+			}
+			findings = append(findings, f)
+			runtime.EventsEmit(a.ctx, "scanner:finding", f)
+			a.importFindingToTracker(f)
+		}
+	}
+	a.bcheckMu.Unlock()
+
 	a.logger.Log(logger.LogEntry{
 		Tool:   "scanner",
 		Method: "SCAN",
@@ -1056,6 +1105,73 @@ func (a *App) importFindingToTracker(f scanner.Finding) {
 	}
 }
 
+// ========== REPORT EXPORT ==========
+
+func (a *App) ExportReport(format string) (string, error) {
+	filePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Export Security Report",
+		DefaultFilename: "proteus-report." + format,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "HTML Report", Pattern: "*.html"},
+			{DisplayName: "JSON Report", Pattern: "*.json"},
+			{DisplayName: "CSV Report", Pattern: "*.csv"},
+		},
+	})
+	if err != nil || filePath == "" {
+		return "", err
+	}
+
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return "", fmt.Errorf("no tracker database")
+	}
+
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return "", fmt.Errorf("list issues: %w", err)
+	}
+
+	var data []byte
+	switch format {
+	case "html":
+		rd := report.ReportData{
+			Config: report.ReportConfig{
+				Title:           "Proteus Security Report",
+				IncludeEvidence: true,
+			},
+			Issues:     issues,
+			ScanDate:   time.Now(),
+			Statistics: report.ComputeStats(issues),
+		}
+		data, err = report.GenerateHTML(rd)
+	case "json":
+		rd := report.ReportData{
+			Config: report.ReportConfig{
+				Title:           "Proteus Security Report",
+				IncludeEvidence: true,
+			},
+			Issues:     issues,
+			ScanDate:   time.Now(),
+			Statistics: report.ComputeStats(issues),
+		}
+		data, err = report.GenerateJSON(rd)
+	case "csv":
+		data, err = report.GenerateCSV(issues)
+	default:
+		return "", fmt.Errorf("unknown format: %s", format)
+	}
+	if err != nil {
+		return "", fmt.Errorf("generate %s: %w", format, err)
+	}
+
+	if err := os.WriteFile(filePath, data, 0644); err != nil {
+		return "", fmt.Errorf("write report: %w", err)
+	}
+	return filePath, nil
+}
+
 // ========== ENCODER/DECODER ==========
 
 // Encode encodes input with the specified scheme.
@@ -1106,6 +1222,16 @@ func (a *App) Hash(input string, algo string) string {
 		return fmt.Sprintf("Error: %v", err)
 	}
 	return result
+}
+
+func flattenHeaders(h map[string][]string) map[string]string {
+	flat := make(map[string]string, len(h))
+	for k, vals := range h {
+		if len(vals) > 0 {
+			flat[k] = strings.Join(vals, ", ")
+		}
+	}
+	return flat
 }
 
 func decodeJWT(token string) string {

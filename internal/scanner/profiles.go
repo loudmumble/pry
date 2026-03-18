@@ -59,6 +59,17 @@ var builtinProfiles = []ScanProfile{
 		Concurrency: 5,
 		Timeout:     10 * time.Second,
 	},
+	{
+		Name:        "passive",
+		Description: "Response-only analysis — headers, CORS, info disclosure, CSP, SRI (no active requests)",
+		Checks: []string{
+			"security-headers", "security-misconfig", "info-disclosure",
+			"cors-misconfiguration", "csrf-missing", "sri-check",
+			"html5-audit", "client-path-traversal",
+		},
+		Concurrency: 1,
+		Timeout:     5 * time.Second,
+	},
 }
 
 func GetProfiles() []ScanProfile {
