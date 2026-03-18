@@ -3,6 +3,9 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -583,6 +586,33 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 // It terminates TLS with the client using a per-host leaf certificate,
 // opens a TLS connection to the real server, then proxies HTTP over
 // the decrypted connections while capturing requests to history.
+func decompressBody(body []byte, encoding string) []byte {
+	encoding = strings.ToLower(strings.TrimSpace(encoding))
+	switch encoding {
+	case "gzip":
+		r, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return body
+		}
+		defer r.Close()
+		decompressed, err := io.ReadAll(r)
+		if err != nil {
+			return body
+		}
+		return decompressed
+	case "deflate":
+		r := flate.NewReader(bytes.NewReader(body))
+		defer r.Close()
+		decompressed, err := io.ReadAll(r)
+		if err != nil {
+			return body
+		}
+		return decompressed
+	default:
+		return body
+	}
+}
+
 func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	hostOnly := targetHost
 	if h, _, err := net.SplitHostPort(targetHost); err == nil {
@@ -760,12 +790,17 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		respBody, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 
+		if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+			respBody = decompressBody(respBody, ce)
+			resp.Header.Del("Content-Encoding")
+			resp.Header.Del("Content-Length")
+		}
+
 		entry.ResponseStatus = resp.StatusCode
 		entry.ResponseHeaders = resp.Header
 		entry.ResponseBody = respBody
 		entry.DurationMs = time.Since(start).Milliseconds()
 
-		// Apply match/replace response rules
 		if p.matchReplace != nil {
 			if p.matchReplace.ApplyResponseRules(entry) {
 				entry.WasModified = true
@@ -902,6 +937,12 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	defer resp.Body.Close()
 
 	respBody, _ := io.ReadAll(resp.Body)
+
+	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+		respBody = decompressBody(respBody, ce)
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+	}
 
 	entry.ResponseStatus = resp.StatusCode
 	entry.ResponseHeaders = resp.Header
@@ -1106,6 +1147,12 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 
 			respBody, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
+
+			if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+				respBody = decompressBody(respBody, ce)
+				resp.Header.Del("Content-Encoding")
+				resp.Header.Del("Content-Length")
+			}
 
 			entry.ResponseStatus = resp.StatusCode
 			entry.ResponseHeaders = resp.Header
