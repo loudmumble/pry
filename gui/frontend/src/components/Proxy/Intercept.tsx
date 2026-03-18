@@ -45,11 +45,18 @@ function decodeBody(bodyBytes: unknown): string {
 function decodeResponseBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
   if (typeof bodyBytes === 'string') {
-    try { return atob(bodyBytes) } catch { return bodyBytes }
+    try {
+      const binaryStr = atob(bodyBytes)
+      const bytes = new Uint8Array(binaryStr.length)
+      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+    } catch {
+      return bodyBytes
+    }
   }
   if (Array.isArray(bodyBytes)) {
     if (bodyBytes.length === 0) return ''
-    return new TextDecoder().decode(new Uint8Array(bodyBytes))
+    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes))
   }
   return ''
 }

@@ -40,11 +40,15 @@ function getGoApp(): LoggerGoApp {
   return w.go.main.App as LoggerGoApp
 }
 
-/** Decode base64 req_body/resp_body to UTF-8 string for display. */
 export function decodeBody(b64: string | undefined): string {
   if (!b64) return ''
   try {
-    return atob(b64)
+    const binaryStr = atob(b64)
+    const bytes = new Uint8Array(binaryStr.length)
+    for (let i = 0; i < binaryStr.length; i++) {
+      bytes[i] = binaryStr.charCodeAt(i)
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes)
   } catch {
     return b64
   }
