@@ -239,9 +239,12 @@ func (a *App) startup(ctx context.Context) {
 	a.scope = proxy.NewScope()
 
 	// Load extensions
+	if err := a.extRegistry.LoadDefaults(); err != nil {
+		runtime.LogWarningf(ctx, "Failed to load default extensions: %v", err)
+	}
 	extDir := filepath.Join(proteusDir, "extensions")
 	if err := a.extRegistry.LoadFromDir(extDir); err != nil {
-		runtime.LogWarningf(ctx, "Failed to load extensions: %v", err)
+		runtime.LogWarningf(ctx, "Failed to load user extensions: %v", err)
 	}
 
 	// Restore extension enablement state across restarts
@@ -1287,7 +1290,26 @@ func (a *App) GetExtensions() []ExtensionInfo {
 	return infos
 }
 
-// LoadExtension loads a JavaScript extension from a file path.
+func (a *App) LoadExtensionDialog() (string, error) {
+	file, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select Extension File",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "JavaScript (*.js)", Pattern: "*.js"},
+			{DisplayName: "All Files", Pattern: "*"},
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("file dialog: %w", err)
+	}
+	if file == "" {
+		return "", nil
+	}
+	if err := a.extRegistry.Load(file); err != nil {
+		return "", err
+	}
+	return filepath.Base(file), nil
+}
+
 func (a *App) LoadExtension(path string) error {
 	err := a.extRegistry.Load(path)
 	if err != nil {

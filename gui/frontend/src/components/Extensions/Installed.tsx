@@ -35,17 +35,15 @@ export function Installed() {
   }, [logs])
 
   const handleLoadExtension = async () => {
-    // File input
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = '.js,.ts,.py,.rb'
-    input.onchange = async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0]
-      if (file) {
-        await loadExtension(file.name)
+    try {
+      const w = window as unknown as { go: { main: { App: { LoadExtensionDialog: () => Promise<string> } } } }
+      const name = await w.go.main.App.LoadExtensionDialog()
+      if (name) {
+        await fetchExtensions()
       }
+    } catch (e) {
+      console.error('Failed to load extension:', e)
     }
-    input.click()
   }
 
   const getLevelColor = (level: string) => {
