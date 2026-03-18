@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-rod/rod"
 	"github.com/loudmumble/proteus/pkg/crawler"
 	"github.com/loudmumble/proteus/pkg/dom"
 	"github.com/loudmumble/proteus/pkg/interactsh"
@@ -1822,6 +1825,131 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 		}
 	}
 	return result, nil
+}
+
+func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) (*GUICrawlGraph, error) {
+	browser := rod.New().MustConnect()
+	defer browser.MustClose()
+
+	visited := make(map[string]bool)
+	result := &GUICrawlGraph{}
+	queue := seeds
+	depth := 0
+	formCount := 0
+
+	for depth <= maxDepth && len(result.Pages) < maxPages && len(queue) > 0 {
+		nextQueue := []string{}
+		for _, seedURL := range queue {
+			if visited[seedURL] || len(result.Pages) >= maxPages {
+				continue
+			}
+			visited[seedURL] = true
+
+			if len(scopePatterns) > 0 {
+				inScope := false
+				for _, pattern := range scopePatterns {
+					if matched, _ := regexp.MatchString(pattern, seedURL); matched {
+						inScope = true
+						break
+					}
+				}
+				if !inScope {
+					continue
+				}
+			}
+
+			page := browser.MustPage(seedURL)
+			err := page.WaitLoad()
+			if err != nil {
+				page.MustClose()
+				continue
+			}
+
+			titleVal := page.MustEval(`() => document.title`)
+			title := titleVal.String()
+			statusCode := 200
+
+			links := []string{}
+			externalLinks := []string{}
+			elements, _ := page.Elements("a[href]")
+			baseURL, _ := url.Parse(seedURL)
+			for _, el := range elements {
+				href, _ := el.Attribute("href")
+				if href == nil {
+					continue
+				}
+				resolved := resolveHref(*href, baseURL)
+				if resolved == "" {
+					continue
+				}
+				parsedResolved, _ := url.Parse(resolved)
+				if parsedResolved != nil && parsedResolved.Host != baseURL.Host {
+					externalLinks = append(externalLinks, resolved)
+				} else {
+					links = append(links, resolved)
+					if !visited[resolved] {
+						nextQueue = append(nextQueue, resolved)
+					}
+				}
+			}
+
+			forms := []crawler.FormInfo{}
+			formEls, _ := page.Elements("form")
+			for _, formEl := range formEls {
+				action, _ := formEl.Attribute("action")
+				method, _ := formEl.Attribute("method")
+				fi := crawler.FormInfo{
+					Action: safeStr(action),
+					Method: strings.ToUpper(safeStr(method)),
+				}
+				inputs, _ := formEl.Elements("input, select, textarea")
+				for _, inp := range inputs {
+					name, _ := inp.Attribute("name")
+					typ, _ := inp.Attribute("type")
+					val, _ := inp.Attribute("value")
+					fi.Fields = append(fi.Fields, crawler.FormField{
+						Name: safeStr(name), Type: safeStr(typ), Value: safeStr(val),
+					})
+				}
+				forms = append(forms, fi)
+				formCount++
+			}
+
+			crawlResult := GUICrawlResult{
+				URL: seedURL, StatusCode: statusCode, Title: title,
+				Depth: depth, Forms: forms, Links: links, ExternalLinks: externalLinks,
+			}
+			result.Pages = append(result.Pages, crawlResult)
+
+			runtime.EventsEmit(a.ctx, "crawler:page", crawlResult)
+
+			page.MustClose()
+		}
+		queue = nextQueue
+		depth++
+	}
+
+	result.TotalURLs = len(result.Pages)
+	result.FormCount = formCount
+	return result, nil
+}
+
+func resolveHref(href string, base *url.URL) string {
+	if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "javascript:") || strings.HasPrefix(href, "mailto:") {
+		return ""
+	}
+	parsed, err := url.Parse(href)
+	if err != nil {
+		return ""
+	}
+	return base.ResolveReference(parsed).String()
+}
+
+func safeStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // ========== MACROS ==========

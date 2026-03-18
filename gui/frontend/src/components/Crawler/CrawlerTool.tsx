@@ -1,6 +1,6 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import clsx from 'clsx'
-import { Bug, Play, Trash2, ExternalLink, Link, FileText, Globe, Send, Copy, Terminal, FileCode, ScanSearch, Shield, ShieldOff, ArrowLeftRight } from 'lucide-react'
+import { Bug, Play, Trash2, ExternalLink, Link, FileText, Globe, Send, Copy, Terminal, FileCode, ScanSearch, Shield, ShieldOff, ArrowLeftRight, Monitor } from 'lucide-react'
 import { useCrawlerStore, type CrawlResult } from '../../store/crawlerStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useScannerStore } from '../../store/scannerStore'
@@ -102,7 +102,7 @@ function PageDetail({ page }: { page: CrawlResult }) {
 }
 
 export function CrawlerTool() {
-  const { crawlResult, loading, error, startCrawl, clearResults } = useCrawlerStore()
+  const { crawlResult, loading, error, startCrawl, startHeadlessCrawl, clearResults, headlessMode, setHeadlessMode, subscribePageEvents } = useCrawlerStore()
 
   const [seedsInput, setSeedsInput] = useState('')
   const [maxDepth, setMaxDepth] = useState(3)
@@ -112,6 +112,11 @@ export function CrawlerTool() {
   const [excludeInput, setExcludeInput] = useState('')
   const [selectedPage, setSelectedPage] = useState<CrawlResult | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; page: CrawlResult } | null>(null)
+
+  useEffect(() => {
+    const unsub = subscribePageEvents()
+    return unsub
+  }, [subscribePageEvents])
 
   const getPageContextItems = useCallback((page: CrawlResult): ContextMenuItem[] => {
     const toast = useToastStore.getState().addToast
@@ -213,7 +218,11 @@ export function CrawlerTool() {
     const scopePatterns = scopeInput.split('\n').map((s) => s.trim()).filter(Boolean)
     const excludePatterns = excludeInput.split('\n').map((s) => s.trim()).filter(Boolean)
     setSelectedPage(null)
-    await startCrawl(seeds, maxDepth, maxPages, concurrency, scopePatterns, excludePatterns)
+    if (headlessMode) {
+      await startHeadlessCrawl(seeds, maxDepth, maxPages, scopePatterns)
+    } else {
+      await startCrawl(seeds, maxDepth, maxPages, concurrency, scopePatterns, excludePatterns)
+    }
   }
 
   const pages = crawlResult?.Pages ?? []
@@ -317,7 +326,32 @@ export function CrawlerTool() {
                 value={concurrency}
                 onChange={(e) => setConcurrency(Number(e.target.value))}
                 className="w-full accent-burp-accent"
+                disabled={headlessMode}
               />
+            </div>
+            <div>
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <div
+                  onClick={() => setHeadlessMode(!headlessMode)}
+                  className={clsx(
+                    'relative w-8 h-4 rounded-full transition-colors',
+                    headlessMode ? 'bg-burp-accent' : 'bg-burp-border'
+                  )}
+                >
+                  <div
+                    className={clsx(
+                      'absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform',
+                      headlessMode ? 'translate-x-4' : 'translate-x-0.5'
+                    )}
+                  />
+                </div>
+                <div className="flex items-center gap-1">
+                  <Monitor size={11} className={clsx(headlessMode ? 'text-burp-accent' : 'text-burp-text-muted')} />
+                  <span className={clsx('text-[10px] uppercase tracking-wider', headlessMode ? 'text-burp-accent' : 'text-burp-text-muted')}>
+                    {headlessMode ? 'Headless (JS)' : 'HTTP only'}
+                  </span>
+                </div>
+              </label>
             </div>
           </div>
 
