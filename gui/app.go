@@ -183,9 +183,10 @@ type App struct {
 	collaborator   *interactsh.Client
 	collaboratorMu sync.Mutex
 
-	domRules   []dom.Rule
-	domRulesMu sync.Mutex
-	domNextID  int
+	domRules     []dom.Rule
+	domRulesMu   sync.Mutex
+	domNextID    int
+	domRulesPath string
 }
 
 // NewApp creates a new App application struct.
@@ -283,6 +284,18 @@ func (a *App) startup(ctx context.Context) {
 
 	// Load persisted settings
 	a.settings = a.LoadSettings()
+
+	a.domRulesPath = filepath.Join(proteusDir, "dom_rules.json")
+	if loaded, err := dom.LoadRules(a.domRulesPath); err != nil {
+		runtime.LogWarningf(ctx, "Failed to load DOM rules: %v", err)
+	} else if loaded != nil {
+		a.domRules = loaded
+		for _, r := range loaded {
+			if r.ID >= a.domNextID {
+				a.domNextID = r.ID + 1
+			}
+		}
+	}
 
 	// Auto-open tracker at default path
 	trackerPath := filepath.Join(proteusDir, "tracker.db")
@@ -2293,6 +2306,7 @@ func (a *App) DomAddRule(rule dom.Rule) int {
 	a.domNextID++
 	rule.ID = a.domNextID
 	a.domRules = append(a.domRules, rule)
+	a.domSaveLocked()
 	return rule.ID
 }
 
@@ -2304,13 +2318,13 @@ func (a *App) DomUpdateRule(rule dom.Rule) error {
 	for i, r := range a.domRules {
 		if r.ID == rule.ID {
 			a.domRules[i] = rule
+			a.domSaveLocked()
 			return nil
 		}
 	}
 	return fmt.Errorf("dom rule %d not found", rule.ID)
 }
 
-// DomDeleteRule removes a DOM rule by ID.
 func (a *App) DomDeleteRule(id int) error {
 	a.domRulesMu.Lock()
 	defer a.domRulesMu.Unlock()
@@ -2318,13 +2332,13 @@ func (a *App) DomDeleteRule(id int) error {
 	for i, r := range a.domRules {
 		if r.ID == id {
 			a.domRules = append(a.domRules[:i], a.domRules[i+1:]...)
+			a.domSaveLocked()
 			return nil
 		}
 	}
 	return fmt.Errorf("dom rule %d not found", id)
 }
 
-// DomToggleRule enables or disables a DOM rule by ID.
 func (a *App) DomToggleRule(id int, enabled bool) error {
 	a.domRulesMu.Lock()
 	defer a.domRulesMu.Unlock()
@@ -2332,13 +2346,22 @@ func (a *App) DomToggleRule(id int, enabled bool) error {
 	for i, r := range a.domRules {
 		if r.ID == id {
 			a.domRules[i].Enabled = enabled
+			a.domSaveLocked()
 			return nil
 		}
 	}
 	return fmt.Errorf("dom rule %d not found", id)
 }
 
-// DomGetPresets returns all available DOM rule presets.
+func (a *App) domSaveLocked() {
+	if a.domRulesPath == "" {
+		return
+	}
+	if err := dom.SaveRules(a.domRulesPath, a.domRules); err != nil {
+		runtime.LogWarningf(a.ctx, "dom save: %v", err)
+	}
+}
+
 func (a *App) DomGetPresets() []dom.Preset {
 	return dom.GetPresets()
 }

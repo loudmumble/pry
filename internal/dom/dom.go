@@ -2,7 +2,9 @@
 package dom
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -165,17 +167,28 @@ func ExecuteRule(htmlContent string, rule Rule) (string, bool) {
 		}
 
 	case RuleReplaceElement:
-		if strings.HasPrefix(rule.CSSSelector, "#") {
-			id := rule.CSSSelector[1:]
-			// Go's regexp2 doesn't support backreferences, use a simpler approach
-			idRe := regexp.MustCompile(fmt.Sprintf(`(?is)<[a-z]+[^>]+id=["']%s["'][^>]*>.*?</[a-z]+>`, regexp.QuoteMeta(id)))
-			modifiedHTML = idRe.ReplaceAllString(htmlContent, rule.Payload)
-			modified = htmlContent != modifiedHTML
+		sel := rule.CSSSelector
+		var re *regexp.Regexp
+		if strings.HasPrefix(sel, "#") {
+			id := sel[1:]
+			re = regexp.MustCompile(fmt.Sprintf(`(?is)<[a-z]+[^>]+id=["']%s["'][^>]*>.*?</[a-z]+>`, regexp.QuoteMeta(id)))
+		} else if strings.HasPrefix(sel, ".") {
+			cls := sel[1:]
+			re = regexp.MustCompile(fmt.Sprintf(`(?is)<[a-z]+[^>]+class=["'][^"']*\b%s\b[^"']*["'][^>]*>.*?</[a-z]+>`, regexp.QuoteMeta(cls)))
+		} else {
+			re = regexp.MustCompile(fmt.Sprintf(`(?is)<%s(\s[^>]*)?>.*?</%s>`, regexp.QuoteMeta(sel), regexp.QuoteMeta(sel)))
 		}
+		modifiedHTML = re.ReplaceAllString(htmlContent, rule.Payload)
+		modified = htmlContent != modifiedHTML
 
 	case RuleInjectCSS:
 		styleTag := fmt.Sprintf("<style>%s</style>", rule.Payload)
 		modifiedHTML = strings.Replace(htmlContent, "</head>", styleTag+"</head>", 1)
+		modified = htmlContent != modifiedHTML
+
+	case RuleStripHeader:
+		headerRe := regexp.MustCompile(fmt.Sprintf(`(?im)^%s:.*\r?\n`, regexp.QuoteMeta(rule.Payload)))
+		modifiedHTML = headerRe.ReplaceAllString(htmlContent, "")
 		modified = htmlContent != modifiedHTML
 	}
 
@@ -292,11 +305,33 @@ func DetectInjectionPoints(responseBody, targetURL string) []InjectionPoint {
 	return points
 }
 
-// InjectionPoint represents a potential injection point.
 type InjectionPoint struct {
 	Type       string `json:"type"`
 	Location   string `json:"location"`
 	Parameter  string `json:"parameter,omitempty"`
 	Evidence   string `json:"evidence,omitempty"`
 	Confidence string `json:"confidence"`
+}
+
+func SaveRules(path string, rules []Rule) error {
+	data, err := json.MarshalIndent(rules, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0644)
+}
+
+func LoadRules(path string) ([]Rule, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var rules []Rule
+	if err := json.Unmarshal(data, &rules); err != nil {
+		return nil, err
+	}
+	return rules, nil
 }

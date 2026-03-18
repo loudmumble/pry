@@ -48,4 +48,6 @@ var (
 	ExecuteRule           = internal.ExecuteRule
 	ApplyRules            = internal.ApplyRules
 	DetectInjectionPoints = internal.DetectInjectionPoints
+	SaveRules             = internal.SaveRules
+	LoadRules             = internal.LoadRules
 )
