@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { ChevronDown, BookOpen, Loader2 } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
@@ -22,6 +23,8 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
   const [loading, setLoading] = useState<string | null>(null)
   const [hoveredItem, setHoveredItem] = useState<WordlistInfo | null>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number } | null>(null)
 
   useEffect(() => {
     if (!isWailsReady()) return
@@ -68,9 +71,16 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
   const categoryOrder = ['Credentials', 'Discovery', 'Injection']
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div ref={dropdownRef}>
       <button
-        onClick={() => setIsOpen(!isOpen)}
+        ref={buttonRef}
+        onClick={() => {
+          if (!isOpen && buttonRef.current) {
+            const r = buttonRef.current.getBoundingClientRect()
+            setDropdownPos({ top: r.bottom + 4, left: r.left })
+          }
+          setIsOpen(!isOpen)
+        }}
         className="burp-btn text-xs py-1 flex items-center gap-1.5"
         disabled={wordlists.length === 0}
       >
@@ -79,8 +89,21 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
         <ChevronDown size={11} className={clsx('transition-transform', isOpen && 'rotate-180')} />
       </button>
 
-      {isOpen && wordlists.length > 0 && (
-        <div className="absolute left-0 top-full mt-1 z-50 w-80 max-h-96 overflow-y-auto bg-burp-panel border border-burp-border rounded-md shadow-xl">
+      {isOpen && wordlists.length > 0 && dropdownPos && createPortal(
+        <div
+          style={{ position: 'fixed', top: dropdownPos.top, left: dropdownPos.left, zIndex: 9999 }}
+          className="w-80 max-h-96 overflow-y-auto bg-burp-panel border border-burp-border rounded-md shadow-xl"
+          ref={(el) => {
+            if (el) {
+              const handleOutside = (e: MouseEvent) => {
+                if (!el.contains(e.target as Node) && !buttonRef.current?.contains(e.target as Node)) {
+                  setIsOpen(false)
+                }
+              }
+              document.addEventListener('mousedown', handleOutside, { once: true })
+            }
+          }}
+        >
           {categoryOrder
             .filter((cat) => grouped[cat])
             .map((category) => (
@@ -117,7 +140,8 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
                 ))}
               </div>
             ))}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   )
