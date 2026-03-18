@@ -7,6 +7,7 @@ import { useRepeaterStore } from '../../store/repeaterStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { useComparerStore } from '../../store/comparerStore'
 import { changeMethodInRaw, copyAsCurl, copyAsFetch, copyAsWget, copyAsPowershell, copyAsFfuf, copyAsGobuster, copyAsPython, parseRawRequest, writeClipboard, extractUrlFromRaw } from '../../utils/copyAs'
 import { GetIntruderPositions } from '../../../wailsjs/go/main/App'
 
@@ -58,6 +59,11 @@ export function Positions() {
           useNavigationStore.getState().highlightTool('repeater')
           toast('Sent to Repeater', 'success')
         },
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(template); useNavigationStore.getState().highlightTool('comparer'); toast('Sent to Comparer', 'success') },
       },
       { label: '', action: () => {}, divider: true },
       {

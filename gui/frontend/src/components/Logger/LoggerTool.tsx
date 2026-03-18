@@ -24,6 +24,7 @@ import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { MonacoEditor } from '../Common/MonacoEditor'
@@ -208,6 +209,11 @@ export function LoggerTool() {
         label: 'Send to Scanner',
         icon: <ScanSearch size={12} />,
         action: () => { void scanURL(entry.url); highlight('scanner'); toast(`Scanning ${entry.url}`, 'info') },
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(rawReq); highlight('comparer'); toast('Sent to Comparer', 'success') },
       },
       { label: '', action: () => {}, divider: true },
       {

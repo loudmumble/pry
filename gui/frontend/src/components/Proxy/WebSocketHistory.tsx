@@ -1,11 +1,12 @@
 import { useEffect, useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio, Copy, FileJson, Send, ExternalLink, Shield, ShieldOff } from 'lucide-react'
+import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio, Copy, FileJson, Send, ExternalLink, Shield, ShieldOff, ArrowLeftRight } from 'lucide-react'
 import { useWebSocketStore, type WSFrame } from '../../store/websocketStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { writeClipboard } from '../../utils/copyAs'
@@ -171,6 +172,12 @@ export function WebSocketHistory() {
           writeClipboard(json)
           toast('Copied as JSON', 'success')
         },
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(payload); highlight('comparer'); toast('Sent to Comparer', 'success') },
+        disabled: !payload,
       },
       { label: '', action: () => {}, divider: true },
       {

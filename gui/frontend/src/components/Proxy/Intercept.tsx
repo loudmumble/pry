@@ -7,6 +7,7 @@ import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
@@ -247,6 +248,11 @@ export function Intercept() {
           toast('Sent to Scanner', 'success')
         },
       },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(raw); highlight('comparer'); toast('Sent to Comparer', 'success') },
+      },
       { label: '', action: () => {}, divider: true },
       {
         label: 'Copy URL',
@@ -415,6 +421,11 @@ export function Intercept() {
         label: 'Copy response',
         icon: <Copy size={12} />,
         action: () => { writeClipboard(raw); toast('Response copied', 'success') },
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(raw); useNavigationStore.getState().highlightTool('comparer'); toast('Sent to Comparer', 'success') },
       },
       {
         label: 'Copy URL',

@@ -1,9 +1,10 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import clsx from 'clsx'
 import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed, Send, Terminal } from 'lucide-react'
 import { CompareText } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
@@ -12,6 +13,17 @@ import { parseRawRequest, writeClipboard, extractUrlFromRaw } from '../../utils/
 export function ComparerTool() {
   const [textA, setTextA] = useState('')
   const [textB, setTextB] = useState('')
+
+  useEffect(() => {
+    const pending = useComparerStore.getState()
+    if (pending.textA) setTextA(pending.consumeTextA())
+    if (pending.textB) setTextB(pending.consumeTextB())
+    const unsub = useComparerStore.subscribe((state) => {
+      if (state.textA) setTextA(state.consumeTextA())
+      if (state.textB) setTextB(state.consumeTextB())
+    })
+    return unsub
+  }, [])
   const [diffMode, setDiffMode] = useState<'words' | 'bytes'>('words')
   const [chunks, setChunks] = useState<main.DiffChunk[]>([])
   const [loading, setLoading] = useState(false)

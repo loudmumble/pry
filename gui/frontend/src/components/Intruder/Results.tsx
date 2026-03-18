@@ -32,6 +32,7 @@ import {
   extractUrlFromRaw,
   changeMethodInRaw,
 } from '../../utils/copyAs'
+import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 
 export function Results() {
@@ -75,6 +76,14 @@ export function Results() {
             highlight('scanner')
             toast('Sent to Scanner', 'success')
           }
+        },
+        disabled: !result.request,
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => {
+          if (result.request) { useComparerStore.getState().setTextA(result.request); highlight('comparer'); toast('Sent to Comparer', 'success') }
         },
         disabled: !result.request,
       },

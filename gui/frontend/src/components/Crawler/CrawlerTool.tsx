@@ -1,15 +1,17 @@
 import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { Bug, Play, Trash2, ExternalLink, Link, FileText, Globe, Send, Copy, Terminal, ScanSearch, Shield, ShieldOff } from 'lucide-react'
+import { Bug, Play, Trash2, ExternalLink, Link, FileText, Globe, Send, Copy, Terminal, FileCode, ScanSearch, Shield, ShieldOff, ArrowLeftRight } from 'lucide-react'
 import { useCrawlerStore, type CrawlResult } from '../../store/crawlerStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useScannerStore } from '../../store/scannerStore'
+import { useIntruderStore } from '../../store/intruderStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { copyAsCurl, writeClipboard } from '../../utils/copyAs'
+import { copyAsCurl, copyAsFetch, copyAsWget, copyAsPowershell, copyAsPython, writeClipboard } from '../../utils/copyAs'
 
 function StatusCodeColor(code: number): string {
   if (code >= 500) return 'text-burp-status-5xx'
@@ -115,6 +117,7 @@ export function CrawlerTool() {
     const toast = useToastStore.getState().addToast
     const highlight = useNavigationStore.getState().highlightTool
     const { addTab: addRepeaterTab } = useRepeaterStore.getState()
+    const { setTemplate: setIntruderTemplate } = useIntruderStore.getState()
     const { scanURL } = useScannerStore.getState()
     let pathname = '/'
     let host = ''
@@ -143,6 +146,16 @@ export function CrawlerTool() {
           toast(`Scanning ${page.URL}`, 'info')
         },
       },
+      {
+        label: 'Send to Intruder',
+        icon: <ExternalLink size={12} />,
+        action: () => { setIntruderTemplate(rawReq); highlight('intruder'); toast('Sent to Intruder', 'success') },
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(rawReq); highlight('comparer'); toast('Sent to Comparer', 'success') },
+      },
       { label: '', action: () => {}, divider: true },
       {
         label: 'Copy URL',
@@ -153,6 +166,26 @@ export function CrawlerTool() {
         label: 'Copy as curl',
         icon: <Terminal size={12} />,
         action: () => { writeClipboard(copyAsCurl('GET', page.URL)); toast('Copied as curl', 'success') },
+      },
+      {
+        label: 'Copy as fetch',
+        icon: <Globe size={12} />,
+        action: () => { writeClipboard(copyAsFetch('GET', page.URL)); toast('Copied as fetch', 'success') },
+      },
+      {
+        label: 'Copy as wget',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsWget(page.URL)); toast('Copied as wget', 'success') },
+      },
+      {
+        label: 'Copy as PowerShell',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsPowershell('GET', page.URL)); toast('Copied as PowerShell', 'success') },
+      },
+      {
+        label: 'Copy as Python',
+        icon: <FileCode size={12} />,
+        action: () => { writeClipboard(copyAsPython('GET', page.URL)); toast('Copied as Python', 'success') },
       },
       { label: '', action: () => {}, divider: true },
       {

@@ -15,6 +15,7 @@ import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
@@ -233,6 +234,11 @@ export function HttpHistory() {
         label: 'Send to Scanner',
         icon: <ScanSearch size={12} />,
         action: () => { void scanURL(url); highlight('scanner'); toast(`Scanning ${url}`, 'info') },
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(getEntryRawRequest(entry)); highlight('comparer'); toast('Sent to Comparer', 'success') },
       },
       { label: '', action: () => {}, divider: true },
       {

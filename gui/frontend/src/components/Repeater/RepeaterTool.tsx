@@ -6,6 +6,7 @@ import { useIntruderStore } from '../../store/intruderStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { StatusBadge } from '../Common/StatusBadge'
@@ -187,6 +188,11 @@ export function RepeaterTool() {
         label: 'Send to Scanner',
         icon: <ScanSearch size={12} />,
         action: () => { void scan(parsed.url); highlight('scanner'); toast('Sent to Scanner', 'success') },
+      },
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().setTextA(tab.rawRequest); highlight('comparer'); toast('Sent to Comparer', 'success') },
       },
       { label: '', action: () => {}, divider: true },
       {
