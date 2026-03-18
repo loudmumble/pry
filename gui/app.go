@@ -283,6 +283,16 @@ func (a *App) startup(ctx context.Context) {
 
 	// Load persisted settings
 	a.settings = a.LoadSettings()
+
+	// Auto-open tracker at default path
+	trackerPath := filepath.Join(proteusDir, "tracker.db")
+	t, err := tracker.OpenTracker(trackerPath)
+	if err != nil {
+		runtime.LogWarningf(ctx, "Failed to auto-open tracker: %v", err)
+	} else {
+		a.tracker = t
+		runtime.LogInfof(ctx, "Tracker auto-opened at %s", trackerPath)
+	}
 }
 
 // shutdown is called when the app is closing.
@@ -969,6 +979,7 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 	for _, f := range findings {
 		runtime.EventsEmit(a.ctx, "scanner:finding", f)
 		a.persistFinding(f, "active")
+		a.importFindingToTracker(f)
 	}
 
 	a.logger.Log(logger.LogEntry{
@@ -1007,6 +1018,28 @@ func (a *App) persistFinding(f scanner.Finding, source string) {
 		source,
 	); err != nil {
 		runtime.LogErrorf(a.ctx, "persist finding: %v", err)
+	}
+}
+
+func (a *App) importFindingToTracker(f scanner.Finding) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return
+	}
+	issue := tracker.Issue{
+		CheckName:   f.CheckName,
+		Severity:    string(f.Severity),
+		Confidence:  "certain",
+		URL:         f.URL,
+		Parameter:   f.Parameter,
+		Payload:     f.Payload,
+		Evidence:    f.Evidence,
+		Description: f.Description,
+	}
+	if err := t.CreateIssue(issue); err != nil {
+		runtime.LogWarningf(a.ctx, "tracker import: %v", err)
 	}
 }
 

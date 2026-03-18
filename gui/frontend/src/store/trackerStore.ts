@@ -2,34 +2,37 @@ import { create } from 'zustand'
 import { isWailsReady } from './wailsEnv'
 
 export type IssueStatus =
-  | 'open'
+  | 'new'
   | 'confirmed'
-  | 'in_progress'
-  | 'remediated'
-  | 'closed'
   | 'false_positive'
+  | 'fixed'
+  | 'accepted'
+  | 'retest'
 
 export interface Issue {
-  ID: string
-  Title: string
-  Severity: string
-  Status: IssueStatus
-  URL: string
-  Description: string
-  Evidence: string
-  Remediation: string
-  FalsePositive: boolean
-  FPReason: string
-  Notes: string
-  CreatedAt: string
-  UpdatedAt: string
+  id: string
+  check_name: string
+  severity: string
+  confidence: string
+  url: string
+  parameter: string
+  payload: string
+  evidence: string
+  description: string
+  status: IssueStatus
+  notes: string
+  tags: string[]
+  created_at: string
+  updated_at: string
+  request_id: string
 }
 
 export interface IssueFilter {
-  Severity: string
-  Status: IssueStatus | ''
-  URL: string
-  FalsePositiveOnly: boolean
+  severity: string
+  status: IssueStatus | ''
+  url_pattern: string
+  check_name: string
+  tag: string
 }
 
 interface TrackerGoApp {
@@ -74,10 +77,11 @@ interface TrackerStore {
 }
 
 const defaultFilter: IssueFilter = {
-  Severity: '',
-  Status: '',
-  URL: '',
-  FalsePositiveOnly: false,
+  severity: '',
+  status: '',
+  url_pattern: '',
+  check_name: '',
+  tag: '',
 }
 
 export const useTrackerStore = create<TrackerStore>((set, get) => ({
@@ -86,8 +90,8 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
   filter: defaultFilter,
   countByStatus: {},
   countBySeverity: {},
-  dbPath: '',
-  dbOpen: false,
+  dbPath: '~/.proteus/tracker.db',
+  dbOpen: true,
   loading: false,
   error: null,
 

@@ -11,25 +11,25 @@ import { Modal } from '../Common/Modal'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { writeClipboard } from '../../utils/copyAs'
 
-const STATUSES: IssueStatus[] = ['open', 'confirmed', 'in_progress', 'remediated', 'closed', 'false_positive']
+const STATUSES: IssueStatus[] = ['new', 'confirmed', 'false_positive', 'fixed', 'accepted', 'retest']
 const SEVERITIES = ['', 'critical', 'high', 'medium', 'low', 'info']
 
 const statusLabel: Record<IssueStatus, string> = {
-  open: 'Open',
+  new: 'New',
   confirmed: 'Confirmed',
-  in_progress: 'In Progress',
-  remediated: 'Remediated',
-  closed: 'Closed',
   false_positive: 'False Positive',
+  fixed: 'Fixed',
+  accepted: 'Accepted',
+  retest: 'Retest',
 }
 
 const statusColor: Record<IssueStatus, string> = {
-  open: 'text-burp-status-4xx',
+  new: 'text-burp-status-4xx',
   confirmed: 'text-burp-status-5xx',
-  in_progress: 'text-burp-status-3xx',
-  remediated: 'text-burp-status-2xx',
-  closed: 'text-burp-text-muted',
   false_positive: 'text-burp-text-muted',
+  fixed: 'text-burp-status-2xx',
+  accepted: 'text-burp-status-3xx',
+  retest: 'text-burp-method-put',
 }
 
 function IssueRow({ issue, selected, onClick, onContextMenu }: { issue: Issue; selected: boolean; onClick: () => void; onContextMenu?: (e: React.MouseEvent) => void }) {
@@ -43,17 +43,17 @@ function IssueRow({ issue, selected, onClick, onContextMenu }: { issue: Issue; s
       )}
     >
       <td className="px-3 py-1.5">
-        <SeverityBadge severity={issue.Severity} />
+        <SeverityBadge severity={issue.severity} />
       </td>
-      <td className="px-3 py-1.5 text-xs text-burp-text max-w-[200px] truncate">{issue.Title}</td>
-      <td className="px-3 py-1.5 text-xs font-mono text-burp-text-muted max-w-[160px] truncate">{issue.URL}</td>
+      <td className="px-3 py-1.5 text-xs text-burp-text max-w-[200px] truncate">{issue.check_name}</td>
+      <td className="px-3 py-1.5 text-xs font-mono text-burp-text-muted max-w-[160px] truncate">{issue.url}</td>
       <td className="px-3 py-1.5">
-        <span className={clsx('text-[10px] font-semibold uppercase', statusColor[issue.Status])}>
-          {statusLabel[issue.Status]}
+        <span className={clsx('text-[10px] font-semibold uppercase', statusColor[issue.status])}>
+          {statusLabel[issue.status]}
         </span>
       </td>
       <td className="px-3 py-1.5 text-[10px] text-burp-text-muted">
-        {issue.CreatedAt ? new Date(issue.CreatedAt).toLocaleDateString() : '—'}
+        {issue.created_at ? new Date(issue.created_at).toLocaleDateString() : '—'}
       </td>
     </tr>
   )
@@ -63,9 +63,9 @@ function IssueDetail({ issue }: { issue: Issue }) {
   const { updateStatus, markFP } = useTrackerStore()
   const [showUpdateModal, setShowUpdateModal] = useState(false)
   const [showFPModal, setShowFPModal] = useState(false)
-  const [newStatus, setNewStatus] = useState<IssueStatus>(issue.Status)
-  const [notes, setNotes] = useState(issue.Notes || '')
-  const [fpReason, setFpReason] = useState(issue.FPReason || '')
+  const [newStatus, setNewStatus] = useState<IssueStatus>(issue.status)
+  const [notes, setNotes] = useState(issue.notes || '')
+  const [fpReason, setFpReason] = useState(issue.notes || '')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     description: true,
     evidence: false,
@@ -80,13 +80,13 @@ function IssueDetail({ issue }: { issue: Issue }) {
       <div className="p-4 space-y-4">
         {/* Header */}
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-burp-text-bright">{issue.Title}</h2>
+          <h2 className="text-sm font-semibold text-burp-text-bright">{issue.check_name}</h2>
           <div className="flex items-center gap-3">
-            <SeverityBadge severity={issue.Severity} />
-            <span className={clsx('text-[10px] font-semibold uppercase', statusColor[issue.Status])}>
-              {statusLabel[issue.Status]}
+            <SeverityBadge severity={issue.severity} />
+            <span className={clsx('text-[10px] font-semibold uppercase', statusColor[issue.status])}>
+              {statusLabel[issue.status]}
             </span>
-            {issue.FalsePositive && (
+            {(issue.status === 'false_positive') && (
               <span className="text-[10px] bg-burp-text-muted/20 text-burp-text-muted px-1.5 py-0.5 rounded">FP</span>
             )}
           </div>
@@ -96,7 +96,7 @@ function IssueDetail({ issue }: { issue: Issue }) {
         <div>
           <div className="text-[10px] text-burp-text-muted uppercase tracking-wider mb-1">URL</div>
           <p className="text-xs font-mono text-burp-text bg-burp-bg border border-burp-border rounded px-2 py-1 break-all">
-            {issue.URL}
+            {issue.url}
           </p>
         </div>
 
@@ -108,7 +108,7 @@ function IssueDetail({ issue }: { issue: Issue }) {
           >
             <RefreshCw size={12} /> Update Status
           </button>
-          {!issue.FalsePositive && (
+          {!(issue.status === 'false_positive') && (
             <button
               onClick={() => setShowFPModal(true)}
               className="burp-btn text-xs py-1 flex items-center gap-1.5"
@@ -120,9 +120,9 @@ function IssueDetail({ issue }: { issue: Issue }) {
 
         {/* Collapsible sections */}
         {[
-          { key: 'description', label: 'Description', content: issue.Description },
-          { key: 'evidence', label: 'Evidence', content: issue.Evidence, mono: true },
-          { key: 'remediation', label: 'Remediation', content: issue.Remediation },
+          { key: 'description', label: 'Description', content: issue.description },
+          { key: 'evidence', label: 'Evidence', content: issue.evidence, mono: true },
+          { key: 'payload', label: 'Payload', content: issue.payload, mono: true },
         ].map(({ key, label, content, mono }) => (
           <div key={key}>
             <button
@@ -145,10 +145,10 @@ function IssueDetail({ issue }: { issue: Issue }) {
           </div>
         ))}
 
-        {issue.Notes && (
+        {issue.notes && (
           <div>
             <div className="text-[10px] text-burp-text-muted uppercase tracking-wider mb-1">Notes</div>
-            <p className="text-xs text-burp-text italic">{issue.Notes}</p>
+            <p className="text-xs text-burp-text italic">{issue.notes}</p>
           </div>
         )}
       </div>
@@ -182,7 +182,7 @@ function IssueDetail({ issue }: { issue: Issue }) {
             <button onClick={() => setShowUpdateModal(false)} className="burp-btn text-xs py-1">Cancel</button>
             <button
               onClick={async () => {
-                await updateStatus(issue.ID, newStatus, notes)
+                await updateStatus(issue.id, newStatus, notes)
                 setShowUpdateModal(false)
               }}
               className="burp-btn-accent text-xs py-1"
@@ -210,7 +210,7 @@ function IssueDetail({ issue }: { issue: Issue }) {
             <button onClick={() => setShowFPModal(false)} className="burp-btn text-xs py-1">Cancel</button>
             <button
               onClick={async () => {
-                await markFP(issue.ID, fpReason)
+                await markFP(issue.id, fpReason)
                 setShowFPModal(false)
               }}
               className="burp-btn text-xs py-1 text-burp-status-3xx border border-burp-status-3xx/40 hover:bg-burp-status-3xx/10"
@@ -256,7 +256,7 @@ export function TrackerTool() {
     let pathname = '/'
     let host = ''
     try {
-      const parsed = new URL(issue.URL)
+      const parsed = new URL(issue.url)
       pathname = parsed.pathname
       host = parsed.host
     } catch { /* use defaults */ }
@@ -265,14 +265,14 @@ export function TrackerTool() {
       {
         label: 'Copy URL',
         icon: <Copy size={12} />,
-        action: () => { writeClipboard(issue.URL); toast('URL copied', 'success') },
+        action: () => { writeClipboard(issue.url); toast('URL copied', 'success') },
       },
       { label: '', action: () => {}, divider: true },
       {
         label: 'Send to Repeater',
         icon: <Send size={12} />,
         action: () => {
-          addRepeaterTab({ rawRequest: rawReq, url: issue.URL, method: 'GET' })
+          addRepeaterTab({ rawRequest: rawReq, url: issue.url, method: 'GET' })
           highlight('repeater')
           toast('Sent to Repeater', 'success')
         },
@@ -281,9 +281,9 @@ export function TrackerTool() {
         label: 'Send to Scanner',
         icon: <ScanSearch size={12} />,
         action: () => {
-          void scanURL(issue.URL)
+          void scanURL(issue.url)
           highlight('scanner')
-          toast(`Scanning ${issue.URL}`, 'info')
+          toast(`Scanning ${issue.url}`, 'info')
         },
       },
     ]
@@ -337,8 +337,8 @@ export function TrackerTool() {
           <>
             {/* Severity filter */}
             <select
-              value={filter.Severity}
-              onChange={(e) => { setFilter({ Severity: e.target.value }); listIssues() }}
+              value={filter.severity}
+              onChange={(e) => { setFilter({ severity: e.target.value }); listIssues() }}
               className="burp-input text-xs py-1 w-24"
             >
               {SEVERITIES.map((s) => (
@@ -348,8 +348,8 @@ export function TrackerTool() {
 
             {/* Status filter */}
             <select
-              value={filter.Status}
-              onChange={(e) => { setFilter({ Status: e.target.value as IssueStatus | '' }); listIssues() }}
+              value={filter.status}
+              onChange={(e) => { setFilter({ status: e.target.value as IssueStatus | '' }); listIssues() }}
               className="burp-input text-xs py-1 w-28"
             >
               <option value="">All Status</option>
@@ -442,10 +442,10 @@ export function TrackerTool() {
                   <tbody>
                     {issues.map((issue) => (
                       <IssueRow
-                        key={issue.ID}
+                        key={issue.id}
                         issue={issue}
-                        selected={selectedIssue?.ID === issue.ID}
-                        onClick={() => setSelectedIssue(selectedIssue?.ID === issue.ID ? null : issue)}
+                        selected={selectedIssue?.id === issue.id}
+                        onClick={() => setSelectedIssue(selectedIssue?.id === issue.id ? null : issue)}
                         onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, issue }) }}
                       />
                     ))}
