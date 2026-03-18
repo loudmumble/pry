@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import { ChevronDown, BookOpen, Loader2 } from 'lucide-react'
-import { useIntruderStore } from '../../store/intruderStore'
+import { ChevronDown, BookOpen, Loader2, Plus, X } from 'lucide-react'
+import { useIntruderStore, type ProcessingRuleConfig, type GrepExtractConfig } from '../../store/intruderStore'
 import { GetWordlists, GetWordlistContent } from '../../../wailsjs/go/main/App'
 import { isWailsReady } from '../../store/wailsEnv'
 
@@ -147,6 +147,98 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
   )
 }
 
+const PAYLOAD_TYPES = [
+  { value: 'list', label: 'Simple List' },
+  { value: 'numbers', label: 'Numbers' },
+  { value: 'dates', label: 'Dates' },
+  { value: 'bruteforce', label: 'Brute Force' },
+  { value: 'usernames', label: 'Usernames' },
+  { value: 'null_payloads', label: 'Null Payloads' },
+] as const
+
+const RULE_TYPES: { value: ProcessingRuleConfig['type']; label: string }[] = [
+  { value: 'prefix', label: 'Add prefix' },
+  { value: 'suffix', label: 'Add suffix' },
+  { value: 'match_replace', label: 'Match / Replace' },
+  { value: 'encode', label: 'Encode' },
+  { value: 'decode', label: 'Decode' },
+  { value: 'hash', label: 'Hash' },
+  { value: 'skip_if_matches', label: 'Skip if matches' },
+  { value: 'url_encode', label: 'URL-encode' },
+]
+
+const ENCODE_OPTIONS = ['base64', 'url', 'hex', 'html']
+const HASH_OPTIONS = ['md5', 'sha1', 'sha256', 'sha512']
+
+function computePayloadCount(activeSet: ReturnType<typeof useIntruderStore.getState>['payloadSets'][0]): number {
+  switch (activeSet.type) {
+    case 'list':
+      return activeSet.payloads.split('\n').filter(Boolean).length
+    case 'numbers': {
+      if (activeSet.numberStep <= 0) return 0
+      return Math.max(0, Math.floor((activeSet.numberTo - activeSet.numberFrom) / activeSet.numberStep) + 1)
+    }
+    case 'dates': {
+      const from = new Date(activeSet.dateFrom + 'T00:00:00')
+      const to = new Date(activeSet.dateTo + 'T00:00:00')
+      if (isNaN(from.getTime()) || isNaN(to.getTime())) return 0
+      const diffDays = Math.floor((to.getTime() - from.getTime()) / 86400000)
+      return Math.max(0, Math.floor(diffDays / Math.max(1, activeSet.dateStep)) + 1)
+    }
+    case 'bruteforce': {
+      const charLen = activeSet.bruteCharset.length
+      if (charLen === 0) return 0
+      let total = 0
+      for (let i = activeSet.bruteMinLength; i <= activeSet.bruteMaxLength; i++) {
+        total += Math.pow(charLen, i)
+      }
+      return total
+    }
+    case 'usernames':
+      return (activeSet.usernameFirst.trim() && activeSet.usernameLast.trim()) ? 14 : 0
+    case 'null_payloads':
+      return Math.max(0, activeSet.nullCount)
+  }
+}
+
+function computeUsernamePreview(first: string, last: string): string[] {
+  const f = first.toLowerCase().trim()
+  const l = last.toLowerCase().trim()
+  if (!f || !l) return []
+  const fi = f[0]
+  return [
+    f, l,
+    `${f}.${l}`, `${l}.${f}`,
+    `${fi}${l}`, `${l}${fi}`,
+    `${fi}.${l}`, `${l}.${fi}`,
+    `${f}_${l}`, `${l}_${f}`,
+    `${f}${l}`, `${l}${f}`,
+    `${f}-${l}`, `${l}-${f}`,
+  ]
+}
+
+function computeBrutePreview(charset: string, minLen: number, maxLen: number): string[] {
+  const chars = charset.split('')
+  if (chars.length === 0) return []
+  const results: string[] = []
+  const generate = (targetLen: number, current: string) => {
+    if (results.length >= 100) return
+    if (current.length === targetLen) {
+      results.push(current)
+      return
+    }
+    for (const c of chars) {
+      if (results.length >= 100) return
+      generate(targetLen, current + c)
+    }
+  }
+  for (let len = minLen; len <= maxLen; len++) {
+    generate(len, '')
+    if (results.length >= 100) break
+  }
+  return results
+}
+
 export function Payloads() {
   const {
     payloadSets,
@@ -164,13 +256,48 @@ export function Payloads() {
 
   if (!activeSet) return null
 
-  const payloadCount =
-    activeSet.type === 'list'
-      ? activeSet.payloads.split('\n').filter(Boolean).length
-      : Math.max(0, Math.ceil((activeSet.numberTo - activeSet.numberFrom) / activeSet.numberStep + 1))
+  const payloadCount = computePayloadCount(activeSet)
+
+  const usernamePreview = useMemo(
+    () => activeSet.type === 'usernames' ? computeUsernamePreview(activeSet.usernameFirst, activeSet.usernameLast) : [],
+    [activeSet.type, activeSet.usernameFirst, activeSet.usernameLast],
+  )
+
+  const brutePreview = useMemo(
+    () => activeSet.type === 'bruteforce' ? computeBrutePreview(activeSet.bruteCharset, activeSet.bruteMinLength, activeSet.bruteMaxLength) : [],
+    [activeSet.type, activeSet.bruteCharset, activeSet.bruteMinLength, activeSet.bruteMaxLength],
+  )
 
   const updateActive = (updates: Partial<typeof activeSet>) => {
     updatePayloadSet(activeIdx, updates)
+  }
+
+  const addProcessingRule = () => {
+    updateActive({ processingRules: [...activeSet.processingRules, { type: 'prefix', value: '' }] })
+  }
+
+  const updateProcessingRule = (ruleIdx: number, updates: Partial<ProcessingRuleConfig>) => {
+    const newRules = [...activeSet.processingRules]
+    newRules[ruleIdx] = { ...newRules[ruleIdx], ...updates }
+    updateActive({ processingRules: newRules })
+  }
+
+  const removeProcessingRule = (ruleIdx: number) => {
+    updateActive({ processingRules: activeSet.processingRules.filter((_, i) => i !== ruleIdx) })
+  }
+
+  const addGrepExtract = () => {
+    updateActive({ grepExtracts: [...activeSet.grepExtracts, { name: '', pattern: '', isRegex: false, group: 0 }] })
+  }
+
+  const updateGrepExtract = (idx: number, updates: Partial<GrepExtractConfig>) => {
+    const newExtracts = [...activeSet.grepExtracts]
+    newExtracts[idx] = { ...newExtracts[idx], ...updates }
+    updateActive({ grepExtracts: newExtracts })
+  }
+
+  const removeGrepExtract = (idx: number) => {
+    updateActive({ grepExtracts: activeSet.grepExtracts.filter((_, i) => i !== idx) })
   }
 
   return (
@@ -204,34 +331,25 @@ export function Payloads() {
 
       <section>
         <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Payload Type</h3>
-        <div className="flex gap-3">
-          <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
-            <input
-              type="radio"
-              name={`payloadType-${activeIdx}`}
-              value="list"
-              checked={activeSet.type === 'list'}
-              onChange={() => updateActive({ type: 'list' })}
-              className="accent-burp-accent"
-            />
-            Simple List
-          </label>
-          <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
-            <input
-              type="radio"
-              name={`payloadType-${activeIdx}`}
-              value="numbers"
-              checked={activeSet.type === 'numbers'}
-              onChange={() => updateActive({ type: 'numbers' })}
-              className="accent-burp-accent"
-            />
-            Numbers
-          </label>
+        <div className="grid grid-cols-3 gap-2">
+          {PAYLOAD_TYPES.map((pt) => (
+            <label key={pt.value} className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+              <input
+                type="radio"
+                name={`payloadType-${activeIdx}`}
+                value={pt.value}
+                checked={activeSet.type === pt.value}
+                onChange={() => updateActive({ type: pt.value })}
+                className="accent-burp-accent"
+              />
+              {pt.label}
+            </label>
+          ))}
         </div>
       </section>
 
       <section>
-        {activeSet.type === 'list' ? (
+        {activeSet.type === 'list' && (
           <div>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-semibold text-burp-text-bright">Payload List</h3>
@@ -266,9 +384,14 @@ export function Payloads() {
               <button onClick={() => updateActive({ payloads: '' })} className="burp-btn text-xs py-1">Clear</button>
             </div>
           </div>
-        ) : (
+        )}
+
+        {activeSet.type === 'numbers' && (
           <div>
-            <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Number Range</h3>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Number Range</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs text-burp-text-muted mb-1">From</label>
@@ -298,9 +421,197 @@ export function Payloads() {
                 />
               </div>
             </div>
-            <div className="mt-2 text-xs text-burp-text-muted">
-              Total: {payloadCount} payloads
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Format</label>
+                <select
+                  value={activeSet.numberFormat}
+                  onChange={(e) => updateActive({ numberFormat: e.target.value as 'decimal' | 'hex' | 'octal' })}
+                  className="burp-input w-full text-xs"
+                >
+                  <option value="decimal">Decimal</option>
+                  <option value="hex">Hex</option>
+                  <option value="octal">Octal</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Min integer length (zero-pad)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={activeSet.numberMinLength}
+                  onChange={(e) => updateActive({ numberMinLength: Number(e.target.value) })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
             </div>
+          </div>
+        )}
+
+        {activeSet.type === 'dates' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Date Range</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">From</label>
+                <input
+                  type="date"
+                  value={activeSet.dateFrom}
+                  onChange={(e) => updateActive({ dateFrom: e.target.value })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">To</label>
+                <input
+                  type="date"
+                  value={activeSet.dateTo}
+                  onChange={(e) => updateActive({ dateTo: e.target.value })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Step (days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={activeSet.dateStep}
+                  onChange={(e) => updateActive({ dateStep: Math.max(1, Number(e.target.value)) })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Format (Go style)</label>
+                <input
+                  type="text"
+                  value={activeSet.dateFormat}
+                  onChange={(e) => updateActive({ dateFormat: e.target.value })}
+                  className="burp-input w-full text-xs font-mono"
+                  placeholder="2006-01-02"
+                />
+              </div>
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-2">
+              Go reference format: 2006=year, 01=month, 02=day
+            </p>
+          </div>
+        )}
+
+        {activeSet.type === 'bruteforce' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Brute Force</h3>
+              <span className="text-xs text-burp-text-muted">
+                {payloadCount > 100000 ? `${payloadCount.toLocaleString()} (limited to 100k)` : `${payloadCount.toLocaleString()} payloads`}
+              </span>
+            </div>
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Character set</label>
+              <input
+                type="text"
+                value={activeSet.bruteCharset}
+                onChange={(e) => updateActive({ bruteCharset: e.target.value })}
+                className="burp-input w-full text-xs font-mono"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Min length</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={activeSet.bruteMinLength}
+                  onChange={(e) => updateActive({ bruteMinLength: Math.max(1, Number(e.target.value)) })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Max length</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={activeSet.bruteMaxLength}
+                  onChange={(e) => updateActive({ bruteMaxLength: Math.max(1, Number(e.target.value)) })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
+            </div>
+            {brutePreview.length > 0 && (
+              <div className="mt-3">
+                <label className="block text-xs text-burp-text-muted mb-1">
+                  Preview (first {Math.min(brutePreview.length, 100)}{payloadCount > 100 ? ` of ${payloadCount.toLocaleString()}` : ''})
+                </label>
+                <div className="burp-input w-full h-24 text-xs font-mono overflow-y-auto whitespace-pre">
+                  {brutePreview.join('\n')}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeSet.type === 'usernames' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Username Generator</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">First name</label>
+                <input
+                  type="text"
+                  value={activeSet.usernameFirst}
+                  onChange={(e) => updateActive({ usernameFirst: e.target.value })}
+                  className="burp-input w-full text-xs"
+                  placeholder="John"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Last name</label>
+                <input
+                  type="text"
+                  value={activeSet.usernameLast}
+                  onChange={(e) => updateActive({ usernameLast: e.target.value })}
+                  className="burp-input w-full text-xs"
+                  placeholder="Doe"
+                />
+              </div>
+            </div>
+            {usernamePreview.length > 0 && (
+              <div className="mt-3">
+                <label className="block text-xs text-burp-text-muted mb-1">Generated variants ({usernamePreview.length})</label>
+                <div className="burp-input w-full h-40 text-xs font-mono overflow-y-auto whitespace-pre">
+                  {usernamePreview.join('\n')}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeSet.type === 'null_payloads' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Null Payloads</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Number of payloads</label>
+              <input
+                type="number"
+                min={1}
+                value={activeSet.nullCount}
+                onChange={(e) => updateActive({ nullCount: Math.max(1, Number(e.target.value)) })}
+                className="burp-input w-full text-xs"
+              />
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-2">
+              Sends empty payloads. Useful for timing-based attacks, testing rate limiting, or session analysis where the payload position is replaced with an empty string.
+            </p>
           </div>
         )}
       </section>
@@ -308,6 +619,111 @@ export function Payloads() {
       <section>
         <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Payload Processing</h3>
         <div className="space-y-2">
+          {activeSet.processingRules.map((rule, ruleIdx) => (
+            <div key={ruleIdx} className="flex items-start gap-2 p-2 bg-burp-bg/50 rounded border border-burp-border/50">
+              <select
+                value={rule.type}
+                onChange={(e) => {
+                  const newType = e.target.value as ProcessingRuleConfig['type']
+                  const defaults: Record<string, string> = {
+                    prefix: '', suffix: '', match_replace: '', encode: 'base64',
+                    decode: 'base64', hash: 'md5', skip_if_matches: '', url_encode: '',
+                  }
+                  updateProcessingRule(ruleIdx, { type: newType, value: defaults[newType] || '', matchPattern: '' })
+                }}
+                className="burp-input text-xs shrink-0 w-36"
+              >
+                {RULE_TYPES.map((rt) => (
+                  <option key={rt.value} value={rt.value}>{rt.label}</option>
+                ))}
+              </select>
+
+              <div className="flex-1 flex items-center gap-2 min-w-0">
+                {(rule.type === 'prefix' || rule.type === 'suffix') && (
+                  <input
+                    type="text"
+                    value={rule.value}
+                    onChange={(e) => updateProcessingRule(ruleIdx, { value: e.target.value })}
+                    className="burp-input text-xs flex-1"
+                    placeholder={rule.type === 'prefix' ? 'Prefix text...' : 'Suffix text...'}
+                  />
+                )}
+
+                {rule.type === 'match_replace' && (
+                  <>
+                    <input
+                      type="text"
+                      value={rule.matchPattern || ''}
+                      onChange={(e) => updateProcessingRule(ruleIdx, { matchPattern: e.target.value })}
+                      className="burp-input text-xs flex-1"
+                      placeholder="Match pattern..."
+                    />
+                    <input
+                      type="text"
+                      value={rule.value}
+                      onChange={(e) => updateProcessingRule(ruleIdx, { value: e.target.value })}
+                      className="burp-input text-xs flex-1"
+                      placeholder="Replace with..."
+                    />
+                  </>
+                )}
+
+                {(rule.type === 'encode' || rule.type === 'decode') && (
+                  <select
+                    value={rule.value}
+                    onChange={(e) => updateProcessingRule(ruleIdx, { value: e.target.value })}
+                    className="burp-input text-xs flex-1"
+                  >
+                    {ENCODE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                )}
+
+                {rule.type === 'hash' && (
+                  <select
+                    value={rule.value}
+                    onChange={(e) => updateProcessingRule(ruleIdx, { value: e.target.value })}
+                    className="burp-input text-xs flex-1"
+                  >
+                    {HASH_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                )}
+
+                {rule.type === 'skip_if_matches' && (
+                  <input
+                    type="text"
+                    value={rule.value}
+                    onChange={(e) => updateProcessingRule(ruleIdx, { value: e.target.value })}
+                    className="burp-input text-xs flex-1 font-mono"
+                    placeholder="Regex pattern..."
+                  />
+                )}
+
+                {rule.type === 'url_encode' && (
+                  <span className="text-xs text-burp-text-muted">All special characters</span>
+                )}
+              </div>
+
+              <button
+                onClick={() => removeProcessingRule(ruleIdx)}
+                className="text-burp-text-muted hover:text-burp-error transition-colors shrink-0 p-0.5"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <button onClick={addProcessingRule} className="burp-btn text-xs py-1 mt-2 flex items-center gap-1">
+          <Plus size={12} />
+          Add Rule
+        </button>
+
+        <div className="mt-3 pt-3 border-t border-burp-border/30 space-y-2">
+          <label className="text-xs text-burp-text-muted">Quick shortcuts</label>
           <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
             <input
               type="checkbox"
@@ -340,6 +756,66 @@ export function Payloads() {
             placeholder="error&#10;exception&#10;invalid"
           />
         </div>
+      </section>
+
+      <section>
+        <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Grep &mdash; Extract</h3>
+        <p className="text-[10px] text-burp-text-muted mb-2">
+          Extract values from responses. Each extract appears as a column in the results table.
+        </p>
+        <div className="space-y-2">
+          {activeSet.grepExtracts.map((extract, idx) => (
+            <div key={idx} className="flex items-start gap-2 p-2 bg-burp-bg/50 rounded border border-burp-border/50">
+              <div className="flex-1 grid grid-cols-4 gap-2 min-w-0">
+                <input
+                  type="text"
+                  value={extract.name}
+                  onChange={(e) => updateGrepExtract(idx, { name: e.target.value })}
+                  className="burp-input text-xs"
+                  placeholder="Column name..."
+                />
+                <input
+                  type="text"
+                  value={extract.pattern}
+                  onChange={(e) => updateGrepExtract(idx, { pattern: e.target.value })}
+                  className="burp-input text-xs font-mono col-span-2"
+                  placeholder={extract.isRegex ? 'Regex pattern...' : 'String to find...'}
+                />
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1 text-[10px] text-burp-text-muted cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={extract.isRegex}
+                      onChange={(e) => updateGrepExtract(idx, { isRegex: e.target.checked })}
+                      className="accent-burp-accent"
+                    />
+                    Regex
+                  </label>
+                  {extract.isRegex && (
+                    <input
+                      type="number"
+                      min={0}
+                      value={extract.group}
+                      onChange={(e) => updateGrepExtract(idx, { group: Number(e.target.value) })}
+                      className="burp-input text-xs w-12"
+                      title="Capture group number"
+                    />
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={() => removeGrepExtract(idx)}
+                className="text-burp-text-muted hover:text-burp-error transition-colors shrink-0 p-0.5"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button onClick={addGrepExtract} className="burp-btn text-xs py-1 mt-2 flex items-center gap-1">
+          <Plus size={12} />
+          Add Extract
+        </button>
       </section>
     </div>
   )

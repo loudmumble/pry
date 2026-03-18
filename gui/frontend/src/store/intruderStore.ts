@@ -16,14 +16,41 @@ export interface IntruderResult {
   extracts?: Record<string, string>
 }
 
+export interface ProcessingRuleConfig {
+  type: 'prefix' | 'suffix' | 'match_replace' | 'encode' | 'decode' | 'hash' | 'skip_if_matches' | 'url_encode'
+  value: string
+  matchPattern?: string
+}
+
+export interface GrepExtractConfig {
+  name: string
+  pattern: string
+  isRegex: boolean
+  group: number
+}
+
 export interface PayloadSet {
   payloads: string
-  type: 'list' | 'numbers'
+  type: 'list' | 'numbers' | 'dates' | 'bruteforce' | 'usernames' | 'null_payloads'
   numberFrom: number
   numberTo: number
   numberStep: number
+  numberFormat: 'decimal' | 'hex' | 'octal'
+  numberMinLength: number
+  dateFrom: string
+  dateTo: string
+  dateStep: number
+  dateFormat: string
+  bruteCharset: string
+  bruteMinLength: number
+  bruteMaxLength: number
+  usernameFirst: string
+  usernameLast: string
+  nullCount: number
   urlEncode: boolean
   base64Encode: boolean
+  processingRules: ProcessingRuleConfig[]
+  grepExtracts: GrepExtractConfig[]
 }
 
 interface IntruderStore {
@@ -70,23 +97,129 @@ const defaultPayloadSet = (): PayloadSet => ({
   numberFrom: 1,
   numberTo: 100,
   numberStep: 1,
+  numberFormat: 'decimal',
+  numberMinLength: 0,
+  dateFrom: '2024-01-01',
+  dateTo: '2024-12-31',
+  dateStep: 1,
+  dateFormat: '2006-01-02',
+  bruteCharset: 'abcdefghijklmnopqrstuvwxyz',
+  bruteMinLength: 1,
+  bruteMaxLength: 3,
+  usernameFirst: '',
+  usernameLast: '',
+  nullCount: 10,
   urlEncode: false,
   base64Encode: false,
+  processingRules: [],
+  grepExtracts: [],
 })
 
-function buildPayloadList(set: PayloadSet): string[] {
-  if (set.type === 'numbers') {
-    const list: string[] = []
-    for (let i = set.numberFrom; i <= set.numberTo; i += set.numberStep) {
-      list.push(String(i))
-    }
-    return list
+function formatGoDate(date: Date, fmt: string): string {
+  const y = date.getFullYear()
+  const m = date.getMonth() + 1
+  const d = date.getDate()
+  const tokens: [string, string][] = [
+    ['2006', String(y)],
+    ['01', String(m).padStart(2, '0')],
+    ['02', String(d).padStart(2, '0')],
+  ]
+  let result = fmt
+  const placeholders: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const ph = `\x00${i}\x00`
+    placeholders.push(ph)
+    result = result.replace(tokens[i][0], ph)
   }
-  return set.payloads.split('\n').map((p) => p.trim()).filter(Boolean)
+  for (let i = 0; i < tokens.length; i++) {
+    result = result.replace(placeholders[i], tokens[i][1])
+  }
+  return result
+}
+
+function generateCombinations(chars: string[], targetLen: number, current: string, results: string[], maxResults: number): void {
+  if (results.length >= maxResults) return
+  if (current.length === targetLen) {
+    results.push(current)
+    return
+  }
+  for (const c of chars) {
+    if (results.length >= maxResults) return
+    generateCombinations(chars, targetLen, current + c, results, maxResults)
+  }
+}
+
+function generateUsernameVariants(first: string, last: string): string[] {
+  const f = first.toLowerCase().trim()
+  const l = last.toLowerCase().trim()
+  if (!f || !l) return []
+  const fi = f[0]
+  return [
+    f, l,
+    `${f}.${l}`, `${l}.${f}`,
+    `${fi}${l}`, `${l}${fi}`,
+    `${fi}.${l}`, `${l}.${fi}`,
+    `${f}_${l}`, `${l}_${f}`,
+    `${f}${l}`, `${l}${f}`,
+    `${f}-${l}`, `${l}-${f}`,
+  ]
+}
+
+function buildPayloadList(set: PayloadSet): string[] {
+  switch (set.type) {
+    case 'list':
+      return set.payloads.split('\n').map((p) => p.trim()).filter(Boolean)
+    case 'numbers': {
+      const list: string[] = []
+      if (set.numberStep <= 0) return list
+      for (let i = set.numberFrom; i <= set.numberTo; i += set.numberStep) {
+        let val: string
+        if (set.numberFormat === 'hex') val = i.toString(16)
+        else if (set.numberFormat === 'octal') val = i.toString(8)
+        else val = String(i)
+        if (set.numberMinLength > 0) val = val.padStart(set.numberMinLength, '0')
+        list.push(val)
+      }
+      return list
+    }
+    case 'dates': {
+      const list: string[] = []
+      const from = new Date(set.dateFrom + 'T00:00:00')
+      const to = new Date(set.dateTo + 'T00:00:00')
+      if (isNaN(from.getTime()) || isNaN(to.getTime())) return list
+      const stepMs = Math.max(1, set.dateStep) * 86400000
+      for (let t = from.getTime(); t <= to.getTime(); t += stepMs) {
+        list.push(formatGoDate(new Date(t), set.dateFormat))
+      }
+      return list
+    }
+    case 'bruteforce': {
+      const list: string[] = []
+      const chars = set.bruteCharset.split('')
+      if (chars.length === 0) return list
+      const maxResults = 100000
+      for (let len = set.bruteMinLength; len <= set.bruteMaxLength; len++) {
+        generateCombinations(chars, len, '', list, maxResults)
+        if (list.length >= maxResults) break
+      }
+      return list
+    }
+    case 'usernames':
+      return generateUsernameVariants(set.usernameFirst, set.usernameLast)
+    case 'null_payloads':
+      return Array(Math.max(0, set.nullCount)).fill('')
+  }
 }
 
 function buildProcessor(set: PayloadSet): proxy.PayloadProcessor | undefined {
   const rules: proxy.ProcessingRule[] = []
+  for (const rule of set.processingRules) {
+    if (rule.type === 'match_replace') {
+      rules.push(new proxy.ProcessingRule({ type: rule.type, value: JSON.stringify({ match: rule.matchPattern || '', replace: rule.value }) }))
+    } else {
+      rules.push(new proxy.ProcessingRule({ type: rule.type, value: rule.value }))
+    }
+  }
   if (set.urlEncode) {
     rules.push(new proxy.ProcessingRule({ type: 'url_encode', value: '' }))
   }
@@ -184,6 +317,15 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
 
     const totalPayloads = payloadSets.reduce((sum, s) => sum + s.length, 0)
 
+    const allExtracts: { name: string; pattern: string; is_regex: boolean; group: number }[] = []
+    for (const ps of state.payloadSets) {
+      for (const ge of ps.grepExtracts) {
+        if (ge.name && ge.pattern) {
+          allExtracts.push({ name: ge.name, pattern: ge.pattern, is_regex: ge.isRegex, group: ge.group })
+        }
+      }
+    }
+
     const cfg = new proxy.IntruderConfig({
       template: state.template,
       payloads: payloadSets[0] || [],
@@ -195,6 +337,10 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       grep_matches: grepMatches.length > 0 ? grepMatches : undefined,
       request_group: state.requestGroup.length > 0 ? state.requestGroup : undefined,
     })
+
+    if (allExtracts.length > 0) {
+      Object.assign(cfg, { grep_extracts: allExtracts })
+    }
 
     try {
       set({ isRunning: true, results: [], progress: 0, total: totalPayloads, error: null, activeTab: 'results' })
