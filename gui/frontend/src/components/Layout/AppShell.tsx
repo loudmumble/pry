@@ -26,6 +26,7 @@ import { CrawlerTool } from '../Crawler/CrawlerTool'
 import { MacroTool } from '../Macro/MacroTool'
 import { TrackerTool } from '../Tracker/TrackerTool'
 import { ReportTool } from '../Report/ReportTool'
+import { AiTool } from '../AI/AiTool'
 import { AlertsPanel } from '../Dashboard/AlertsPanel'
 
 const toolNames: Record<ToolId, string> = {
@@ -48,6 +49,7 @@ const toolNames: Record<ToolId, string> = {
   extensions: 'Extensions',
   logger: 'Logger',
   report: 'Report',
+  ai: 'AI',
   settings: 'Settings',
 }
 
@@ -117,6 +119,7 @@ export function AppShell() {
       case 'logger': component = <LoggerTool />; break
       case 'project': component = <ProjectTool />; break
       case 'report': component = <ReportTool />; break
+      case 'ai': component = <AiTool />; break
       case 'settings': component = <SettingsTool />; break
       default: component = <Dashboard />; break
     }

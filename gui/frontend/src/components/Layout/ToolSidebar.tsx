@@ -21,6 +21,7 @@ import {
   FileBarChart,
   Radio,
   Bell,
+  Brain,
 } from 'lucide-react'
 import { useAlertStore } from '../../store/alertStore'
 import { useNavigationStore } from '../../store/navigationStore'
@@ -45,6 +46,7 @@ export type ToolId =
   | 'extensions'
   | 'logger'
   | 'report'
+  | 'ai'
   | 'settings'
 
 interface Tool {
@@ -73,6 +75,7 @@ const tools: Tool[] = [
   { id: 'extensions', label: 'Extensions', icon: <Puzzle size={18} /> },
   { id: 'logger', label: 'Logger', icon: <ScrollText size={18} /> },
   { id: 'report', label: 'Report', icon: <FileBarChart size={18} /> },
+  { id: 'ai', label: 'AI', icon: <Brain size={18} /> },
   { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
 ]
 
