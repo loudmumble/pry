@@ -51,10 +51,37 @@ interface AppSettings {
   max_log_size?: number
   log_request_bodies?: boolean
   log_response_bodies?: boolean
+  macro_execution?: boolean
+  ai_provider?: string
+  ai_model?: string
+  ai_system_prompt?: string
+  ai_max_findings?: number
+  ai_max_traffic?: number
+  dom_auto_apply?: boolean
+  dom_default_ruleset?: string
+  tracker_db_path?: string
+  tracker_auto_open?: boolean
+  tracker_severity_filter?: string
+  crawler_max_depth?: number
+  crawler_max_pages?: number
+  crawler_concurrency?: number
+  crawler_user_agent?: string
+  crawler_respect_robots?: boolean
+  extensions_dirs?: string[]
+  extensions_auto_update?: boolean
+  extensions_marketplace_url?: string
+  intruder_attack_type?: string
+  intruder_throttle?: number
+  intruder_concurrency?: number
+  macro_step_timeout?: number
+  macro_cookie_jar_path?: string
+  report_output_dir?: string
+  report_template?: string
+  report_executive_summary?: boolean
   [key: string]: unknown
 }
 
-type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display' | 'scope' | 'intercept' | 'logging'
+type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display' | 'scope' | 'intercept' | 'logging' | 'ai' | 'dom' | 'tracker' | 'crawler' | 'extensions' | 'intruder' | 'macros' | 'report'
 
 export function SettingsTool() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('proxy')
@@ -70,6 +97,14 @@ export function SettingsTool() {
     { id: 'sessions', label: 'Sessions' },
     { id: 'connections', label: 'Connections' },
     { id: 'display', label: 'Display' },
+    { id: 'ai', label: 'AI' },
+    { id: 'dom', label: 'DOM Editor' },
+    { id: 'tracker', label: 'Tracker' },
+    { id: 'crawler', label: 'Crawler' },
+    { id: 'extensions', label: 'Extensions' },
+    { id: 'intruder', label: 'Intruder' },
+    { id: 'macros', label: 'Macros' },
+    { id: 'report', label: 'Report' },
   ]
 
   return (
@@ -97,6 +132,14 @@ export function SettingsTool() {
         {activeTab === 'scope' && <ScopeSettings />}
         {activeTab === 'intercept' && <InterceptRulesSettings />}
         {activeTab === 'logging' && <LoggingSettings />}
+        {activeTab === 'ai' && <AISettings />}
+        {activeTab === 'dom' && <DOMEditorSettings />}
+        {activeTab === 'tracker' && <TrackerSettings />}
+        {activeTab === 'crawler' && <CrawlerSettings />}
+        {activeTab === 'extensions' && <ExtensionsSettings />}
+        {activeTab === 'intruder' && <IntruderSettings />}
+        {activeTab === 'macros' && <MacrosSettings />}
+        {activeTab === 'report' && <ReportSettings />}
       </div>
     </div>
   )
@@ -488,17 +531,20 @@ function SessionSettings() {
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
       if (s.cookie_jar !== undefined) setCookieJar(s.cookie_jar)
+      if (s.macro_execution !== undefined) setMacroExecution(s.macro_execution)
       if (s.session_tokens) setTokens(s.session_tokens)
     }).catch(() => {})
   }, [])
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
-    await SaveSettings({
+    const updated: AppSettings = {
       ...current,
       cookie_jar: cookieJar,
+      macro_execution: macroExecution,
       session_tokens: tokens,
-    })
+    }
+    await SaveSettings(updated)
   }
 
   const addToken = () => {
@@ -1076,6 +1122,564 @@ function LoggingSettings() {
 
         <SettingRow label="Log Response Bodies">
           <Toggle checked={logResponseBodies} onChange={setLogResponseBodies} disabled={!logTraffic} />
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── AI Settings ──────────────────────────────────────────────────────────────
+
+function AISettings() {
+  const [provider, setProvider] = useState('openai')
+  const [model, setModel] = useState('gpt-4')
+  const [systemPrompt, setSystemPrompt] = useState('')
+  const [maxFindings, setMaxFindings] = useState(50)
+  const [maxTraffic, setMaxTraffic] = useState(100)
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.ai_provider) setProvider(s.ai_provider)
+      if (s.ai_model) setModel(s.ai_model)
+      if (s.ai_system_prompt) setSystemPrompt(s.ai_system_prompt)
+      if (s.ai_max_findings) setMaxFindings(s.ai_max_findings)
+      if (s.ai_max_traffic) setMaxTraffic(s.ai_max_traffic)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      ai_provider: provider,
+      ai_model: model,
+      ai_system_prompt: systemPrompt,
+      ai_max_findings: maxFindings,
+      ai_max_traffic: maxTraffic,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>AI Configuration</SectionTitle>
+
+        <SettingRow label="Default Provider">
+          <select
+            value={provider}
+            onChange={(e) => setProvider(e.target.value)}
+            className="burp-input text-xs w-48"
+          >
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="ollama">Ollama (Local)</option>
+            <option value="custom">Custom Endpoint</option>
+          </select>
+        </SettingRow>
+
+        <SettingRow label="Default Model">
+          <input
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            className="burp-input text-xs w-48"
+            placeholder="gpt-4"
+          />
+        </SettingRow>
+
+        <SettingRow label="System Prompt">
+          <textarea
+            value={systemPrompt}
+            onChange={(e) => setSystemPrompt(e.target.value)}
+            rows={4}
+            className="burp-input text-xs w-full font-mono resize-y"
+            placeholder="You are a security analysis assistant..."
+          />
+        </SettingRow>
+      </div>
+
+      <div>
+        <SectionTitle>Context Injection Limits</SectionTitle>
+
+        <SettingRow label="Max Findings">
+          <input
+            type="number"
+            value={maxFindings}
+            onChange={(e) => setMaxFindings(Number(e.target.value))}
+            min={1}
+            max={500}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+
+        <SettingRow label="Max Traffic Entries">
+          <input
+            type="number"
+            value={maxTraffic}
+            onChange={(e) => setMaxTraffic(Number(e.target.value))}
+            min={1}
+            max={1000}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── DOM Editor Settings ──────────────────────────────────────────────────────
+
+function DOMEditorSettings() {
+  const [autoApply, setAutoApply] = useState(false)
+  const [defaultRuleset, setDefaultRuleset] = useState('')
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.dom_auto_apply !== undefined) setAutoApply(s.dom_auto_apply)
+      if (s.dom_default_ruleset) setDefaultRuleset(s.dom_default_ruleset)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      dom_auto_apply: autoApply,
+      dom_default_ruleset: defaultRuleset,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>DOM Editor Configuration</SectionTitle>
+
+        <SettingRow label="Auto-apply to proxied responses">
+          <Toggle checked={autoApply} onChange={setAutoApply} />
+        </SettingRow>
+
+        <SettingRow label="Default Rule Set Path">
+          <input
+            value={defaultRuleset}
+            onChange={(e) => setDefaultRuleset(e.target.value)}
+            className="burp-input text-xs w-72 font-mono"
+            placeholder="~/.proteus/dom-rules.json"
+          />
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Tracker Settings ─────────────────────────────────────────────────────────
+
+function TrackerSettings() {
+  const [dbPath, setDbPath] = useState('~/.proteus/tracker.db')
+  const [autoOpen, setAutoOpen] = useState(false)
+  const [severityFilter, setSeverityFilter] = useState('all')
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.tracker_db_path) setDbPath(s.tracker_db_path)
+      if (s.tracker_auto_open !== undefined) setAutoOpen(s.tracker_auto_open)
+      if (s.tracker_severity_filter) setSeverityFilter(s.tracker_severity_filter)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      tracker_db_path: dbPath,
+      tracker_auto_open: autoOpen,
+      tracker_severity_filter: severityFilter,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Tracker Configuration</SectionTitle>
+
+        <SettingRow label="Database Path">
+          <input
+            value={dbPath}
+            onChange={(e) => setDbPath(e.target.value)}
+            className="burp-input text-xs w-72 font-mono"
+            placeholder="~/.proteus/tracker.db"
+          />
+        </SettingRow>
+
+        <SettingRow label="Auto-open on startup">
+          <Toggle checked={autoOpen} onChange={setAutoOpen} />
+        </SettingRow>
+
+        <SettingRow label="Default Severity Filter">
+          <select
+            value={severityFilter}
+            onChange={(e) => setSeverityFilter(e.target.value)}
+            className="burp-input text-xs w-36"
+          >
+            <option value="all">All</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+            <option value="info">Info</option>
+          </select>
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Crawler Settings ─────────────────────────────────────────────────────────
+
+function CrawlerSettings() {
+  const [maxDepth, setMaxDepth] = useState(5)
+  const [maxPages, setMaxPages] = useState(500)
+  const [concurrency, setConcurrency] = useState(5)
+  const [userAgent, setUserAgent] = useState('Proteus/1.0')
+  const [respectRobots, setRespectRobots] = useState(true)
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.crawler_max_depth) setMaxDepth(s.crawler_max_depth)
+      if (s.crawler_max_pages) setMaxPages(s.crawler_max_pages)
+      if (s.crawler_concurrency) setConcurrency(s.crawler_concurrency)
+      if (s.crawler_user_agent) setUserAgent(s.crawler_user_agent)
+      if (s.crawler_respect_robots !== undefined) setRespectRobots(s.crawler_respect_robots)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      crawler_max_depth: maxDepth,
+      crawler_max_pages: maxPages,
+      crawler_concurrency: concurrency,
+      crawler_user_agent: userAgent,
+      crawler_respect_robots: respectRobots,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Crawler Configuration</SectionTitle>
+
+        <SettingRow label="Max Depth">
+          <input
+            type="number"
+            value={maxDepth}
+            onChange={(e) => setMaxDepth(Number(e.target.value))}
+            min={1}
+            max={50}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+
+        <SettingRow label="Max Pages">
+          <input
+            type="number"
+            value={maxPages}
+            onChange={(e) => setMaxPages(Number(e.target.value))}
+            min={1}
+            max={100000}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+
+        <SettingRow label="Concurrency">
+          <div className="flex items-center gap-3">
+            <input
+              type="range"
+              min={1}
+              max={20}
+              value={concurrency}
+              onChange={(e) => setConcurrency(Number(e.target.value))}
+              className="w-36 accent-burp-accent"
+            />
+            <span className="text-xs text-burp-text font-mono w-8 text-right">{concurrency}</span>
+            <span className="text-xs text-burp-text-muted">threads</span>
+          </div>
+        </SettingRow>
+
+        <SettingRow label="User-Agent">
+          <input
+            value={userAgent}
+            onChange={(e) => setUserAgent(e.target.value)}
+            className="burp-input text-xs w-72"
+            placeholder="Proteus/1.0"
+          />
+        </SettingRow>
+
+        <SettingRow label="Respect robots.txt">
+          <Toggle checked={respectRobots} onChange={setRespectRobots} />
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Extensions Settings ──────────────────────────────────────────────────────
+
+function ExtensionsSettings() {
+  const [extDirs, setExtDirs] = useState('~/.proteus/extensions')
+  const [autoUpdate, setAutoUpdate] = useState(false)
+  const [marketplaceUrl, setMarketplaceUrl] = useState('')
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.extensions_dirs && s.extensions_dirs.length > 0) setExtDirs(s.extensions_dirs.join('\n'))
+      if (s.extensions_auto_update !== undefined) setAutoUpdate(s.extensions_auto_update)
+      if (s.extensions_marketplace_url) setMarketplaceUrl(s.extensions_marketplace_url)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      extensions_dirs: extDirs.split('\n').map((d) => d.trim()).filter(Boolean),
+      extensions_auto_update: autoUpdate,
+      extensions_marketplace_url: marketplaceUrl,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Extensions Configuration</SectionTitle>
+
+        <SettingRow label="Extension Directories">
+          <textarea
+            value={extDirs}
+            onChange={(e) => setExtDirs(e.target.value)}
+            rows={3}
+            className="burp-input text-xs w-72 font-mono resize-y"
+            placeholder="~/.proteus/extensions"
+          />
+        </SettingRow>
+
+        <SettingRow label="Auto-update Extensions">
+          <Toggle checked={autoUpdate} onChange={setAutoUpdate} />
+        </SettingRow>
+
+        <SettingRow label="Marketplace URL">
+          <input
+            value={marketplaceUrl}
+            onChange={(e) => setMarketplaceUrl(e.target.value)}
+            className="burp-input text-xs w-72"
+            placeholder="https://marketplace.example.com/api"
+          />
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Intruder Settings ────────────────────────────────────────────────────────
+
+function IntruderSettings() {
+  const [attackType, setAttackType] = useState('sniper')
+  const [throttle, setThrottle] = useState(0)
+  const [concurrency, setConcurrency] = useState(10)
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.intruder_attack_type) setAttackType(s.intruder_attack_type)
+      if (s.intruder_throttle !== undefined) setThrottle(s.intruder_throttle)
+      if (s.intruder_concurrency) setConcurrency(s.intruder_concurrency)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      intruder_attack_type: attackType,
+      intruder_throttle: throttle,
+      intruder_concurrency: concurrency,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Intruder Configuration</SectionTitle>
+
+        <SettingRow label="Default Attack Type">
+          <select
+            value={attackType}
+            onChange={(e) => setAttackType(e.target.value)}
+            className="burp-input text-xs w-48"
+          >
+            <option value="sniper">Sniper</option>
+            <option value="battering_ram">Battering Ram</option>
+            <option value="pitchfork">Pitchfork</option>
+            <option value="cluster_bomb">Cluster Bomb</option>
+          </select>
+        </SettingRow>
+
+        <SettingRow label="Throttle Delay (ms)">
+          <input
+            type="number"
+            value={throttle}
+            onChange={(e) => setThrottle(Number(e.target.value))}
+            min={0}
+            max={60000}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+
+        <SettingRow label="Concurrency">
+          <div className="flex items-center gap-3">
+            <input
+              type="range"
+              min={1}
+              max={50}
+              value={concurrency}
+              onChange={(e) => setConcurrency(Number(e.target.value))}
+              className="w-36 accent-burp-accent"
+            />
+            <span className="text-xs text-burp-text font-mono w-8 text-right">{concurrency}</span>
+            <span className="text-xs text-burp-text-muted">threads</span>
+          </div>
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Macros Settings ──────────────────────────────────────────────────────────
+
+function MacrosSettings() {
+  const [stepTimeout, setStepTimeout] = useState(30)
+  const [cookieJarPath, setCookieJarPath] = useState('')
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.macro_step_timeout) setStepTimeout(s.macro_step_timeout)
+      if (s.macro_cookie_jar_path) setCookieJarPath(s.macro_cookie_jar_path)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      macro_step_timeout: stepTimeout,
+      macro_cookie_jar_path: cookieJarPath,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Macro Configuration</SectionTitle>
+
+        <SettingRow label="Default Timeout per Step (s)">
+          <input
+            type="number"
+            value={stepTimeout}
+            onChange={(e) => setStepTimeout(Number(e.target.value))}
+            min={1}
+            max={300}
+            className="burp-input text-xs w-24"
+          />
+        </SettingRow>
+
+        <SettingRow label="Cookie Jar Path">
+          <input
+            value={cookieJarPath}
+            onChange={(e) => setCookieJarPath(e.target.value)}
+            className="burp-input text-xs w-72 font-mono"
+            placeholder="~/.proteus/cookies.json"
+          />
+        </SettingRow>
+      </div>
+
+      <SaveButton onSave={handleSave} />
+    </div>
+  )
+}
+
+// ─── Report Settings ──────────────────────────────────────────────────────────
+
+function ReportSettings() {
+  const [outputDir, setOutputDir] = useState('~/.proteus/reports')
+  const [template, setTemplate] = useState('html')
+  const [executiveSummary, setExecutiveSummary] = useState(true)
+
+  useEffect(() => {
+    (LoadSettings() as Promise<AppSettings>).then((s) => {
+      if (s.report_output_dir) setOutputDir(s.report_output_dir)
+      if (s.report_template) setTemplate(s.report_template)
+      if (s.report_executive_summary !== undefined) setExecutiveSummary(s.report_executive_summary)
+    }).catch(() => {})
+  }, [])
+
+  const handleSave = async () => {
+    const current = await LoadSettings() as AppSettings
+    const updated: AppSettings = {
+      ...current,
+      report_output_dir: outputDir,
+      report_template: template,
+      report_executive_summary: executiveSummary,
+    }
+    await SaveSettings(updated)
+  }
+
+  return (
+    <div className="max-w-xl space-y-6">
+      <div>
+        <SectionTitle>Report Configuration</SectionTitle>
+
+        <SettingRow label="Default Output Directory">
+          <input
+            value={outputDir}
+            onChange={(e) => setOutputDir(e.target.value)}
+            className="burp-input text-xs w-72 font-mono"
+            placeholder="~/.proteus/reports"
+          />
+        </SettingRow>
+
+        <SettingRow label="Default Template">
+          <select
+            value={template}
+            onChange={(e) => setTemplate(e.target.value)}
+            className="burp-input text-xs w-36"
+          >
+            <option value="html">HTML</option>
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+        </SettingRow>
+
+        <SettingRow label="Include Executive Summary">
+          <Toggle checked={executiveSummary} onChange={setExecutiveSummary} />
         </SettingRow>
       </div>
 
