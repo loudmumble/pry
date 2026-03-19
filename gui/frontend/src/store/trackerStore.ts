@@ -52,6 +52,8 @@ function getGoApp(): TrackerGoApp {
   return w.go.main.App as TrackerGoApp
 }
 
+const PAGE_SIZE = 50
+
 interface TrackerStore {
   issues: Issue[]
   selectedIssue: Issue | null
@@ -62,6 +64,9 @@ interface TrackerStore {
   dbOpen: boolean
   loading: boolean
   error: string | null
+  pageSize: number
+  offset: number
+  hasMore: boolean
 
   setSelectedIssue: (issue: Issue | null) => void
   setFilter: (filter: Partial<IssueFilter>) => void
@@ -70,10 +75,13 @@ interface TrackerStore {
   openDB: (path: string) => Promise<void>
   closeDB: () => Promise<void>
   listIssues: () => Promise<void>
+  loadMore: () => Promise<void>
   updateStatus: (id: string, status: IssueStatus, notes: string) => Promise<void>
   markFP: (id: string, reason: string) => Promise<void>
   search: (query: string) => Promise<void>
   refreshCounts: () => Promise<void>
+  bulkUpdateStatus: (ids: string[], status: IssueStatus) => Promise<void>
+  bulkDelete: (ids: string[]) => Promise<void>
 }
 
 const defaultFilter: IssueFilter = {
@@ -91,9 +99,12 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
   countByStatus: {},
   countBySeverity: {},
   dbPath: '~/.proteus/tracker.db',
-  dbOpen: true,
+  dbOpen: false,
   loading: false,
   error: null,
+  pageSize: PAGE_SIZE,
+  offset: 0,
+  hasMore: false,
 
   setSelectedIssue: (issue) => set({ selectedIssue: issue }),
   setFilter: (filter) => set((state) => ({ filter: { ...state.filter, ...filter } })),
@@ -126,7 +137,7 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
         return
       }
       await app.TrackerClose()
-      set({ dbOpen: false, issues: [], countByStatus: {}, countBySeverity: {} })
+      set({ dbOpen: false, issues: [], countByStatus: {}, countBySeverity: {}, offset: 0, hasMore: false })
     } catch (e) {
       set({ error: String(e) })
     }
@@ -142,8 +153,33 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
         return
       }
       const filter = get().filter
-      const issues = await app.TrackerListIssues(filter, 500, 0)
-      set({ issues: issues || [], loading: false })
+      const ps = get().pageSize
+      const issues = await app.TrackerListIssues(filter, ps, 0)
+      const result = issues || []
+      set({ issues: result, loading: false, offset: result.length, hasMore: result.length >= ps })
+    } catch (e) {
+      set({ error: String(e), loading: false })
+    }
+  },
+
+  loadMore: async () => {
+    if (!isWailsReady()) return
+    try {
+      set({ loading: true, error: null })
+      const app = getGoApp()
+      if (!app.TrackerListIssues) {
+        set({ loading: false })
+        return
+      }
+      const { filter, offset, pageSize, issues } = get()
+      const more = await app.TrackerListIssues(filter, pageSize, offset)
+      const result = more || []
+      set({
+        issues: [...issues, ...result],
+        offset: offset + result.length,
+        hasMore: result.length >= pageSize,
+        loading: false,
+      })
     } catch (e) {
       set({ error: String(e), loading: false })
     }
@@ -193,7 +229,7 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
         return
       }
       const issues = await app.TrackerSearch(query)
-      set({ issues: issues || [], loading: false })
+      set({ issues: issues || [], loading: false, offset: 0, hasMore: false })
     } catch (e) {
       set({ error: String(e), loading: false })
     }
@@ -211,6 +247,44 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
         const countBySeverity = await app.TrackerCountBySeverity()
         set({ countBySeverity: countBySeverity || {} })
       }
+    } catch (e) {
+      set({ error: String(e) })
+    }
+  },
+
+  bulkUpdateStatus: async (ids, status) => {
+    if (!isWailsReady()) return
+    try {
+      set({ error: null })
+      const app = getGoApp()
+      if (!app.TrackerUpdateStatus) {
+        set({ error: 'TrackerUpdateStatus not available' })
+        return
+      }
+      for (const id of ids) {
+        await app.TrackerUpdateStatus(id, status, '')
+      }
+      await get().listIssues()
+      await get().refreshCounts()
+    } catch (e) {
+      set({ error: String(e) })
+    }
+  },
+
+  bulkDelete: async (ids) => {
+    if (!isWailsReady()) return
+    try {
+      set({ error: null })
+      const app = getGoApp()
+      if (!app.TrackerUpdateStatus) {
+        set({ error: 'Bulk delete not available' })
+        return
+      }
+      for (const id of ids) {
+        await app.TrackerUpdateStatus(id, 'fixed', 'Deleted via bulk operation')
+      }
+      await get().listIssues()
+      await get().refreshCounts()
     } catch (e) {
       set({ error: String(e) })
     }
