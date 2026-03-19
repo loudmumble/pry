@@ -1,8 +1,8 @@
 package extensions
 
 import (
-	"fmt"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +19,10 @@ type ExtensionRegistry struct {
 }
 
 // NewRegistry creates a new extension registry.
+func (r *ExtensionRegistry) API() *ExtensionAPI {
+	return r.api
+}
+
 func NewRegistry() *ExtensionRegistry {
 	return &ExtensionRegistry{
 		extensions: make(map[string]*Extension),
@@ -104,6 +108,12 @@ func (r *ExtensionRegistry) Load(path string) error {
 		return err
 	}
 	r.mu.Lock()
+	if existing, ok := r.extensions[ext.ID]; ok && existing.Builtin && !ext.Builtin {
+		ext.Builtin = false
+	} else if existing, ok := r.extensions[ext.ID]; ok && existing.Builtin == ext.Builtin {
+		r.mu.Unlock()
+		return nil
+	}
 	r.extensions[ext.ID] = ext
 	r.mu.Unlock()
 	return nil

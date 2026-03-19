@@ -38,8 +38,20 @@ type ResponseInfo struct {
 
 // ExtensionAPI implements helper functions exposed to JavaScript extensions.
 type ExtensionAPI struct {
-	mu      sync.RWMutex
-	outputs []OutputEntry
+	mu                  sync.RWMutex
+	outputs             []OutputEntry
+	CollaboratorPayload func(protocol string) (string, error)
+}
+
+func (api *ExtensionAPI) GenerateCollaboratorPayload(protocol string) string {
+	if api.CollaboratorPayload == nil {
+		return ""
+	}
+	payload, err := api.CollaboratorPayload(protocol)
+	if err != nil {
+		return ""
+	}
+	return payload
 }
 
 // OutputEntry stores a log message from an extension.

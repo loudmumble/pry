@@ -118,6 +118,8 @@ type ExtensionInfo struct {
 	Author      string `json:"author"`
 	Enabled     bool   `json:"enabled"`
 	HasErrors   bool   `json:"has_errors"`
+	Builtin     bool   `json:"builtin"`
+	Path        string `json:"path"`
 }
 
 // AppSettings holds user-configurable settings persisted to ~/.proteus/settings.json.
@@ -246,6 +248,16 @@ func (a *App) startup(ctx context.Context) {
 	a.scope = proxy.NewScope()
 
 	// Load extensions
+	a.extRegistry.API().CollaboratorPayload = func(protocol string) (string, error) {
+		a.collaboratorMu.Lock()
+		c := a.collaborator
+		a.collaboratorMu.Unlock()
+		if c == nil || !c.Registered() {
+			return "", fmt.Errorf("collaborator not registered")
+		}
+		return c.GeneratePayload(protocol), nil
+	}
+
 	if err := a.extRegistry.LoadDefaults(); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load default extensions: %v", err)
 	}
@@ -1486,6 +1498,8 @@ func (a *App) GetExtensions() []ExtensionInfo {
 			Author:      ext.Author,
 			Enabled:     ext.Enabled,
 			HasErrors:   ext.HasErrors,
+			Builtin:     ext.Builtin,
+			Path:        ext.Path,
 		}
 	}
 	return infos
