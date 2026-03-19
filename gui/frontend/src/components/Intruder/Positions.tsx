@@ -1,15 +1,12 @@
 import { useState, useRef, useCallback } from 'react'
 import clsx from 'clsx'
-import { Play, Wand2, X, Plus, ArrowLeftRight, Terminal, Copy, Send, Globe, Bug, FileCode } from 'lucide-react'
+import { Play, Wand2, X, Plus } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
-import { useToastStore } from '../../store/toastStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useNavigationStore } from '../../store/navigationStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { useComparerStore } from '../../store/comparerStore'
-import { changeMethodInRaw, copyAsCurl, copyAsFetch, copyAsWget, copyAsPowershell, copyAsFfuf, copyAsGobuster, copyAsPython, parseRawRequest, writeClipboard, extractUrlFromRaw } from '../../utils/copyAs'
+import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
 import { GetIntruderPositions } from '../../../wailsjs/go/main/App'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection } from '../../utils/contextMenuItems'
 
 type AttackType = 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
 
@@ -43,139 +40,19 @@ export function Positions() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
 
   const getEditorContextItems = useCallback((): ContextMenuItem[] => {
-    const toast = useToastStore.getState().addToast
     const parsed = parseRawRequest(template)
     const url = parsed.url || extractUrlFromRaw(template)
-    const body = parsed.body || ''
-    const hasBody = body.length > 0
 
     return [
-      {
-        label: 'Send to Repeater',
-        icon: <Send size={12} />,
-        action: () => {
-          const { addTab } = useRepeaterStore.getState()
-          addTab({ rawRequest: template, url, method: parsed.method })
-          useNavigationStore.getState().highlightTool('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(template); useNavigationStore.getState().highlightTool('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') },
-      },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsCurl(parsed.method, url, parsed.headers, body))
-          toast('Copied as curl', 'success')
-        },
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => {
-          writeClipboard(copyAsFetch(parsed.method, url, parsed.headers, body))
-          toast('Copied as fetch', 'success')
-        },
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsWget(url, parsed.headers))
-          toast('Copied as wget', 'success')
-        },
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsPowershell(parsed.method, url, parsed.headers, body))
-          toast('Copied as PowerShell', 'success')
-        },
-      },
-      {
-        label: 'Copy as ffuf',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsFfuf(url))
-          toast('Copied as ffuf', 'success')
-        },
-      },
-      {
-        label: 'Copy as gobuster',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsGobuster(url))
-          toast('Copied as gobuster', 'success')
-        },
-      },
-      {
-        label: 'Copy as dirsearch',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const isHttps = url.toLowerCase().startsWith('https')
-          const host = parsed.headers?.Host || new URL(url).host
-          let cmd = `dirsearch -u '${isHttps ? 'https' : 'http'}://${host}/'`
-          const cookie = parsed.headers?.Cookie
-          if (cookie) cmd += ` --cookie='${cookie}'`
-          const ua = parsed.headers?.['User-Agent']
-          if (ua) cmd += ` --user-agent='${ua}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as dirsearch', 'success')
-        },
-      },
-      {
-        label: 'Copy as sqlmap',
-        icon: <Bug size={12} />,
-        action: () => {
-          let cmd = `sqlmap -u '${url}'`
-          if (hasBody) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
-          const cookie = parsed.headers?.Cookie
-          if (cookie) cmd += ` --cookie='${cookie}'`
-          cmd += ' --batch --random-agent'
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as sqlmap', 'success')
-        },
-      },
-      {
-        label: 'Copy as Python requests',
-        icon: <FileCode size={12} />,
-        action: () => {
-          writeClipboard(copyAsPython(parsed.method, url, parsed.headers, body))
-          toast('Copied as Python', 'success')
-        },
-      },
-      {
-        label: 'Copy request',
-        icon: <Copy size={12} />,
-        action: () => { writeClipboard(template); toast('Request copied', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
-          label: m,
-          action: () => {
-            const updated = changeMethodInRaw(template, m)
-            setTemplate(updated)
-            toast(`Method changed to ${m}`, 'success')
-          },
-        })),
-      },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu(parsed.method, url),
+      sep(),
+      ...sendToSection(template, url, parsed.method),
+      sep(),
+      ...scanSection(url),
     ]
-  }, [template, setTemplate])
+  }, [template])
 
   const handleAutoMark = async () => {
     setAutoMarking(true)

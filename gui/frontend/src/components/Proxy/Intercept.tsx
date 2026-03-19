@@ -1,10 +1,7 @@
 import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { ChevronRight, Trash2, FastForward, ExternalLink, Terminal, FileCode, Globe, Copy, ScanSearch, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
+import { ChevronRight, Trash2, FastForward, Copy, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useIntruderStore } from '../../store/intruderStore'
-import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { useComparerStore } from '../../store/comparerStore'
@@ -16,19 +13,8 @@ import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { main } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
-import {
-  parseRawRequest,
-  copyAsCurl,
-  copyAsFetch,
-  copyAsWget,
-  copyAsPowershell,
-  copyAsPython,
-  copyAsFfuf,
-  copyAsGobuster,
-  copyAsSqlmap,
-  writeClipboard,
-  changeMethodInRaw,
-} from '../../utils/copyAs'
+import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 type InterceptSubTab = 'request' | 'response'
 
@@ -83,9 +69,6 @@ export function Intercept() {
     dropResponse,
     modifyAndForwardResponse,
   } = useProxyStore()
-  const { addTab: addRepeaterTab } = useRepeaterStore()
-  const { setTemplate: setIntruderTemplate } = useIntruderStore()
-  const { scanURL } = useScannerStore()
 
   const [activeSubTab, setActiveSubTab] = useState<InterceptSubTab>('request')
 
@@ -220,7 +203,6 @@ export function Intercept() {
 
   const getContextItems = useCallback((): ContextMenuItem[] => {
     const toast = useToastStore.getState().addToast
-    const highlight = useNavigationStore.getState().highlightTool
     const item = contextMenu?.type === 'queue' ? contextMenu.item : currentItem
     if (!item) return []
 
@@ -228,127 +210,22 @@ export function Intercept() {
     const parsed = parseRawRequest(raw, item.entry ? `http://${item.entry.host}${item.entry.path}` : undefined)
 
     const baseItems: ContextMenuItem[] = [
-      {
-        label: 'Send to Repeater',
-        icon: <ExternalLink size={12} />,
-        action: () => {
-          addRepeaterTab({ rawRequest: raw, url: parsed.url, method: parsed.method })
-          highlight('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-      },
-      {
-        label: 'Send to Intruder',
-        icon: <ExternalLink size={12} />,
-        action: () => {
-          setIntruderTemplate(raw)
-          highlight('intruder')
-          toast('Sent to Intruder', 'success')
-        },
-      },
-      {
-        label: 'Send to Scanner',
-        icon: <ScanSearch size={12} />,
-        action: () => {
-          void scanURL(parsed.url)
-          highlight('scanner')
-          toast('Sent to Scanner', 'success')
-        },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(raw); highlight('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => {
-          writeClipboard(parsed.url)
-          toast('URL copied', 'success')
-        },
-      },
-      {
-        label: 'Copy request',
-        icon: <Copy size={12} />,
-        action: () => {
-          writeClipboard(raw)
-          toast('Request copied', 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsCurl(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as curl', 'success')
-        },
-      },
-      {
-        label: 'Copy as Python',
-        icon: <FileCode size={12} />,
-        action: () => {
-          writeClipboard(copyAsPython(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as Python', 'success')
-        },
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => {
-          writeClipboard(copyAsFetch(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as fetch', 'success')
-        },
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsWget(parsed.url, parsed.headers))
-          toast('Copied as wget', 'success')
-        },
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsPowershell(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as PowerShell', 'success')
-        },
-      },
-      {
-        label: 'Copy as ffuf',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsFfuf(parsed.url))
-          toast('Copied as ffuf', 'success')
-        },
-      },
-      {
-        label: 'Copy as gobuster',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsGobuster(parsed.url))
-          toast('Copied as gobuster', 'success')
-        },
-      },
-      {
-        label: 'Copy as sqlmap',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsSqlmap(parsed.url))
-          toast('Copied as sqlmap', 'success')
-        },
-      },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu(parsed.method, parsed.url, parsed.headers, parsed.body),
+      sep(),
+      ...sendToSection(raw, parsed.url, parsed.method),
+      sep(),
+      ...scanSection(parsed.url),
+      openInBrowserItem(parsed.url),
+      sep(),
+      convertSelectionSubmenu(),
     ]
 
-    // Editor-only: Change Request Method submenu
     if (contextMenu?.type === 'editor') {
       const methods = ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD']
       baseItems.push(
-        { label: '', action: () => {}, divider: true },
+        sep(),
         {
           label: 'Change Request Method',
           icon: <ArrowLeftRight size={12} />,
@@ -365,32 +242,12 @@ export function Intercept() {
       )
     }
 
-    // Scope actions
-    baseItems.push(
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          useScopeStore.getState().addToScope(parsed.url)
-          toast('Added to scope', 'success')
-        },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          useScopeStore.getState().excludeFromScope(parsed.url)
-          toast('Excluded from scope', 'success')
-        },
-      },
-    )
+    baseItems.push(sep(), ...scopeSection(parsed.url))
 
-    // Queue-only: Delete
     if (contextMenu?.type === 'queue' && contextMenu.item) {
       const queueItem = contextMenu.item
       baseItems.push(
-        { label: '', action: () => {}, divider: true },
+        sep(),
         {
           label: 'Delete',
           icon: <Trash2 size={12} />,
@@ -403,7 +260,7 @@ export function Intercept() {
     }
 
     return baseItems
-  }, [contextMenu, currentItem, editedRequest, addRepeaterTab, setIntruderTemplate, scanURL, dropRequest])
+  }, [contextMenu, currentItem, editedRequest, dropRequest])
 
   const handleResponseQueueContextMenu = useCallback((e: React.MouseEvent, item: main.ResponseInterceptQueueItem) => {
     e.preventDefault()

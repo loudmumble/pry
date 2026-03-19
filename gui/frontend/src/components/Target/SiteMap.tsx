@@ -1,14 +1,9 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
-import { ChevronRight, ChevronDown, Globe, RotateCcw, Target, ScanSearch, Copy, Plus, X, CheckCircle, Terminal, FileCode, Shield, ShieldOff, ArrowLeftRight, Bug } from 'lucide-react'
+import { ChevronRight, ChevronDown, Globe, Copy, Plus, X, CheckCircle, Shield, ShieldOff } from 'lucide-react'
 import clsx from 'clsx'
 import { useProxyStore } from '../../store/proxyStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useIntruderStore } from '../../store/intruderStore'
-import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useScopeStore } from '../../store/scopeStore'
-import { useNavigationStore } from '../../store/navigationStore'
-import { useComparerStore } from '../../store/comparerStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
@@ -17,7 +12,7 @@ import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
 import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
-import { changeMethodInRaw } from '../../utils/copyAs'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
@@ -183,9 +178,6 @@ function ScopeEditor({
 
 export function SiteMap() {
   const { history, selectedEntry, setSelectedEntry } = useProxyStore()
-  const { addTab: addRepeaterTab } = useRepeaterStore()
-  const { setTemplate: setIntruderTemplate } = useIntruderStore()
-  const { scanURL } = useScannerStore()
   const { includeRules, excludeRules, setIncludeRules, setExcludeRules, fetchScope } = useScopeStore()
 
   const [expandedHosts, setExpandedHosts] = useState<Set<string>>(new Set())
@@ -252,207 +244,32 @@ export function SiteMap() {
   }, [])
 
   const buildContextMenuItems = useCallback((entry: proxy.RequestEntry): ContextMenuItem[] => {
-    const toast = useToastStore.getState().addToast
-    const highlight = useNavigationStore.getState().highlightTool
-    const body = decodeBody(entry.request_body)
-    const hasBody = body.length > 0
-
-    const buildHeadersObj = () =>
-      Object.entries(entry.request_headers || {})
-        .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
-        .reduce<Record<string, string>>((acc, [k, vs]) => {
-          acc[k] = (vs || []).join(', ')
-          return acc
-        }, {})
-
-    const hdrs = buildHeadersObj()
+    const raw = getEntryRawRequest(entry)
     const url = entry.url
     const method = entry.method
+    const headers = Object.entries(entry.request_headers || {})
+      .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
+      .reduce<Record<string, string>>((acc, [k, vs]) => {
+        acc[k] = (vs || []).join(', ')
+        return acc
+      }, {})
 
     return [
-      {
-        label: 'Send to Repeater',
-        icon: <RotateCcw size={12} />,
-        action: () => {
-          addRepeaterTab({ rawRequest: getEntryRawRequest(entry), url: entry.url, method: entry.method })
-          highlight('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-      },
-      {
-        label: 'Send to Intruder',
-        icon: <Target size={12} />,
-        action: () => { setIntruderTemplate(getEntryRawRequest(entry)); highlight('intruder'); toast('Sent to Intruder', 'success') },
-      },
-      {
-        label: 'Send to Scanner',
-        icon: <ScanSearch size={12} />,
-        action: () => { void scanURL(entry.url); highlight('scanner'); toast(`Scanning ${entry.url}`, 'info') },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(getEntryRawRequest(entry)); highlight('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(entry.url); toast('URL copied', 'success') },
-      },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const curlHeaders = Object.entries(entry.request_headers || {})
-            .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
-            .join(' ')
-          let cmd = `curl -X ${entry.method} ${curlHeaders} '${entry.url}'`
-          if (hasBody) cmd += ` -d '${body.replace(/'/g, "'\\''")}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as curl', 'success')
-        },
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => {
-          let code = `fetch("${url}", {\n  method: "${method}",\n  headers: ${JSON.stringify(hdrs, null, 4)}`
-          if (hasBody) code += `,\n  body: ${JSON.stringify(body)}`
-          code += '\n})\n.then(r => r.text())\n.then(console.log)'
-          void navigator.clipboard.writeText(code)
-          toast('Copied as fetch', 'success')
-        },
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => {
-          let cmd = `wget --method=${method} ${Object.entries(entry.request_headers || {})
-            .flatMap(([k, vs]) => (vs || []).map((v: string) => `--header='${k}: ${v}'`))
-            .join(' ')} '${url}'`
-          if (hasBody) cmd += ` --body-data='${body.replace(/'/g, "'\\''")}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as wget', 'success')
-        },
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => {
-          let code = `$headers = @{\n${Object.entries(hdrs).map(([k, v]) => `    "${k}" = "${v}"`).join('\n')}\n}\n`
-          code += `Invoke-WebRequest -Uri "${url}" -Method ${method} -Headers $headers`
-          if (hasBody) code += ` -Body '${body.replace(/'/g, "''")}'`
-          void navigator.clipboard.writeText(code)
-          toast('Copied as PowerShell', 'success')
-        },
-      },
-      {
-        label: 'Copy as Python',
-        icon: <FileCode size={12} />,
-        action: () => {
-          const m = method.toLowerCase()
-          let code = `import requests\n\nurl = "${url}"\nheaders = ${JSON.stringify(hdrs, null, 4)}\n\n`
-          if (hasBody) {
-            code += `data = """${body}"""\n\n`
-            code += `response = requests.${m}(url, headers=headers, data=data)\n`
-          } else {
-            code += `response = requests.${m}(url, headers=headers)\n`
-          }
-          code += `print(response.status_code)\nprint(response.text)`
-          void navigator.clipboard.writeText(code)
-          toast('Copied as Python', 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy as ffuf',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const baseUrl = url.includes('?') ? url.replace(/=[^&]*/g, '=FUZZ') : `${url}/FUZZ`
-          let cmd = `ffuf -u '${baseUrl}' -w wordlist.txt`
-          if (hasBody) cmd += ` -X ${method} -d '${body.replace(/'/g, "'\\''")}'`
-          const cookie = (entry.request_headers || {})['Cookie'] || (entry.request_headers || {})['cookie']
-          if (cookie) cmd += ` -b '${cookie.join('; ')}'`
-          void navigator.clipboard.writeText(cmd.replace(/\s+/g, ' ').trim())
-          toast('Copied as ffuf', 'success')
-        },
-      },
-      {
-        label: 'Copy as gobuster',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const protocol = entry.protocol === 'HTTPS' ? 'https' : 'http'
-          let cmd = `gobuster dir -u '${protocol}://${entry.host}/' -w wordlist.txt`
-          const cookie = (entry.request_headers || {})['Cookie'] || (entry.request_headers || {})['cookie']
-          if (cookie) cmd += ` -c '${cookie.join('; ')}'`
-          const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
-          if (ua) cmd += ` -a '${ua}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as gobuster', 'success')
-        },
-      },
-      {
-        label: 'Copy as dirsearch',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const protocol = entry.protocol === 'HTTPS' ? 'https' : 'http'
-          let cmd = `dirsearch -u '${protocol}://${entry.host}/'`
-          const cookie = (entry.request_headers || {})['Cookie'] || (entry.request_headers || {})['cookie']
-          if (cookie) cmd += ` --cookie='${cookie.join('; ')}'`
-          const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
-          if (ua) cmd += ` --user-agent='${ua}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as dirsearch', 'success')
-        },
-      },
-      {
-        label: 'Copy as sqlmap',
-        icon: <Bug size={12} />,
-        action: () => {
-          let cmd = `sqlmap -u '${url}'`
-          if (hasBody) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
-          const cookie = (entry.request_headers || {})['Cookie'] || (entry.request_headers || {})['cookie']
-          if (cookie) cmd += ` --cookie='${cookie.join('; ')}'`
-          cmd += ' --batch --random-agent'
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as sqlmap', 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
-          label: m,
-          action: () => {
-            const updated = changeMethodInRaw(getEntryRawRequest(entry), m)
-            addRepeaterTab({ rawRequest: updated, url: entry.url, method: m })
-            highlight('repeater')
-            toast(`Sent to Repeater as ${m}`, 'success')
-          },
-        })),
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          useScopeStore.getState().addToScope(entry.url)
-          toast(`Added ${entry.host} to scope`, 'success')
-        },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          useScopeStore.getState().excludeFromScope(entry.url)
-          toast(`Excluded ${entry.host} from scope`, 'success')
-        },
-      },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu(method, url, headers),
+      sep(),
+      ...sendToSection(raw, url, method),
+      sep(),
+      ...scanSection(url),
+      openInBrowserItem(url),
+      sep(),
+      convertSelectionSubmenu(),
+      engagementToolsSubmenu(url),
+      sep(),
+      ...scopeSection(url),
     ]
-  }, [addRepeaterTab, setIntruderTemplate, scanURL])
+  }, [])
 
   const handleDetailPaneContextMenu = useCallback((e: React.MouseEvent) => {
     if (!selectedEntry) return

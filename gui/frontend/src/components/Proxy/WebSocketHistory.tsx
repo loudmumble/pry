@@ -1,15 +1,9 @@
 import { useEffect, useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio, Copy, FileJson, Send, ExternalLink, Shield, ShieldOff, ArrowLeftRight } from 'lucide-react'
+import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio } from 'lucide-react'
 import { useWebSocketStore, type WSFrame } from '../../store/websocketStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useIntruderStore } from '../../store/intruderStore'
-import { useToastStore } from '../../store/toastStore'
-import { useNavigationStore } from '../../store/navigationStore'
-import { useComparerStore } from '../../store/comparerStore'
-import { useScopeStore } from '../../store/scopeStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { writeClipboard } from '../../utils/copyAs'
+import { clipboardSection, sep, sendToSection } from '../../utils/contextMenuItems'
 
 const OPCODE_NAMES: Record<number, string> = {
   0: 'Continuation',
@@ -117,97 +111,13 @@ export function WebSocketHistory() {
   }, [])
 
   const getFrameContextItems = useCallback((frame: WSFrame): ContextMenuItem[] => {
-    const toast = useToastStore.getState().addToast
-    const highlight = useNavigationStore.getState().highlightTool
-    const { addTab: addRepeaterTab } = useRepeaterStore.getState()
-    const { setTemplate: setIntruderTemplate } = useIntruderStore.getState()
     const payload = decodePayload(frame.Payload)
-    const opName = OPCODE_NAMES[frame.Opcode] ?? `0x${frame.Opcode.toString(16)}`
-
     const rawReq = payload ? `GET / HTTP/1.1\r\nHost: websocket\r\nUpgrade: websocket\r\n\r\n${payload}` : ''
 
     return [
-      {
-        label: 'Send to Repeater',
-        icon: <Send size={12} />,
-        action: () => {
-          addRepeaterTab({ rawRequest: rawReq, url: 'ws://websocket/', method: 'GET' })
-          highlight('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-        disabled: !payload,
-      },
-      {
-        label: 'Send to Intruder',
-        icon: <ExternalLink size={12} />,
-        action: () => {
-          setIntruderTemplate(rawReq)
-          highlight('intruder')
-          toast('Sent to Intruder', 'success')
-        },
-        disabled: !payload,
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy frame data',
-        icon: <Copy size={12} />,
-        action: () => {
-          writeClipboard(payload)
-          toast('Frame data copied', 'success')
-        },
-      },
-      {
-        label: 'Copy as JSON',
-        icon: <FileJson size={12} />,
-        action: () => {
-          const json = JSON.stringify({
-            direction: frame.Direction,
-            opcode: frame.Opcode,
-            opcodeName: opName,
-            masked: frame.Masked,
-            payload,
-            size: frame.Payload?.length ?? 0,
-            timestamp: frame.Timestamp,
-          }, null, 2)
-          writeClipboard(json)
-          toast('Copied as JSON', 'success')
-        },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(payload); highlight('comparer'); toast('Sent to Comparer', 'success') },
-        disabled: !payload,
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy payload (hex)',
-        icon: <Copy size={12} />,
-        action: () => {
-          const hex = frame.Payload
-            ? Array.from(new Uint8Array(frame.Payload)).map((b) => b.toString(16).padStart(2, '0')).join(' ')
-            : ''
-          writeClipboard(hex)
-          toast('Hex payload copied', 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          useScopeStore.getState().addToScope('ws://websocket/')
-          toast('Added to scope', 'success')
-        },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          useScopeStore.getState().excludeFromScope('ws://websocket/')
-          toast('Excluded from scope', 'success')
-        },
-      },
+      ...clipboardSection(),
+      sep(),
+      ...sendToSection(rawReq, 'ws://websocket/', 'GET'),
     ]
   }, [])
 

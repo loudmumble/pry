@@ -1,32 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, Terminal, FileCode, ExternalLink, Globe, Copy, ListOrdered, Trash2, ScanSearch, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
+import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2 } from 'lucide-react'
 import { useRepeaterStore, SequenceStep, VariableExtraction } from '../../store/repeaterStore'
-import { useIntruderStore } from '../../store/intruderStore'
-import { useScannerStore } from '../../store/scannerStore'
-import { useToastStore } from '../../store/toastStore'
-import { useNavigationStore } from '../../store/navigationStore'
-import { useComparerStore } from '../../store/comparerStore'
-import { useScopeStore } from '../../store/scopeStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
-import {
-  parseRawRequest,
-  copyAsCurl,
-  copyAsFetch,
-  copyAsWget,
-  copyAsPowershell,
-  copyAsPython,
-  copyAsFfuf,
-  copyAsGobuster,
-  copyAsSqlmap,
-  writeClipboard,
-  changeMethodInRaw,
-  extractUrlFromRaw,
-} from '../../utils/copyAs'
+import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
   x: number
@@ -159,7 +141,6 @@ export function RepeaterTool() {
     tabs, activeTabId, addTab, closeTab, setActiveTab, updateTab, sendRequest,
     toggleSequenceMode, addSequenceStep, removeSequenceStep, updateSequenceStep, runSequence,
   } = useRepeaterStore()
-  const { setTemplate: setIntruderTemplate } = useIntruderStore()
   const [showHeaders, setShowHeaders] = useState(true)
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
@@ -171,165 +152,26 @@ export function RepeaterTool() {
   const getRepeaterContextItems = useCallback((): ContextMenuItem[] => {
     const tab = tabs.find((t) => t.id === activeTabId)
     if (!tab) return []
-    const toast = useToastStore.getState().addToast
-    const highlight = useNavigationStore.getState().highlightTool
-    const { scanURL: scan } = useScannerStore.getState()
 
     const parsed = parseRawRequest(tab.rawRequest, tab.url)
     const url = parsed.url || extractUrlFromRaw(tab.rawRequest)
 
     return [
-      {
-        label: 'Send to Intruder',
-        icon: <ExternalLink size={12} />,
-        action: () => { setIntruderTemplate(tab.rawRequest); highlight('intruder'); toast('Sent to Intruder', 'success') },
-      },
-      {
-        label: 'Send to Scanner',
-        icon: <ScanSearch size={12} />,
-        action: () => { void scan(parsed.url); highlight('scanner'); toast('Sent to Scanner', 'success') },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(tab.rawRequest); highlight('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') },
-      },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsCurl(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as curl', 'success')
-        },
-      },
-      {
-        label: 'Copy as Python',
-        icon: <FileCode size={12} />,
-        action: () => {
-          writeClipboard(copyAsPython(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as Python', 'success')
-        },
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => {
-          writeClipboard(copyAsFetch(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as fetch', 'success')
-        },
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsWget(parsed.url, parsed.headers))
-          toast('Copied as wget', 'success')
-        },
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsPowershell(parsed.method, parsed.url, parsed.headers, parsed.body))
-          toast('Copied as PowerShell', 'success')
-        },
-      },
-      {
-        label: 'Copy as ffuf',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsFfuf(parsed.url))
-          toast('Copied as ffuf', 'success')
-        },
-      },
-      {
-        label: 'Copy as gobuster',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsGobuster(parsed.url))
-          toast('Copied as gobuster', 'success')
-        },
-      },
-      {
-        label: 'Copy as sqlmap',
-        icon: <Terminal size={12} />,
-        action: () => {
-          writeClipboard(copyAsSqlmap(parsed.url))
-          toast('Copied as sqlmap', 'success')
-        },
-      },
-      {
-        label: 'Copy as dirsearch',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const isHttps = url.toLowerCase().startsWith('https')
-          const host = parsed.headers?.Host || new URL(url).host
-          let cmd = `dirsearch -u '${isHttps ? 'https' : 'http'}://${host}/'`
-          const cookie = parsed.headers?.Cookie
-          if (cookie) cmd += ` --cookie='${cookie}'`
-          const ua = parsed.headers?.['User-Agent']
-          if (ua) cmd += ` --user-agent='${ua}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as dirsearch', 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy request',
-        icon: <Copy size={12} />,
-        action: () => { writeClipboard(tab.rawRequest); toast('Request copied', 'success') },
-      },
-      {
-        label: 'Copy response',
-        icon: <Copy size={12} />,
-        disabled: !tab.response,
-        action: () => {
-          if (tab.response) {
-            const respText = `HTTP/1.1 ${tab.response.status}\n${Object.entries(tab.response.headers || {}).flatMap(([k, vs]) => (vs || []).map((v) => `${k}: ${v}`)).join('\n')}\n\n${tab.response.body}`
-            writeClipboard(respText)
-            toast('Response copied', 'success')
-          }
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
-          label: m,
-          action: () => {
-            const updated = changeMethodInRaw(tab.rawRequest, m)
-            updateTab(tab.id, { rawRequest: updated, method: m })
-            toast(`Method changed to ${m}`, 'success')
-          },
-        })),
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          useScopeStore.getState().addToScope(url)
-          toast(`Added to scope`, 'success')
-        },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          useScopeStore.getState().excludeFromScope(url)
-          toast(`Excluded from scope`, 'success')
-        },
-      },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu(parsed.method, url, parsed.headers, parsed.body),
+      sep(),
+      ...sendToSection(tab.rawRequest, url, parsed.method),
+      sep(),
+      ...scanSection(url),
+      openInBrowserItem(url),
+      sep(),
+      convertSelectionSubmenu(),
+      engagementToolsSubmenu(url),
+      sep(),
+      ...scopeSection(url),
     ]
-  }, [tabs, activeTabId, setIntruderTemplate, updateTab])
+  }, [tabs, activeTabId])
 
   // Set default active tab
   useEffect(() => {
