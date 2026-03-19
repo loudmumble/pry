@@ -610,14 +610,24 @@ export function AiTool() {
   const proxySubRef = useRef(false)
 
   useEffect(() => {
-    loadConfig()
-  }, [loadConfig])
+    loadConfig().then(() => {
+      const cfg = useAiStore.getState().config
+      if (!cfg || !cfg.providers || Object.keys(cfg.providers).length === 0) {
+        setShowConfig(true)
+      }
+    })
+  }, [loadConfig, setShowConfig])
 
   useEffect(() => {
     if (selectedProvider) {
-      listModels(selectedProvider)
+      listModels(selectedProvider).then(() => {
+        const m = useAiStore.getState().models
+        if (m.length === 0 || !useAiStore.getState().selectedModel) {
+          setShowConfig(true)
+        }
+      })
     }
-  }, [selectedProvider, listModels])
+  }, [selectedProvider, listModels, setShowConfig])
 
   useEffect(() => {
     if (scrollRef.current) {

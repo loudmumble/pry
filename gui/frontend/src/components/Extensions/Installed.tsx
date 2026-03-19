@@ -181,7 +181,8 @@ export function Installed() {
 
       <div className="flex-1 min-h-0">
         <SplitPane vertical defaultSizes={[60, 40]}>
-          <div className="h-full flex flex-col">
+          <div className="h-full flex flex-col overflow-hidden">
+            <div className="flex-1 overflow-y-auto">
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-burp-sidebar">
                 <tr>
@@ -263,6 +264,7 @@ export function Installed() {
                 )}
               </tbody>
             </table>
+            </div>
 
             {selectedExtension && (
               <div className="border-t border-burp-border p-3 bg-burp-panel">
