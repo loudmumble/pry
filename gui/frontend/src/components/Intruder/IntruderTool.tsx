@@ -255,6 +255,40 @@ function SaveLoadDropdown() {
   )
 }
 
+function TargetBar() {
+  const { template, attackType, isRunning, results, total } = useIntruderStore()
+  const hostMatch = template.match(/Host:\s*(\S+)/i)
+  const methodMatch = template.match(/^(\S+)\s+(\S+)/m)
+  const host = hostMatch?.[1] || '—'
+  const method = methodMatch?.[1] || 'GET'
+  const path = methodMatch?.[2] || '/'
+  const positions = (template.match(/§/g) || []).length / 2
+
+  return (
+    <div className="flex items-center gap-3 px-3 py-2 bg-burp-sidebar border-b border-burp-border shrink-0">
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] font-bold text-burp-text-muted uppercase">Target</span>
+        <span className="text-xs font-mono text-burp-method-get font-bold">{method}</span>
+        <span className="text-xs font-mono text-burp-accent">{host}</span>
+        <span className="text-xs font-mono text-burp-text-muted truncate max-w-[300px]">{path}</span>
+      </div>
+      <div className="flex items-center gap-3 ml-auto text-[10px] text-burp-text-muted">
+        <span>Attack: <span className="text-burp-text-bright font-medium">{attackType.replace('_', ' ')}</span></span>
+        <span>Positions: <span className="text-burp-text-bright font-medium">{positions}</span></span>
+        {isRunning && (
+          <span className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 bg-green-400 rounded-full animate-pulse" />
+            <span className="text-green-400 font-medium">{results.length} / {total}</span>
+          </span>
+        )}
+        {!isRunning && results.length > 0 && (
+          <span>Results: <span className="text-burp-text-bright font-medium">{results.length}</span></span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function IntruderTool() {
   const { activeTab, setActiveTab } = useIntruderStore()
 
@@ -268,6 +302,7 @@ export function IntruderTool() {
 
   return (
     <div className="flex flex-col h-full bg-burp-bg">
+      <TargetBar />
       <div className="flex items-center border-b border-burp-border bg-burp-panel shrink-0">
         {tabs.map((tab) => (
           <button

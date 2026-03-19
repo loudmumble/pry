@@ -7,10 +7,10 @@ import { GetWordlists, GetWordlistContent } from '../../../wailsjs/go/main/App'
 import { isWailsReady } from '../../store/wailsEnv'
 
 interface WordlistInfo {
-  Name: string
-  Category: string
-  Count: number
-  Description: string
+  name: string
+  category: string
+  count: number
+  description: string
 }
 
 interface GroupedWordlists {
@@ -28,7 +28,15 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
 
   useEffect(() => {
     if (!isWailsReady()) return
-    GetWordlists().then(setWordlists).catch(() => {})
+    GetWordlists().then((raw) => {
+      const mapped = (raw || []).map((w: Record<string, unknown>) => ({
+        name: (w.name || w.Name || '') as string,
+        category: (w.category || w.Category || 'Other') as string,
+        count: (w.count || w.Count || 0) as number,
+        description: (w.description || w.Description || '') as string,
+      }))
+      setWordlists(mapped)
+    }).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -64,8 +72,8 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
 
   const grouped: GroupedWordlists = {}
   for (const wl of wordlists) {
-    if (!grouped[wl.Category]) grouped[wl.Category] = []
-    grouped[wl.Category].push(wl)
+    if (!grouped[wl.category]) grouped[wl.category] = []
+    grouped[wl.category].push(wl)
   }
 
   const categoryOrder = ['Credentials', 'Discovery', 'Injection']
@@ -113,27 +121,27 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
                 </div>
                 {grouped[category].map((wl) => (
                   <button
-                    key={wl.Name}
-                    onClick={() => handleSelect(wl.Name)}
+                    key={wl.name}
+                    onClick={() => handleSelect(wl.name)}
                     onMouseEnter={() => setHoveredItem(wl)}
                     onMouseLeave={() => setHoveredItem(null)}
                     disabled={loading !== null}
                     className={clsx(
                       'w-full text-left px-3 py-2 text-xs border-b border-burp-border/30 transition-colors',
                       'hover:bg-burp-selected/70',
-                      loading === wl.Name && 'opacity-60'
+                      loading === wl.name && 'opacity-60'
                     )}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-burp-text-bright font-medium">{wl.Name}</span>
+                      <span className="text-burp-text-bright font-medium">{wl.name}</span>
                       <span className="flex items-center gap-1.5">
-                        {loading === wl.Name && <Loader2 size={10} className="animate-spin" />}
-                        <span className="text-burp-text-muted text-[10px]">{wl.Count} entries</span>
+                        {loading === wl.name && <Loader2 size={10} className="animate-spin" />}
+                        <span className="text-burp-text-muted text-[10px]">{wl.count} entries</span>
                       </span>
                     </div>
-                    {hoveredItem?.Name === wl.Name && (
+                    {hoveredItem?.name === wl.name && (
                       <div className="text-[10px] text-burp-text-muted mt-0.5 leading-tight">
-                        {wl.Description}
+                        {wl.description}
                       </div>
                     )}
                   </button>
