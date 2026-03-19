@@ -5,6 +5,7 @@ export interface Extraction {
   name: string
   pattern: string
   group: number
+  type?: string
 }
 
 export interface Validation {
