@@ -6,44 +6,16 @@ import {
   Trash2,
   RefreshCw,
   ChevronDown,
-  Send,
-  ExternalLink,
-  Copy,
-  Terminal,
-  FileCode,
-  Globe,
-  ScanSearch,
-  Shield,
-  ShieldOff,
-  ArrowUpDown,
-  ArrowLeftRight,
 } from 'lucide-react'
 import { useLoggerStore, type LogEntry, decodeBody } from '../../store/loggerStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useIntruderStore } from '../../store/intruderStore'
-import { useScannerStore } from '../../store/scannerStore'
-import { useToastStore } from '../../store/toastStore'
-import { useNavigationStore } from '../../store/navigationStore'
-import { useComparerStore } from '../../store/comparerStore'
-import { useScopeStore } from '../../store/scopeStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { SplitPane } from '../Common/SplitPane'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import {
-  parseRawRequest,
-  copyAsCurl,
-  copyAsFetch,
-  copyAsWget,
-  copyAsPowershell,
-  copyAsPython,
-  copyAsFfuf,
-  copyAsGobuster,
-  copyAsSqlmap,
-  writeClipboard,
-  changeMethodInRaw,
-} from '../../utils/copyAs'
+  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
+} from '../../utils/contextMenuItems'
 import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
@@ -162,12 +134,6 @@ function ConfirmClearButton({ onConfirm }: { onConfirm: () => void }) {
 
 export function LoggerTool() {
   const { entries, filter, loading, fetchEntries, applyFilter, search, exportLog, clearLog, fetchCount, count } = useLoggerStore()
-  const { addTab: addRepeaterTab } = useRepeaterStore()
-  const { setTemplate: setIntruderTemplate } = useIntruderStore()
-  const { scanURL } = useScannerStore()
-  const toast = useToastStore((s) => s.addToast)
-  const highlight = useNavigationStore((s) => s.highlightTool)
-
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry } | null>(null)
@@ -188,77 +154,17 @@ export function LoggerTool() {
 
   const getLoggerContextItems = (entry: LogEntry): ContextMenuItem[] => {
     const rawReq = getEntryRawRequest(entry)
-    const parsed = parseRawRequest(rawReq, entry.url)
-    
+    const method = entry.method
+    const url = entry.url
+
     return [
-      {
-        label: 'Send to Repeater',
-        icon: <Send size={12} />,
-        action: () => {
-          addRepeaterTab({ rawRequest: rawReq, url: entry.url, method: entry.method })
-          highlight('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-      },
-      {
-        label: 'Send to Intruder',
-        icon: <ExternalLink size={12} />,
-        action: () => { setIntruderTemplate(rawReq); highlight('intruder'); toast('Sent to Intruder', 'success') },
-      },
-      {
-        label: 'Send to Scanner',
-        icon: <ScanSearch size={12} />,
-        action: () => { void scanURL(entry.url); highlight('scanner'); toast(`Scanning ${entry.url}`, 'info') },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(rawReq); highlight('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => { writeClipboard(entry.url); toast('URL copied', 'success') },
-      },
-      {
-        label: 'Copy as…',
-        icon: <Terminal size={12} />,
-        action: () => {},
-        children: [
-          { label: 'curl', action: () => { writeClipboard(copyAsCurl(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as curl', 'success') } },
-          { label: 'fetch', action: () => { writeClipboard(copyAsFetch(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as fetch', 'success') } },
-          { label: 'wget', action: () => { writeClipboard(copyAsWget(parsed.url, parsed.headers)); toast('Copied as wget', 'success') } },
-          { label: 'PowerShell', action: () => { writeClipboard(copyAsPowershell(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as PowerShell', 'success') } },
-          { label: 'Python', action: () => { writeClipboard(copyAsPython(parsed.method, parsed.url, parsed.headers, parsed.body)); toast('Copied as Python', 'success') } },
-        ],
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
-          label: m,
-          action: () => {
-            const updated = changeMethodInRaw(rawReq, m)
-            addRepeaterTab({ rawRequest: updated, url: entry.url, method: m })
-            highlight('repeater')
-            toast(`Sent to Repeater as ${m}`, 'success')
-          },
-        })),
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => { useScopeStore.getState().addToScope(entry.url); toast('Added to scope', 'success') },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => { useScopeStore.getState().excludeFromScope(entry.url); toast('Excluded from scope', 'success') },
-      },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu(method, url),
+      sep(),
+      ...sendToSection(rawReq, url, method),
+      sep(),
+      ...scanSection(url),
     ]
   }
 

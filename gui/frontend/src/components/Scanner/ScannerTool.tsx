@@ -1,18 +1,15 @@
 import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Search, ScanSearch, ExternalLink, Send, Copy, Terminal, FileCode, Globe, Shield, ShieldOff, ArrowLeftRight } from 'lucide-react'
+import { Search, ScanSearch, ExternalLink, FileCode } from 'lucide-react'
 import { useScannerStore } from '../../store/scannerStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useIntruderStore } from '../../store/intruderStore'
 import { useToastStore } from '../../store/toastStore'
-import { useNavigationStore } from '../../store/navigationStore'
-import { useComparerStore } from '../../store/comparerStore'
-import { useScopeStore } from '../../store/scopeStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { copyAsCurl, copyAsPython, copyAsFetch, copyAsWget, copyAsPowershell, writeClipboard } from '../../utils/copyAs'
+import {
+  clipboardSection, sep, copyAsSubmenu, sendToSection, openInBrowserItem,
+} from '../../utils/contextMenuItems'
 import { scanner } from '../../../wailsjs/go/models'
 
 const severities = ['all', 'critical', 'high', 'medium', 'low', 'info']
@@ -40,83 +37,15 @@ export function ScannerTool() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding } | null>(null)
 
   const getFindingContextItems = useCallback((finding: scanner.Finding): ContextMenuItem[] => {
-    const toast = useToastStore.getState().addToast
-    const highlight = useNavigationStore.getState().highlightTool
-    const { addTab: addRepeaterTab } = useRepeaterStore.getState()
-    const { setTemplate: setIntruderTemplate } = useIntruderStore.getState()
     const rawReq = `GET ${(() => { try { return new URL(finding.url).pathname } catch { return '/' } })()} HTTP/1.1\r\nHost: ${(() => { try { return new URL(finding.url).host } catch { return '' } })()}\r\n\r\n`
     return [
-      {
-        label: 'Send to Repeater',
-        icon: <Send size={12} />,
-        action: () => {
-          addRepeaterTab({ rawRequest: rawReq, url: finding.url, method: 'GET' })
-          highlight('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-      },
-      {
-        label: 'Send to Intruder',
-        icon: <ExternalLink size={12} />,
-        action: () => {
-          setIntruderTemplate(rawReq)
-          highlight('intruder')
-          toast('Sent to Intruder', 'success')
-        },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(rawReq); highlight('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => { writeClipboard(finding.url); toast('URL copied', 'success') },
-      },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => { writeClipboard(copyAsCurl('GET', finding.url)); toast('Copied as curl', 'success') },
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => { writeClipboard(copyAsFetch('GET', finding.url)); toast('Copied as fetch', 'success') },
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => { writeClipboard(copyAsWget(finding.url)); toast('Copied as wget', 'success') },
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => { writeClipboard(copyAsPowershell('GET', finding.url)); toast('Copied as PowerShell', 'success') },
-      },
-      {
-        label: 'Copy as Python',
-        icon: <FileCode size={12} />,
-        action: () => { writeClipboard(copyAsPython('GET', finding.url)); toast('Copied as Python', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          useScopeStore.getState().addToScope(finding.url)
-          toast('Added to scope', 'success')
-        },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          useScopeStore.getState().excludeFromScope(finding.url)
-          toast('Excluded from scope', 'success')
-        },
-      },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu('GET', finding.url),
+      sep(),
+      ...sendToSection(rawReq, finding.url, 'GET'),
+      sep(),
+      openInBrowserItem(finding.url),
     ]
   }, [])
 

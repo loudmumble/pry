@@ -8,38 +8,21 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Square, ArrowUpDown, Send, Copy, Terminal, FileCode, Globe, ScanSearch, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
+import { Square, ArrowUpDown } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useScannerStore } from '../../store/scannerStore'
-import { useToastStore } from '../../store/toastStore'
-import { useNavigationStore } from '../../store/navigationStore'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, extractContentType, detectRawRequestLanguage } from '../../utils/detectLanguage'
+import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
 import {
-  parseRawRequest,
-  copyAsCurl,
-  copyAsFetch,
-  copyAsPython,
-  copyAsWget,
-  copyAsPowershell,
-  copyAsFfuf,
-  copyAsSqlmap,
-  writeClipboard,
-  extractUrlFromRaw,
-  changeMethodInRaw,
-} from '../../utils/copyAs'
-import { useComparerStore } from '../../store/comparerStore'
-import { useScopeStore } from '../../store/scopeStore'
+  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, convertSelectionSubmenu,
+} from '../../utils/contextMenuItems'
 
 export function Results() {
   const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId } =
     useIntruderStore()
-  const { addTab: addRepeaterTab } = useRepeaterStore()
-  const { scanURL } = useScannerStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
 
@@ -49,184 +32,21 @@ export function Results() {
   }
 
   const getResultContextItems = (result: IntruderResult): ContextMenuItem[] => {
-    const toast = useToastStore.getState().addToast
-    const highlight = useNavigationStore.getState().highlightTool
     const parsed = result.request ? parseRawRequest(result.request) : null
     const url = result.request ? extractUrlFromRaw(result.request) : ''
+    const method = parsed?.method || 'GET'
+    const rawReq = result.request || ''
 
     return [
-      {
-        label: 'Send to Repeater',
-        icon: <Send size={12} />,
-        action: () => {
-          if (result.request) {
-            addRepeaterTab({ rawRequest: result.request })
-            highlight('repeater')
-            toast('Sent to Repeater', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Send to Scanner',
-        icon: <ScanSearch size={12} />,
-        action: () => {
-          if (url) {
-            void scanURL(url)
-            highlight('scanner')
-            toast('Sent to Scanner', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {
-          if (result.request) { useComparerStore.getState().setTextA(result.request); highlight('comparer'); toast('Sent to Comparer', 'success') }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => {
-          if (url) writeClipboard(url)
-          toast('URL copied', 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => {
-          if (parsed) {
-            writeClipboard(copyAsCurl(parsed.method, parsed.url, parsed.headers, parsed.body))
-            toast('Copied as curl', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy as Python',
-        icon: <FileCode size={12} />,
-        action: () => {
-          if (parsed) {
-            writeClipboard(copyAsPython(parsed.method, parsed.url, parsed.headers, parsed.body))
-            toast('Copied as Python', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => {
-          if (parsed) {
-            writeClipboard(copyAsFetch(parsed.method, parsed.url, parsed.headers, parsed.body))
-            toast('Copied as fetch', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => {
-          if (parsed) {
-            writeClipboard(copyAsWget(parsed.url, parsed.headers))
-            toast('Copied as wget', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => {
-          if (parsed) {
-            writeClipboard(copyAsPowershell(parsed.method, parsed.url, parsed.headers, parsed.body))
-            toast('Copied as PowerShell', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy as ffuf',
-        icon: <Terminal size={12} />,
-        action: () => {
-          if (parsed) {
-            writeClipboard(copyAsFfuf(parsed.url))
-            toast('Copied as ffuf', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy as sqlmap',
-        icon: <Terminal size={12} />,
-        action: () => {
-          if (parsed) {
-            writeClipboard(copyAsSqlmap(parsed.url))
-            toast('Copied as sqlmap', 'success')
-          }
-        },
-        disabled: !result.request,
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy request',
-        icon: <Copy size={12} />,
-        action: () => { if (result.request) writeClipboard(result.request); toast('Request copied', 'success') },
-        disabled: !result.request,
-      },
-      {
-        label: 'Copy response',
-        icon: <Copy size={12} />,
-        action: () => { if (result.response) writeClipboard(result.response); toast('Response copied', 'success') },
-        disabled: !result.response,
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        disabled: !result.request,
-        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
-          label: m,
-          action: () => {
-            if (result.request) {
-              const updated = changeMethodInRaw(result.request, m)
-              addRepeaterTab({ rawRequest: updated })
-              highlight('repeater')
-              toast(`Sent to Repeater as ${m}`, 'success')
-            }
-          },
-        })),
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          if (url) {
-            useScopeStore.getState().addToScope(url)
-            toast('Added to scope', 'success')
-          }
-        },
-        disabled: !url,
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          if (url) {
-            useScopeStore.getState().excludeFromScope(url)
-            toast('Excluded from scope', 'success')
-          }
-        },
-        disabled: !url,
-      },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu(method, url),
+      sep(),
+      ...sendToSection(rawReq, url, method),
+      sep(),
+      ...scanSection(url),
+      sep(),
+      convertSelectionSubmenu(),
     ]
   }
 

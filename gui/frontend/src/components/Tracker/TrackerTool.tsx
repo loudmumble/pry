@@ -6,7 +6,7 @@ import { SeverityBadge } from '../Common/SeverityBadge'
 import { Modal } from '../Common/Modal'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import {
-  sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, scopeSection,
+  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem,
 } from '../../utils/contextMenuItems'
 
 const STATUSES: IssueStatus[] = ['new', 'confirmed', 'false_positive', 'fixed', 'accepted', 'retest']
@@ -253,15 +253,14 @@ export function TrackerTool() {
     const rawReq = `GET ${pathname} HTTP/1.1\r\nHost: ${host}\r\n\r\n`
 
     return [
+      ...clipboardSection(),
+      sep(),
       copyAsSubmenu('GET', issue.url),
       sep(),
       ...sendToSection(rawReq, issue.url, 'GET'),
       sep(),
       ...scanSection(issue.url),
-      sep(),
       openInBrowserItem(issue.url),
-      sep(),
-      ...scopeSection(issue.url),
     ]
   }, [])
 
