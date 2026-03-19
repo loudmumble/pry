@@ -1054,7 +1054,58 @@ func (a *App) GetFindings() []scanner.Finding {
 	return results
 }
 
-// ScanURL runs an active vulnerability scan against the target URL.
+type ScanConfig struct {
+	Concurrency    int               `json:"concurrency"`
+	TimeoutSec     int               `json:"timeout_sec"`
+	FollowRedirect bool              `json:"follow_redirect"`
+	MaxRedirects   int               `json:"max_redirects"`
+	UserAgent      string            `json:"user_agent"`
+	CustomHeaders  map[string]string `json:"custom_headers"`
+	RateLimit      int               `json:"rate_limit"`
+	VerifyTLS      bool              `json:"verify_tls"`
+}
+
+func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Finding, error) {
+	concurrency := cfg.Concurrency
+	if concurrency < 1 {
+		concurrency = 4
+	}
+	timeout := time.Duration(cfg.TimeoutSec) * time.Second
+	if timeout < time.Second {
+		timeout = 10 * time.Second
+	}
+	sc := scanner.New(concurrency, timeout)
+	findings := sc.Scan(targetURL)
+
+	for _, f := range findings {
+		runtime.EventsEmit(a.ctx, "scanner:finding", f)
+		a.persistFinding(f, "active")
+		a.importFindingToTracker(f)
+	}
+
+	a.bcheckMu.Lock()
+	for _, bc := range a.bchecks {
+		if !a.bcheckEnabled[bc.Metadata.Name] {
+			continue
+		}
+		result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
+		for _, issue := range result.Issues {
+			f := scanner.Finding{
+				CheckName:   "bcheck:" + bc.Metadata.Name,
+				Severity:    scanner.Severity(issue.Severity),
+				URL:         targetURL,
+				Description: issue.Detail,
+			}
+			findings = append(findings, f)
+			runtime.EventsEmit(a.ctx, "scanner:finding", f)
+			a.importFindingToTracker(f)
+		}
+	}
+	a.bcheckMu.Unlock()
+
+	return findings, nil
+}
+
 func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 	sc := scanner.New(4, 10*time.Second)
 	findings := sc.Scan(targetURL)

@@ -34,6 +34,16 @@ export function ScannerTool() {
 
   const [scanUrlInput, setScanUrlInput] = useState('')
   const [showScanModal, setShowScanModal] = useState(false)
+  const [scanConcurrency, setScanConcurrency] = useState(4)
+  const [scanTimeout, setScanTimeout] = useState(10)
+  const [scanFollowRedirect, setScanFollowRedirect] = useState(true)
+  const [scanMaxRedirects, setScanMaxRedirects] = useState(5)
+  const [scanUserAgent, setScanUserAgent] = useState('Proteus/1.0 Security Scanner')
+  const [scanRateLimit, setScanRateLimit] = useState(0)
+  const [scanVerifyTLS, setScanVerifyTLS] = useState(false)
+  const [scanCustomHeaders, setScanCustomHeaders] = useState('')
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [exportFormat, setExportFormat] = useState<'html' | 'json' | 'csv'>('html')
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding } | null>(null)
 
   const getFindingContextItems = useCallback((finding: scanner.Finding): ContextMenuItem[] => {
@@ -105,24 +115,31 @@ export function ScannerTool() {
           Passive Scan
         </label>
 
-        <button
-          onClick={async () => {
-            try {
-              const w = window as unknown as { go: { main: { App: { ExportReport: (fmt: string) => Promise<string> } } } }
-              const path = await w.go.main.App.ExportReport('html')
-              if (path) {
-                useToastStore.getState().addToast(`Report exported to ${path}`, 'success')
+        <div className="flex items-center gap-1">
+          <select value={exportFormat} onChange={(e) => setExportFormat(e.target.value as 'html' | 'json' | 'csv')} className="burp-input text-xs py-1">
+            <option value="html">HTML</option>
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+          <button
+            onClick={async () => {
+              try {
+                const w = window as unknown as { go: { main: { App: { ExportReport: (fmt: string) => Promise<string> } } } }
+                const path = await w.go.main.App.ExportReport(exportFormat)
+                if (path) {
+                  useToastStore.getState().addToast(`Report exported to ${path}`, 'success')
+                }
+              } catch (e) {
+                useToastStore.getState().addToast(`Export failed: ${e}`, 'error')
               }
-            } catch (e) {
-              useToastStore.getState().addToast(`Export failed: ${e}`, 'error')
-            }
-          }}
-          disabled={findings.length === 0}
-          className="burp-btn flex items-center gap-1.5 text-xs py-1"
-        >
-          <FileCode size={12} />
-          Export Report
-        </button>
+            }}
+            disabled={findings.length === 0}
+            className="burp-btn flex items-center gap-1.5 text-xs py-1"
+          >
+            <FileCode size={12} />
+            Export
+          </button>
+        </div>
 
         <button
           onClick={() => setShowScanModal(true)}
@@ -216,8 +233,20 @@ export function ScannerTool() {
       )}
 
       {/* Scan URL modal */}
-      <Modal isOpen={showScanModal} onClose={() => setShowScanModal(false)} title="Scan URL">
-        <div className="space-y-3">
+      <Modal isOpen={showScanModal} onClose={() => setShowScanModal(false)} title="Configure Scan">
+        <div className="space-y-3 max-h-[70vh] overflow-y-auto">
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">Target URL</label>
+            <input
+              value={scanUrlInput}
+              onChange={(e) => setScanUrlInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleScan()}
+              placeholder="https://example.com"
+              className="burp-input w-full text-xs"
+              autoFocus
+            />
+          </div>
+
           {profiles.length > 0 && (
             <div>
               <label className="block text-xs text-burp-text-muted mb-1">Scan Profile</label>
@@ -226,11 +255,9 @@ export function ScannerTool() {
                 onChange={(e) => setSelectedProfile(e.target.value || null)}
                 className="burp-input w-full text-xs"
               >
-                <option value="">— Default (all checks) —</option>
+                <option value="">Default — all {147} checks</option>
                 {profiles.map((p) => (
-                  <option key={p.Name} value={p.Name} title={p.Description}>
-                    {p.Name}{p.Description ? ` — ${p.Description}` : ''}
-                  </option>
+                  <option key={p.Name} value={p.Name}>{p.Name}{p.Description ? ` — ${p.Description}` : ''}</option>
                 ))}
               </select>
               {selectedProfile && (
@@ -240,32 +267,77 @@ export function ScannerTool() {
               )}
             </div>
           )}
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">Target URL</label>
-            <div className="flex gap-2">
-              <input
-                value={scanUrlInput}
-                onChange={(e) => setScanUrlInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleScan()}
-                placeholder="https://example.com"
-                className="burp-input flex-1 text-xs"
-                autoFocus
-              />
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Concurrency</label>
+              <div className="flex items-center gap-2">
+                <input type="range" min={1} max={20} value={scanConcurrency} onChange={(e) => setScanConcurrency(Number(e.target.value))} className="flex-1 accent-burp-accent" />
+                <span className="text-xs font-mono text-burp-text-bright w-6 text-right">{scanConcurrency}</span>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Timeout (seconds)</label>
+              <input type="number" min={1} max={120} value={scanTimeout} onChange={(e) => setScanTimeout(Number(e.target.value))} className="burp-input w-full text-xs" />
             </div>
           </div>
-          <div className="flex justify-end gap-2">
-            <button onClick={() => setShowScanModal(false)} className="burp-btn text-xs py-1">Cancel</button>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+              <input type="checkbox" checked={scanFollowRedirect} onChange={(e) => setScanFollowRedirect(e.target.checked)} className="accent-burp-accent" />
+              Follow redirects
+              {scanFollowRedirect && (
+                <input type="number" min={1} max={20} value={scanMaxRedirects} onChange={(e) => setScanMaxRedirects(Number(e.target.value))} className="burp-input w-12 text-xs ml-auto" title="Max redirects" />
+              )}
+            </label>
+            <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+              <input type="checkbox" checked={scanVerifyTLS} onChange={(e) => setScanVerifyTLS(e.target.checked)} className="accent-burp-accent" />
+              Verify TLS certificates
+            </label>
+          </div>
+
+          <button
+            onClick={() => setShowAdvanced(!showAdvanced)}
+            className="text-xs text-burp-accent hover:text-burp-text-bright transition-colors flex items-center gap-1"
+          >
+            {showAdvanced ? '▾' : '▸'} Advanced Options
+          </button>
+
+          {showAdvanced && (
+            <div className="space-y-3 pl-2 border-l-2 border-burp-accent/30">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">User-Agent</label>
+                <input value={scanUserAgent} onChange={(e) => setScanUserAgent(e.target.value)} className="burp-input w-full text-xs" />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Rate Limit (req/sec, 0 = unlimited)</label>
+                <input type="number" min={0} max={100} value={scanRateLimit} onChange={(e) => setScanRateLimit(Number(e.target.value))} className="burp-input w-32 text-xs" />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Custom Headers (one per line, Name: Value)</label>
+                <textarea
+                  value={scanCustomHeaders}
+                  onChange={(e) => setScanCustomHeaders(e.target.value)}
+                  placeholder={"Authorization: Bearer token123\nX-Custom: value"}
+                  className="burp-input w-full text-xs font-mono h-16 resize-y"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-burp-border">
+            <button onClick={() => setShowScanModal(false)} className="burp-btn text-xs py-1.5">Cancel</button>
             <button
               onClick={handleScan}
               disabled={scanning || !scanUrlInput.trim()}
-              className="burp-btn-accent text-xs py-1 flex items-center gap-1.5 disabled:opacity-60"
+              className="burp-btn-accent text-xs py-1.5 flex items-center gap-1.5 disabled:opacity-60"
             >
               {scanning ? (
                 <div className="w-3 h-3 border border-white border-t-transparent rounded-full animate-spin" />
               ) : (
                 <Search size={12} />
               )}
-              {selectedProfile ? `Scan with ${selectedProfile}` : 'Scan'}
+              {selectedProfile ? `Scan (${selectedProfile})` : `Scan (${147} checks)`}
             </button>
           </div>
         </div>
