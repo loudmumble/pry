@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
 import { main, proxy } from '../../wailsjs/go/models'
 import { isWailsReady } from './wailsEnv'
 import {
@@ -20,6 +21,101 @@ import {
   SetResponseInterceptEnabled,
 } from '../../wailsjs/go/main/App'
 
+export interface InterceptRule {
+  id: string
+  enabled: boolean
+  matchType: 'url' | 'method' | 'host' | 'path' | 'mime' | 'extension' | 'status'
+  condition: 'matches' | 'not_matches'
+  value: string
+  isRegex: boolean
+}
+
+export interface UpstreamProxy {
+  enabled: boolean
+  host: string
+  port: number
+  type: 'HTTP' | 'SOCKS4' | 'SOCKS5'
+}
+
+const defaultInterceptRules: InterceptRule[] = [
+  { id: '1', enabled: true, matchType: 'url', condition: 'matches', value: '.*', isRegex: true },
+  { id: '2', enabled: true, matchType: 'extension', condition: 'not_matches', value: 'css|js|png|jpg|gif|ico|svg|woff|woff2|ttf|eot', isRegex: true },
+]
+
+const defaultResponseModifications: Record<string, boolean> = {
+  unhideHiddenFields: true,
+  highlightUnhiddenFields: true,
+  enableDisabledFields: true,
+  removeMaxlength: true,
+  removeFormValidation: true,
+  removeAllJavascript: false,
+  removeObjectTags: false,
+  convertHttpsToHttp: false,
+  removeSecureCookieFlag: false,
+}
+
+const defaultUpstreamProxy: UpstreamProxy = {
+  enabled: false,
+  host: '',
+  port: 8080,
+  type: 'HTTP',
+}
+
+interface PersistedProxyState {
+  interceptRules: InterceptRule[]
+  responseModifications: Record<string, boolean>
+  upstreamProxy: UpstreamProxy
+  http2Enabled: boolean
+}
+
+interface PersistedProxyActions {
+  addInterceptRule: (rule: InterceptRule) => void
+  removeInterceptRule: (id: string) => void
+  toggleInterceptRule: (id: string) => void
+  updateInterceptRule: (id: string, updates: Partial<InterceptRule>) => void
+  setResponseModification: (key: string, enabled: boolean) => void
+  setUpstreamProxy: (updates: Partial<UpstreamProxy>) => void
+  setHttp2Enabled: (enabled: boolean) => void
+}
+
+export const useProxyOptionsStore = create<PersistedProxyState & PersistedProxyActions>()(
+  persist(
+    (set) => ({
+      interceptRules: defaultInterceptRules,
+      responseModifications: defaultResponseModifications,
+      upstreamProxy: defaultUpstreamProxy,
+      http2Enabled: false,
+
+      addInterceptRule: (rule) =>
+        set((state) => ({ interceptRules: [...state.interceptRules, rule] })),
+      removeInterceptRule: (id) =>
+        set((state) => ({ interceptRules: state.interceptRules.filter((r) => r.id !== id) })),
+      toggleInterceptRule: (id) =>
+        set((state) => ({
+          interceptRules: state.interceptRules.map((r) =>
+            r.id === id ? { ...r, enabled: !r.enabled } : r
+          ),
+        })),
+      updateInterceptRule: (id, updates) =>
+        set((state) => ({
+          interceptRules: state.interceptRules.map((r) =>
+            r.id === id ? { ...r, ...updates } : r
+          ),
+        })),
+      setResponseModification: (key, enabled) =>
+        set((state) => ({
+          responseModifications: { ...state.responseModifications, [key]: enabled },
+        })),
+      setUpstreamProxy: (updates) =>
+        set((state) => ({
+          upstreamProxy: { ...state.upstreamProxy, ...updates },
+        })),
+      setHttp2Enabled: (enabled) => set({ http2Enabled: enabled }),
+    }),
+    { name: 'proteus-proxy-options' }
+  )
+)
+
 interface ProxyStore {
   status: main.ProxyStatus
   history: proxy.RequestEntry[]
@@ -30,6 +126,7 @@ interface ProxyStore {
   filter: main.HistorySearchFilter
   loading: boolean
   error: string | null
+  annotations: Record<string, { highlight?: string; comment?: string }>
 
   setStatus: (status: main.ProxyStatus) => void
   addHistoryEntry: (entry: proxy.RequestEntry) => void
@@ -43,6 +140,7 @@ interface ProxyStore {
   setSelectedEntry: (entry: proxy.RequestEntry | null) => void
   setFilter: (filter: Partial<main.HistorySearchFilter>) => void
   setError: (error: string | null) => void
+  setAnnotation: (entryId: string, highlight?: string, comment?: string) => void
 
   fetchStatus: () => Promise<void>
   fetchHistory: () => Promise<void>
@@ -90,6 +188,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   filter: defaultFilter,
   loading: false,
   error: null,
+  annotations: {},
 
   setStatus: (status) => { if (status) set({ status }) },
   addHistoryEntry: (entry) =>
@@ -113,6 +212,18 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   setFilter: (filter) =>
     set((state) => ({ filter: { ...state.filter, ...filter } })),
   setError: (error) => set({ error }),
+  setAnnotation: (entryId, highlight, comment) => {
+    const current = get().annotations[entryId] || {}
+    set({
+      annotations: {
+        ...get().annotations,
+        [entryId]: {
+          highlight: highlight !== undefined ? highlight : current.highlight,
+          comment: comment !== undefined ? comment : current.comment,
+        },
+      },
+    })
+  },
 
   fetchStatus: async () => {
     if (!isWailsReady()) return

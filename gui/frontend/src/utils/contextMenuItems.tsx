@@ -17,6 +17,7 @@ import { useComparerStore } from '../store/comparerStore'
 import { useDecoderStore } from '../store/decoderStore'
 import { useSequencerStore } from '../store/sequencerStore'
 import { useScopeStore } from '../store/scopeStore'
+import { useProxyStore } from '../store/proxyStore'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
 import {
   copyAsCurl,
@@ -345,7 +346,7 @@ export function scopeSection(url: string): ContextMenuItem[] {
   ]
 }
 
-export function highlightSubmenu(): ContextMenuItem {
+export function highlightSubmenu(entryId?: string): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   return {
     label: 'Highlight',
@@ -353,16 +354,28 @@ export function highlightSubmenu(): ContextMenuItem {
     action: () => {},
     children: ['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'None'].map(color => ({
       label: color,
-      action: () => { toast(`Highlighted ${color.toLowerCase()}`, 'info') },
+      action: () => {
+        if (entryId) {
+          const val = color === 'None' ? undefined : color.toLowerCase()
+          useProxyStore.getState().setAnnotation(entryId, val)
+        }
+        toast(`Highlighted ${color.toLowerCase()}`, 'info')
+      },
     })),
   }
 }
 
-export function commentItem(): ContextMenuItem {
+export function commentItem(entryId?: string): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   return {
     label: 'Add Comment',
     icon: <MessageSquare size={12} />,
-    action: () => { toast('Comment added', 'info') },
+    action: () => {
+      const comment = window.prompt('Enter comment:')
+      if (comment !== null && entryId) {
+        useProxyStore.getState().setAnnotation(entryId, undefined, comment)
+      }
+      toast('Comment added', 'info')
+    },
   }
 }

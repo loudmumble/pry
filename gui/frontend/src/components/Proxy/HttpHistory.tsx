@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect, useMemo } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -8,12 +8,13 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Search, Trash2, Send, ArrowUpDown, X as XIcon, ArrowLeftRight, Rows3, Columns3, ExternalLink } from 'lucide-react'
+import { Search, Trash2, Send, ArrowUpDown, X as XIcon, ArrowLeftRight, Rows3, Columns3, ExternalLink, Download } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { MonacoEditor } from '../Common/MonacoEditor'
@@ -67,6 +68,27 @@ function getEntryRawResponse(entry: proxy.RequestEntry): string {
   return `${statusLine}\r\n${headerLines}\r\n\r\n${body}`
 }
 
+function getMimeCategory(entry: proxy.RequestEntry): string {
+  const ct = (entry.response_headers?.['Content-Type'] || entry.response_headers?.['content-type'] || [''])[0].toLowerCase()
+  if (ct.includes('html')) return 'html'
+  if (ct.includes('json')) return 'json'
+  if (ct.includes('xml')) return 'xml'
+  if (ct.includes('javascript') || ct.includes('ecmascript')) return 'javascript'
+  if (ct.includes('css')) return 'css'
+  if (ct.includes('image')) return 'image'
+  if (ct.includes('font') || ct.includes('woff')) return 'font'
+  return 'other'
+}
+
+const highlightColors: Record<string, string> = {
+  red: 'bg-red-950/30',
+  orange: 'bg-orange-950/30',
+  yellow: 'bg-yellow-950/30',
+  green: 'bg-green-950/30',
+  blue: 'bg-blue-950/30',
+  purple: 'bg-purple-950/30',
+}
+
 function getRowClass(status: number): string {
   if (status >= 200 && status < 300) return 'table-row-2xx'
   if (status >= 300 && status < 400) return 'table-row-3xx'
@@ -83,15 +105,57 @@ interface ContextMenuState {
 }
 
 export function HttpHistory() {
-  const { history, selectedEntry, setSelectedEntry, filter, setFilter, searchHistory, clearHistory } = useProxyStore()
+  const { history, selectedEntry, setSelectedEntry, filter, setFilter, searchHistory, clearHistory, annotations } = useProxyStore()
   const { addTab } = useRepeaterStore()
   const { setTemplate } = useIntruderStore()
+  const { includeRules } = useScopeStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
   const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
   const [activeReqTab, setActiveReqTab] = useState<'raw' | 'inspector'>('raw')
   const [activeRespTab, setActiveRespTab] = useState<'raw' | 'inspector'>('raw')
+  const [mimeFilter, setMimeFilter] = useState('')
+  const [inScopeOnly, setInScopeOnly] = useState(false)
+  const [bodySearch, setBodySearch] = useState('')
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      searchHistory()
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [filter.query, filter.method, filter.host, filter.min_status, filter.max_status, bodySearch])
+
+  const filteredHistory = useMemo(() => {
+    let result = history
+    if (mimeFilter) result = result.filter(e => getMimeCategory(e) === mimeFilter)
+    if (inScopeOnly && includeRules.length > 0) {
+      result = result.filter(e => includeRules.some(p => { try { return new RegExp(p).test(e.url) } catch { return false } }))
+    }
+    if (bodySearch) {
+      const lower = bodySearch.toLowerCase()
+      result = result.filter(e => {
+        const body = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(e.response_body || []))
+        return body.toLowerCase().includes(lower)
+      })
+    }
+    return result
+  }, [history, mimeFilter, inScopeOnly, includeRules, bodySearch])
+
+  const handleExportCSV = () => {
+    const rows = filteredHistory.map(e => [
+      e.method, e.host, e.path, e.response_status, e.duration_ms,
+      getMimeCategory(e), annotations[e.id]?.comment || ''
+    ].join(','))
+    const csv = ['Method,Host,Path,Status,Duration(ms),MIME,Comment', ...rows].join('\n')
+    const blob = new Blob([csv], { type: 'text/csv' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'proteus-history.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   const columns: ColumnDef<proxy.RequestEntry>[] = [
     {
@@ -129,6 +193,12 @@ export function HttpHistory() {
       header: 'Status',
       size: 70,
       cell: (info) => <StatusBadge status={info.getValue<number>()} />,
+    },
+    {
+      accessorKey: 'was_modified',
+      header: '\u270E',
+      size: 35,
+      cell: (info) => info.getValue<boolean>() ? <span className="text-burp-method-put text-xs" title="Modified during intercept">{'\u270E'}</span> : null,
     },
     {
       id: 'length',
@@ -171,7 +241,7 @@ export function HttpHistory() {
   ]
 
   const table = useReactTable({
-    data: history,
+    data: filteredHistory,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
@@ -225,8 +295,8 @@ export function HttpHistory() {
       engagementToolsSubmenu(url),
       sep(),
       ...scopeSection(url),
-      highlightSubmenu(),
-      commentItem(),
+      highlightSubmenu(entry.id),
+      commentItem(entry.id),
       sep(),
       {
         label: 'Change Request Method',
@@ -299,9 +369,31 @@ export function HttpHistory() {
           onChange={(e) => setFilter({ max_status: parseInt(e.target.value) || 0 })}
           className="burp-input text-xs py-1 w-24"
         />
-        <button onClick={() => searchHistory()} className="burp-btn text-xs py-1">
-          Filter
-        </button>
+        <select
+          value={mimeFilter}
+          onChange={(e) => setMimeFilter(e.target.value)}
+          className="burp-input text-xs py-1 w-28"
+        >
+          <option value="">All MIME</option>
+          <option value="html">HTML</option>
+          <option value="json">JSON</option>
+          <option value="xml">XML</option>
+          <option value="javascript">Script</option>
+          <option value="css">CSS</option>
+          <option value="image">Images</option>
+          <option value="font">Fonts</option>
+          <option value="other">Other</option>
+        </select>
+        <label className="flex items-center gap-1.5 text-xs text-burp-text cursor-pointer">
+          <input type="checkbox" checked={inScopeOnly} onChange={(e) => setInScopeOnly(e.target.checked)} className="accent-burp-accent" />
+          In-scope only
+        </label>
+        <input
+          value={bodySearch}
+          onChange={(e) => setBodySearch(e.target.value)}
+          placeholder="Body contains..."
+          className="burp-input text-xs py-1 w-32"
+        />
         <button
           onClick={() => clearHistory()}
           className="burp-btn flex items-center gap-1 text-xs py-1 text-burp-method-delete"
@@ -309,7 +401,10 @@ export function HttpHistory() {
           <Trash2 size={12} />
           Clear
         </button>
-        <span className="ml-auto text-xs text-burp-text-muted">{(history || []).length} requests</span>
+        <button onClick={handleExportCSV} className="burp-btn text-xs py-1 flex items-center gap-1" title="Export to CSV">
+          <Download size={12} /> CSV
+        </button>
+        <span className="ml-auto text-xs text-burp-text-muted">{filteredHistory.length} requests</span>
       </div>
 
       {/* Split: table + detail */}
@@ -340,12 +435,14 @@ export function HttpHistory() {
                 ))}
               </thead>
               <tbody>
-                {table.getRowModel().rows.map((row) => (
+                {table.getRowModel().rows.map((row) => {
+                  const hl = annotations[row.original.id]?.highlight
+                  return (
                   <tr
                     key={row.id}
                     className={clsx(
                       'border-b border-burp-border/30 cursor-pointer transition-colors',
-                      getRowClass(row.original.response_status),
+                      hl && highlightColors[hl] ? highlightColors[hl] : getRowClass(row.original.response_status),
                       selectedEntry?.id === row.original.id
                         ? 'bg-burp-selected border-l-2 border-l-burp-accent'
                         : 'hover:bg-burp-selected/60'
@@ -359,7 +456,8 @@ export function HttpHistory() {
                       </td>
                     ))}
                   </tr>
-                ))}
+                  );
+                })}
                 {table.getRowModel().rows.length === 0 && (
                   <tr>
                     <td colSpan={columns.length} className="text-center py-8 text-burp-text-muted text-xs">
