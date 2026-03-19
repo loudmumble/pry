@@ -21,6 +21,8 @@ export interface SequenceStep {
   error: string | null
 }
 
+export type FollowRedirectsMode = 'never' | 'on_site' | 'always'
+
 export interface RepeaterTab {
   id: string
   name: string
@@ -36,6 +38,9 @@ export interface RepeaterTab {
   sequenceSteps: SequenceStep[]
   sequenceRunning: boolean
   extractedVariables: Record<string, string>
+  followRedirects: FollowRedirectsMode
+  timeout: number
+  forceHttp2: boolean
 }
 
 interface RepeaterStore {
@@ -46,6 +51,10 @@ interface RepeaterStore {
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
   updateTab: (id: string, updates: Partial<RepeaterTab>) => void
+  renameTab: (tabId: string, name: string) => void
+  setTabFollowRedirects: (tabId: string, mode: FollowRedirectsMode) => void
+  setTabTimeout: (tabId: string, timeout: number) => void
+  setTabForceHttp2: (tabId: string, enabled: boolean) => void
   sendRequest: (id: string) => Promise<void>
   toggleSequenceMode: (id: string) => void
   addSequenceStep: (tabId: string) => void
@@ -90,6 +99,9 @@ const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
     sequenceSteps: [],
     sequenceRunning: false,
     extractedVariables: {},
+    followRedirects: 'always',
+    timeout: 30,
+    forceHttp2: false,
     ...overrides,
   }
 }
@@ -204,6 +216,30 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     }))
   },
 
+  renameTab: (tabId, name) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, name } : t)),
+    }))
+  },
+
+  setTabFollowRedirects: (tabId, mode) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, followRedirects: mode } : t)),
+    }))
+  },
+
+  setTabTimeout: (tabId, timeout) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, timeout: Math.max(1, Math.min(120, timeout)) } : t)),
+    }))
+  },
+
+  setTabForceHttp2: (tabId, enabled) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, forceHttp2: enabled } : t)),
+    }))
+  },
+
   toggleSequenceMode: (id) => {
     set((state) => ({
       tabs: state.tabs.map((t) => {
@@ -252,9 +288,14 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
 
   sendRequest: async (id) => {
     if (!isWailsReady()) return
-    const { tabs, updateTab } = get()
+    const { tabs, updateTab, renameTab } = get()
     const tab = tabs.find((t) => t.id === id)
     if (!tab) return
+
+    const hostMatch = tab.rawRequest.match(/Host:\s*(\S+)/i)
+    if (hostMatch && tab.name.startsWith('Repeater ')) {
+      renameTab(tab.id, hostMatch[1])
+    }
 
     updateTab(id, { loading: true, error: null })
 
@@ -266,7 +307,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
         url,
         headers,
         body,
-        timeout: 30,
+        timeout: tab.timeout,
       })
 
       const response = await SendRepeat(req)
@@ -304,12 +345,13 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       const { method, url, headers, body } = parseRawRequest(interpolated, step.url)
 
       try {
+        const currentTab = get().tabs.find((t) => t.id === tabId)
         const req = new main.RepeatRequest({
           method,
           url: applyVariables(url, variables),
           headers,
           body,
-          timeout: 30,
+          timeout: currentTab?.timeout ?? 30,
         })
 
         const response = await SendRepeat(req)

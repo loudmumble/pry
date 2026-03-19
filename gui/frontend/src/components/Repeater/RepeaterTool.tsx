@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2 } from 'lucide-react'
-import { useRepeaterStore, SequenceStep, VariableExtraction } from '../../store/repeaterStore'
+import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2, Zap } from 'lucide-react'
+import { useRepeaterStore, SequenceStep, VariableExtraction, FollowRedirectsMode } from '../../store/repeaterStore'
+import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
@@ -140,8 +141,10 @@ export function RepeaterTool() {
   const {
     tabs, activeTabId, addTab, closeTab, setActiveTab, updateTab, sendRequest,
     toggleSequenceMode, addSequenceStep, removeSequenceStep, updateSequenceStep, runSequence,
+    setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
-  const [showHeaders, setShowHeaders] = useState(true)
+  const addToast = useToastStore((s) => s.addToast)
+  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render'>('raw')
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
@@ -205,6 +208,19 @@ export function RepeaterTool() {
     return Object.entries(headers)
       .flatMap(([k, vs]) => (vs || []).map((v) => `${k}: ${v}`))
       .join('\n')
+  }
+
+  const handleSendParallel = async () => {
+    addToast('Sending group in parallel...', 'info')
+    const promises = tabs.filter((t) => t.rawRequest.trim()).map((t) => sendRequest(t.id))
+    await Promise.all(promises)
+    addToast('Parallel send complete', 'success')
+  }
+
+  const isResponseHtml = (body: string | undefined): boolean => {
+    if (!body) return false
+    const trimmed = body.trimStart().toLowerCase()
+    return trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')
   }
 
   if (tabs.length === 0) {
@@ -353,6 +369,51 @@ export function RepeaterTool() {
             )}
           </div>
 
+          <div className="flex items-center gap-3 px-3 py-1.5 bg-burp-sidebar border-b border-burp-border text-xs shrink-0">
+            <label className="flex items-center gap-1 text-burp-text-muted">
+              Redirects:
+              <select
+                value={activeTab.followRedirects}
+                onChange={(e) => setTabFollowRedirects(activeTab.id, e.target.value as FollowRedirectsMode)}
+                className="burp-input text-xs py-0.5"
+              >
+                <option value="never">Never</option>
+                <option value="on_site">On-site only</option>
+                <option value="always">Always</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1 text-burp-text-muted">
+              Timeout:
+              <input
+                type="number"
+                value={activeTab.timeout}
+                onChange={(e) => setTabTimeout(activeTab.id, Number(e.target.value))}
+                className="burp-input text-xs py-0.5 w-14"
+                min={1}
+                max={120}
+              />
+              <span>s</span>
+            </label>
+            <label className="flex items-center gap-1.5 text-burp-text-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={activeTab.forceHttp2}
+                onChange={(e) => setTabForceHttp2(activeTab.id, e.target.checked)}
+                className="accent-burp-accent"
+              />
+              HTTP/2
+            </label>
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                onClick={handleSendParallel}
+                className="burp-btn text-xs py-0.5 flex items-center gap-1"
+                title="Send all group tabs in parallel (race condition test)"
+              >
+                <Zap size={11} /> Parallel
+              </button>
+            </div>
+          </div>
+
           {/* Content: sequence mode or single mode */}
           <div className="flex-1 min-h-0">
             {activeTab.sequenceMode ? (
@@ -426,7 +487,6 @@ export function RepeaterTool() {
                   </div>
                 </div>
 
-                {/* Response */}
                 <div className="h-full flex flex-col" onContextMenu={(e) => handleEditorContextMenu(e, 'response')}>
                   <div className="flex items-center section-header gap-3">
                     <span>Response</span>
@@ -438,12 +498,20 @@ export function RepeaterTool() {
                         </span>
                       </>
                     )}
-                    <button
-                      onClick={() => setShowHeaders(!showHeaders)}
-                      className="ml-auto burp-btn text-xs py-0.5"
-                    >
-                      {showHeaders ? 'Body' : 'Headers'}
-                    </button>
+                    <div className="ml-auto flex items-center gap-1">
+                      {(['raw', 'headers', 'render'] as const).map((view) => (
+                        <button
+                          key={view}
+                          onClick={() => setResponseView(view)}
+                          className={clsx(
+                            'burp-btn text-xs py-0.5 capitalize',
+                            responseView === view && 'bg-burp-accent text-white'
+                          )}
+                        >
+                          {view}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div className="flex-1 min-h-0">
                     {activeTab.loading ? (
@@ -454,23 +522,40 @@ export function RepeaterTool() {
                         </div>
                       </div>
                     ) : activeTab.response ? (
-                      <MonacoEditor
-                        value={
-                          showHeaders
-                            ? `HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`
-                            : activeTab.response.body
-                        }
-                        language={
-                          showHeaders
-                            ? detectRawResponseLanguage(`HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`)
-                            : detectBodyLanguage(
-                                extractContentTypeFromMap(activeTab.response.headers),
-                                activeTab.response.body
-                              )
-                        }
-                        readOnly
-                        height="100%"
-                      />
+                      <>
+                        {responseView === 'raw' && (
+                          <MonacoEditor
+                            value={`HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`}
+                            language={detectRawResponseLanguage(`HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`)}
+                            readOnly
+                            height="100%"
+                          />
+                        )}
+                        {responseView === 'headers' && (
+                          <MonacoEditor
+                            value={formatResponseHeaders(activeTab.response.headers)}
+                            language="http"
+                            readOnly
+                            height="100%"
+                          />
+                        )}
+                        {responseView === 'render' && (
+                          isResponseHtml(activeTab.response.body) ? (
+                            <div className="h-full overflow-auto bg-white">
+                              <iframe
+                                srcDoc={activeTab.response.body}
+                                sandbox="allow-same-origin"
+                                className="w-full h-full border-0"
+                                title="Response render"
+                              />
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                              Response is not HTML — render not available.
+                            </div>
+                          )
+                        )}
+                      </>
                     ) : (
                       <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
                         Send a request to see the response
