@@ -65,6 +65,7 @@ interface AiStore {
   trackerContextEnabled: boolean
   savedConversations: Record<string, AiMessage[]>
   error: string | null
+  autoAnalyze: boolean
 
   addMessage: (msg: AiMessage) => void
   clearMessages: () => void
@@ -79,6 +80,7 @@ interface AiStore {
   setTrafficContextEnabled: (e: boolean) => void
   setTrackerContextEnabled: (e: boolean) => void
   setError: (err: string | null) => void
+  setAutoAnalyze: (b: boolean) => void
 
   saveConversation: (name: string) => void
   loadConversation: (name: string) => void
@@ -86,6 +88,7 @@ interface AiStore {
   deleteConversation: (name: string) => void
   regenerateLastResponse: () => Promise<void>
   sendWithContext: (message: string, context: string) => Promise<void>
+  subscribeToProxy: () => void
 
   loadConfig: () => Promise<void>
   saveConfig: (cfg: AiConfig) => Promise<void>
@@ -114,6 +117,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
     }
   })(),
   error: null,
+  autoAnalyze: false,
 
   addMessage: (msg) => set((s) => ({ messages: [...s.messages, msg] })),
 
@@ -150,6 +154,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
   setTrafficContextEnabled: (trafficContextEnabled) => set({ trafficContextEnabled }),
   setTrackerContextEnabled: (trackerContextEnabled) => set({ trackerContextEnabled }),
   setError: (error) => set({ error }),
+  setAutoAnalyze: (autoAnalyze) => set({ autoAnalyze }),
 
   saveConversation: (name) => {
     const { messages, savedConversations } = get()
@@ -239,6 +244,26 @@ export const useAiStore = create<AiStore>((set, get) => ({
     }
   },
 
+  subscribeToProxy: () => {
+    const rt = getWailsRuntime()
+    if (!rt) return
+    let lastAnalyzed = 0
+    rt.EventsOn('proxy:request', (...args: unknown[]) => {
+      if (!get().autoAnalyze) return
+      const now = Date.now()
+      if (now - lastAnalyzed < 5000) return
+      lastAnalyzed = now
+      const entry = args[0] as { method?: string; url?: string; response_status?: number } | null
+      if (!entry) return
+      const url = entry.url || ''
+      if (/\.(js|css|png|jpg|gif|ico|svg|woff|woff2|ttf|eot)$/i.test(url)) return
+      get().sendMessage(
+        `Briefly analyze this request for security issues (1-2 sentences max):\n${entry.method} ${url} → Status ${entry.response_status}`,
+        `[Auto-Analysis] ${entry.method} ${url} → ${entry.response_status}`
+      )
+    })
+  },
+
   loadConfig: async () => {
     const app = getGoApp()
     if (!app.AiGetConfig) return
@@ -271,14 +296,20 @@ export const useAiStore = create<AiStore>((set, get) => ({
   listModels: async (provider) => {
     const app = getGoApp()
     if (!app.AiListModels) {
-      set({ models: [] })
+      set({ models: ['qwen3-coder'], error: null })
       return
     }
     try {
-      const models = await app.AiListModels(provider)
-      set({ models: models || [] })
-    } catch (err) {
-      set({ models: [], error: err instanceof Error ? err.message : 'Failed to list models' })
+      const result = await app.AiListModels(provider)
+      const models = result && result.length > 0 ? result : ['qwen3-coder']
+      set({ models, error: null })
+      const current = get().selectedModel
+      if (!current && models.length > 0) set({ selectedModel: models[0] })
+    } catch (e) {
+      const cfg = get().config
+      const fallback = cfg?.providers?.[provider]?.model || 'qwen3-coder'
+      set({ models: [fallback], error: `Could not reach ${provider} — using configured model` })
+      if (!get().selectedModel) set({ selectedModel: fallback })
     }
   },
 

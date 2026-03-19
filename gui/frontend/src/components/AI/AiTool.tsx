@@ -390,9 +390,11 @@ function StreamingBubble({ content }: { content: string }) {
 function ProviderDropdown({
   value,
   onChange,
+  config,
 }: {
   value: string
   onChange: (v: string) => void
+  config: AiConfig | null
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -405,6 +407,11 @@ function ProviderDropdown({
     return () => document.removeEventListener('mousedown', handler)
   }, [])
 
+  const configKeys = config?.providers ? Object.keys(config.providers) : []
+  const providers = configKeys.length > 0
+    ? [...new Set([...configKeys, ...PROVIDERS])]
+    : [...PROVIDERS]
+
   return (
     <div ref={ref} className="relative">
       <button
@@ -416,7 +423,7 @@ function ProviderDropdown({
       </button>
       {open && (
         <div className="absolute top-full left-0 mt-1 z-50 bg-burp-panel border border-burp-border rounded shadow-lg min-w-[120px]">
-          {PROVIDERS.map((p) => (
+          {providers.map((p) => (
             <button
               key={p}
               onClick={() => {
@@ -580,23 +587,27 @@ export function AiTool() {
     trafficContextEnabled,
     trackerContextEnabled,
     error,
+    autoAnalyze,
     setSelectedProvider,
     setSelectedModel,
     setShowConfig,
     setContextEnabled,
     setTrafficContextEnabled,
     setTrackerContextEnabled,
+    setAutoAnalyze,
     clearMessages,
     loadConfig,
     saveConfig,
     listModels,
     sendMessage,
     regenerateLastResponse,
+    subscribeToProxy,
   } = useAiStore()
 
   const [input, setInput] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const proxySubRef = useRef(false)
 
   useEffect(() => {
     loadConfig()
@@ -621,6 +632,15 @@ export function AiTool() {
     },
     [setSelectedProvider, setSelectedModel]
   )
+
+  const handleToggleAutoAnalyze = useCallback(() => {
+    const next = !autoAnalyze
+    setAutoAnalyze(next)
+    if (next && !proxySubRef.current) {
+      proxySubRef.current = true
+      subscribeToProxy()
+    }
+  }, [autoAnalyze, setAutoAnalyze, subscribeToProxy])
 
   const handleSend = useCallback(() => {
     const text = input.trim()
@@ -666,11 +686,12 @@ export function AiTool() {
   }, [])
 
   const handleSaveConfig = useCallback(
-    (cfg: AiConfig) => {
-      saveConfig(cfg)
+    async (cfg: AiConfig) => {
+      await saveConfig(cfg)
       setShowConfig(false)
+      listModels(cfg.active_provider)
     },
-    [saveConfig, setShowConfig]
+    [saveConfig, setShowConfig, listModels]
   )
 
   const findingsCount = useScannerStore((s) => s.findings.length)
@@ -689,8 +710,25 @@ export function AiTool() {
       <div className="flex items-center gap-2 px-3 py-2 border-b border-burp-border bg-burp-panel shrink-0">
         <Brain size={16} className="text-burp-accent shrink-0" />
         <span className="text-sm font-semibold text-burp-text-bright mr-2">AI Security Agent</span>
-        <ProviderDropdown value={selectedProvider} onChange={handleProviderChange} />
+        <ProviderDropdown value={selectedProvider} onChange={handleProviderChange} config={config} />
         <ModelDropdown value={selectedModel} models={models} onChange={setSelectedModel} />
+        <button
+          onClick={() => listModels(selectedProvider)}
+          className="p-1 text-burp-text-muted hover:text-burp-accent transition-colors"
+          title="Refresh models"
+        >
+          <RefreshCw size={12} />
+        </button>
+        <button
+          onClick={handleToggleAutoAnalyze}
+          className={clsx(
+            'flex items-center gap-1.5 text-xs px-2 py-1 rounded transition-colors',
+            autoAnalyze ? 'bg-green-600 text-white' : 'bg-burp-surface border border-burp-border text-burp-text-muted'
+          )}
+        >
+          <Radio size={12} />
+          {autoAnalyze ? 'Live Analysis ON' : 'Live Analysis'}
+        </button>
         <div className="flex-1" />
         <ConversationDropdown />
         <button
