@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -1154,7 +1155,53 @@ func (a *App) GetPassiveScanEnabled() bool {
 	return a.passiveScan
 }
 
-// SetPassiveScanEnabled toggles passive scanning.
+type PayloadFileInfo struct {
+	Path      string   `json:"path"`
+	LineCount int      `json:"line_count"`
+	SizeBytes int64    `json:"size_bytes"`
+	Preview   []string `json:"preview"`
+}
+
+func (a *App) SelectPayloadFile() (*PayloadFileInfo, error) {
+	file, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select Payload / Wordlist File",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Text Files (*.txt, *.lst, *.csv)", Pattern: "*.txt;*.lst;*.csv"},
+			{DisplayName: "All Files", Pattern: "*"},
+		},
+	})
+	if err != nil || file == "" {
+		return nil, err
+	}
+	return a.GetPayloadFileInfo(file)
+}
+
+func (a *App) GetPayloadFileInfo(path string) (*PayloadFileInfo, error) {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	info := &PayloadFileInfo{
+		Path:      path,
+		SizeBytes: stat.Size(),
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
+	for sc.Scan() {
+		info.LineCount++
+		if len(info.Preview) < 10 {
+			info.Preview = append(info.Preview, sc.Text())
+		}
+	}
+	return info, sc.Err()
+}
+
 func (a *App) SetPassiveScanEnabled(enabled bool) {
 	a.mu.Lock()
 	a.passiveScan = enabled

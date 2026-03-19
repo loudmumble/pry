@@ -157,6 +157,7 @@ const PAYLOAD_TYPES = [
   { value: 'recursive_grep', label: 'Recursive Grep' },
   { value: 'char_substitution', label: 'Char Substitution' },
   { value: 'case_modification', label: 'Case Modification' },
+  { value: 'runtime_file', label: 'Runtime File' },
 ] as const
 
 const RULE_TYPES: { value: ProcessingRuleConfig['type']; label: string }[] = [
@@ -203,6 +204,8 @@ function computePayloadCount(activeSet: ReturnType<typeof useIntruderStore.getSt
       return Math.max(0, activeSet.nullCount)
     case 'recursive_grep':
       return 0
+    case 'runtime_file':
+      return activeSet.payloadFile?.line_count || 0
     case 'char_substitution': {
       const base = activeSet.payloads.split('\n').filter(Boolean).length
       const hasSubs = Object.keys(activeSet.charSubstitutions).length > 0
@@ -738,6 +741,62 @@ export function Payloads() {
                 </select>
               </div>
             </div>
+          </div>
+        )}
+
+        {activeSet.type === 'runtime_file' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Runtime File</h3>
+              <span className="text-xs text-burp-text-muted">
+                {activeSet.payloadFile ? `${activeSet.payloadFile.line_count.toLocaleString()} lines (${(activeSet.payloadFile.size_bytes / 1024 / 1024).toFixed(1)} MB)` : 'No file selected'}
+              </span>
+            </div>
+            <p className="text-xs text-burp-text-muted mb-3">
+              Reads payloads from a file on disk at runtime — the file is streamed line-by-line by the Go backend,
+              never loaded into browser memory. Use this for large wordlists (rockyou, SecLists, etc.).
+            </p>
+            <div className="flex items-center gap-2 mb-3">
+              <button
+                onClick={async () => {
+                  try {
+                    const w = window as unknown as { go: { main: { App: { SelectPayloadFile: () => Promise<{ path: string; line_count: number; size_bytes: number; preview: string[] }> } } } }
+                    const info = await w.go.main.App.SelectPayloadFile()
+                    if (info && info.path) {
+                      updateActive({ payloadFile: info })
+                    }
+                  } catch (e) {
+                    console.error('Failed to select file:', e)
+                  }
+                }}
+                className="burp-btn-accent text-xs py-1.5 flex items-center gap-1.5"
+              >
+                Select File
+              </button>
+              {activeSet.payloadFile && (
+                <span className="text-xs font-mono text-burp-text truncate flex-1" title={activeSet.payloadFile.path}>
+                  {activeSet.payloadFile.path}
+                </span>
+              )}
+            </div>
+            {activeSet.payloadFile && activeSet.payloadFile.preview.length > 0 && (
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Preview (first 10 lines)</label>
+                <div className="bg-burp-bg border border-burp-border rounded p-2 text-xs font-mono text-burp-text max-h-32 overflow-y-auto">
+                  {activeSet.payloadFile.preview.map((line, i) => (
+                    <div key={i} className="py-0.5 text-[11px]">
+                      <span className="text-burp-text-muted w-8 inline-block text-right mr-2">{i + 1}</span>
+                      {line}
+                    </div>
+                  ))}
+                  {activeSet.payloadFile.line_count > 10 && (
+                    <div className="py-0.5 text-[11px] text-burp-text-muted italic">
+                      ... and {(activeSet.payloadFile.line_count - 10).toLocaleString()} more lines
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

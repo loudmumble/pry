@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -54,6 +56,7 @@ type IntruderConfig struct {
 	Template     string              `json:"template"`
 	Payloads     []string            `json:"payloads"`
 	PayloadSets  [][]string          `json:"payload_sets,omitempty"`
+	PayloadFiles []string            `json:"payload_files,omitempty"`
 	AttackType   AttackType          `json:"attack_type"`
 	Concurrency  int                 `json:"concurrency"`
 	Processor    *PayloadProcessor   `json:"processor,omitempty"`
@@ -643,6 +646,24 @@ func ParseHTTPTemplate(template string) (method, rawURL string, headers map[stri
 	return method, rawURL, headers, body
 }
 
+func streamFilePayloads(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open payload file: %w", err)
+	}
+	defer f.Close()
+	var lines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines, sc.Err()
+}
+
 func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 	positions := ExtractPositions(cfg.Template)
 	if len(positions) == 0 {
@@ -652,6 +673,22 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 	payloads := cfg.Payloads
 	if cfg.Generator != nil {
 		payloads = drainGenerator(cfg.Generator)
+	}
+
+	if len(cfg.PayloadFiles) > 0 {
+		var fileSets [][]string
+		for _, fp := range cfg.PayloadFiles {
+			lines, err := streamFilePayloads(fp)
+			if err != nil {
+				return fmt.Errorf("payload file %s: %w", fp, err)
+			}
+			fileSets = append(fileSets, lines)
+		}
+		if len(cfg.PayloadSets) == 0 {
+			cfg.PayloadSets = fileSets
+		} else {
+			cfg.PayloadSets = append(cfg.PayloadSets, fileSets...)
+		}
 	}
 
 	payloadSets := cfg.PayloadSets

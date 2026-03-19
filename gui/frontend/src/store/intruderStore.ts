@@ -29,9 +29,17 @@ export interface GrepExtractConfig {
   group: number
 }
 
+export interface PayloadFileInfo {
+  path: string
+  line_count: number
+  size_bytes: number
+  preview: string[]
+}
+
 export interface PayloadSet {
   payloads: string
-  type: 'list' | 'numbers' | 'dates' | 'bruteforce' | 'usernames' | 'null_payloads' | 'recursive_grep' | 'char_substitution' | 'case_modification'
+  type: 'list' | 'numbers' | 'dates' | 'bruteforce' | 'usernames' | 'null_payloads' | 'recursive_grep' | 'char_substitution' | 'case_modification' | 'runtime_file'
+  payloadFile: PayloadFileInfo | null
   numberFrom: number
   numberTo: number
   numberStep: number
@@ -102,6 +110,7 @@ interface IntruderStore {
 const defaultPayloadSet = (): PayloadSet => ({
   payloads: 'admin\nroot\ntest\npassword\n123456\nguest',
   type: 'list',
+  payloadFile: null,
   numberFrom: 1,
   numberTo: 100,
   numberStep: 1,
@@ -178,6 +187,8 @@ function generateUsernameVariants(first: string, last: string): string[] {
 
 function buildPayloadList(set: PayloadSet): string[] {
   switch (set.type) {
+    case 'runtime_file':
+      return []
     case 'list':
       return set.payloads.split('\n').map((p) => p.trim()).filter(Boolean)
     case 'numbers': {
@@ -366,10 +377,18 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       }
     }
 
+    const payloadFiles: string[] = []
+    for (const ps of state.payloadSets) {
+      if (ps.type === 'runtime_file' && ps.payloadFile) {
+        payloadFiles.push(ps.payloadFile.path)
+      }
+    }
+
     const cfg = new proxy.IntruderConfig({
       template: state.template,
       payloads: payloadSets[0] || [],
       payload_sets: useMultiSet ? payloadSets : undefined,
+      payload_files: payloadFiles.length > 0 ? payloadFiles : undefined,
       attack_type: state.attackType,
       concurrency: state.concurrency,
       processor: processors[0],
