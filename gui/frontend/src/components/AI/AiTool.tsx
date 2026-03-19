@@ -13,10 +13,16 @@ import {
   ScanSearch,
   Radio,
   Sparkles,
+  RefreshCw,
+  Save,
+  FolderOpen,
+  ChevronRight,
+  AlertTriangle,
 } from 'lucide-react'
 import { useAiStore, AiConfig, AiProviderConfig } from '../../store/aiStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useProxyStore } from '../../store/proxyStore'
+import { useTrackerStore } from '../../store/trackerStore'
 
 const PROVIDERS = ['ollama', 'anthropic', 'openai', 'google', 'custom'] as const
 
@@ -47,6 +53,18 @@ function buildTrafficContext(): string {
     entries
       .slice(-10)
       .map((e) => `- ${e.method} ${e.url} → ${e.response_status}`)
+      .join('\n')
+  )
+}
+
+function buildTrackerContext(): string {
+  const issues = useTrackerStore.getState().issues
+  if (issues.length === 0) return ''
+  return (
+    `Tracker Issues (${issues.length}):\n` +
+    issues
+      .slice(0, 15)
+      .map((i) => `- [${i.severity}] ${i.check_name}: ${i.url}`)
       .join('\n')
   )
 }
@@ -273,12 +291,38 @@ function ConfigPanel({
   )
 }
 
+function ContextAttachment({ context }: { context: string }) {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <div className="mb-1.5">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="flex items-center gap-1 text-[10px] text-burp-accent hover:text-burp-text-bright transition-colors"
+      >
+        <ChevronRight size={10} className={clsx('transition-transform', expanded && 'rotate-90')} />
+        <span>Attached context</span>
+      </button>
+      {expanded && (
+        <pre className="mt-1 p-2 rounded bg-burp-bg border border-burp-border text-[10px] font-mono text-burp-text-muted overflow-x-auto whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
+          {context}
+        </pre>
+      )}
+    </div>
+  )
+}
+
 function MessageBubble({
   role,
   content,
+  context,
+  isLastAssistant,
+  onRegenerate,
 }: {
   role: 'user' | 'assistant' | 'system'
   content: string
+  context?: string
+  isLastAssistant?: boolean
+  onRegenerate?: () => void
 }) {
   if (role === 'system') {
     return (
@@ -308,7 +352,19 @@ function MessageBubble({
             <span className="text-[10px] font-semibold text-burp-accent">Proteus AI</span>
           </div>
         )}
+        {context && <ContextAttachment context={context} />}
         <div className="whitespace-pre-wrap break-words">{renderMarkdown(content)}</div>
+        {isLastAssistant && onRegenerate && (
+          <div className="flex justify-end mt-1">
+            <button
+              onClick={onRegenerate}
+              className="p-0.5 text-burp-text-muted hover:text-burp-accent transition-colors"
+              title="Regenerate response"
+            >
+              <RefreshCw size={12} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -433,6 +489,83 @@ function ModelDropdown({
   )
 }
 
+function ConversationDropdown() {
+  const [open, setOpen] = useState(false)
+  const [saveName, setSaveName] = useState('')
+  const ref = useRef<HTMLDivElement>(null)
+  const { savedConversations, saveConversation, loadConversation, deleteConversation, messages } = useAiStore()
+  const names = Object.keys(savedConversations)
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [])
+
+  const handleSave = () => {
+    const name = saveName.trim()
+    if (!name || messages.length === 0) return
+    saveConversation(name)
+    setSaveName('')
+  }
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        className="p-1.5 rounded text-burp-text-muted hover:text-burp-text transition-colors"
+        title="Conversations"
+      >
+        <FolderOpen size={14} />
+      </button>
+      {open && (
+        <div className="absolute top-full right-0 mt-1 z-50 bg-burp-panel border border-burp-border rounded shadow-lg min-w-[200px] p-2">
+          <div className="flex gap-1 mb-2">
+            <input
+              value={saveName}
+              onChange={(e) => setSaveName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleSave() }}
+              placeholder="Save as..."
+              className="burp-input flex-1 text-xs px-2 py-1"
+            />
+            <button
+              onClick={handleSave}
+              disabled={!saveName.trim() || messages.length === 0}
+              className="p-1 rounded text-burp-text-muted hover:text-burp-accent disabled:opacity-30"
+            >
+              <Save size={12} />
+            </button>
+          </div>
+          {names.length === 0 ? (
+            <div className="text-[10px] text-burp-text-muted text-center py-2">No saved conversations</div>
+          ) : (
+            <div className="max-h-32 overflow-y-auto space-y-0.5">
+              {names.map((name) => (
+                <div key={name} className="flex items-center justify-between px-2 py-1 rounded hover:bg-burp-selected group">
+                  <button
+                    onClick={() => { loadConversation(name); setOpen(false) }}
+                    className="text-xs text-burp-text truncate flex-1 text-left"
+                  >
+                    {name}
+                  </button>
+                  <button
+                    onClick={() => deleteConversation(name)}
+                    className="text-burp-text-muted hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity ml-1"
+                  >
+                    <X size={10} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AiTool() {
   const {
     messages,
@@ -445,17 +578,20 @@ export function AiTool() {
     showConfig,
     contextEnabled,
     trafficContextEnabled,
+    trackerContextEnabled,
     error,
     setSelectedProvider,
     setSelectedModel,
     setShowConfig,
     setContextEnabled,
     setTrafficContextEnabled,
+    setTrackerContextEnabled,
     clearMessages,
     loadConfig,
     saveConfig,
     listModels,
     sendMessage,
+    regenerateLastResponse,
   } = useAiStore()
 
   const [input, setInput] = useState('')
@@ -499,6 +635,10 @@ export function AiTool() {
       const trafficCtx = buildTrafficContext()
       if (trafficCtx) contextParts.push(trafficCtx)
     }
+    if (trackerContextEnabled) {
+      const trackerCtx = buildTrackerContext()
+      if (trackerCtx) contextParts.push(trackerCtx)
+    }
 
     const context = contextParts.length > 0 ? contextParts.join('\n\n') : undefined
     sendMessage(text, context)
@@ -506,7 +646,7 @@ export function AiTool() {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto'
     }
-  }, [input, streaming, contextEnabled, trafficContextEnabled, sendMessage])
+  }, [input, streaming, contextEnabled, trafficContextEnabled, trackerContextEnabled, sendMessage])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -535,6 +675,14 @@ export function AiTool() {
 
   const findingsCount = useScannerStore((s) => s.findings.length)
   const trafficCount = useProxyStore((s) => s.history.length)
+  const trackerIssueCount = useTrackerStore((s) => s.issues.length)
+
+  const lastAssistantIdx = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant') return i
+    }
+    return -1
+  })()
 
   return (
     <div className="flex flex-col h-full bg-burp-bg">
@@ -544,6 +692,7 @@ export function AiTool() {
         <ProviderDropdown value={selectedProvider} onChange={handleProviderChange} />
         <ModelDropdown value={selectedModel} models={models} onChange={setSelectedModel} />
         <div className="flex-1" />
+        <ConversationDropdown />
         <button
           onClick={() => setShowConfig(!showConfig)}
           className={clsx(
@@ -610,8 +759,15 @@ export function AiTool() {
           </div>
         )}
 
-        {messages.map((msg) => (
-          <MessageBubble key={msg.id} role={msg.role} content={msg.content} />
+        {messages.map((msg, idx) => (
+          <MessageBubble
+            key={msg.id}
+            role={msg.role}
+            content={msg.content}
+            context={msg.context}
+            isLastAssistant={idx === lastAssistantIdx}
+            onRegenerate={idx === lastAssistantIdx ? () => regenerateLastResponse() : undefined}
+          />
         ))}
 
         {streaming && <StreamingBubble content={streamBuffer} />}
@@ -646,6 +802,20 @@ export function AiTool() {
             <Radio size={10} />
             <span>Traffic{trafficCount > 0 ? ` (${trafficCount})` : ''}</span>
             {trafficContextEnabled && <Check size={8} />}
+          </button>
+          <button
+            onClick={() => setTrackerContextEnabled(!trackerContextEnabled)}
+            className={clsx(
+              'flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition-colors',
+              trackerContextEnabled
+                ? 'border-burp-accent/50 text-burp-accent bg-burp-accent/10'
+                : 'border-burp-border text-burp-text-muted hover:text-burp-text'
+            )}
+            title={`Tracker issues (${trackerIssueCount})`}
+          >
+            <AlertTriangle size={10} />
+            <span>Tracker{trackerIssueCount > 0 ? ` (${trackerIssueCount})` : ''}</span>
+            {trackerContextEnabled && <Check size={8} />}
           </button>
         </div>
         <div className="flex items-end gap-2">

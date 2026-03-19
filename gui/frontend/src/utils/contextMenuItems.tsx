@@ -6,7 +6,7 @@ import {
   Shield, ShieldOff,
   Palette, MessageSquare,
   Wrench, Search, FolderOpen, Clock, AlertTriangle,
-  RefreshCw, BarChart3,
+  RefreshCw, BarChart3, Brain,
 } from 'lucide-react'
 import { useToastStore } from '../store/toastStore'
 import { useNavigationStore } from '../store/navigationStore'
@@ -18,6 +18,7 @@ import { useDecoderStore } from '../store/decoderStore'
 import { useSequencerStore } from '../store/sequencerStore'
 import { useScopeStore } from '../store/scopeStore'
 import { useProxyStore } from '../store/proxyStore'
+import { useAiStore } from '../store/aiStore'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
 import {
   copyAsCurl,
@@ -376,6 +377,21 @@ export function commentItem(entryId?: string): ContextMenuItem {
         useProxyStore.getState().setAnnotation(entryId, undefined, comment)
       }
       toast('Comment added', 'info')
+    },
+  }
+}
+
+export function sendToAiItem(description: string, context: string): ContextMenuItem {
+  return {
+    label: 'Send to AI',
+    icon: <Brain size={12} />,
+    action: () => {
+      useAiStore.getState().sendWithContext(
+        `Analyze this and provide security guidance:\n\n${description}`,
+        context
+      )
+      useNavigationStore.getState().highlightTool('ai')
+      useToastStore.getState().addToast('Sent to AI for analysis', 'success')
     },
   }
 }

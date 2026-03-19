@@ -6,6 +6,7 @@ export interface AiMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
   timestamp: number
+  context?: string
 }
 
 export interface AiProviderConfig {
@@ -61,6 +62,8 @@ interface AiStore {
   showConfig: boolean
   contextEnabled: boolean
   trafficContextEnabled: boolean
+  trackerContextEnabled: boolean
+  savedConversations: Record<string, AiMessage[]>
   error: string | null
 
   addMessage: (msg: AiMessage) => void
@@ -74,7 +77,15 @@ interface AiStore {
   setShowConfig: (s: boolean) => void
   setContextEnabled: (e: boolean) => void
   setTrafficContextEnabled: (e: boolean) => void
+  setTrackerContextEnabled: (e: boolean) => void
   setError: (err: string | null) => void
+
+  saveConversation: (name: string) => void
+  loadConversation: (name: string) => void
+  listConversations: () => string[]
+  deleteConversation: (name: string) => void
+  regenerateLastResponse: () => Promise<void>
+  sendWithContext: (message: string, context: string) => Promise<void>
 
   loadConfig: () => Promise<void>
   saveConfig: (cfg: AiConfig) => Promise<void>
@@ -93,6 +104,15 @@ export const useAiStore = create<AiStore>((set, get) => ({
   showConfig: false,
   contextEnabled: false,
   trafficContextEnabled: false,
+  trackerContextEnabled: false,
+  savedConversations: (() => {
+    try {
+      const stored = localStorage.getItem('proteus-ai-conversations')
+      return stored ? JSON.parse(stored) as Record<string, AiMessage[]> : {}
+    } catch {
+      return {}
+    }
+  })(),
   error: null,
 
   addMessage: (msg) => set((s) => ({ messages: [...s.messages, msg] })),
@@ -128,7 +148,96 @@ export const useAiStore = create<AiStore>((set, get) => ({
   setShowConfig: (showConfig) => set({ showConfig }),
   setContextEnabled: (contextEnabled) => set({ contextEnabled }),
   setTrafficContextEnabled: (trafficContextEnabled) => set({ trafficContextEnabled }),
+  setTrackerContextEnabled: (trackerContextEnabled) => set({ trackerContextEnabled }),
   setError: (error) => set({ error }),
+
+  saveConversation: (name) => {
+    const { messages, savedConversations } = get()
+    const updated = { ...savedConversations, [name]: [...messages] }
+    set({ savedConversations: updated })
+    try { localStorage.setItem('proteus-ai-conversations', JSON.stringify(updated)) } catch { /* noop */ }
+  },
+
+  loadConversation: (name) => {
+    const { savedConversations } = get()
+    const msgs = savedConversations[name]
+    if (msgs) set({ messages: [...msgs], streamBuffer: '', error: null })
+  },
+
+  listConversations: () => Object.keys(get().savedConversations),
+
+  deleteConversation: (name) => {
+    const { savedConversations } = get()
+    const updated = { ...savedConversations }
+    delete updated[name]
+    set({ savedConversations: updated })
+    try { localStorage.setItem('proteus-ai-conversations', JSON.stringify(updated)) } catch { /* noop */ }
+  },
+
+  regenerateLastResponse: async () => {
+    const { messages } = get()
+    const lastAssistantIdx = [...messages].reverse().findIndex((m) => m.role === 'assistant')
+    if (lastAssistantIdx === -1) return
+    const idx = messages.length - 1 - lastAssistantIdx
+    const trimmed = messages.slice(0, idx)
+    const lastUserMsg = [...trimmed].reverse().find((m) => m.role === 'user')
+    if (!lastUserMsg) return
+    set({ messages: trimmed })
+    await get().sendMessage(lastUserMsg.content, lastUserMsg.context)
+  },
+
+  sendWithContext: async (message, context) => {
+    const userMsg: AiMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: message,
+      timestamp: Date.now(),
+      context,
+    }
+    const { selectedProvider, selectedModel, messages } = get()
+    const app = getGoApp()
+    if (!app.AiChat) {
+      set({ error: 'AI backend not available' })
+      return
+    }
+    set((s) => ({
+      messages: [...s.messages, userMsg],
+      streaming: true,
+      streamBuffer: '',
+      error: null,
+    }))
+
+    const rt = getWailsRuntime()
+    let unsub: (() => void) | null = null
+    if (rt) {
+      unsub = rt.EventsOn('ai:chunk', (...args: unknown[]) => {
+        const chunk = args[0] as StreamChunk | null
+        if (!chunk) return
+        if (chunk.error) {
+          set({ error: chunk.error, streaming: false, streamBuffer: '' })
+          return
+        }
+        if (chunk.done) {
+          get().finalizeStream()
+        } else if (chunk.content) {
+          get().appendToStream(chunk.content)
+        }
+      })
+    }
+
+    const fullMessage = `${context}\n\n${message}`
+    try {
+      await app.AiChat(selectedProvider, selectedModel, fullMessage, messages)
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : 'AI chat failed',
+        streaming: false,
+        streamBuffer: '',
+      })
+    } finally {
+      if (unsub) unsub()
+    }
+  },
 
   loadConfig: async () => {
     const app = getGoApp()
@@ -186,6 +295,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
       role: 'user',
       content: text,
       timestamp: Date.now(),
+      context,
     }
     set((s) => ({
       messages: [...s.messages, userMsg],
