@@ -1,9 +1,16 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
-import { GetCACertPEM, GetCAFingerprint, ExportCACert, SaveSettings, LoadSettings } from '../../../wailsjs/go/main/App'
-import { useProxyStore } from '../../store/proxyStore'
+import { Plus, Trash2 } from 'lucide-react'
+import {
+  GetCACertPEM, GetCAFingerprint, ExportCACert, SaveSettings, LoadSettings,
+  GetMatchReplaceRules, AddMatchReplaceRule, DeleteMatchReplaceRule, ToggleMatchReplaceRule,
+} from '../../../wailsjs/go/main/App'
+import { proxy } from '../../../wailsjs/go/models'
+import { useProxyStore, useProxyOptionsStore } from '../../store/proxyStore'
+import type { InterceptRule } from '../../store/proxyStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { useToastStore } from '../../store/toastStore'
+import { Modal } from '../Common/Modal'
 
 interface RequestFilterRule {
   enabled: boolean
@@ -206,17 +213,100 @@ function SaveButton({ onSave }: { onSave: () => Promise<void> }) {
 
 // ─── Proxy Settings ───────────────────────────────────────────────────────────
 
+const MATCH_TYPES: InterceptRule['matchType'][] = ['url', 'method', 'host', 'path', 'mime', 'extension', 'status']
+const CONDITIONS: InterceptRule['condition'][] = ['matches', 'not_matches']
+
+const RESPONSE_MOD_LABELS: Record<string, string> = {
+  unhideHiddenFields: 'Unhide hidden form fields',
+  highlightUnhiddenFields: 'Prominently highlight unhidden fields',
+  enableDisabledFields: 'Enable disabled form fields',
+  removeMaxlength: 'Remove input field length limits',
+  removeFormValidation: 'Remove JavaScript form validation',
+  removeAllJavascript: 'Remove all JavaScript',
+  removeObjectTags: 'Remove <object> tags',
+  convertHttpsToHttp: 'Convert HTTPS links to HTTP',
+  removeSecureCookieFlag: 'Remove Secure flag from cookies',
+}
+
+const RESPONSE_MOD_DESCS: Record<string, string> = {
+  unhideHiddenFields: 'Changes type="hidden" to type="text"',
+  highlightUnhiddenFields: 'Adds yellow background',
+  enableDisabledFields: 'Removes disabled attribute',
+  removeMaxlength: 'Removes maxlength attributes',
+  removeFormValidation: 'Strips onsubmit handlers',
+  removeAllJavascript: 'Strips all <script> tags',
+  removeObjectTags: 'Removes plugin embeds',
+  convertHttpsToHttp: 'Rewrites https:// to http://',
+  removeSecureCookieFlag: 'Strips Secure from Set-Cookie',
+}
+
 function ProxySettings() {
   const { status } = useProxyStore()
+  const {
+    interceptRules, addInterceptRule, removeInterceptRule, toggleInterceptRule, updateInterceptRule,
+    responseModifications, setResponseModification,
+    upstreamProxy, setUpstreamProxy,
+    http2Enabled, setHttp2Enabled,
+  } = useProxyOptionsStore()
+
   const [addr, setAddr] = useState(status?.addr || '127.0.0.1')
   const [port, setPort] = useState(status?.port ? String(status.port) : '8888')
+  const [matchRules, setMatchRules] = useState<proxy.MatchReplaceRule[]>([])
+  const [addRuleModal, setAddRuleModal] = useState(false)
+  const [newRule, setNewRule] = useState<Partial<proxy.MatchReplaceRule>>({
+    name: '',
+    target: 'request',
+    match: '',
+    replace: '',
+    is_regex: false,
+    enabled: true,
+  })
 
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
       if (s.proxy_addr) setAddr(s.proxy_addr)
       if (s.proxy_port) setPort(String(s.proxy_port))
     }).catch(() => {})
+    loadMatchRules()
   }, [])
+
+  const loadMatchRules = async () => {
+    try {
+      const rules = await GetMatchReplaceRules()
+      setMatchRules(rules || [])
+    } catch (e) {
+      useToastStore.getState().addToast(`Failed to load match/replace rules: ${e}`, 'error')
+    }
+  }
+
+  const handleAddRule = async () => {
+    try {
+      await AddMatchReplaceRule(new proxy.MatchReplaceRule(newRule))
+      await loadMatchRules()
+      setAddRuleModal(false)
+      setNewRule({ name: '', target: 'request', match: '', replace: '', is_regex: false, enabled: true })
+    } catch (e) {
+      useToastStore.getState().addToast(`Failed to add rule: ${e}`, 'error')
+    }
+  }
+
+  const handleDeleteRule = async (id: string) => {
+    try {
+      await DeleteMatchReplaceRule(id)
+      await loadMatchRules()
+    } catch (e) {
+      useToastStore.getState().addToast(`Failed to delete rule: ${e}`, 'error')
+    }
+  }
+
+  const handleToggleRule = async (id: string, enabled: boolean) => {
+    try {
+      await ToggleMatchReplaceRule(id, enabled)
+      await loadMatchRules()
+    } catch (e) {
+      useToastStore.getState().addToast(`Failed to toggle rule: ${e}`, 'error')
+    }
+  }
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
@@ -237,7 +327,7 @@ function ProxySettings() {
   }
 
   return (
-    <div className="max-w-xl space-y-6">
+    <div className="max-w-2xl space-y-6">
       <div>
         <SectionTitle>Proxy Listener</SectionTitle>
         <SettingRow label="Listen Address">
@@ -255,8 +345,289 @@ function ProxySettings() {
             className="burp-input text-xs w-24"
           />
         </SettingRow>
+        <SettingRow label="HTTP/2 ALPN">
+          <Toggle checked={http2Enabled} onChange={setHttp2Enabled} />
+        </SettingRow>
       </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-4 pb-2 border-b border-burp-border">
+          <h3 className="text-sm font-semibold text-burp-text-bright">Match and Replace</h3>
+          <button
+            onClick={() => setAddRuleModal(true)}
+            className="burp-btn text-xs py-1 flex items-center gap-1"
+          >
+            <Plus size={12} /> Add Rule
+          </button>
+        </div>
+        <div className="border border-burp-border rounded overflow-hidden">
+          <table className="w-full text-xs">
+            <thead className="bg-burp-sidebar">
+              <tr>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium w-8">On</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Name</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Target</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Match</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Replace</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium w-8">Rx</th>
+                <th className="text-right px-3 py-2 text-burp-text-muted font-medium w-8"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {matchRules.map((rule) => (
+                <tr key={rule.id} className="border-t border-burp-border">
+                  <td className="px-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={(e) => handleToggleRule(rule.id, e.target.checked)}
+                      className="accent-burp-accent"
+                    />
+                  </td>
+                  <td className="px-3 py-2 text-burp-text">{rule.name}</td>
+                  <td className="px-3 py-2 text-burp-text-muted">{rule.target}</td>
+                  <td className="px-3 py-2 font-mono text-burp-text-muted truncate max-w-[120px]">{rule.match}</td>
+                  <td className="px-3 py-2 font-mono text-burp-text-muted truncate max-w-[120px]">{rule.replace}</td>
+                  <td className="px-3 py-2 text-burp-text-muted">{rule.is_regex ? '✓' : ''}</td>
+                  <td className="px-3 py-2 text-right">
+                    <button
+                      onClick={() => handleDeleteRule(rule.id)}
+                      className="text-burp-method-delete hover:opacity-70"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {matchRules.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="text-center py-4 text-burp-text-muted">
+                    No match/replace rules configured
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-4 pb-2 border-b border-burp-border">
+          <h3 className="text-sm font-semibold text-burp-text-bright">Intercept Rules</h3>
+          <button
+            onClick={() => {
+              const id = String(Date.now())
+              addInterceptRule({ id, enabled: true, matchType: 'url', condition: 'matches', value: '', isRegex: false })
+            }}
+            className="burp-btn text-xs py-1 flex items-center gap-1"
+          >
+            <Plus size={12} /> Add Rule
+          </button>
+        </div>
+        <p className="text-xs text-burp-text-muted mb-3">Requests are intercepted only if they match ALL enabled rules</p>
+        <div className="border border-burp-border rounded overflow-hidden">
+          <table className="w-full text-xs">
+            <thead className="bg-burp-sidebar">
+              <tr>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium w-8">On</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Match Type</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Condition</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Value</th>
+                <th className="text-left px-3 py-2 text-burp-text-muted font-medium w-8">Rx</th>
+                <th className="text-right px-3 py-2 text-burp-text-muted font-medium w-8"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {interceptRules.map((rule) => (
+                <tr key={rule.id} className="border-t border-burp-border">
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={() => toggleInterceptRule(rule.id)}
+                      className="accent-burp-accent"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <select
+                      value={rule.matchType}
+                      onChange={(e) => updateInterceptRule(rule.id, { matchType: e.target.value as InterceptRule['matchType'] })}
+                      className="burp-input text-xs py-0.5 w-full"
+                    >
+                      {MATCH_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <select
+                      value={rule.condition}
+                      onChange={(e) => updateInterceptRule(rule.id, { condition: e.target.value as InterceptRule['condition'] })}
+                      className="burp-input text-xs py-0.5 w-full"
+                    >
+                      {CONDITIONS.map((c) => <option key={c} value={c}>{c.replace('_', ' ')}</option>)}
+                    </select>
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      value={rule.value}
+                      onChange={(e) => updateInterceptRule(rule.id, { value: e.target.value })}
+                      className="burp-input text-xs py-0.5 w-full font-mono"
+                      placeholder="Pattern..."
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="checkbox"
+                      checked={rule.isRegex}
+                      onChange={(e) => updateInterceptRule(rule.id, { isRegex: e.target.checked })}
+                      className="accent-burp-accent"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5 text-right">
+                    <button
+                      onClick={() => removeInterceptRule(rule.id)}
+                      className="text-burp-method-delete hover:opacity-70"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {interceptRules.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="text-center py-4 text-burp-text-muted">
+                    No intercept rules configured — all requests will be intercepted
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <SectionTitle>Response Modification</SectionTitle>
+        <p className="text-xs text-burp-text-muted mb-3">Automatic modifications applied to all HTML responses passing through the proxy.</p>
+        <div className="border border-burp-border rounded p-3 space-y-2">
+          {Object.keys(RESPONSE_MOD_LABELS).map((key) => (
+            <label key={key} className="flex items-start gap-2 text-xs text-burp-text cursor-pointer">
+              <input
+                type="checkbox"
+                checked={responseModifications[key] ?? false}
+                onChange={(e) => setResponseModification(key, e.target.checked)}
+                className="accent-burp-accent mt-0.5"
+              />
+              <span>
+                {RESPONSE_MOD_LABELS[key]}
+                <span className="text-burp-text-muted ml-1">&mdash; {RESPONSE_MOD_DESCS[key]}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <SectionTitle>Upstream Proxy</SectionTitle>
+        <div className="border border-burp-border rounded p-3 space-y-3">
+          <SettingRow label="Use upstream proxy">
+            <Toggle checked={upstreamProxy.enabled} onChange={(v) => setUpstreamProxy({ enabled: v })} />
+          </SettingRow>
+          {upstreamProxy.enabled && (
+            <>
+              <SettingRow label="Host">
+                <input
+                  value={upstreamProxy.host}
+                  onChange={(e) => setUpstreamProxy({ host: e.target.value })}
+                  className="burp-input text-xs w-48"
+                  placeholder="127.0.0.1"
+                />
+              </SettingRow>
+              <SettingRow label="Port">
+                <input
+                  type="number"
+                  value={upstreamProxy.port}
+                  onChange={(e) => setUpstreamProxy({ port: parseInt(e.target.value, 10) || 0 })}
+                  className="burp-input text-xs w-24"
+                  placeholder="8080"
+                />
+              </SettingRow>
+              <SettingRow label="Type">
+                <select
+                  value={upstreamProxy.type}
+                  onChange={(e) => setUpstreamProxy({ type: e.target.value as 'HTTP' | 'SOCKS4' | 'SOCKS5' })}
+                  className="burp-input text-xs w-36"
+                >
+                  <option value="HTTP">HTTP</option>
+                  <option value="SOCKS4">SOCKS4</option>
+                  <option value="SOCKS5">SOCKS5</option>
+                </select>
+              </SettingRow>
+            </>
+          )}
+        </div>
+      </div>
+
       <SaveButton onSave={handleSave} />
+
+      <Modal isOpen={addRuleModal} onClose={() => setAddRuleModal(false)} title="Add Match/Replace Rule">
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">Rule Name</label>
+            <input
+              value={newRule.name || ''}
+              onChange={(e) => setNewRule({ ...newRule, name: e.target.value })}
+              className="burp-input w-full text-xs"
+              placeholder="My Rule"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Target</label>
+              <select
+                value={newRule.target || 'request'}
+                onChange={(e) => setNewRule({ ...newRule, target: e.target.value })}
+                className="burp-input w-full text-xs"
+              >
+                <option value="request">Request</option>
+                <option value="response">Response</option>
+                <option value="both">Both</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newRule.is_regex || false}
+                  onChange={(e) => setNewRule({ ...newRule, is_regex: e.target.checked })}
+                  className="accent-burp-accent"
+                />
+                Regex
+              </label>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">Match</label>
+            <input
+              value={newRule.match || ''}
+              onChange={(e) => setNewRule({ ...newRule, match: e.target.value })}
+              className="burp-input w-full text-xs font-mono"
+              placeholder="Pattern to match"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">Replace</label>
+            <input
+              value={newRule.replace || ''}
+              onChange={(e) => setNewRule({ ...newRule, replace: e.target.value })}
+              className="burp-input w-full text-xs font-mono"
+              placeholder="Replacement text"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setAddRuleModal(false)} className="burp-btn text-xs py-1">Cancel</button>
+            <button onClick={handleAddRule} className="burp-btn-accent text-xs py-1">Add Rule</button>
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }
