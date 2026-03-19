@@ -2713,9 +2713,17 @@ func (a *App) AiChat(providerName, model, userMessage string, history []ai.Messa
 func (a *App) AiListModels(providerName string) ([]string, error) {
 	provider := a.aiRegistry.Get(providerName)
 	if provider == nil {
-		return nil, fmt.Errorf("provider not found: %s", providerName)
+		return nil, fmt.Errorf("provider '%s' not configured — check AI settings", providerName)
 	}
-	return provider.ListModels(a.ctx)
+	models, err := provider.ListModels(a.ctx)
+	if err != nil {
+		cfg := a.aiRegistry.Config()
+		if pc, ok := cfg.Providers[providerName]; ok && pc.Model != "" {
+			return []string{pc.Model}, nil
+		}
+		return nil, fmt.Errorf("cannot reach %s — is the service running? (%v)", providerName, err)
+	}
+	return models, nil
 }
 
 func (a *App) AiGetConfig() ai.Config {
