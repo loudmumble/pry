@@ -16,6 +16,18 @@ export interface ScanProfile {
   Timeout: number
 }
 
+export interface ScanTask {
+  id: string
+  targetUrl: string
+  profile: string
+  status: 'queued' | 'running' | 'paused' | 'complete' | 'failed'
+  progress: number
+  findingsCount: number
+  startTime: number
+  endTime?: number
+  error?: string
+}
+
 interface ScannerProfileGoApp {
   GetScanProfiles?: () => Promise<ScanProfile[]>
   ScanWithProfile?: (url: string, profileName: string) => Promise<scanner.Finding[]>
@@ -26,6 +38,9 @@ function getProfileGoApp(): ScannerProfileGoApp {
   const w = window as unknown as { go: { main: { App: unknown } } }
   return w.go.main.App as ScannerProfileGoApp
 }
+
+/** Module-level map to track progress simulation intervals per scan task */
+const progressIntervals = new Map<string, ReturnType<typeof setInterval>>()
 
 interface ScannerStore {
   findings: scanner.Finding[]
@@ -38,12 +53,20 @@ interface ScannerStore {
   profiles: ScanProfile[]
   selectedProfile: string | null
 
+  scanQueue: ScanTask[]
+
   addFinding: (finding: scanner.Finding) => void
   setFindings: (findings: scanner.Finding[]) => void
   setSelectedFinding: (finding: scanner.Finding | null) => void
   setSeverityFilter: (filter: string) => void
   setError: (error: string | null) => void
   setSelectedProfile: (name: string | null) => void
+
+  addScanTask: (task: ScanTask) => void
+  updateScanTask: (id: string, updates: Partial<ScanTask>) => void
+  removeScanTask: (id: string) => void
+  clearCompletedScans: () => void
+  queueScan: (url: string, profile?: string) => Promise<void>
 
   fetchFindings: () => Promise<void>
   scanURL: (url: string) => Promise<void>
@@ -53,7 +76,7 @@ interface ScannerStore {
   scanWithProfile: (url: string, profileName: string) => Promise<void>
 }
 
-export const useScannerStore = create<ScannerStore>((set) => ({
+export const useScannerStore = create<ScannerStore>((set, get) => ({
   findings: [],
   passiveScanEnabled: false,
   selectedFinding: null,
@@ -62,6 +85,7 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   severityFilter: 'all',
   profiles: [],
   selectedProfile: null,
+  scanQueue: [],
 
   addFinding: (finding) =>
     set((state) => ({ findings: [finding, ...(state.findings || [])] })),
@@ -70,6 +94,124 @@ export const useScannerStore = create<ScannerStore>((set) => ({
   setSeverityFilter: (filter) => set({ severityFilter: filter }),
   setError: (error) => set({ error }),
   setSelectedProfile: (name) => set({ selectedProfile: name }),
+
+  addScanTask: (task) =>
+    set((state) => ({ scanQueue: [...state.scanQueue, task] })),
+
+  updateScanTask: (id, updates) =>
+    set((state) => ({
+      scanQueue: state.scanQueue.map((t) =>
+        t.id === id ? { ...t, ...updates } : t
+      ),
+    })),
+
+  removeScanTask: (id) => {
+    const existing = progressIntervals.get(id)
+    if (existing) {
+      clearInterval(existing)
+      progressIntervals.delete(id)
+    }
+    set((state) => ({
+      scanQueue: state.scanQueue.filter((t) => t.id !== id),
+    }))
+  },
+
+  clearCompletedScans: () =>
+    set((state) => ({
+      scanQueue: state.scanQueue.filter(
+        (t) => t.status !== 'complete' && t.status !== 'failed'
+      ),
+    })),
+
+  queueScan: async (url, profile) => {
+    if (!isWailsReady()) return
+    const id = crypto.randomUUID()
+    const task: ScanTask = {
+      id,
+      targetUrl: url,
+      profile: profile || 'default',
+      status: 'running',
+      progress: 0,
+      findingsCount: 0,
+      startTime: Date.now(),
+    }
+    set((state) => ({
+      scanQueue: [...state.scanQueue, task],
+      scanning: true,
+      error: null,
+    }))
+
+    const interval = setInterval(() => {
+      const current = get().scanQueue.find((t) => t.id === id)
+      if (!current || current.status !== 'running') {
+        clearInterval(interval)
+        progressIntervals.delete(id)
+        return
+      }
+      const increment = Math.random() * 6 + 1
+      set((state) => ({
+        scanQueue: state.scanQueue.map((t) =>
+          t.id === id && t.status === 'running'
+            ? { ...t, progress: Math.min(t.progress + increment, 92) }
+            : t
+        ),
+      }))
+    }, 600)
+    progressIntervals.set(id, interval)
+
+    try {
+      let findings: scanner.Finding[] = []
+      if (profile) {
+        const app = getProfileGoApp()
+        if (app.ScanWithProfile) {
+          findings = (await app.ScanWithProfile(url, profile)) || []
+        }
+      } else {
+        findings = (await ScanURL(url)) || []
+      }
+
+      clearInterval(interval)
+      progressIntervals.delete(id)
+
+      set((state) => ({
+        scanQueue: state.scanQueue.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                status: 'complete' as const,
+                progress: 100,
+                findingsCount: findings.length,
+                endTime: Date.now(),
+              }
+            : t
+        ),
+        findings: [...findings, ...(state.findings || [])],
+        scanning: state.scanQueue.some(
+          (t) => t.id !== id && t.status === 'running'
+        ),
+      }))
+    } catch (e) {
+      clearInterval(interval)
+      progressIntervals.delete(id)
+
+      set((state) => ({
+        scanQueue: state.scanQueue.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                status: 'failed' as const,
+                error: String(e),
+                endTime: Date.now(),
+              }
+            : t
+        ),
+        scanning: state.scanQueue.some(
+          (t) => t.id !== id && t.status === 'running'
+        ),
+        error: String(e),
+      }))
+    }
+  },
 
   fetchFindings: async () => {
     if (!isWailsReady()) return
