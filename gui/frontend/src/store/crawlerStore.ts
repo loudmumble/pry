@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
 import { isWailsReady } from './wailsEnv'
 
 export interface FormField {
@@ -66,7 +67,15 @@ function getWailsRuntime(): { EventsOn: (event: string, callback: (data: unknown
   return rt
 }
 
-interface CrawlerStore {
+interface CrawlerConfig {
+  authHeaders: string
+  cookies: string
+  respectRobots: boolean
+  contentTypeFilter: string[]
+  rateLimit: number
+}
+
+interface CrawlerStore extends CrawlerConfig {
   seeds: string[]
   crawlResult: CrawlGraph | null
   loading: boolean
@@ -75,6 +84,11 @@ interface CrawlerStore {
 
   setSeeds: (seeds: string[]) => void
   setHeadlessMode: (enabled: boolean) => void
+  setAuthHeaders: (v: string) => void
+  setCookies: (v: string) => void
+  setRespectRobots: (v: boolean) => void
+  setContentTypeFilter: (v: string[]) => void
+  setRateLimit: (v: number) => void
   clearResults: () => void
   startCrawl: (
     seeds: string[],
@@ -93,75 +107,100 @@ interface CrawlerStore {
   subscribePageEvents: () => () => void
 }
 
-export const useCrawlerStore = create<CrawlerStore>((set, get) => ({
-  seeds: [],
-  crawlResult: null,
-  loading: false,
-  error: null,
-  headlessMode: false,
+export const useCrawlerStore = create<CrawlerStore>()(
+  persist(
+    (set, get) => ({
+      seeds: [],
+      crawlResult: null,
+      loading: false,
+      error: null,
+      headlessMode: false,
+      authHeaders: '',
+      cookies: '',
+      respectRobots: true,
+      contentTypeFilter: [],
+      rateLimit: 0,
 
-  setSeeds: (seeds) => set({ seeds }),
-  setHeadlessMode: (enabled) => set({ headlessMode: enabled }),
-  clearResults: () => set({ crawlResult: null, error: null }),
+      setSeeds: (seeds) => set({ seeds }),
+      setHeadlessMode: (enabled) => set({ headlessMode: enabled }),
+      setAuthHeaders: (v) => set({ authHeaders: v }),
+      setCookies: (v) => set({ cookies: v }),
+      setRespectRobots: (v) => set({ respectRobots: v }),
+      setContentTypeFilter: (v) => set({ contentTypeFilter: v }),
+      setRateLimit: (v) => set({ rateLimit: v }),
+      clearResults: () => set({ crawlResult: null, error: null }),
 
-  startCrawl: async (seeds, maxDepth, maxPages, concurrency, scopePatterns, excludePatterns) => {
-    if (!isWailsReady()) return
-    try {
-      set({ loading: true, error: null })
-      const app = getGoApp()
-      if (!app.CrawlerStart) {
-        set({ error: 'CrawlerStart not available', loading: false })
-        return
-      }
-      const result = await app.CrawlerStart(
-        seeds,
-        maxDepth,
-        maxPages,
-        concurrency,
-        scopePatterns,
-        excludePatterns
-      )
-      set({ crawlResult: result, loading: false })
-    } catch (e) {
-      set({ error: String(e), loading: false })
+      startCrawl: async (seeds, maxDepth, maxPages, concurrency, scopePatterns, excludePatterns) => {
+        if (!isWailsReady()) return
+        try {
+          set({ loading: true, error: null })
+          const app = getGoApp()
+          if (!app.CrawlerStart) {
+            set({ error: 'CrawlerStart not available', loading: false })
+            return
+          }
+          const result = await app.CrawlerStart(
+            seeds,
+            maxDepth,
+            maxPages,
+            concurrency,
+            scopePatterns,
+            excludePatterns
+          )
+          set({ crawlResult: result, loading: false })
+        } catch (e) {
+          set({ error: String(e), loading: false })
+        }
+      },
+
+      startHeadlessCrawl: async (seeds, maxDepth, maxPages, scopePatterns) => {
+        if (!isWailsReady()) return
+        try {
+          set({ loading: true, error: null, crawlResult: { Pages: [], Links: [], FormCount: 0, TotalURLs: 0 } })
+          const app = getGoApp()
+          if (!app.CrawlerStartHeadless) {
+            set({ error: 'CrawlerStartHeadless not available', loading: false })
+            return
+          }
+          const result = await app.CrawlerStartHeadless(seeds, maxDepth, maxPages, scopePatterns)
+          set({ crawlResult: result, loading: false })
+        } catch (e) {
+          set({ error: String(e), loading: false })
+        }
+      },
+
+      subscribePageEvents: () => {
+        const rt = getWailsRuntime()
+        if (!rt) return () => {}
+
+        const handler = (data: unknown) => {
+          const page = data as CrawlResult
+          const state = get()
+          const current = state.crawlResult ?? { Pages: [], Links: [], FormCount: 0, TotalURLs: 0 }
+          set({
+            crawlResult: {
+              ...current,
+              Pages: [...current.Pages, page],
+              TotalURLs: current.Pages.length + 1,
+              FormCount: current.FormCount + (page.Forms?.length ?? 0),
+            },
+          })
+        }
+
+        rt.EventsOn('crawler:page', handler)
+        return () => { rt.EventsOff('crawler:page') }
+      },
+    }),
+    {
+      name: 'proteus-crawler',
+      partialize: (state) => ({
+        authHeaders: state.authHeaders,
+        cookies: state.cookies,
+        respectRobots: state.respectRobots,
+        contentTypeFilter: state.contentTypeFilter,
+        rateLimit: state.rateLimit,
+        headlessMode: state.headlessMode,
+      }),
     }
-  },
-
-  startHeadlessCrawl: async (seeds, maxDepth, maxPages, scopePatterns) => {
-    if (!isWailsReady()) return
-    try {
-      set({ loading: true, error: null, crawlResult: { Pages: [], Links: [], FormCount: 0, TotalURLs: 0 } })
-      const app = getGoApp()
-      if (!app.CrawlerStartHeadless) {
-        set({ error: 'CrawlerStartHeadless not available', loading: false })
-        return
-      }
-      const result = await app.CrawlerStartHeadless(seeds, maxDepth, maxPages, scopePatterns)
-      set({ crawlResult: result, loading: false })
-    } catch (e) {
-      set({ error: String(e), loading: false })
-    }
-  },
-
-  subscribePageEvents: () => {
-    const rt = getWailsRuntime()
-    if (!rt) return () => {}
-
-    const handler = (data: unknown) => {
-      const page = data as CrawlResult
-      const state = get()
-      const current = state.crawlResult ?? { Pages: [], Links: [], FormCount: 0, TotalURLs: 0 }
-      set({
-        crawlResult: {
-          ...current,
-          Pages: [...current.Pages, page],
-          TotalURLs: current.Pages.length + 1,
-          FormCount: current.FormCount + (page.Forms?.length ?? 0),
-        },
-      })
-    }
-
-    rt.EventsOn('crawler:page', handler)
-    return () => { rt.EventsOff('crawler:page') }
-  },
-}))
+  )
+)
