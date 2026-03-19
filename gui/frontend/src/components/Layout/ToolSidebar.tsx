@@ -56,9 +56,7 @@ interface Tool {
 }
 
 const tools: Tool[] = [
-  { id: 'project', label: 'Project', icon: <FolderOpen size={18} /> },
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
-  { id: 'alerts', label: 'Alerts', icon: <Bell size={18} /> },
   { id: 'proxy', label: 'Proxy', icon: <Shield size={18} /> },
   { id: 'target', label: 'Target', icon: <Globe size={18} /> },
   { id: 'crawler', label: 'Crawler', icon: <Network size={18} /> },

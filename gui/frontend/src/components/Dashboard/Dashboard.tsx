@@ -1,5 +1,5 @@
 import { useMemo, useEffect, useState } from 'react'
-import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, XCircle, Trash2, FolderOpen, FolderPlus, Save, X } from 'lucide-react'
+import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, XCircle, Trash2, FolderOpen, FolderPlus, Save, X, Bell, CheckCheck, ChevronDown, ChevronRight, ExternalLink, ShieldAlert, AlertCircle } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useExtensionStore } from '../../store/extensionStore'
@@ -85,10 +85,12 @@ export function Dashboard() {
   const { findings } = useScannerStore()
   const { extensions } = useExtensionStore()
   const { projectInfo: currentProject, createProject, openProject, closeProject } = useProjectStore()
-  const [projectPath, setProjectPath] = useState('')
-  const [projectName, setProjectName] = useState('')
+  const [projectPath, setProjectPath] = useState('~/.proteus/projects/new-project.pro')
+  const [projectName, setProjectName] = useState('New Project')
+  const [recentLimit, setRecentLimit] = useState(25)
+  const [expandedAlertId, setExpandedAlertId] = useState<string | null>(null)
 
-  const { alerts, addAlert, clearAlerts } = useAlertStore()
+  const { alerts, addAlert, clearAlerts, unreadCount, markRead, markAllRead, severityFilter, typeFilter, setSeverityFilter, setTypeFilter } = useAlertStore()
   const proxyError = useProxyStore((s) => s.error)
   const scannerError = useScannerStore((s) => s.error)
 
@@ -104,7 +106,16 @@ export function Dashboard() {
     }
   }, [scannerError, addAlert])
 
-  const recentHistory = (history || []).slice(0, 10)
+  const filteredAlerts = useMemo(() => alerts.filter((a) => {
+    if (severityFilter !== 'all' && a.severity !== severityFilter) return false
+    if (typeFilter !== 'all' && a.type !== typeFilter) return false
+    return true
+  }), [alerts, severityFilter, typeFilter])
+
+  const recentHistory = useMemo(() => {
+    const all = history || []
+    return recentLimit === 0 ? all : all.slice(0, recentLimit)
+  }, [history, recentLimit])
 
   // Build request rate data (last 60 requests bucketed)
   const rateData = useMemo(() => {
@@ -287,12 +298,28 @@ export function Dashboard() {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {/* Recent activity */}
-        <div className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden">
-          <div className="section-header">Recent Requests</div>
-          <div className="overflow-auto">
+        <div className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden flex flex-col">
+          <div className="section-header flex items-center justify-between">
+            <span>Recent Requests</span>
+            <div className="flex items-center gap-1 text-[10px] font-normal">
+              <span className="text-burp-text-muted mr-1">Display:</span>
+              {[25, 50, 75, 100, 0].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setRecentLimit(n)}
+                  className={clsx(
+                    'px-1.5 py-0.5 rounded transition-colors',
+                    recentLimit === n ? 'bg-burp-accent text-burp-bg font-bold' : 'text-burp-text-muted hover:text-burp-text'
+                  )}
+                >
+                  {n === 0 ? 'All' : n}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="overflow-y-auto max-h-44">
             <table className="w-full text-xs border-collapse">
-              <thead className="bg-burp-sidebar">
+              <thead className="bg-burp-sidebar sticky top-0">
                 <tr>
                   <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium">Method</th>
                   <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium">Host</th>
@@ -303,24 +330,16 @@ export function Dashboard() {
               <tbody>
                 {recentHistory.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="text-center py-6 text-burp-text-muted">
-                      No requests captured yet
-                    </td>
+                    <td colSpan={4} className="text-center py-6 text-burp-text-muted">No requests captured yet</td>
                   </tr>
                 ) : (
                   recentHistory.map((entry) => (
                     <tr key={entry.id} className="border-t border-burp-border/30 hover:bg-burp-selected/40 transition-colors">
-                      <td className="px-3 py-1.5">
-                        <MethodBadge method={entry.method} />
-                      </td>
+                      <td className="px-3 py-1.5"><MethodBadge method={entry.method} /></td>
                       <td className="px-3 py-1.5 text-burp-text truncate max-w-[150px]">{entry.host}</td>
-                      <td className="px-3 py-1.5">
-                        <StatusBadge status={entry.response_status} />
-                      </td>
+                      <td className="px-3 py-1.5"><StatusBadge status={entry.response_status} /></td>
                       <td className="px-3 py-1.5 text-right text-burp-text-muted font-mono">
-                        {entry.timestamp ? (
-                          (() => { try { return format(new Date(entry.timestamp as string), 'HH:mm:ss') } catch { return '—' } })()
-                        ) : '—'}
+                        {entry.timestamp ? (() => { try { return format(new Date(entry.timestamp as string), 'HH:mm:ss') } catch { return '—' } })() : '—'}
                       </td>
                     </tr>
                   ))
@@ -330,7 +349,6 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* Quick actions */}
         <div className="bg-burp-panel border border-burp-border rounded-lg p-4">
           <h3 className="text-sm font-semibold text-burp-text-bright mb-4">Quick Actions</h3>
           <div className="grid grid-cols-2 gap-3">
@@ -338,25 +356,20 @@ export function Dashboard() {
               onClick={() => !status?.running && startProxy(status?.addr || '127.0.0.1', status?.port || 8888)}
               className={clsx(
                 'flex flex-col items-center gap-2 p-4 rounded-lg border text-xs font-medium transition-all',
-                status?.running
-                  ? 'bg-green-950/30 border-green-800 text-green-300 cursor-default'
-                  : 'bg-burp-selected border-burp-border text-burp-text hover:border-burp-accent hover:text-burp-accent'
+                status?.running ? 'bg-green-950/30 border-green-800 text-green-300 cursor-default' : 'bg-burp-selected border-burp-border text-burp-text hover:border-burp-accent hover:text-burp-accent'
               )}
             >
               <Play size={20} />
               {status?.running ? 'Proxy Running' : 'Start Proxy'}
             </button>
             <button className="flex flex-col items-center gap-2 p-4 rounded-lg border border-burp-border bg-burp-selected text-burp-text hover:border-burp-accent hover:text-burp-accent transition-all text-xs font-medium">
-              <RotateCcw size={20} />
-              Open Repeater
+              <RotateCcw size={20} /> Open Repeater
             </button>
             <button className="flex flex-col items-center gap-2 p-4 rounded-lg border border-burp-border bg-burp-selected text-burp-text hover:border-burp-accent hover:text-burp-accent transition-all text-xs font-medium">
-              <Search size={20} />
-              Scan URL
+              <Search size={20} /> Scan URL
             </button>
             <button className="flex flex-col items-center gap-2 p-4 rounded-lg border border-burp-border bg-burp-selected text-burp-text hover:border-burp-accent hover:text-burp-accent transition-all text-xs font-medium">
-              <ScanSearch size={20} />
-              View Findings
+              <ScanSearch size={20} /> View Findings
             </button>
           </div>
         </div>
@@ -410,64 +423,101 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* Alerts Panel — 1/3 width */}
         <div className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden flex flex-col">
-          <div className="section-header flex items-center justify-between">
+          <div className="section-header flex items-center gap-2 flex-wrap">
+            <Bell size={12} className="text-burp-accent" />
             <span>System Alerts</span>
-            {alerts.length > 0 && (
-              <button
-                onClick={() => clearAlerts()}
-                className="flex items-center gap-1 text-xs text-burp-text-muted hover:text-burp-text transition-colors font-normal"
-                title="Clear all alerts"
-              >
-                <Trash2 size={11} />
-                Clear
-              </button>
+            {unreadCount > 0 && (
+              <span className="text-[10px] bg-red-600 text-white rounded-full px-1.5 py-0.5 font-bold">{unreadCount}</span>
             )}
+            <select
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value)}
+              className="burp-input text-[10px] py-0.5 ml-auto"
+            >
+              <option value="all">All Sev</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="burp-input text-[10px] py-0.5"
+            >
+              <option value="all">All Types</option>
+              <option value="finding">Finding</option>
+              <option value="error">Error</option>
+              <option value="warning">Warning</option>
+            </select>
+            <button onClick={markAllRead} disabled={unreadCount === 0} className="text-[10px] text-burp-text-muted hover:text-burp-text disabled:opacity-40 flex items-center gap-0.5" title="Mark all read">
+              <CheckCheck size={10} />
+            </button>
+            <button onClick={() => clearAlerts()} disabled={alerts.length === 0} className="text-[10px] text-burp-text-muted hover:text-burp-method-delete disabled:opacity-40 flex items-center gap-0.5" title="Clear all">
+              <Trash2 size={10} />
+            </button>
           </div>
-
           <div className="flex-1 overflow-y-auto max-h-64">
-            {alerts.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-8 gap-2 text-burp-text-muted text-xs">
-                <Info size={20} className="opacity-40" />
+            {filteredAlerts.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-6 gap-1 text-burp-text-muted text-xs">
+                <Bell size={16} className="opacity-30" />
                 <span>No alerts</span>
               </div>
             ) : (
               <div className="divide-y divide-burp-border/30">
-                {alerts.map((alert) => (
-                  <div
-                    key={alert.id}
-                    className={clsx(
-                      'flex items-start gap-2 px-3 py-2 text-xs',
-                      alert.type === 'error' && 'bg-red-950/20',
-                      alert.type === 'warning' && 'bg-yellow-950/20',
-                      alert.type === 'info' && 'bg-blue-950/20'
-                    )}
-                  >
-                    <div className="shrink-0 mt-0.5">
-                      {alert.type === 'error' && <XCircle size={13} className="text-red-400" />}
-                      {alert.type === 'warning' && <AlertTriangle size={13} className="text-yellow-400" />}
-                      {alert.type === 'info' && <Info size={13} className="text-blue-400" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div
-                        className={clsx(
-                          'font-medium leading-tight',
-                          alert.type === 'error' && 'text-red-300',
-                          alert.type === 'warning' && 'text-yellow-300',
-                          alert.type === 'info' && 'text-blue-300'
-                        )}
+                {filteredAlerts.map((alert) => {
+                  const isExpanded = expandedAlertId === alert.id
+                  const sevConfig: Record<string, { color: string; icon: React.ReactNode }> = {
+                    critical: { color: 'text-red-400', icon: <ShieldAlert size={12} /> },
+                    high: { color: 'text-orange-400', icon: <AlertTriangle size={12} /> },
+                    medium: { color: 'text-yellow-400', icon: <AlertCircle size={12} /> },
+                    low: { color: 'text-blue-400', icon: <Info size={12} /> },
+                    info: { color: 'text-gray-400', icon: <Info size={12} /> },
+                  }
+                  const cfg = alert.severity ? sevConfig[alert.severity] || sevConfig.info : sevConfig.info
+                  return (
+                    <div key={alert.id} className={clsx(!alert.read && 'bg-burp-selected/30')}>
+                      <button
+                        onClick={() => {
+                          setExpandedAlertId(isExpanded ? null : alert.id)
+                          if (!alert.read) markRead(alert.id)
+                        }}
+                        className="w-full text-left px-3 py-1.5 flex items-start gap-2 hover:bg-burp-selected/40 transition-colors text-xs"
                       >
-                        {alert.title}{alert.detail ? `: ${alert.detail}` : ''}
-                      </div>
-                      <div className="text-burp-text-muted font-mono mt-0.5">
-                        {format(alert.timestamp, 'HH:mm:ss')}
-                      </div>
+                        <span className={clsx('mt-0.5 shrink-0', cfg.color)}>{cfg.icon}</span>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className={clsx('font-medium', !alert.read ? 'text-burp-text-bright' : 'text-burp-text')}>{alert.title}</span>
+                            {!alert.read && <span className="w-1.5 h-1.5 rounded-full bg-burp-accent shrink-0" />}
+                          </div>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            {alert.severity && <span className={clsx('text-[10px] font-bold uppercase', cfg.color)}>{alert.severity}</span>}
+                            <span className="text-[10px] text-burp-text-muted font-mono ml-auto">{format(alert.timestamp, 'HH:mm:ss')}</span>
+                          </div>
+                          {alert.url && (
+                            <div className="text-[10px] text-burp-text-muted font-mono truncate mt-0.5 flex items-center gap-1">
+                              <ExternalLink size={8} className="shrink-0" />{alert.url}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-burp-text-muted shrink-0 mt-1">{isExpanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}</span>
+                      </button>
+                      {isExpanded && alert.detail && (
+                        <div className="px-3 pb-2 pl-7">
+                          <pre className="text-[10px] text-burp-text font-mono whitespace-pre-wrap break-all bg-burp-bg border border-burp-border rounded p-1.5 max-h-24 overflow-y-auto">{alert.detail}</pre>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
+          </div>
+          <div className="flex items-center gap-3 px-3 py-1 bg-burp-sidebar border-t border-burp-border text-[10px] text-burp-text-muted shrink-0">
+            <span>Total: <span className="text-burp-text">{alerts.length}</span></span>
+            <span>Showing: <span className="text-burp-text">{filteredAlerts.length}</span></span>
+            <span>Unread: <span className="text-burp-text">{unreadCount}</span></span>
           </div>
         </div>
       </div>

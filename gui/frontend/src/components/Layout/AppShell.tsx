@@ -101,7 +101,7 @@ export function AppShell() {
     let component: React.ReactNode
     switch (activeTool) {
       case 'dashboard': component = <Dashboard />; break
-      case 'alerts': component = <AlertsPanel />; break
+      case 'alerts': component = <Dashboard />; break
       case 'proxy': component = <ProxyTool />; break
       case 'target': component = <SiteMap />; break
       case 'crawler': component = <CrawlerTool />; break
