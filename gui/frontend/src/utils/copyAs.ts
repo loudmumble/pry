@@ -152,6 +152,15 @@ export function copyAsSqlmap(url: string): string {
 }
 
 /** Write text to clipboard with a fallback */
+export function copyAsDirsearch(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return `dirsearch -u ${parsed.origin} -e php,asp,aspx,jsp,html,js`
+  } catch {
+    return `dirsearch -u ${url} -e php,asp,aspx,jsp,html,js`
+  }
+}
+
 export function writeClipboard(text: string): void {
   void navigator.clipboard.writeText(text)
 }

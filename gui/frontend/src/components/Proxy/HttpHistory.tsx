@@ -8,24 +8,27 @@ import {
   SortingState,
 } from '@tanstack/react-table'
 import clsx from 'clsx'
-import { Search, Trash2, Send, Copy, ExternalLink, ArrowUpDown, Terminal, FileCode, Bug, ScanSearch, Globe, X as XIcon, Shield, ShieldOff, ArrowLeftRight } from 'lucide-react'
+import { Search, Trash2, Send, ArrowUpDown, X as XIcon, ArrowLeftRight, Rows3, Columns3, ExternalLink } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
-import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
-import { useComparerStore } from '../../store/comparerStore'
-import { useScopeStore } from '../../store/scopeStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { SplitPane } from '../Common/SplitPane'
+import { InspectorView } from '../Common/InspectorView'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { changeMethodInRaw } from '../../utils/copyAs'
+import {
+  sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
+  openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu,
+  scopeSection, highlightSubmenu, commentItem,
+} from '../../utils/contextMenuItems'
 
 function formatBytes(n: number): string {
   if (!n) return '—'
@@ -86,6 +89,9 @@ export function HttpHistory() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
+  const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('vertical')
+  const [activeReqTab, setActiveReqTab] = useState<'raw' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'raw' | 'inspector'>('raw')
 
   const columns: ColumnDef<proxy.RequestEntry>[] = [
     {
@@ -187,190 +193,41 @@ export function HttpHistory() {
   const buildUrl = (e: proxy.RequestEntry): string =>
     `${e.protocol === 'HTTPS' ? 'https' : 'http'}://${e.host}${e.path}`
 
-  const buildCurlHeaders = (e: proxy.RequestEntry): string =>
-    Object.entries(e.request_headers || {})
-      .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
-      .join(' ')
-
-  const extractCookie = (e: proxy.RequestEntry): string => {
-    const cookies = (e.request_headers || {})['Cookie'] || (e.request_headers || {})['cookie'] || []
-    return cookies.join('; ')
-  }
+  const buildHeadersObj = (entry: proxy.RequestEntry) =>
+    Object.entries(entry.request_headers || {})
+      .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
+      .reduce<Record<string, string>>((acc, [k, vs]) => {
+        acc[k] = (vs || []).join(', ')
+        return acc
+      }, {})
 
   const getContextItems = (entry: proxy.RequestEntry): ContextMenuItem[] => {
     const url = buildUrl(entry)
     const body = decodeBody(entry.request_body)
-    const cookie = extractCookie(entry)
-    const hasBody = body.length > 0
-    const curlHeaders = buildCurlHeaders(entry)
+    const raw = getEntryRawRequest(entry)
+    const headers = buildHeadersObj(entry)
     const toast = useToastStore.getState().addToast
-    const scanURL = useScannerStore.getState().scanURL
     const highlight = useNavigationStore.getState().highlightTool
 
-    const buildHeadersObj = () =>
-      Object.entries(entry.request_headers || {})
-        .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
-        .reduce<Record<string, string>>((acc, [k, vs]) => {
-          acc[k] = (vs || []).join(', ')
-          return acc
-        }, {})
-
     return [
-      {
-        label: 'Send to Repeater',
-        icon: <Send size={12} />,
-        action: () => {
-          addTab({ rawRequest: getEntryRawRequest(entry), url, method: entry.method })
-          highlight('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-      },
-      {
-        label: 'Send to Intruder',
-        icon: <ExternalLink size={12} />,
-        action: () => { setTemplate(getEntryRawRequest(entry)); highlight('intruder'); toast('Sent to Intruder', 'success') },
-      },
-      {
-        label: 'Send to Scanner',
-        icon: <ScanSearch size={12} />,
-        action: () => { void scanURL(url); highlight('scanner'); toast(`Scanning ${url}`, 'info') },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(getEntryRawRequest(entry)); highlight('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') },
-      },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => {
-          let cmd = `curl -X ${entry.method} ${curlHeaders} '${url}'`
-          if (hasBody) cmd += ` -d '${body.replace(/'/g, "'\\''")}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as curl', 'success')
-        },
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => {
-          const hdrs = buildHeadersObj()
-          let code = `fetch("${url}", {\n  method: "${entry.method}",\n  headers: ${JSON.stringify(hdrs, null, 4)}`
-          if (hasBody) code += `,\n  body: ${JSON.stringify(body)}`
-          code += '\n})\n.then(r => r.text())\n.then(console.log)'
-          void navigator.clipboard.writeText(code)
-          toast('Copied as fetch', 'success')
-        },
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => {
-          let cmd = `wget --method=${entry.method} ${Object.entries(entry.request_headers || {})
-            .flatMap(([k, vs]) => (vs || []).map((v: string) => `--header='${k}: ${v}'`))
-            .join(' ')} '${url}'`
-          if (hasBody) cmd += ` --body-data='${body.replace(/'/g, "'\\''")}'`
-          void navigator.clipboard.writeText(cmd)
-          toast('Copied as wget', 'success')
-        },
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const hdrs = buildHeadersObj()
-          let code = `$headers = @{\n${Object.entries(hdrs).map(([k, v]) => `    "${k}" = "${v}"`).join('\n')}\n}\n`
-          code += `Invoke-WebRequest -Uri "${url}" -Method ${entry.method} -Headers $headers`
-          if (hasBody) code += ` -Body '${body.replace(/'/g, "''")}'`
-          void navigator.clipboard.writeText(code)
-          toast('Copied as PowerShell', 'success')
-        },
-      },
-      {
-        label: 'Copy request',
-        icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(getEntryRawRequest(entry)); toast('Request copied', 'success') },
-      },
-      {
-        label: 'Copy response',
-        icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(getEntryRawResponse(entry)); toast('Response copied', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy as ffuf',
-        icon: <Terminal size={12} />,
-        action: () => {
-          const baseUrl = url.includes('?') ? url.replace(/=[^&]*/g, '=FUZZ') : `${url}/FUZZ`
-          let cmd = `ffuf -u '${baseUrl}' -w wordlist.txt`
-          if (hasBody) cmd += ` -X ${entry.method} -d '${body.replace(/'/g, "'\\''")}'`
-          if (cookie) cmd += ` -b '${cookie}'`
-          curlHeaders && (cmd += ` ${Object.entries(entry.request_headers || {})
-            .filter(([k]) => k.toLowerCase() !== 'cookie' && k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
-            .flatMap(([k, vs]) => (vs || []).map((v: string) => `-H '${k}: ${v}'`))
-            .join(' ')}`)
-          void navigator.clipboard.writeText(cmd.replace(/\s+/g, ' ').trim())
-        },
-      },
-      {
-        label: 'Copy as gobuster',
-        icon: <Terminal size={12} />,
-        action: () => {
-          let cmd = `gobuster dir -u '${entry.protocol === 'HTTPS' ? 'https' : 'http'}://${entry.host}/' -w wordlist.txt`
-          if (cookie) cmd += ` -c '${cookie}'`
-          const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
-          if (ua) cmd += ` -a '${ua}'`
-          void navigator.clipboard.writeText(cmd)
-        },
-      },
-      {
-        label: 'Copy as dirsearch',
-        icon: <Terminal size={12} />,
-        action: () => {
-          let cmd = `dirsearch -u '${entry.protocol === 'HTTPS' ? 'https' : 'http'}://${entry.host}/'`
-          if (cookie) cmd += ` --cookie='${cookie}'`
-          const ua = ((entry.request_headers || {})['User-Agent'] || [])[0]
-          if (ua) cmd += ` --user-agent='${ua}'`
-          void navigator.clipboard.writeText(cmd)
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy as sqlmap',
-        icon: <Bug size={12} />,
-        action: () => {
-          let cmd = `sqlmap -u '${url}'`
-          if (hasBody) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
-          if (cookie) cmd += ` --cookie='${cookie}'`
-          cmd += ' --batch --random-agent'
-          void navigator.clipboard.writeText(cmd)
-        },
-      },
-      {
-        label: 'Copy as Python requests',
-        icon: <FileCode size={12} />,
-        action: () => {
-          const hdrs = buildHeadersObj()
-          const headersStr = JSON.stringify(hdrs, null, 4)
-          const method = entry.method.toLowerCase()
-          let code = `import requests\n\nurl = "${url}"\nheaders = ${headersStr}\n\n`
-          if (hasBody) {
-            code += `data = """${body}"""\n\n`
-            code += `response = requests.${method}(url, headers=headers, data=data)\n`
-          } else {
-            code += `response = requests.${method}(url, headers=headers)\n`
-          }
-          code += `print(response.status_code)\nprint(response.text)`
-          void navigator.clipboard.writeText(code)
-        },
-      },
-      { label: '', action: () => {}, divider: true },
+      ...clipboardSection(),
+      sep(),
+      copyAsSubmenu(entry.method, url, headers, body),
+      sep(),
+      ...sendToSection(raw, url, entry.method),
+      sep(),
+      ...scanSection(url),
+      sep(),
+      openInBrowserItem(url),
+      sep(),
+      convertSelectionSubmenu(),
+      sep(),
+      engagementToolsSubmenu(url),
+      sep(),
+      ...scopeSection(url),
+      highlightSubmenu(),
+      commentItem(),
+      sep(),
       {
         label: 'Change Request Method',
         icon: <ArrowLeftRight size={12} />,
@@ -378,7 +235,6 @@ export function HttpHistory() {
         children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
           label: m,
           action: () => {
-            const raw = getEntryRawRequest(entry)
             const updated = changeMethodInRaw(raw, m)
             addTab({ rawRequest: updated, url, method: m })
             highlight('repeater')
@@ -386,24 +242,7 @@ export function HttpHistory() {
           },
         })),
       },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          useScopeStore.getState().addToScope(url)
-          toast(`Added ${entry.host} to scope`, 'success')
-        },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          useScopeStore.getState().excludeFromScope(url)
-          toast(`Excluded ${entry.host} from scope`, 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
+      sep(),
       {
         label: 'Delete item',
         icon: <XIcon size={12} />,
@@ -536,65 +375,131 @@ export function HttpHistory() {
           <div className="h-full flex flex-col">
             {selectedEntry ? (
               <>
-                {/* Pane tabs */}
-                <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                  {(['request', 'response'] as const).map((pane) => (
+                <div className="flex items-center border-b border-burp-border bg-burp-panel shrink-0">
+                  <div className="flex items-center gap-1 pr-2 pl-2">
                     <button
-                      key={pane}
-                      onClick={() => setActivePane(pane)}
-                      className={clsx(
-                        'px-4 py-1.5 text-xs capitalize transition-colors border-b-2',
-                        activePane === pane
-                          ? 'text-burp-accent border-burp-accent'
-                          : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                      )}
+                      onClick={() => {
+                        addTab({
+                          rawRequest: getEntryRawRequest(selectedEntry),
+                          url: `${selectedEntry.protocol === 'HTTPS' ? 'https' : 'http'}://${selectedEntry.host}${selectedEntry.path}`,
+                          method: selectedEntry.method,
+                        })
+                        useNavigationStore.getState().highlightTool('repeater')
+                      }}
+                      className="burp-btn text-xs py-0.5 flex items-center gap-1"
                     >
-                      {pane}
+                      <Send size={10} /> Repeater
                     </button>
-                  ))}
+                    <button
+                      onClick={() => {
+                        setTemplate(getEntryRawRequest(selectedEntry))
+                        useNavigationStore.getState().highlightTool('intruder')
+                      }}
+                      className="burp-btn text-xs py-0.5 flex items-center gap-1"
+                    >
+                      <ExternalLink size={10} /> Intruder
+                    </button>
+                  </div>
                   <div className="flex-1" />
-                  {activePane === 'response' && (
-                    <div className="flex items-center gap-1 pr-2">
-                      <button
-                        onClick={() => {
-                          addTab({
-                            rawRequest: getEntryRawRequest(selectedEntry),
-                            url: `${selectedEntry.protocol === 'HTTPS' ? 'https' : 'http'}://${selectedEntry.host}${selectedEntry.path}`,
-                            method: selectedEntry.method,
-                          })
-                          useNavigationStore.getState().highlightTool('repeater')
-                        }}
-                        className="burp-btn text-xs py-0.5 flex items-center gap-1"
-                      >
-                        <Send size={10} /> Repeater
-                      </button>
-                      <button
-                        onClick={() => {
-                          setTemplate(getEntryRawRequest(selectedEntry))
-                          useNavigationStore.getState().highlightTool('intruder')
-                        }}
-                        className="burp-btn text-xs py-0.5 flex items-center gap-1"
-                      >
-                        <ExternalLink size={10} /> Intruder
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-0.5 pr-2">
+                    <button
+                      onClick={() => setDetailLayout('vertical')}
+                      className={clsx(
+                        'p-1 rounded transition-colors',
+                        detailLayout === 'vertical' ? 'text-burp-accent bg-burp-selected' : 'text-burp-text-muted hover:text-burp-text'
+                      )}
+                      title="Vertical layout (stacked)"
+                    >
+                      <Rows3 size={14} />
+                    </button>
+                    <button
+                      onClick={() => setDetailLayout('horizontal')}
+                      className={clsx(
+                        'p-1 rounded transition-colors',
+                        detailLayout === 'horizontal' ? 'text-burp-accent bg-burp-selected' : 'text-burp-text-muted hover:text-burp-text'
+                      )}
+                      title="Horizontal layout (side-by-side)"
+                    >
+                      <Columns3 size={14} />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
-                  <MonacoEditor
-                    value={
-                      activePane === 'request'
-                        ? getEntryRawRequest(selectedEntry)
-                        : getEntryRawResponse(selectedEntry)
-                    }
-                    language={
-                      activePane === 'response'
-                        ? detectRawResponseLanguage(getEntryRawResponse(selectedEntry))
-                        : detectRawRequestLanguage(getEntryRawRequest(selectedEntry))
-                    }
-                    readOnly
-                    height="100%"
-                  />
+                <div className="flex-1 min-h-0">
+                  <SplitPane direction={detailLayout} defaultSizes={[50, 50]}>
+                    <div className="h-full flex flex-col">
+                      <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+                        {(['raw', 'inspector'] as const).map((tab) => (
+                          <button
+                            key={tab}
+                            onClick={() => setActiveReqTab(tab)}
+                            className={clsx(
+                              'px-3 py-1 text-xs capitalize transition-colors border-b-2',
+                              activeReqTab === tab
+                                ? 'text-burp-accent border-burp-accent'
+                                : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                            )}
+                          >
+                            {tab === 'raw' ? 'Request' : 'Inspector'}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
+                        {activeReqTab === 'raw' ? (
+                          <MonacoEditor
+                            value={getEntryRawRequest(selectedEntry)}
+                            language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
+                            readOnly
+                            height="100%"
+                          />
+                        ) : (
+                          <InspectorView
+                            method={selectedEntry.method}
+                            url={`${selectedEntry.protocol === 'HTTPS' ? 'https' : 'http'}://${selectedEntry.host}${selectedEntry.path}`}
+                            protocol="HTTP/1.1"
+                            headers={selectedEntry.request_headers || {}}
+                            body={decodeBody(selectedEntry.request_body)}
+                          />
+                        )}
+                      </div>
+                    </div>
+                    <div className="h-full flex flex-col">
+                      <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+                        {(['raw', 'inspector'] as const).map((tab) => (
+                          <button
+                            key={tab}
+                            onClick={() => setActiveRespTab(tab)}
+                            className={clsx(
+                              'px-3 py-1 text-xs capitalize transition-colors border-b-2',
+                              activeRespTab === tab
+                                ? 'text-burp-accent border-burp-accent'
+                                : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                            )}
+                          >
+                            {tab === 'raw' ? 'Response' : 'Inspector'}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex-1 min-h-0">
+                        {activeRespTab === 'raw' ? (
+                          <MonacoEditor
+                            value={getEntryRawResponse(selectedEntry)}
+                            language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
+                            readOnly
+                            height="100%"
+                          />
+                        ) : (
+                          <InspectorView
+                            method=""
+                            url=""
+                            protocol={`HTTP/1.1 ${selectedEntry.response_status}`}
+                            headers={selectedEntry.response_headers || {}}
+                            body={decodeBody(selectedEntry.response_body)}
+                            isResponse
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </SplitPane>
                 </div>
               </>
             ) : (

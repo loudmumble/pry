@@ -5,13 +5,15 @@ import React from 'react'
 interface Props {
   children: [React.ReactNode, React.ReactNode]
   vertical?: boolean
+  direction?: 'vertical' | 'horizontal'
   minSize?: number
   defaultSizes?: [number, number]
 }
 
-export function SplitPane({ children, vertical = false, minSize = 100, defaultSizes }: Props) {
+export function SplitPane({ children, vertical = false, direction, minSize = 100, defaultSizes }: Props) {
+  const isVertical = direction ? direction === 'vertical' : vertical
   return (
-    <Allotment vertical={vertical} defaultSizes={defaultSizes}>
+    <Allotment vertical={isVertical} defaultSizes={defaultSizes}>
       <Allotment.Pane minSize={minSize}>
         {children[0]}
       </Allotment.Pane>

@@ -1,0 +1,368 @@
+import {
+  Scissors, Copy, Clipboard, AlignJustify,
+  Terminal, FileCode, Globe, Bug,
+  Send, ExternalLink, ScanSearch, ArrowLeftRight,
+  Zap, Eye,
+  Shield, ShieldOff,
+  Palette, MessageSquare,
+  Wrench, Search, FolderOpen, Clock, AlertTriangle,
+  RefreshCw, BarChart3,
+} from 'lucide-react'
+import { useToastStore } from '../store/toastStore'
+import { useNavigationStore } from '../store/navigationStore'
+import { useRepeaterStore } from '../store/repeaterStore'
+import { useIntruderStore } from '../store/intruderStore'
+import { useScannerStore } from '../store/scannerStore'
+import { useComparerStore } from '../store/comparerStore'
+import { useDecoderStore } from '../store/decoderStore'
+import { useSequencerStore } from '../store/sequencerStore'
+import { useScopeStore } from '../store/scopeStore'
+import type { ContextMenuItem } from '../components/Common/ContextMenu'
+import {
+  copyAsCurl,
+  copyAsFetch,
+  copyAsWget,
+  copyAsPowershell,
+  copyAsPython,
+  copyAsFfuf,
+  copyAsGobuster,
+  copyAsSqlmap,
+  copyAsDirsearch,
+  writeClipboard,
+} from './copyAs'
+
+export function sep(): ContextMenuItem {
+  return { label: '', action: () => {}, divider: true }
+}
+
+export function clipboardSection(): ContextMenuItem[] {
+  return [
+    {
+      label: 'Cut',
+      icon: <Scissors size={12} />,
+      action: () => { document.execCommand('cut') },
+    },
+    {
+      label: 'Copy',
+      icon: <Copy size={12} />,
+      action: () => { document.execCommand('copy') },
+    },
+    {
+      label: 'Paste',
+      icon: <Clipboard size={12} />,
+      action: () => { document.execCommand('paste') },
+    },
+    {
+      label: 'Select All',
+      icon: <AlignJustify size={12} />,
+      action: () => { document.execCommand('selectAll') },
+    },
+  ]
+}
+
+export function copyAsSubmenu(
+  method: string,
+  url: string,
+  headers?: Record<string, string>,
+  body?: string
+): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  return {
+    label: 'Copy As',
+    icon: <Copy size={12} />,
+    action: () => {},
+    children: [
+      {
+        label: 'curl command (bash)',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsCurl(method, url, headers, body)); toast('Copied as curl', 'success') },
+      },
+      {
+        label: 'URL',
+        icon: <Globe size={12} />,
+        action: () => { writeClipboard(url); toast('URL copied', 'success') },
+      },
+      {
+        label: 'sqlmap command',
+        icon: <Bug size={12} />,
+        action: () => {
+          let cmd = `sqlmap -u '${url}'`
+          if (body) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
+          const cookie = headers?.Cookie
+          if (cookie) cmd += ` --cookie='${cookie}'`
+          cmd += ' --batch --random-agent'
+          writeClipboard(cmd)
+          toast('Copied as sqlmap', 'success')
+        },
+      },
+      {
+        label: 'ffuf command',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsFfuf(url)); toast('Copied as ffuf', 'success') },
+      },
+      {
+        label: 'gobuster command',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsGobuster(url)); toast('Copied as gobuster', 'success') },
+      },
+      {
+        label: 'dirsearch command',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsDirsearch(url)); toast('Copied as dirsearch', 'success') },
+      },
+      {
+        label: 'wget command',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsWget(url, headers)); toast('Copied as wget', 'success') },
+      },
+      {
+        label: 'PowerShell',
+        icon: <Terminal size={12} />,
+        action: () => { writeClipboard(copyAsPowershell(method, url, headers, body)); toast('Copied as PowerShell', 'success') },
+      },
+      {
+        label: 'Python requests',
+        icon: <FileCode size={12} />,
+        action: () => { writeClipboard(copyAsPython(method, url, headers, body)); toast('Copied as Python', 'success') },
+      },
+      {
+        label: 'fetch (JavaScript)',
+        icon: <Globe size={12} />,
+        action: () => { writeClipboard(copyAsFetch(method, url, headers, body)); toast('Copied as fetch', 'success') },
+      },
+      {
+        label: 'Plaintext',
+        icon: <Copy size={12} />,
+        action: () => {
+          const text = `${method} ${url} HTTP/1.1\r\n${headers ? Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n') : ''}\r\n\r\n${body || ''}`
+          writeClipboard(text)
+          toast('Copied as plaintext', 'success')
+        },
+      },
+    ],
+  }
+}
+
+export function sendToSection(rawRequest: string, url: string, method: string): ContextMenuItem[] {
+  const toast = useToastStore.getState().addToast
+  const highlight = useNavigationStore.getState().highlightTool
+  return [
+    {
+      label: 'Send to Repeater',
+      icon: <Send size={12} />,
+      action: () => {
+        useRepeaterStore.getState().addTab({ rawRequest, url, method })
+        highlight('repeater')
+        toast('Sent to Repeater', 'success')
+      },
+    },
+    {
+      label: 'Send to Intruder',
+      icon: <ExternalLink size={12} />,
+      action: () => {
+        useIntruderStore.getState().setTemplate(rawRequest)
+        highlight('intruder')
+        toast('Sent to Intruder', 'success')
+      },
+    },
+    {
+      label: 'Send to Comparer',
+      icon: <ArrowLeftRight size={12} />,
+      action: () => {
+        useComparerStore.getState().setTextA(rawRequest)
+        highlight('comparer')
+        toast('Sent to Comparer', 'success')
+      },
+    },
+    {
+      label: 'Send to Decoder',
+      icon: <RefreshCw size={12} />,
+      action: () => {
+        useDecoderStore.getState().setText(rawRequest)
+        highlight('decoder')
+        toast('Sent to Decoder', 'success')
+      },
+    },
+    {
+      label: 'Send to Sequencer',
+      icon: <BarChart3 size={12} />,
+      action: () => {
+        useSequencerStore.getState().setTokens([rawRequest])
+        highlight('sequencer')
+        toast('Sent to Sequencer', 'success')
+      },
+    },
+  ]
+}
+
+export function scanSection(url: string): ContextMenuItem[] {
+  const toast = useToastStore.getState().addToast
+  const highlight = useNavigationStore.getState().highlightTool
+  return [
+    {
+      label: 'Active Scan',
+      icon: <Zap size={12} />,
+      action: () => {
+        void useScannerStore.getState().scanURL(url)
+        highlight('scanner')
+        toast('Active scan started', 'success')
+      },
+    },
+    {
+      label: 'Passive Scan',
+      icon: <Eye size={12} />,
+      action: () => {
+        useScannerStore.getState().togglePassiveScan(true)
+        toast('Passive scan enabled', 'success')
+      },
+    },
+  ]
+}
+
+export function openInBrowserItem(url: string): ContextMenuItem {
+  return {
+    label: 'Open in Browser',
+    icon: <ExternalLink size={12} />,
+    action: () => { window.open(url, '_blank') },
+  }
+}
+
+export function convertSelectionSubmenu(): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  const doConvert = (fn: (text: string) => string, label: string) => {
+    const text = window.getSelection()?.toString() || ''
+    if (!text) { toast('No text selected', 'warn'); return }
+    void navigator.clipboard.writeText(fn(text))
+    toast(`${label} copied`, 'success')
+  }
+  return {
+    label: 'Convert Selection',
+    icon: <RefreshCw size={12} />,
+    action: () => {},
+    children: [
+      { label: 'URL-encode', action: () => doConvert(encodeURIComponent, 'URL-encoded') },
+      { label: 'URL-decode', action: () => doConvert(decodeURIComponent, 'URL-decoded') },
+      {
+        label: 'HTML-encode',
+        action: () => doConvert(
+          (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+          'HTML-encoded'
+        ),
+      },
+      {
+        label: 'HTML-decode',
+        action: () => doConvert(
+          (t) => { const el = document.createElement('div'); el.innerHTML = t; return el.textContent || '' },
+          'HTML-decoded'
+        ),
+      },
+      { label: 'Base64-encode', action: () => doConvert(btoa, 'Base64-encoded') },
+      { label: 'Base64-decode', action: () => doConvert(atob, 'Base64-decoded') },
+      {
+        label: 'Hex-encode',
+        action: () => doConvert(
+          (t) => Array.from(new TextEncoder().encode(t)).map(b => b.toString(16).padStart(2, '0')).join(''),
+          'Hex-encoded'
+        ),
+      },
+      {
+        label: 'Hex-decode',
+        action: () => doConvert(
+          (t) => { const bytes = t.match(/.{1,2}/g)?.map(b => parseInt(b, 16)) || []; return new TextDecoder().decode(new Uint8Array(bytes)) },
+          'Hex-decoded'
+        ),
+      },
+      {
+        label: 'Hash (SHA-256)',
+        action: () => {
+          const text = window.getSelection()?.toString() || ''
+          if (!text) { toast('No text selected', 'warn'); return }
+          void crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(hash => {
+            const hex = Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('')
+            void navigator.clipboard.writeText(hex)
+            toast('SHA-256 hash copied', 'success')
+          })
+        },
+      },
+    ],
+  }
+}
+
+export function engagementToolsSubmenu(url: string): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  return {
+    label: 'Engagement Tools',
+    icon: <Wrench size={12} />,
+    action: () => {},
+    children: [
+      {
+        label: 'Find References',
+        icon: <Search size={12} />,
+        action: () => { toast(`Finding references for ${url}`, 'info') },
+      },
+      {
+        label: 'Discover Content',
+        icon: <FolderOpen size={12} />,
+        action: () => { toast(`Discovering content on ${url}`, 'info') },
+      },
+      {
+        label: 'Schedule Task',
+        icon: <Clock size={12} />,
+        action: () => { toast(`Scheduling task for ${url}`, 'info') },
+      },
+      {
+        label: 'Generate CSRF PoC',
+        icon: <AlertTriangle size={12} />,
+        action: () => {
+          const form = `<html><body><form action="${url}" method="POST">\n  <input type="submit" value="Submit">\n</form></body></html>`
+          void navigator.clipboard.writeText(form)
+          toast('CSRF PoC copied to clipboard', 'success')
+        },
+      },
+    ],
+  }
+}
+
+export function scopeSection(url: string): ContextMenuItem[] {
+  const toast = useToastStore.getState().addToast
+  return [
+    {
+      label: 'Add to Scope',
+      icon: <Shield size={12} />,
+      action: () => {
+        useScopeStore.getState().addToScope(url)
+        toast('Added to scope', 'success')
+      },
+    },
+    {
+      label: 'Remove from Scope',
+      icon: <ShieldOff size={12} />,
+      action: () => {
+        useScopeStore.getState().excludeFromScope(url)
+        toast('Removed from scope', 'success')
+      },
+    },
+  ]
+}
+
+export function highlightSubmenu(): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  return {
+    label: 'Highlight',
+    icon: <Palette size={12} />,
+    action: () => {},
+    children: ['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'None'].map(color => ({
+      label: color,
+      action: () => { toast(`Highlighted ${color.toLowerCase()}`, 'info') },
+    })),
+  }
+}
+
+export function commentItem(): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  return {
+    label: 'Add Comment',
+    icon: <MessageSquare size={12} />,
+    action: () => { toast('Comment added', 'info') },
+  }
+}

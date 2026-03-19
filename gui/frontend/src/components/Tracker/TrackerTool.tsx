@@ -1,17 +1,13 @@
 import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { ClipboardCheck, Database, Search, RefreshCw, AlertTriangle, ChevronDown, ChevronRight, Copy, Send, ScanSearch, ExternalLink, Terminal, Globe, FileCode, ArrowLeftRight } from 'lucide-react'
+import { ClipboardCheck, Database, Search, RefreshCw, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react'
 import { useTrackerStore, type Issue, type IssueStatus } from '../../store/trackerStore'
-import { useRepeaterStore } from '../../store/repeaterStore'
-import { useScannerStore } from '../../store/scannerStore'
-import { useIntruderStore } from '../../store/intruderStore'
-import { useToastStore } from '../../store/toastStore'
-import { useNavigationStore } from '../../store/navigationStore'
-import { useComparerStore } from '../../store/comparerStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { Modal } from '../Common/Modal'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { writeClipboard, copyAsCurl, copyAsFetch, copyAsWget, copyAsPowershell } from '../../utils/copyAs'
+import {
+  sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, scopeSection,
+} from '../../utils/contextMenuItems'
 
 const STATUSES: IssueStatus[] = ['new', 'confirmed', 'false_positive', 'fixed', 'accepted', 'retest']
 const SEVERITIES = ['', 'critical', 'high', 'medium', 'low', 'info']
@@ -251,75 +247,21 @@ export function TrackerTool() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; issue: Issue } | null>(null)
 
   const getIssueContextItems = useCallback((issue: Issue): ContextMenuItem[] => {
-    const toast = useToastStore.getState().addToast
-    const highlight = useNavigationStore.getState().highlightTool
-    const { addTab: addRepeaterTab } = useRepeaterStore.getState()
-    const { setTemplate: setIntruderTemplate } = useIntruderStore.getState()
-    const { scanURL } = useScannerStore.getState()
     let pathname = '/'
     let host = ''
-    try {
-      const parsed = new URL(issue.url)
-      pathname = parsed.pathname
-      host = parsed.host
-    } catch { /* use defaults */ }
+    try { const u = new URL(issue.url); pathname = u.pathname; host = u.host } catch { /* defaults */ }
     const rawReq = `GET ${pathname} HTTP/1.1\r\nHost: ${host}\r\n\r\n`
+
     return [
-      {
-        label: 'Copy URL',
-        icon: <Copy size={12} />,
-        action: () => { writeClipboard(issue.url); toast('URL copied', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Send to Repeater',
-        icon: <Send size={12} />,
-        action: () => {
-          addRepeaterTab({ rawRequest: rawReq, url: issue.url, method: 'GET' })
-          highlight('repeater')
-          toast('Sent to Repeater', 'success')
-        },
-      },
-      {
-        label: 'Send to Intruder',
-        icon: <ExternalLink size={12} />,
-        action: () => { setIntruderTemplate(rawReq); highlight('intruder'); toast('Sent to Intruder', 'success') },
-      },
-      {
-        label: 'Send to Scanner',
-        icon: <ScanSearch size={12} />,
-        action: () => {
-          void scanURL(issue.url)
-          highlight('scanner')
-          toast(`Scanning ${issue.url}`, 'info')
-        },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(rawReq); highlight('comparer'); toast('Sent to Comparer', 'success') },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy as curl',
-        icon: <Terminal size={12} />,
-        action: () => { writeClipboard(copyAsCurl('GET', issue.url)); toast('Copied as curl', 'success') },
-      },
-      {
-        label: 'Copy as fetch',
-        icon: <Globe size={12} />,
-        action: () => { writeClipboard(copyAsFetch('GET', issue.url)); toast('Copied as fetch', 'success') },
-      },
-      {
-        label: 'Copy as wget',
-        icon: <Terminal size={12} />,
-        action: () => { writeClipboard(copyAsWget(issue.url)); toast('Copied as wget', 'success') },
-      },
-      {
-        label: 'Copy as PowerShell',
-        icon: <Terminal size={12} />,
-        action: () => { writeClipboard(copyAsPowershell('GET', issue.url)); toast('Copied as PowerShell', 'success') },
-      },
+      copyAsSubmenu('GET', issue.url),
+      sep(),
+      ...sendToSection(rawReq, issue.url, 'GET'),
+      sep(),
+      ...scanSection(issue.url),
+      sep(),
+      openInBrowserItem(issue.url),
+      sep(),
+      ...scopeSection(issue.url),
     ]
   }, [])
 
