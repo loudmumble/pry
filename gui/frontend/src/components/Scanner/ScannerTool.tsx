@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Search, ScanSearch, ExternalLink, FileCode } from 'lucide-react'
+import { Search, ScanSearch, ExternalLink, FileCode, ChevronRight } from 'lucide-react'
 import { useScannerStore } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
@@ -13,6 +13,13 @@ import {
 import { scanner } from '../../../wailsjs/go/models'
 
 const severities = ['all', 'critical', 'high', 'medium', 'low', 'info']
+
+const allCategories = [
+  'xss', 'sqli', 'traversal', 'cmdi', 'redirect', 'ssti', 'header', 'cors',
+  'info', 'ssrf', 'xxe', 'authz', 'misconfig', 'csrf', 'cache', 'smuggling',
+  'jwt', 'ratelimit', 'graphql', 'nosqli', 'injection', 'rce', 'upload',
+  'transform', 'idor', 'passive',
+]
 
 export function ScannerTool() {
   const {
@@ -44,6 +51,8 @@ export function ScannerTool() {
   const [scanCustomHeaders, setScanCustomHeaders] = useState('')
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [exportFormat, setExportFormat] = useState<'html' | 'json' | 'csv'>('html')
+  const [enabledCategories, setEnabledCategories] = useState<string[]>([...allCategories])
+  const [extensionsEnabled, setExtensionsEnabled] = useState(true)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding } | null>(null)
 
   const getFindingContextItems = useCallback((finding: scanner.Finding): ContextMenuItem[] => {
@@ -267,6 +276,44 @@ export function ScannerTool() {
               )}
             </div>
           )}
+
+          <details className="group">
+            <summary className="text-xs font-semibold text-burp-text-bright cursor-pointer flex items-center gap-1">
+              <ChevronRight size={12} className="group-open:rotate-90 transition-transform" />
+              Check Categories ({enabledCategories.length}/{allCategories.length})
+            </summary>
+            <div className="grid grid-cols-3 gap-1 mt-2 pl-4">
+              {allCategories.map(cat => (
+                <label key={cat} className="flex items-center gap-1.5 text-xs text-burp-text cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={enabledCategories.includes(cat)}
+                    onChange={() =>
+                      setEnabledCategories(prev =>
+                        prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat]
+                      )
+                    }
+                    className="accent-burp-accent"
+                  />
+                  {cat}
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2 mt-2 pl-4">
+              <button onClick={() => setEnabledCategories([...allCategories])} className="text-[10px] text-burp-accent hover:underline">Select All</button>
+              <button onClick={() => setEnabledCategories([])} className="text-[10px] text-burp-accent hover:underline">Deselect All</button>
+            </div>
+          </details>
+
+          <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+            <input
+              type="checkbox"
+              checked={extensionsEnabled}
+              onChange={(e) => setExtensionsEnabled(e.target.checked)}
+              className="accent-burp-accent"
+            />
+            Run BChecks + JS extensions during scan
+          </label>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
