@@ -89,7 +89,7 @@ export function HttpHistory() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
-  const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('vertical')
+  const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
   const [activeReqTab, setActiveReqTab] = useState<'raw' | 'inspector'>('raw')
   const [activeRespTab, setActiveRespTab] = useState<'raw' | 'inspector'>('raw')
 

@@ -13,7 +13,7 @@ interface Props {
 export function SplitPane({ children, vertical = false, direction, minSize = 100, defaultSizes }: Props) {
   const isVertical = direction ? direction === 'vertical' : vertical
   return (
-    <Allotment vertical={isVertical} defaultSizes={defaultSizes}>
+    <Allotment key={isVertical ? 'v' : 'h'} vertical={isVertical} defaultSizes={defaultSizes}>
       <Allotment.Pane minSize={minSize}>
         {children[0]}
       </Allotment.Pane>
