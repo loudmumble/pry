@@ -31,7 +31,7 @@ export interface GrepExtractConfig {
 
 export interface PayloadSet {
   payloads: string
-  type: 'list' | 'numbers' | 'dates' | 'bruteforce' | 'usernames' | 'null_payloads'
+  type: 'list' | 'numbers' | 'dates' | 'bruteforce' | 'usernames' | 'null_payloads' | 'recursive_grep' | 'char_substitution' | 'case_modification'
   numberFrom: number
   numberTo: number
   numberStep: number
@@ -49,6 +49,9 @@ export interface PayloadSet {
   nullCount: number
   urlEncode: boolean
   base64Encode: boolean
+  recursiveGrepPattern: string
+  charSubstitutions: Record<string, string>
+  caseModification: 'none' | 'lower' | 'upper' | 'proper' | 'toggle'
   processingRules: ProcessingRuleConfig[]
   grepExtracts: GrepExtractConfig[]
 }
@@ -68,7 +71,7 @@ interface IntruderStore {
   progress: number
   total: number
   error: string | null
-  activeTab: 'positions' | 'payloads' | 'options' | 'results'
+  activeTab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo'
 
   setTemplate: (template: string) => void
   setAttackType: (type: IntruderStore['attackType']) => void
@@ -89,6 +92,11 @@ interface IntruderStore {
 
   startAttack: () => Promise<void>
   stopAttack: () => Promise<void>
+
+  saveAttack: (name: string) => void
+  loadAttack: (name: string) => void
+  listSavedAttacks: () => string[]
+  deleteSavedAttack: (name: string) => void
 }
 
 const defaultPayloadSet = (): PayloadSet => ({
@@ -111,6 +119,9 @@ const defaultPayloadSet = (): PayloadSet => ({
   nullCount: 10,
   urlEncode: false,
   base64Encode: false,
+  recursiveGrepPattern: '',
+  charSubstitutions: {},
+  caseModification: 'none',
   processingRules: [],
   grepExtracts: [],
 })
@@ -208,6 +219,35 @@ function buildPayloadList(set: PayloadSet): string[] {
       return generateUsernameVariants(set.usernameFirst, set.usernameLast)
     case 'null_payloads':
       return Array(Math.max(0, set.nullCount)).fill('')
+    case 'recursive_grep':
+      return []
+    case 'char_substitution': {
+      const baseList = set.payloads.split('\n').map(p => p.trim()).filter(Boolean)
+      const subs = Object.entries(set.charSubstitutions)
+      if (subs.length === 0) return baseList
+      const expanded: string[] = []
+      for (const word of baseList) {
+        expanded.push(word)
+        let modified = word
+        for (const [from, to] of subs) {
+          modified = modified.split(from).join(to)
+        }
+        if (modified !== word) expanded.push(modified)
+      }
+      return expanded
+    }
+    case 'case_modification': {
+      const baseList2 = set.payloads.split('\n').map(p => p.trim()).filter(Boolean)
+      return baseList2.map(p => {
+        switch (set.caseModification) {
+          case 'lower': return p.toLowerCase()
+          case 'upper': return p.toUpperCase()
+          case 'proper': return p.replace(/\b\w/g, c => c.toUpperCase())
+          case 'toggle': return Array.from(p).map(c => c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()).join('')
+          default: return p
+        }
+      })
+    }
   }
 }
 
@@ -361,5 +401,35 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     } catch (e) {
       set({ error: String(e), isRunning: false })
     }
+  },
+
+  saveAttack: (name) => {
+    const state = get()
+    const config = {
+      template: state.template,
+      attackType: state.attackType,
+      payloadSets: state.payloadSets,
+      grepMatch: state.grepMatch,
+      concurrency: state.concurrency,
+    }
+    const saved = JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, typeof config>
+    saved[name] = config
+    localStorage.setItem('proteus-saved-attacks', JSON.stringify(saved))
+  },
+  loadAttack: (name) => {
+    const saved = JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, {
+      template: string
+      attackType: IntruderStore['attackType']
+      payloadSets: PayloadSet[]
+      grepMatch: string
+      concurrency: number
+    }>
+    if (saved[name]) set(saved[name])
+  },
+  listSavedAttacks: () => Object.keys(JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, unknown>),
+  deleteSavedAttack: (name) => {
+    const saved = JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, unknown>
+    delete saved[name]
+    localStorage.setItem('proteus-saved-attacks', JSON.stringify(saved))
   },
 }))

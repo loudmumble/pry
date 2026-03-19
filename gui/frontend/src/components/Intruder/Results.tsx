@@ -25,6 +25,26 @@ export function Results() {
     useIntruderStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
+  const [filterPayload, setFilterPayload] = useState('')
+  const [filterMinStatus, setFilterMinStatus] = useState('')
+  const [filterMaxStatus, setFilterMaxStatus] = useState('')
+  const [filterMinLength, setFilterMinLength] = useState('')
+  const [filterMaxLength, setFilterMaxLength] = useState('')
+  const [filterGrepOnly, setFilterGrepOnly] = useState(false)
+  const [filterErrorOnly, setFilterErrorOnly] = useState(false)
+
+  const filteredResults = useMemo(() => {
+    return results.filter(r => {
+      if (filterPayload && !r.payload.toLowerCase().includes(filterPayload.toLowerCase())) return false
+      if (filterMinStatus && r.status < Number(filterMinStatus)) return false
+      if (filterMaxStatus && r.status > Number(filterMaxStatus)) return false
+      if (filterMinLength && r.length < Number(filterMinLength)) return false
+      if (filterMaxLength && r.length > Number(filterMaxLength)) return false
+      if (filterGrepOnly && r.grep_matches && !Object.values(r.grep_matches).some(v => v)) return false
+      if (filterErrorOnly && !r.error) return false
+      return true
+    })
+  }, [results, filterPayload, filterMinStatus, filterMaxStatus, filterMinLength, filterMaxLength, filterGrepOnly, filterErrorOnly])
 
   const handleRowContextMenu = (e: React.MouseEvent, result: IntruderResult) => {
     e.preventDefault()
@@ -133,10 +153,21 @@ export function Results() {
         return <span className="font-mono text-xs text-burp-accent truncate">{val || '—'}</span>
       },
     })),
+    {
+      id: 'payload_reflected',
+      header: '⟲',
+      size: 35,
+      cell: (info) => {
+        const payload = info.row.original.payload
+        const resp = info.row.original.response || ''
+        const reflected = resp.toLowerCase().includes(payload.toLowerCase())
+        return reflected ? <span className="text-burp-method-delete text-xs font-bold" title="Payload reflected in response">⟲</span> : null
+      },
+    },
   ]
 
   const table = useReactTable({
-    data: results,
+    data: filteredResults,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
@@ -186,6 +217,23 @@ export function Results() {
         )}
       </div>
 
+      <div className="flex items-center gap-2 px-3 py-1.5 bg-burp-sidebar border-b border-burp-border flex-wrap">
+        <input value={filterPayload} onChange={e => setFilterPayload(e.target.value)} placeholder="Filter payload..." className="burp-input text-xs py-1 w-32" />
+        <input type="number" value={filterMinStatus} onChange={e => setFilterMinStatus(e.target.value)} placeholder="Min status" className="burp-input text-xs py-1 w-20" />
+        <input type="number" value={filterMaxStatus} onChange={e => setFilterMaxStatus(e.target.value)} placeholder="Max status" className="burp-input text-xs py-1 w-20" />
+        <input type="number" value={filterMinLength} onChange={e => setFilterMinLength(e.target.value)} placeholder="Min length" className="burp-input text-xs py-1 w-20" />
+        <input type="number" value={filterMaxLength} onChange={e => setFilterMaxLength(e.target.value)} placeholder="Max length" className="burp-input text-xs py-1 w-20" />
+        <label className="flex items-center gap-1 text-xs text-burp-text">
+          <input type="checkbox" checked={filterGrepOnly} onChange={e => setFilterGrepOnly(e.target.checked)} className="accent-burp-accent" />
+          Grep match only
+        </label>
+        <label className="flex items-center gap-1 text-xs text-burp-text">
+          <input type="checkbox" checked={filterErrorOnly} onChange={e => setFilterErrorOnly(e.target.checked)} className="accent-burp-accent" />
+          Errors only
+        </label>
+        <span className="ml-auto text-[10px] text-burp-text-muted">{filteredResults.length} / {results.length} results</span>
+      </div>
+
       {/* Results split pane */}
       <div className="flex-1 min-h-0">
         <SplitPane vertical defaultSizes={[60, 40]}>
@@ -229,7 +277,7 @@ export function Results() {
                     ))}
                   </tr>
                 ))}
-                {results.length === 0 && !isRunning && (
+                {filteredResults.length === 0 && !isRunning && (
                   <tr>
                     <td colSpan={columns.length} className="text-center py-8 text-burp-text-muted text-xs">
                       Start an attack to see results here

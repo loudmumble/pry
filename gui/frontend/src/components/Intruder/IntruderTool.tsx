@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import clsx from 'clsx'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, Save, FolderOpen, ChevronDown, X } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
 import { Positions } from './Positions'
 import { Payloads } from './Payloads'
 import { Results } from './Results'
 import { MonacoEditor } from '../Common/MonacoEditor'
+import { TurboIntruder } from './TurboIntruder'
 
 function RequestGroupOptions() {
   const { requestGroup, setRequestGroup, concurrency, setConcurrency } = useIntruderStore()
@@ -158,6 +159,102 @@ function RequestGroupOptions() {
   )
 }
 
+function SaveLoadDropdown() {
+  const { saveAttack, loadAttack, listSavedAttacks, deleteSavedAttack } = useIntruderStore()
+  const [isOpen, setIsOpen] = useState(false)
+  const [saveName, setSaveName] = useState('')
+  const [savedList, setSavedList] = useState<string[]>([])
+  const dropdownRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (isOpen) setSavedList(listSavedAttacks())
+  }, [isOpen, listSavedAttacks])
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) setIsOpen(false)
+    }
+    if (isOpen) {
+      document.addEventListener('mousedown', handleOutside)
+      return () => document.removeEventListener('mousedown', handleOutside)
+    }
+  }, [isOpen])
+
+  const handleSave = () => {
+    const name = saveName.trim()
+    if (!name) return
+    saveAttack(name)
+    setSaveName('')
+    setSavedList(listSavedAttacks())
+  }
+
+  const handleLoad = (name: string) => {
+    loadAttack(name)
+    setIsOpen(false)
+  }
+
+  const handleDelete = (name: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    deleteSavedAttack(name)
+    setSavedList(listSavedAttacks())
+  }
+
+  return (
+    <div ref={dropdownRef} className="relative">
+      <button
+        onClick={() => setIsOpen(!isOpen)}
+        className="burp-btn text-xs py-0.5 px-2 flex items-center gap-1"
+      >
+        <Save size={11} />
+        Configs
+        <ChevronDown size={10} className={clsx('transition-transform', isOpen && 'rotate-180')} />
+      </button>
+      {isOpen && (
+        <div className="absolute top-full left-0 mt-1 w-64 bg-burp-panel border border-burp-border rounded-md shadow-xl z-50">
+          <div className="p-2 border-b border-burp-border">
+            <div className="flex gap-1">
+              <input
+                value={saveName}
+                onChange={e => setSaveName(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') handleSave() }}
+                placeholder="Config name..."
+                className="burp-input text-xs py-1 flex-1"
+              />
+              <button onClick={handleSave} className="burp-btn text-xs py-1 px-2">
+                <Save size={11} />
+              </button>
+            </div>
+          </div>
+          <div className="max-h-48 overflow-y-auto">
+            {savedList.length === 0 ? (
+              <div className="px-3 py-2 text-xs text-burp-text-muted">No saved configs</div>
+            ) : (
+              savedList.map(name => (
+                <div
+                  key={name}
+                  onClick={() => handleLoad(name)}
+                  className="flex items-center justify-between px-3 py-1.5 text-xs text-burp-text hover:bg-burp-selected cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <FolderOpen size={11} className="text-burp-accent" />
+                    {name}
+                  </span>
+                  <button
+                    onClick={(e) => handleDelete(name, e)}
+                    className="text-burp-text-muted hover:text-burp-method-delete p-0.5"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function IntruderTool() {
   const { activeTab, setActiveTab } = useIntruderStore()
 
@@ -166,11 +263,12 @@ export function IntruderTool() {
     { id: 'payloads' as const, label: 'Payloads' },
     { id: 'options' as const, label: 'Options' },
     { id: 'results' as const, label: 'Results' },
+    { id: 'turbo' as const, label: 'TurboIntruder' },
   ]
 
   return (
     <div className="flex flex-col h-full bg-burp-bg">
-      <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+      <div className="flex items-center border-b border-burp-border bg-burp-panel shrink-0">
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -180,12 +278,16 @@ export function IntruderTool() {
             {tab.label}
           </button>
         ))}
+        <div className="ml-auto pr-2">
+          <SaveLoadDropdown />
+        </div>
       </div>
       <div className="flex-1 min-h-0">
         {activeTab === 'positions' && <Positions />}
         {activeTab === 'payloads' && <Payloads />}
         {activeTab === 'options' && <RequestGroupOptions />}
         {activeTab === 'results' && <Results />}
+        {activeTab === 'turbo' && <TurboIntruder />}
       </div>
     </div>
   )

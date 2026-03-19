@@ -154,6 +154,9 @@ const PAYLOAD_TYPES = [
   { value: 'bruteforce', label: 'Brute Force' },
   { value: 'usernames', label: 'Usernames' },
   { value: 'null_payloads', label: 'Null Payloads' },
+  { value: 'recursive_grep', label: 'Recursive Grep' },
+  { value: 'char_substitution', label: 'Char Substitution' },
+  { value: 'case_modification', label: 'Case Modification' },
 ] as const
 
 const RULE_TYPES: { value: ProcessingRuleConfig['type']; label: string }[] = [
@@ -198,6 +201,15 @@ function computePayloadCount(activeSet: ReturnType<typeof useIntruderStore.getSt
       return (activeSet.usernameFirst.trim() && activeSet.usernameLast.trim()) ? 14 : 0
     case 'null_payloads':
       return Math.max(0, activeSet.nullCount)
+    case 'recursive_grep':
+      return 0
+    case 'char_substitution': {
+      const base = activeSet.payloads.split('\n').filter(Boolean).length
+      const hasSubs = Object.keys(activeSet.charSubstitutions).length > 0
+      return hasSubs ? base * 2 : base
+    }
+    case 'case_modification':
+      return activeSet.payloads.split('\n').filter(Boolean).length
   }
 }
 
@@ -267,6 +279,34 @@ export function Payloads() {
     () => activeSet.type === 'bruteforce' ? computeBrutePreview(activeSet.bruteCharset, activeSet.bruteMinLength, activeSet.bruteMaxLength) : [],
     [activeSet.type, activeSet.bruteCharset, activeSet.bruteMinLength, activeSet.bruteMaxLength],
   )
+
+  const previewPayloads = useMemo(() => {
+    const rawList = activeSet.payloads.split('\n').filter(Boolean).slice(0, 5)
+    return rawList.map(p => {
+      let result = p
+      for (const rule of activeSet.processingRules) {
+        switch (rule.type) {
+          case 'prefix': result = rule.value + result; break
+          case 'suffix': result = result + rule.value; break
+          case 'url_encode': result = encodeURIComponent(result); break
+          case 'encode':
+            if (rule.value === 'base64') result = btoa(result)
+            else if (rule.value === 'url') result = encodeURIComponent(result)
+            else if (rule.value === 'hex') result = Array.from(result).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+            break
+          case 'hash':
+            result = `[${rule.value}(${result})]`
+            break
+          case 'match_replace':
+            if (rule.matchPattern) result = result.replace(new RegExp(rule.matchPattern, 'g'), rule.value)
+            break
+        }
+      }
+      if (activeSet.urlEncode) result = encodeURIComponent(result)
+      if (activeSet.base64Encode) result = btoa(result)
+      return result
+    })
+  }, [activeSet.payloads, activeSet.processingRules, activeSet.urlEncode, activeSet.base64Encode])
 
   const updateActive = (updates: Partial<typeof activeSet>) => {
     updatePayloadSet(activeIdx, updates)
@@ -614,6 +654,92 @@ export function Payloads() {
             </p>
           </div>
         )}
+
+        {activeSet.type === 'recursive_grep' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Recursive Grep</h3>
+              <span className="text-xs text-burp-text-muted">dynamic</span>
+            </div>
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Extract pattern</label>
+              <input
+                type="text"
+                value={activeSet.recursiveGrepPattern}
+                onChange={(e) => updateActive({ recursiveGrepPattern: e.target.value })}
+                placeholder="Regex to extract from response"
+                className="burp-input w-full text-xs font-mono"
+              />
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-1">Extracts matching groups from previous response to use as next payload</p>
+          </div>
+        )}
+
+        {activeSet.type === 'char_substitution' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Character Substitution</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
+            <div className="space-y-2">
+              <textarea
+                value={activeSet.payloads}
+                onChange={(e) => updateActive({ payloads: e.target.value })}
+                placeholder="Base wordlist (one per line)"
+                className="burp-input w-full text-xs font-mono h-20 resize-none"
+              />
+              <div className="grid grid-cols-4 gap-1">
+                {([['a','@'],['e','3'],['i','1'],['o','0'],['s','$'],['t','7']] as const).map(([from, to]) => (
+                  <label key={from} className="flex items-center gap-1 text-xs text-burp-text">
+                    <input
+                      type="checkbox"
+                      checked={!!activeSet.charSubstitutions[from]}
+                      onChange={(e) => {
+                        const next = { ...activeSet.charSubstitutions }
+                        if (e.target.checked) next[from] = to
+                        else delete next[from]
+                        updateActive({ charSubstitutions: next })
+                      }}
+                      className="accent-burp-accent"
+                    />
+                    {from} &rarr; {to}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeSet.type === 'case_modification' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Case Modification</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
+            <div className="space-y-2">
+              <textarea
+                value={activeSet.payloads}
+                onChange={(e) => updateActive({ payloads: e.target.value })}
+                placeholder="Base wordlist (one per line)"
+                className="burp-input w-full text-xs font-mono h-20 resize-none"
+              />
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Modification</label>
+                <select
+                  value={activeSet.caseModification}
+                  onChange={(e) => updateActive({ caseModification: e.target.value as 'none' | 'lower' | 'upper' | 'proper' | 'toggle' })}
+                  className="burp-input text-xs w-48"
+                >
+                  <option value="none">No change</option>
+                  <option value="lower">to lower case</option>
+                  <option value="upper">TO UPPER CASE</option>
+                  <option value="proper">To Proper Case</option>
+                  <option value="toggle">tO tOGGLE cASE</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       <section>
@@ -742,6 +868,17 @@ export function Payloads() {
             />
             Base64 encode payload
           </label>
+        </div>
+
+        <div className="mt-4">
+          <h4 className="text-xs font-semibold text-burp-text-bright mb-2">Processed Payload Preview</h4>
+          <div className="bg-burp-bg border border-burp-border rounded p-2 text-xs font-mono text-burp-text max-h-24 overflow-y-auto">
+            {previewPayloads.length === 0 ? (
+              <span className="text-burp-text-muted">Add payloads and processing rules to see preview</span>
+            ) : (
+              previewPayloads.map((p, i) => <div key={i} className="py-0.5">{p}</div>)
+            )}
+          </div>
         </div>
       </section>
 
