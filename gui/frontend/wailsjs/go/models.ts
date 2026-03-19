@@ -110,6 +110,8 @@ export namespace main {
 	    author: string;
 	    enabled: boolean;
 	    has_errors: boolean;
+	    builtin: boolean;
+	    path: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ExtensionInfo(source);
@@ -124,6 +126,8 @@ export namespace main {
 	        this.author = source["author"];
 	        this.enabled = source["enabled"];
 	        this.has_errors = source["has_errors"];
+	        this.builtin = source["builtin"];
+	        this.path = source["path"];
 	    }
 	}
 	export class HistorySearchFilter {

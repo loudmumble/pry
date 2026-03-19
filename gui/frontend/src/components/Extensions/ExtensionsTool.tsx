@@ -3,6 +3,7 @@ import { useExtensionStore } from '../../store/extensionStore'
 import { Installed } from './Installed'
 import { Marketplace } from './Marketplace'
 import { BChecks } from './BChecks'
+import { Bambdas } from './Bambdas'
 
 export function ExtensionsTool() {
   const { activeTab, setActiveTab } = useExtensionStore()
@@ -11,6 +12,7 @@ export function ExtensionsTool() {
     { id: 'installed' as const, label: 'Installed' },
     { id: 'marketplace' as const, label: 'Marketplace' },
     { id: 'bchecks' as const, label: 'BChecks' },
+    { id: 'bambdas' as const, label: 'Bambdas' },
   ]
 
   return (
@@ -30,6 +32,7 @@ export function ExtensionsTool() {
         {activeTab === 'installed' && <Installed />}
         {activeTab === 'marketplace' && <Marketplace />}
         {activeTab === 'bchecks' && <BChecks />}
+        {activeTab === 'bambdas' && <Bambdas />}
       </div>
     </div>
   )

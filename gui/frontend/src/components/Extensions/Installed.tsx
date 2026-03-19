@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
-import { Upload, Trash2, CheckCircle, XCircle, Layers } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Upload, Trash2, CheckCircle, XCircle, Layers, Copy, Save, Eye } from 'lucide-react'
 import { useExtensionStore, ExtensionLog } from '../../store/extensionStore'
+import { useToastStore } from '../../store/toastStore'
 import { SplitPane } from '../Common/SplitPane'
 import clsx from 'clsx'
 
@@ -8,6 +9,7 @@ export function Installed() {
   const {
     extensions,
     profiles,
+    customProfiles,
     activeProfile,
     logs,
     selectedExtension,
@@ -15,13 +17,15 @@ export function Installed() {
     fetchExtensions,
     fetchProfiles,
     applyProfile,
-    loadExtension,
     unloadExtension,
     toggleExtension,
+    saveCustomProfile,
     loading,
   } = useExtensionStore()
 
+  const addToast = useToastStore((s) => s.addToast)
   const logRef = useRef<HTMLDivElement>(null)
+  const [showAll, setShowAll] = useState(true)
 
   useEffect(() => {
     fetchExtensions()
@@ -46,6 +50,48 @@ export function Installed() {
     }
   }
 
+  const handleDedupe = () => {
+    const seen = new Map<string, typeof extensions[number]>()
+    const dupes: string[] = []
+    for (const ext of extensions) {
+      if (seen.has(ext.id)) {
+        const existing = seen.get(ext.id)
+        if (existing && existing.builtin && !ext.builtin) {
+          dupes.push(ext.id)
+        } else if (existing && !existing.builtin && ext.builtin) {
+          dupes.push(existing.id)
+          seen.set(ext.id, ext)
+        } else {
+          dupes.push(ext.id)
+        }
+      } else {
+        seen.set(ext.id, ext)
+      }
+    }
+    if (dupes.length === 0) {
+      addToast('No duplicates found', 'info')
+      return
+    }
+    for (const id of dupes) {
+      unloadExtension(id)
+    }
+    addToast(`Removed ${dupes.length} duplicate(s)`, 'success')
+    fetchExtensions()
+  }
+
+  const handleSaveProfile = () => {
+    const name = window.prompt('Profile name:')
+    if (!name || !name.trim()) return
+    saveCustomProfile(name.trim())
+    addToast(`Profile "${name.trim()}" saved`, 'success')
+  }
+
+  const handleProfileChange = (value: string) => {
+    if (value) {
+      applyProfile(value)
+    }
+  }
+
   const getLevelColor = (level: string) => {
     switch (level?.toLowerCase()) {
       case 'error': return 'text-burp-method-delete'
@@ -55,9 +101,14 @@ export function Installed() {
     }
   }
 
+  const displayExtensions = showAll
+    ? extensions
+    : extensions.filter((ext) => ext.enabled)
+
+  const allProfiles = [...profiles, ...customProfiles]
+
   return (
     <div className="flex flex-col h-full">
-      {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
         <button
           onClick={handleLoadExtension}
@@ -67,31 +118,69 @@ export function Installed() {
           Load Extension
         </button>
 
-        {profiles.length > 0 && (
+        <button
+          onClick={handleDedupe}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1"
+          title="Remove user-installed duplicates where a built-in with the same ID exists"
+        >
+          <Copy size={12} />
+          De-duplicate
+        </button>
+
+        <label className="flex items-center gap-1.5 text-xs text-burp-text-muted cursor-pointer select-none">
+          <Eye size={12} />
+          <input
+            type="checkbox"
+            checked={showAll}
+            onChange={(e) => setShowAll(e.target.checked)}
+            className="accent-burp-accent"
+          />
+          Show All
+        </label>
+
+        {allProfiles.length > 0 && (
           <div className="flex items-center gap-1.5">
             <Layers size={12} className="text-burp-text-muted" />
             <select
               value={activeProfile || ''}
-              onChange={(e) => {
-                if (e.target.value) applyProfile(e.target.value)
-              }}
+              onChange={(e) => handleProfileChange(e.target.value)}
               className="burp-input text-xs py-1 px-2 min-w-[160px]"
-              title="Apply extension profile — enables/disables extensions by group"
+              title="Apply extension profile"
             >
               <option value="">Profile: Custom</option>
-              {profiles.map((p) => (
+              {allProfiles.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
+            <button
+              onClick={handleSaveProfile}
+              className="burp-btn flex items-center gap-1.5 text-xs py-1"
+              title="Save current state as a custom profile"
+            >
+              <Save size={12} />
+              Save Profile
+            </button>
           </div>
         )}
 
-        <span className="ml-auto text-xs text-burp-text-muted">{extensions.length} extension{extensions.length !== 1 ? 's' : ''} loaded</span>
+        {allProfiles.length === 0 && (
+          <button
+            onClick={handleSaveProfile}
+            className="burp-btn flex items-center gap-1.5 text-xs py-1"
+            title="Save current state as a custom profile"
+          >
+            <Save size={12} />
+            Save Profile
+          </button>
+        )}
+
+        <span className="ml-auto text-xs text-burp-text-muted">
+          {displayExtensions.length}{!showAll ? ` / ${extensions.length}` : ''} extension{extensions.length !== 1 ? 's' : ''} loaded
+        </span>
       </div>
 
       <div className="flex-1 min-h-0">
         <SplitPane vertical defaultSizes={[60, 40]}>
-          {/* Extensions table */}
           <div className="h-full flex flex-col">
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-burp-sidebar">
@@ -105,7 +194,7 @@ export function Installed() {
                 </tr>
               </thead>
               <tbody className="overflow-auto">
-                {extensions.map((ext) => (
+                {displayExtensions.map((ext) => (
                   <tr
                     key={ext.id}
                     className={clsx(
@@ -122,7 +211,21 @@ export function Installed() {
                         className="accent-burp-accent"
                       />
                     </td>
-                    <td className="px-3 py-2 text-burp-text font-medium">{ext.name}</td>
+                    <td className="px-3 py-2">
+                      <div className="text-burp-text font-medium">
+                        {ext.name}
+                        {ext.builtin && (
+                          <span className="ml-1.5 px-1 py-0.5 text-[10px] bg-burp-accent/20 text-burp-accent rounded">
+                            built-in
+                          </span>
+                        )}
+                      </div>
+                      {ext.description && (
+                        <div className="text-[11px] text-burp-text-muted truncate max-w-[400px]">
+                          {ext.description.length > 80 ? ext.description.slice(0, 80) + '…' : ext.description}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-burp-text-muted font-mono">{ext.version}</td>
                     <td className="px-3 py-2 text-burp-text-muted">{ext.author}</td>
                     <td className="px-3 py-2">
@@ -149,17 +252,18 @@ export function Installed() {
                     </td>
                   </tr>
                 ))}
-                {extensions.length === 0 && !loading && (
+                {displayExtensions.length === 0 && !loading && (
                   <tr>
                     <td colSpan={6} className="text-center py-8 text-burp-text-muted">
-                      No extensions loaded. Click "Load Extension" to add one.
+                      {showAll
+                        ? 'No extensions loaded. Click "Load Extension" to add one.'
+                        : 'No enabled extensions. Toggle "Show All" to see disabled ones.'}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
 
-            {/* Selected extension detail */}
             {selectedExtension && (
               <div className="border-t border-burp-border p-3 bg-burp-panel">
                 <div className="text-xs text-burp-text-muted mb-1 font-semibold uppercase tracking-wider">
@@ -175,7 +279,6 @@ export function Installed() {
             )}
           </div>
 
-          {/* Output log */}
           <div className="h-full flex flex-col bg-burp-bg">
             <div className="section-header">Extension Output</div>
             <div
@@ -205,3 +308,4 @@ export function Installed() {
     </div>
   )
 }
+

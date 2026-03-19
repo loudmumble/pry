@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Search, Star, Download, Check, Loader } from 'lucide-react'
+import { Search, Star, Download, Check, Loader, Package } from 'lucide-react'
 import { useExtensionStore } from '../../store/extensionStore'
 import clsx from 'clsx'
 
@@ -15,17 +15,31 @@ const tagColors: Record<string, string> = {
 }
 
 type SortMode = 'popular' | 'newest' | 'alpha'
+type ViewMode = 'marketplace' | 'builtin'
 
 export function Marketplace() {
-  const { marketplace, installingId, fetchMarketplace, installFromMarketplace, extensions, error, loading } = useExtensionStore()
+  const { marketplace, installingId, fetchMarketplace, installFromMarketplace, extensions, error, loading, fetchExtensions } = useExtensionStore()
   const [search, setSearch] = useState('')
   const [sortMode, setSortMode] = useState<SortMode>('popular')
+  const [viewMode, setViewMode] = useState<ViewMode>('marketplace')
 
   useEffect(() => {
     fetchMarketplace()
+    fetchExtensions()
   }, [])
 
   const installedIds = new Set(extensions.map((e) => e.id))
+  const builtinExtensions = extensions.filter((e) => e.builtin)
+
+  const filteredBuiltins = builtinExtensions.filter((ext) => {
+    if (!search) return true
+    const q = search.toLowerCase()
+    return (
+      ext.name.toLowerCase().includes(q) ||
+      (ext.description || '').toLowerCase().includes(q) ||
+      (ext.author || '').toLowerCase().includes(q)
+    )
+  })
 
   const filtered = marketplace
     .filter((item) => {
@@ -45,39 +59,108 @@ export function Marketplace() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Toolbar */}
       <div className="flex items-center gap-3 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setViewMode('marketplace')}
+            className={clsx(
+              'px-2.5 py-0.5 rounded text-xs transition-all',
+              viewMode === 'marketplace'
+                ? 'bg-burp-accent text-white'
+                : 'text-burp-text-muted hover:text-burp-text border border-burp-border'
+            )}
+          >
+            Marketplace
+          </button>
+          <button
+            onClick={() => setViewMode('builtin')}
+            className={clsx(
+              'px-2.5 py-0.5 rounded text-xs transition-all',
+              viewMode === 'builtin'
+                ? 'bg-burp-accent text-white'
+                : 'text-burp-text-muted hover:text-burp-text border border-burp-border'
+            )}
+          >
+            Built-in ({builtinExtensions.length})
+          </button>
+        </div>
+
         <div className="flex items-center gap-1.5 bg-burp-bg border border-burp-border rounded px-2 py-1.5">
           <Search size={12} className="text-burp-text-muted" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search extensions..."
+            placeholder={viewMode === 'marketplace' ? 'Search extensions...' : 'Search built-in...'}
             className="bg-transparent text-xs text-burp-text outline-none w-48"
           />
         </div>
-        <div className="flex items-center gap-1">
-          {(['popular', 'newest', 'alpha'] as SortMode[]).map((mode) => (
-            <button
-              key={mode}
-              onClick={() => setSortMode(mode)}
-              className={clsx(
-                'px-2.5 py-0.5 rounded text-xs capitalize transition-all',
-                sortMode === mode
-                  ? 'bg-burp-accent text-white'
-                  : 'text-burp-text-muted hover:text-burp-text border border-burp-border'
-              )}
-            >
-              {mode === 'popular' ? 'Most Popular' : mode === 'newest' ? 'Newest' : 'A-Z'}
-            </button>
-          ))}
-        </div>
-        <span className="ml-auto text-xs text-burp-text-muted">{filtered.length} extensions</span>
+
+        {viewMode === 'marketplace' && (
+          <div className="flex items-center gap-1">
+            {(['popular', 'newest', 'alpha'] as SortMode[]).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setSortMode(mode)}
+                className={clsx(
+                  'px-2.5 py-0.5 rounded text-xs capitalize transition-all',
+                  sortMode === mode
+                    ? 'bg-burp-accent text-white'
+                    : 'text-burp-text-muted hover:text-burp-text border border-burp-border'
+                )}
+              >
+                {mode === 'popular' ? 'Most Popular' : mode === 'newest' ? 'Newest' : 'A-Z'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <span className="ml-auto text-xs text-burp-text-muted">
+          {viewMode === 'marketplace' ? `${filtered.length} extensions` : `${filteredBuiltins.length} built-in`}
+        </span>
       </div>
 
-      {/* Grid */}
       <div className="flex-1 overflow-y-auto p-4">
-        {error ? (
+        {viewMode === 'builtin' ? (
+          filteredBuiltins.length === 0 ? (
+            <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+              {builtinExtensions.length === 0 ? 'No built-in extensions detected' : 'No built-in extensions match your search'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {filteredBuiltins.map((ext) => (
+                <div
+                  key={ext.id}
+                  className="bg-burp-panel border border-burp-border rounded-lg p-4 flex flex-col gap-3"
+                >
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <h3 className="text-sm font-semibold text-burp-text-bright flex items-center gap-1.5">
+                        <Package size={12} className="text-burp-accent" />
+                        {ext.name}
+                      </h3>
+                      {ext.author && <p className="text-xs text-burp-text-muted mt-0.5">by {ext.author}</p>}
+                    </div>
+                    <span className="text-xs text-burp-text-muted font-mono">{ext.version}</span>
+                  </div>
+                  <p className="text-xs text-burp-text leading-relaxed flex-1 line-clamp-3">
+                    {ext.description || 'No description'}
+                  </p>
+                  <div className="flex items-center justify-between pt-1 border-t border-burp-border">
+                    <span className="px-1.5 py-0.5 bg-burp-accent/20 text-burp-accent rounded text-[10px] font-medium">
+                      built-in
+                    </span>
+                    <span className={clsx(
+                      'text-xs',
+                      ext.enabled ? 'text-burp-status-2xx' : 'text-burp-text-muted'
+                    )}>
+                      {ext.enabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : error ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-center px-8">
             <div className="text-burp-text-muted text-sm">No extensions registry configured</div>
             <p className="text-xs text-burp-text-muted/70 max-w-md leading-relaxed">
@@ -100,7 +183,6 @@ export function Marketplace() {
                   key={item.id}
                   className="bg-burp-panel border border-burp-border rounded-lg p-4 flex flex-col gap-3 hover:border-burp-accent/40 transition-colors"
                 >
-                  {/* Header */}
                   <div className="flex items-start justify-between">
                     <div>
                       <h3 className="text-sm font-semibold text-burp-text-bright">{item.name}</h3>
@@ -109,12 +191,10 @@ export function Marketplace() {
                     <span className="text-xs text-burp-text-muted font-mono">{item.version}</span>
                   </div>
 
-                  {/* Description */}
                   <p className="text-xs text-burp-text leading-relaxed flex-1 line-clamp-3">
                     {item.description}
                   </p>
 
-                  {/* Tags */}
                   {item.tags && item.tags.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {item.tags.map((tag) => (
@@ -131,7 +211,6 @@ export function Marketplace() {
                     </div>
                   )}
 
-                  {/* Footer */}
                   <div className="flex items-center justify-between pt-1 border-t border-burp-border">
                     <div className="flex items-center gap-3 text-xs text-burp-text-muted">
                       <span className="flex items-center gap-1">

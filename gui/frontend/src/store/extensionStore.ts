@@ -31,13 +31,14 @@ interface ExtensionStore {
   extensions: main.ExtensionInfo[]
   marketplace: marketplace.MarketplaceItem[]
   profiles: ExtensionProfile[]
+  customProfiles: ExtensionProfile[]
   activeProfile: string | null
   logs: ExtensionLog[]
   selectedExtension: main.ExtensionInfo | null
   installingId: string | null
   loading: boolean
   error: string | null
-  activeTab: 'installed' | 'marketplace' | 'bchecks'
+  activeTab: 'installed' | 'marketplace' | 'bchecks' | 'bambdas'
 
   setExtensions: (extensions: main.ExtensionInfo[]) => void
   setMarketplace: (items: marketplace.MarketplaceItem[]) => void
@@ -54,12 +55,32 @@ interface ExtensionStore {
   unloadExtension: (id: string) => Promise<void>
   toggleExtension: (id: string, enabled: boolean) => Promise<void>
   installFromMarketplace: (id: string) => Promise<void>
+  saveCustomProfile: (name: string) => void
+  loadCustomProfiles: () => void
 }
 
-export const useExtensionStore = create<ExtensionStore>((set) => ({
+const CUSTOM_PROFILES_KEY = 'proteus-custom-profiles'
+
+function readCustomProfiles(): ExtensionProfile[] {
+  const raw = localStorage.getItem(CUSTOM_PROFILES_KEY)
+  if (!raw) return []
+  try {
+    const parsed: ExtensionProfile[] = JSON.parse(raw)
+    return parsed
+  } catch {
+    return []
+  }
+}
+
+function writeCustomProfiles(profiles: ExtensionProfile[]) {
+  localStorage.setItem(CUSTOM_PROFILES_KEY, JSON.stringify(profiles))
+}
+
+export const useExtensionStore = create<ExtensionStore>((set, get) => ({
   extensions: [],
   marketplace: [],
   profiles: [],
+  customProfiles: readCustomProfiles(),
   activeProfile: null,
   logs: [],
   selectedExtension: null,
@@ -171,5 +192,23 @@ export const useExtensionStore = create<ExtensionStore>((set) => ({
     } catch (e) {
       set({ error: String(e) })
     }
+  },
+
+  saveCustomProfile: (name) => {
+    const { extensions, customProfiles } = get()
+    const enabledIds = extensions.filter((e) => e.enabled).map((e) => e.id)
+    const profile: ExtensionProfile = {
+      id: `custom-${Date.now()}`,
+      name,
+      description: `${enabledIds.length} extensions enabled`,
+      extensions: enabledIds,
+    }
+    const updated = [...customProfiles, profile]
+    writeCustomProfiles(updated)
+    set({ customProfiles: updated })
+  },
+
+  loadCustomProfiles: () => {
+    set({ customProfiles: readCustomProfiles() })
   },
 }))
