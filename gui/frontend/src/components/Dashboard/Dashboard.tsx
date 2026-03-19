@@ -1,9 +1,10 @@
-import { useMemo, useEffect } from 'react'
-import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, XCircle, Trash2 } from 'lucide-react'
+import { useMemo, useEffect, useState } from 'react'
+import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, XCircle, Trash2, FolderOpen, FolderPlus, Save, X } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useExtensionStore } from '../../store/extensionStore'
 import { useAlertStore } from '../../store/alertStore'
+import { useProjectStore } from '../../store/projectStore'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SeverityBadge } from '../Common/SeverityBadge'
@@ -83,6 +84,9 @@ export function Dashboard() {
   const { history, status, startProxy } = useProxyStore()
   const { findings } = useScannerStore()
   const { extensions } = useExtensionStore()
+  const { projectInfo: currentProject, createProject, openProject, closeProject } = useProjectStore()
+  const [projectPath, setProjectPath] = useState('')
+  const [projectName, setProjectName] = useState('')
 
   const { alerts, addAlert, clearAlerts } = useAlertStore()
   const proxyError = useProxyStore((s) => s.error)
@@ -160,8 +164,77 @@ export function Dashboard() {
         />
       </div>
 
+      <div className="bg-burp-panel border border-burp-border rounded-lg p-4">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-semibold text-burp-text-bright flex items-center gap-2">
+            <FolderOpen size={14} className="text-burp-accent" />
+            Project
+          </h3>
+          {currentProject && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-burp-text-muted font-mono">{currentProject.path}</span>
+              <button onClick={() => closeProject()} className="text-burp-text-muted hover:text-burp-method-delete p-1" title="Close project">
+                <X size={12} />
+              </button>
+            </div>
+          )}
+        </div>
+        {currentProject ? (
+          <div className="grid grid-cols-3 gap-4 text-xs">
+            <div>
+              <span className="text-burp-text-muted">Name</span>
+              <div className="font-mono text-burp-text-bright">{currentProject.name}</div>
+            </div>
+            <div>
+              <span className="text-burp-text-muted">Entries</span>
+              <div className="font-mono text-burp-text-bright">{currentProject.entry_count.toLocaleString()}</div>
+            </div>
+            <div>
+              <span className="text-burp-text-muted">Created</span>
+              <div className="font-mono text-burp-text-bright">
+                {currentProject.created_at ? (() => { try { return new Date(currentProject.created_at).toLocaleDateString() } catch { return '—' } })() : '—'}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-xs text-burp-text-muted mb-1">Project path</label>
+              <input
+                value={projectPath}
+                onChange={(e) => setProjectPath(e.target.value)}
+                placeholder="~/.proteus/projects/my-project.proteus"
+                className="burp-input w-full text-xs"
+              />
+            </div>
+            <div className="min-w-[120px]">
+              <label className="block text-xs text-burp-text-muted mb-1">Name</label>
+              <input
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                placeholder="My Project"
+                className="burp-input w-full text-xs"
+              />
+            </div>
+            <button
+              onClick={() => { if (projectPath && projectName) createProject(projectPath, projectName) }}
+              disabled={!projectPath || !projectName}
+              className="burp-btn-accent text-xs py-1.5 flex items-center gap-1.5"
+            >
+              <FolderPlus size={12} /> New
+            </button>
+            <button
+              onClick={() => { if (projectPath) openProject(projectPath) }}
+              disabled={!projectPath}
+              className="burp-btn text-xs py-1.5 flex items-center gap-1.5"
+            >
+              <FolderOpen size={12} /> Open
+            </button>
+          </div>
+        )}
+      </div>
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        {/* Request rate chart */}
         <div className="xl:col-span-2 bg-burp-panel border border-burp-border rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-burp-text-bright">Request Activity</h3>

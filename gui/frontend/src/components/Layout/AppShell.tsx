@@ -117,7 +117,7 @@ export function AppShell() {
       case 'dom': component = <DomEditorTool />; break
       case 'extensions': component = <ExtensionsTool />; break
       case 'logger': component = <LoggerTool />; break
-      case 'project': component = <ProjectTool />; break
+      case 'project': component = <Dashboard />; break
       case 'report': component = <ReportTool />; break
       case 'ai': component = <AiTool />; break
       case 'settings': component = <SettingsTool />; break
