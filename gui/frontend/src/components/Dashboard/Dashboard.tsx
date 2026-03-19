@@ -245,132 +245,84 @@ export function Dashboard() {
         )}
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        <div className="xl:col-span-2 bg-burp-panel border border-burp-border rounded-lg p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold text-burp-text-bright">Request Activity</h3>
-            <span className="text-xs text-burp-text-muted">Last {rateData.length} requests</span>
-          </div>
-          <RequestChart history={rateData} />
-          <div className="mt-2 flex items-center gap-4 text-xs text-burp-text-muted">
-            <span>2xx: <span className="text-burp-status-2xx">{history.filter(h => h.response_status >= 200 && h.response_status < 300).length}</span></span>
-            <span>3xx: <span className="text-burp-status-3xx">{history.filter(h => h.response_status >= 300 && h.response_status < 400).length}</span></span>
-            <span>4xx: <span className="text-burp-status-4xx">{history.filter(h => h.response_status >= 400 && h.response_status < 500).length}</span></span>
-            <span>5xx: <span className="text-burp-status-5xx">{history.filter(h => h.response_status >= 500).length}</span></span>
+      <div className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden">
+        <div className="flex items-center gap-1 px-3 py-1.5 bg-burp-sidebar border-b border-burp-border">
+          <button
+            onClick={() => !status?.running && startProxy(status?.addr || '127.0.0.1', status?.port || 8888)}
+            className={clsx(
+              'flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium transition-all',
+              status?.running ? 'bg-green-600/20 text-green-400 border border-green-700' : 'burp-btn-accent'
+            )}
+          >
+            <Play size={11} />
+            {status?.running ? 'Proxy ON' : 'Start Proxy'}
+          </button>
+          <button className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><RotateCcw size={11} /> Repeater</button>
+          <button className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><Search size={11} /> Scan</button>
+          <button className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><ScanSearch size={11} /> Findings</button>
+          <div className="ml-auto flex items-center gap-3 text-[10px] text-burp-text-muted">
+            <span>2xx: <span className="text-burp-status-2xx font-bold">{history.filter(h => h.response_status >= 200 && h.response_status < 300).length}</span></span>
+            <span>3xx: <span className="text-burp-status-3xx font-bold">{history.filter(h => h.response_status >= 300 && h.response_status < 400).length}</span></span>
+            <span>4xx: <span className="text-burp-status-4xx font-bold">{history.filter(h => h.response_status >= 400 && h.response_status < 500).length}</span></span>
+            <span>5xx: <span className="text-burp-status-5xx font-bold">{history.filter(h => h.response_status >= 500).length}</span></span>
           </div>
         </div>
-
-        {/* Scanner findings summary */}
-        <div className="bg-burp-panel border border-burp-border rounded-lg p-4">
-          <h3 className="text-sm font-semibold text-burp-text-bright mb-3">Scanner Findings</h3>
-          {findings.length === 0 ? (
-            <div className="text-xs text-burp-text-muted text-center py-4">No findings yet</div>
-          ) : (
-            <div className="space-y-2">
+        <div className="grid grid-cols-1 xl:grid-cols-2">
+          <div className="p-3 border-r border-burp-border">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] font-semibold text-burp-text-muted uppercase">Activity</span>
+              <span className="text-[10px] text-burp-text-muted">{rateData.length} req</span>
+            </div>
+            <div className="h-16"><RequestChart history={rateData} /></div>
+            <div className="flex items-center gap-2 mt-1">
               {['critical', 'high', 'medium', 'low', 'info'].map((sev) => {
                 const count = findingsBySeverity[sev] || 0
-                const pct = findings.length > 0 ? (count / findings.length) * 100 : 0
                 if (count === 0) return null
                 return (
-                  <div key={sev}>
-                    <div className="flex items-center justify-between mb-1">
-                      <SeverityBadge severity={sev} />
-                      <span className="text-xs font-mono text-burp-text-muted">{count}</span>
-                    </div>
-                    <div className="h-1.5 bg-burp-bg border border-burp-border rounded-full overflow-hidden">
-                      <div
-                        className={clsx(
-                          'h-full rounded-full transition-all',
-                          sev === 'critical' ? 'bg-red-400' :
-                          sev === 'high' ? 'bg-burp-severity-high' :
-                          sev === 'medium' ? 'bg-burp-severity-medium' :
-                          sev === 'low' ? 'bg-burp-severity-low' : 'bg-burp-text-muted'
-                        )}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+                  <div key={sev} className="flex items-center gap-1">
+                    <SeverityBadge severity={sev} />
+                    <span className="text-[10px] font-mono text-burp-text-muted">{count}</span>
                   </div>
                 )
               })}
+              {findings.length === 0 && <span className="text-[10px] text-burp-text-muted">No findings</span>}
             </div>
-          )}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <div className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden flex flex-col">
-          <div className="section-header flex items-center justify-between">
-            <span>Recent Requests</span>
-            <div className="flex items-center gap-1 text-[10px] font-normal">
-              <span className="text-burp-text-muted mr-1">Display:</span>
-              {[25, 50, 75, 100, 0].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setRecentLimit(n)}
-                  className={clsx(
-                    'px-1.5 py-0.5 rounded transition-colors',
-                    recentLimit === n ? 'bg-burp-accent text-burp-bg font-bold' : 'text-burp-text-muted hover:text-burp-text'
+          </div>
+          <div className="flex flex-col">
+            <div className="flex items-center justify-between px-3 py-1 bg-burp-sidebar">
+              <span className="text-[10px] font-semibold text-burp-text-muted uppercase">Recent Requests</span>
+              <div className="flex items-center gap-0.5 text-[9px]">
+                {[25, 50, 100, 0].map((n) => (
+                  <button
+                    key={n}
+                    onClick={() => setRecentLimit(n)}
+                    className={clsx('px-1 py-0.5 rounded', recentLimit === n ? 'bg-burp-accent text-burp-bg font-bold' : 'text-burp-text-muted hover:text-burp-text')}
+                  >
+                    {n === 0 ? 'All' : n}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="overflow-y-auto max-h-32">
+              <table className="w-full text-[11px] border-collapse">
+                <tbody>
+                  {recentHistory.length === 0 ? (
+                    <tr><td colSpan={4} className="text-center py-4 text-burp-text-muted text-xs">No requests yet</td></tr>
+                  ) : (
+                    recentHistory.map((entry) => (
+                      <tr key={entry.id} className="border-t border-burp-border/20 hover:bg-burp-selected/40">
+                        <td className="px-2 py-0.5"><MethodBadge method={entry.method} /></td>
+                        <td className="px-2 py-0.5 text-burp-text truncate max-w-[120px]">{entry.host}</td>
+                        <td className="px-2 py-0.5"><StatusBadge status={entry.response_status} /></td>
+                        <td className="px-2 py-0.5 text-right text-burp-text-muted font-mono">
+                          {entry.timestamp ? (() => { try { return format(new Date(entry.timestamp as string), 'HH:mm:ss') } catch { return '—' } })() : '—'}
+                        </td>
+                      </tr>
+                    ))
                   )}
-                >
-                  {n === 0 ? 'All' : n}
-                </button>
-              ))}
+                </tbody>
+              </table>
             </div>
-          </div>
-          <div className="overflow-y-auto max-h-44">
-            <table className="w-full text-xs border-collapse">
-              <thead className="bg-burp-sidebar sticky top-0">
-                <tr>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium">Method</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium">Host</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium">Status</th>
-                  <th className="text-right px-3 py-1.5 text-burp-text-muted font-medium">Time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentHistory.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="text-center py-6 text-burp-text-muted">No requests captured yet</td>
-                  </tr>
-                ) : (
-                  recentHistory.map((entry) => (
-                    <tr key={entry.id} className="border-t border-burp-border/30 hover:bg-burp-selected/40 transition-colors">
-                      <td className="px-3 py-1.5"><MethodBadge method={entry.method} /></td>
-                      <td className="px-3 py-1.5 text-burp-text truncate max-w-[150px]">{entry.host}</td>
-                      <td className="px-3 py-1.5"><StatusBadge status={entry.response_status} /></td>
-                      <td className="px-3 py-1.5 text-right text-burp-text-muted font-mono">
-                        {entry.timestamp ? (() => { try { return format(new Date(entry.timestamp as string), 'HH:mm:ss') } catch { return '—' } })() : '—'}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="bg-burp-panel border border-burp-border rounded-lg p-4">
-          <h3 className="text-sm font-semibold text-burp-text-bright mb-4">Quick Actions</h3>
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              onClick={() => !status?.running && startProxy(status?.addr || '127.0.0.1', status?.port || 8888)}
-              className={clsx(
-                'flex flex-col items-center gap-2 p-4 rounded-lg border text-xs font-medium transition-all',
-                status?.running ? 'bg-green-950/30 border-green-800 text-green-300 cursor-default' : 'bg-burp-selected border-burp-border text-burp-text hover:border-burp-accent hover:text-burp-accent'
-              )}
-            >
-              <Play size={20} />
-              {status?.running ? 'Proxy Running' : 'Start Proxy'}
-            </button>
-            <button className="flex flex-col items-center gap-2 p-4 rounded-lg border border-burp-border bg-burp-selected text-burp-text hover:border-burp-accent hover:text-burp-accent transition-all text-xs font-medium">
-              <RotateCcw size={20} /> Open Repeater
-            </button>
-            <button className="flex flex-col items-center gap-2 p-4 rounded-lg border border-burp-border bg-burp-selected text-burp-text hover:border-burp-accent hover:text-burp-accent transition-all text-xs font-medium">
-              <Search size={20} /> Scan URL
-            </button>
-            <button className="flex flex-col items-center gap-2 p-4 rounded-lg border border-burp-border bg-burp-selected text-burp-text hover:border-burp-accent hover:text-burp-accent transition-all text-xs font-medium">
-              <ScanSearch size={20} /> View Findings
-            </button>
           </div>
         </div>
       </div>

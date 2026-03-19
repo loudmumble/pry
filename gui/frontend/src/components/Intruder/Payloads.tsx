@@ -273,6 +273,9 @@ export function Payloads() {
     setGrepMatch,
   } = useIntruderStore()
 
+  const [showManualAdd, setShowManualAdd] = useState(false)
+  const [manualPayload, setManualPayload] = useState('')
+
   const isMultiSet = attackType === 'pitchfork' || attackType === 'cluster_bomb'
   const activeSet = payloadSets[activePayloadSetIndex] || payloadSets[0]
   const activeIdx = Math.min(activePayloadSetIndex, payloadSets.length - 1)
@@ -406,34 +409,97 @@ export function Payloads() {
               <h3 className="text-sm font-semibold text-burp-text-bright">Payload List</h3>
               <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
             </div>
-            <textarea
-              value={activeSet.payloads}
-              onChange={(e) => updateActive({ payloads: e.target.value })}
-              className="burp-input w-full h-48 text-xs font-mono resize-none"
-              placeholder="One payload per line..."
-            />
-            <div className="flex gap-2 mt-2 flex-wrap">
+            <div className="flex gap-2 mb-2 flex-wrap">
               <WordlistDropdown onSelect={(content) => updateActive({ payloads: content })} />
               <button
-                onClick={() => {
-                  const input = document.createElement('input')
-                  input.type = 'file'
-                  input.onchange = (e) => {
-                    const file = (e.target as HTMLInputElement).files?.[0]
-                    if (file) {
-                      const reader = new FileReader()
-                      reader.onload = (ev) => updateActive({ payloads: (ev.target?.result as string) || '' })
-                      reader.readAsText(file)
+                onClick={async () => {
+                  try {
+                    const w = window as unknown as { go: { main: { App: { SelectPayloadFile: () => Promise<{ path: string; line_count: number; size_bytes: number; preview: string[] }> } } } }
+                    const info = await w.go.main.App.SelectPayloadFile()
+                    if (info?.path) {
+                      updateActive({ type: 'runtime_file', payloadFile: info })
                     }
-                  }
-                  input.click()
+                  } catch { /* noop */ }
                 }}
                 className="burp-btn text-xs py-1"
               >
-                Load from file
+                Load File (Streaming)
               </button>
-              <button onClick={() => updateActive({ payloads: '' })} className="burp-btn text-xs py-1">Clear</button>
+              <button
+                onClick={() => setShowManualAdd(!showManualAdd)}
+                className="burp-btn text-xs py-1"
+              >
+                {showManualAdd ? 'Hide Manual Entry' : '+ Add Manual'}
+              </button>
+              <button onClick={() => updateActive({ payloads: '' })} className="burp-btn text-xs py-1">Clear All</button>
             </div>
+            {showManualAdd && (
+              <div className="flex gap-2 mb-2">
+                <input
+                  value={manualPayload}
+                  onChange={(e) => setManualPayload(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && manualPayload.trim()) {
+                      updateActive({ payloads: activeSet.payloads ? activeSet.payloads + '\n' + manualPayload.trim() : manualPayload.trim() })
+                      setManualPayload('')
+                    }
+                  }}
+                  placeholder="Type payload and press Enter..."
+                  className="burp-input flex-1 text-xs font-mono"
+                />
+                <button
+                  onClick={() => {
+                    if (manualPayload.trim()) {
+                      updateActive({ payloads: activeSet.payloads ? activeSet.payloads + '\n' + manualPayload.trim() : manualPayload.trim() })
+                      setManualPayload('')
+                    }
+                  }}
+                  className="burp-btn-accent text-xs py-1"
+                >
+                  Add
+                </button>
+              </div>
+            )}
+            <div className="border border-burp-border rounded overflow-hidden">
+              <div className="bg-burp-sidebar px-3 py-1 text-[10px] text-burp-text-muted flex items-center justify-between">
+                <span>{payloadCount} payloads loaded</span>
+                <span>{payloadCount > 500 ? 'Showing first 500' : ''}</span>
+              </div>
+              <div className="max-h-48 overflow-y-auto bg-burp-bg">
+                {payloadCount === 0 ? (
+                  <div className="px-3 py-6 text-xs text-burp-text-muted text-center">
+                    No payloads. Load a wordlist, add a file, or type manually.
+                  </div>
+                ) : (
+                  <table className="w-full text-xs border-collapse">
+                    <tbody>
+                      {activeSet.payloads.split('\n').filter(Boolean).slice(0, 500).map((p, i) => (
+                        <tr key={i} className="border-b border-burp-border/20 hover:bg-burp-selected/40">
+                          <td className="px-2 py-0.5 text-burp-text-muted font-mono w-10 text-right">{i + 1}</td>
+                          <td className="px-2 py-0.5 font-mono text-burp-text truncate">{p}</td>
+                          <td className="px-1 py-0.5 w-6">
+                            <button
+                              onClick={() => {
+                                const lines = activeSet.payloads.split('\n').filter(Boolean)
+                                lines.splice(i, 1)
+                                updateActive({ payloads: lines.join('\n') })
+                              }}
+                              className="text-burp-text-muted hover:text-red-400 opacity-0 group-hover:opacity-100"
+                              title="Remove"
+                            >
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-1">
+              For large wordlists (100K+), use "Load File (Streaming)" — reads from disk at runtime, never loads into memory.
+            </p>
           </div>
         )}
 
