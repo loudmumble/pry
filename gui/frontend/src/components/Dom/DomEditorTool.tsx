@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import {
   Code2,
   Shield,
@@ -17,6 +17,8 @@ import {
   AlertTriangle,
   TreePine,
   MousePointerClick,
+  Download,
+  Upload,
 } from 'lucide-react'
 import {
   DomGetRules,
@@ -84,6 +86,11 @@ const RULE_TYPES = [
   'replace_element',
   'inject_css',
   'strip_header',
+  'modify_attribute',
+  'hide_element',
+  'enable_disabled',
+  'remove_js',
+  'remove_maxlength',
 ] as const
 
 type RuleType = (typeof RULE_TYPES)[number]
@@ -102,7 +109,15 @@ const RULE_TYPE_LABELS: Record<RuleType, string> = {
   replace_element: 'Replace Element',
   inject_css: 'Inject CSS',
   strip_header: 'Strip Header',
+  modify_attribute: 'Modify Attribute',
+  hide_element: 'Hide Element',
+  enable_disabled: 'Enable Disabled',
+  remove_js: 'Remove JS',
+  remove_maxlength: 'Remove Maxlength',
 }
+
+const NO_PAYLOAD_TYPES: ReadonlySet<RuleType> = new Set(['remove_js', 'remove_maxlength'])
+const NEEDS_CSS_SELECTOR: ReadonlySet<RuleType> = new Set(['replace_element', 'modify_attribute', 'hide_element', 'enable_disabled'])
 
 const ACTION_LABELS: Record<ActionType, string> = {
   inject: 'Inject',
@@ -174,13 +189,14 @@ interface RuleFormProps {
 }
 
 function RuleForm({ form, onChange }: RuleFormProps) {
-  const showCssSelector = form.rule_type === 'replace_element'
+  const showCssSelector = NEEDS_CSS_SELECTOR.has(form.rule_type)
   const showPosition =
     form.rule_type === 'inject_script' || form.rule_type === 'inject_css'
+  const isNoPayload = NO_PAYLOAD_TYPES.has(form.rule_type)
+  const isModifyAttr = form.rule_type === 'modify_attribute'
 
   return (
     <div className="space-y-3">
-      {/* Name */}
       <div>
         <label className="block text-xs text-burp-text-muted mb-1">
           Name <span className="text-burp-method-delete">*</span>
@@ -193,7 +209,6 @@ function RuleForm({ form, onChange }: RuleFormProps) {
         />
       </div>
 
-      {/* Description */}
       <div>
         <label className="block text-xs text-burp-text-muted mb-1">
           Description
@@ -206,7 +221,6 @@ function RuleForm({ form, onChange }: RuleFormProps) {
         />
       </div>
 
-      {/* Rule type + Action row */}
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-xs text-burp-text-muted mb-1">
@@ -214,9 +228,14 @@ function RuleForm({ form, onChange }: RuleFormProps) {
           </label>
           <select
             value={form.rule_type}
-            onChange={(e) =>
-              onChange({ rule_type: e.target.value as RuleType })
-            }
+            onChange={(e) => {
+              const rt = e.target.value as RuleType
+              const updates: Partial<RuleFormState> = { rule_type: rt }
+              if (rt === 'enable_disabled' && !form.css_selector) {
+                updates.css_selector = '*'
+              }
+              onChange(updates)
+            }}
             className="burp-input w-full text-xs"
           >
             {RULE_TYPES.map((rt) => (
@@ -244,7 +263,6 @@ function RuleForm({ form, onChange }: RuleFormProps) {
         </div>
       </div>
 
-      {/* Target URL pattern */}
       <div>
         <label className="block text-xs text-burp-text-muted mb-1">
           Target URL Pattern
@@ -257,7 +275,6 @@ function RuleForm({ form, onChange }: RuleFormProps) {
         />
       </div>
 
-      {/* CSS Selector (only for replace_element) */}
       {showCssSelector && (
         <div>
           <label className="block text-xs text-burp-text-muted mb-1">
@@ -267,12 +284,48 @@ function RuleForm({ form, onChange }: RuleFormProps) {
             value={form.css_selector}
             onChange={(e) => onChange({ css_selector: e.target.value })}
             className="burp-input w-full text-xs font-mono"
-            placeholder="e.g. #login-form, .csp-meta, head > script"
+            placeholder={
+              form.rule_type === 'enable_disabled'
+                ? '* (all inputs) or specific selector'
+                : 'e.g. #login-form, .csp-meta, head > script'
+            }
           />
         </div>
       )}
 
-      {/* Position (only for inject_script / inject_css) */}
+      {isModifyAttr && (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">
+              Attribute Name
+            </label>
+            <input
+              value={form.payload.split('=')[0] ?? ''}
+              onChange={(e) => {
+                const val = form.payload.split('=').slice(1).join('=')
+                onChange({ payload: `${e.target.value}=${val}` })
+              }}
+              className="burp-input w-full text-xs font-mono"
+              placeholder="e.g. action, href, src"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-burp-text-muted mb-1">
+              Attribute Value
+            </label>
+            <input
+              value={form.payload.split('=').slice(1).join('=')}
+              onChange={(e) => {
+                const attr = form.payload.split('=')[0] ?? ''
+                onChange({ payload: `${attr}=${e.target.value}` })
+              }}
+              className="burp-input w-full text-xs font-mono"
+              placeholder="e.g. https://attacker.com/collect"
+            />
+          </div>
+        </div>
+      )}
+
       {showPosition && (
         <div>
           <label className="block text-xs text-burp-text-muted mb-1">
@@ -294,28 +347,38 @@ function RuleForm({ form, onChange }: RuleFormProps) {
         </div>
       )}
 
-      {/* Payload */}
-      <div>
-        <label className="block text-xs text-burp-text-muted mb-1">
-          Payload <span className="text-burp-method-delete">*</span>
-        </label>
-        <textarea
-          value={form.payload}
-          onChange={(e) => onChange({ payload: e.target.value })}
-          className="burp-input w-full text-xs font-mono resize-none h-24"
-          placeholder={
-            form.rule_type === 'inject_script'
-              ? '<script>/* your payload */</script>'
-              : form.rule_type === 'inject_css'
-              ? '<style>/* your CSS */</style>'
-              : form.rule_type === 'strip_header'
-              ? 'Header-Name'
-              : 'Replacement content or value'
-          }
-        />
-      </div>
+      {!isNoPayload && !isModifyAttr && (
+        <div>
+          <label className="block text-xs text-burp-text-muted mb-1">
+            Payload <span className="text-burp-method-delete">*</span>
+          </label>
+          <textarea
+            value={form.payload}
+            onChange={(e) => onChange({ payload: e.target.value })}
+            className="burp-input w-full text-xs font-mono resize-none h-24"
+            placeholder={
+              form.rule_type === 'inject_script'
+                ? '<script>/* your payload */</script>'
+                : form.rule_type === 'inject_css'
+                ? '<style>/* your CSS */</style>'
+                : form.rule_type === 'strip_header'
+                ? 'Header-Name'
+                : form.rule_type === 'hide_element'
+                ? 'display:none (auto-generated)'
+                : 'Replacement content or value'
+            }
+          />
+        </div>
+      )}
 
-      {/* Enabled */}
+      {isNoPayload && (
+        <div className="text-xs text-burp-text-muted bg-burp-bg border border-burp-border rounded p-2">
+          {form.rule_type === 'remove_js'
+            ? 'All <script> tags will be stripped from matching pages.'
+            : 'All maxlength attributes will be removed from input fields.'}
+        </div>
+      )}
+
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -544,14 +607,37 @@ function DomTreeNodeView({
   )
 }
 
+function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
+  if (!query) return nodes
+  const lower = query.toLowerCase()
+  const result: TreeNode[] = []
+  for (const node of nodes) {
+    const filteredChildren = filterTree(node.children, query)
+    const matches =
+      node.tag.toLowerCase().includes(lower) ||
+      node.id.toLowerCase().includes(lower) ||
+      node.classes.some((c) => c.toLowerCase().includes(lower)) ||
+      node.selector.toLowerCase().includes(lower) ||
+      node.textPreview.toLowerCase().includes(lower)
+    if (matches || filteredChildren.length > 0) {
+      result.push({ ...node, children: filteredChildren })
+    }
+  }
+  return result
+}
+
 function DomTreeInspector({
   html,
   onSelectSelector,
+  filter,
 }: {
   html: string
   onSelectSelector: (sel: string) => void
+  filter: string
 }) {
   const tree = buildTreeFromHTML(html)
+  const filtered = filterTree(tree, filter)
+
   if (tree.length === 0) {
     return (
       <div className="p-4 text-center text-xs text-burp-text-muted">
@@ -561,9 +647,17 @@ function DomTreeInspector({
     )
   }
 
+  if (filtered.length === 0) {
+    return (
+      <div className="p-4 text-center text-xs text-burp-text-muted">
+        No nodes match filter &quot;{filter}&quot;
+      </div>
+    )
+  }
+
   return (
-    <div className="max-h-64 overflow-y-auto">
-      {tree.map((node, i) => (
+    <div className="max-h-96 overflow-y-auto">
+      {filtered.map((node, i) => (
         <DomTreeNodeView
           key={`${node.tag}-${i}`}
           node={node}
@@ -612,6 +706,10 @@ export function DomEditorTool() {
   )
   const [detecting, setDetecting] = useState(false)
 
+  const [treeFilter, setTreeFilter] = useState('')
+
+  const importInputRef = useRef<HTMLInputElement>(null)
+
   // Load on mount
   useEffect(() => {
     void loadAll()
@@ -654,7 +752,7 @@ export function DomEditorTool() {
       toast('Rule name is required', 'warn')
       return
     }
-    if (!form.payload.trim()) {
+    if (!NO_PAYLOAD_TYPES.has(form.rule_type) && !form.payload.trim()) {
       toast('Payload is required', 'warn')
       return
     }
@@ -722,6 +820,80 @@ export function DomEditorTool() {
     } catch (e) {
       toast(`Failed to toggle rule: ${String(e)}`, 'error')
     }
+  }
+
+  const handleExportRules = () => {
+    if (rules.length === 0) {
+      toast('No rules to export', 'warn')
+      return
+    }
+    const json = JSON.stringify(rules, null, 2)
+    const blob = new Blob([json], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'dom-rules.json'
+    a.click()
+    URL.revokeObjectURL(url)
+    toast(`Exported ${rules.length} rule(s)`, 'success')
+  }
+
+  const handleImportRules = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = async (ev) => {
+      try {
+        const data = JSON.parse(ev.target?.result as string) as DomRule[]
+        if (!Array.isArray(data)) {
+          toast('Invalid JSON: expected an array of rules', 'error')
+          return
+        }
+        for (const rule of data) {
+          const newRule: DomRule = {
+            id: 0,
+            name: rule.name ?? 'Imported Rule',
+            description: rule.description ?? '',
+            rule_type: rule.rule_type ?? 'inject_script',
+            target_url_pattern: rule.target_url_pattern ?? '',
+            css_selector: rule.css_selector ?? '',
+            action: rule.action ?? 'inject',
+            payload: rule.payload ?? '',
+            position: rule.position ?? 'head',
+            enabled: rule.enabled ?? true,
+          }
+          await DomAddRule(newRule as unknown as Parameters<typeof DomAddRule>[0])
+        }
+        toast(`Imported ${data.length} rule(s)`, 'success')
+        await loadAll()
+      } catch (err) {
+        toast(`Import failed: ${String(err)}`, 'error')
+      }
+    }
+    reader.readAsText(file)
+    if (importInputRef.current) importInputRef.current.value = ''
+  }
+
+  const moveRuleUp = (idx: number) => {
+    if (idx <= 0) return
+    setRules((prev) => {
+      const next = [...prev]
+      const tmp = next[idx - 1]
+      next[idx - 1] = next[idx]
+      next[idx] = tmp
+      return next
+    })
+  }
+
+  const moveRuleDown = (idx: number) => {
+    setRules((prev) => {
+      if (idx >= prev.length - 1) return prev
+      const next = [...prev]
+      const tmp = next[idx + 1]
+      next[idx + 1] = next[idx]
+      next[idx] = tmp
+      return next
+    })
   }
 
   // ── Presets ──
@@ -840,13 +1012,24 @@ export function DomEditorTool() {
           <Code2 size={13} className="text-burp-accent" />,
           rulesOpen,
           () => setRulesOpen((v) => !v),
-          <button
-            onClick={openAdd}
-            className="burp-btn-accent text-xs py-0.5 px-2 flex items-center gap-1 mr-1"
-          >
-            <Plus size={11} />
-            Add Rule
-          </button>
+          <div className="flex items-center gap-2 mr-1">
+            <button onClick={handleExportRules} className="burp-btn text-xs py-0.5 px-2 flex items-center gap-1">
+              <Download size={10} />
+              Export
+            </button>
+            <button onClick={() => importInputRef.current?.click()} className="burp-btn text-xs py-0.5 px-2 flex items-center gap-1">
+              <Upload size={10} />
+              Import
+            </button>
+            <input ref={importInputRef} type="file" accept=".json" className="hidden" onChange={handleImportRules} />
+            <button
+              onClick={openAdd}
+              className="burp-btn-accent text-xs py-0.5 px-2 flex items-center gap-1"
+            >
+              <Plus size={11} />
+              Add Rule
+            </button>
+          </div>
         )}
 
         {rulesOpen && (
@@ -869,6 +1052,9 @@ export function DomEditorTool() {
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr>
+                    <th className="text-center px-1 py-2 text-burp-text-muted font-medium bg-burp-sidebar border-b border-burp-border w-12">
+                      #
+                    </th>
                     <th className="text-left px-3 py-2 text-burp-text-muted font-medium bg-burp-sidebar border-b border-burp-border">
                       Name
                     </th>
@@ -881,19 +1067,37 @@ export function DomEditorTool() {
                     <th className="text-left px-3 py-2 text-burp-text-muted font-medium bg-burp-sidebar border-b border-burp-border w-20">
                       Enabled
                     </th>
-                    <th className="text-right px-3 py-2 text-burp-text-muted font-medium bg-burp-sidebar border-b border-burp-border w-20">
+                    <th className="text-right px-3 py-2 text-burp-text-muted font-medium bg-burp-sidebar border-b border-burp-border w-24">
                       Actions
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rules.map((rule, i) => (
+                  {rules.map((rule, idx) => (
                     <tr
                       key={rule.id}
                       className={`border-b border-burp-border hover:bg-burp-selected transition-colors ${
-                        i % 2 === 0 ? '' : 'bg-burp-bg/30'
+                        idx % 2 === 0 ? '' : 'bg-burp-bg/30'
                       }`}
                     >
+                      <td className="px-1 py-2">
+                        <div className="flex flex-col items-center gap-0.5">
+                          <button
+                            onClick={() => moveRuleUp(idx)}
+                            disabled={idx === 0}
+                            className="text-burp-text-muted hover:text-burp-text disabled:opacity-30 text-[10px] leading-none"
+                          >
+                            ▲
+                          </button>
+                          <button
+                            onClick={() => moveRuleDown(idx)}
+                            disabled={idx === rules.length - 1}
+                            className="text-burp-text-muted hover:text-burp-text disabled:opacity-30 text-[10px] leading-none"
+                          >
+                            ▼
+                          </button>
+                        </div>
+                      </td>
                       <td className="px-3 py-2">
                         <div className="text-burp-text-bright font-medium">
                           {rule.name}
@@ -986,40 +1190,16 @@ export function DomEditorTool() {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
                 {presets.map((preset) => (
-                  <div
+                  <button
                     key={preset.name}
-                    className="bg-burp-bg border border-burp-border rounded p-3 flex items-start justify-between gap-3"
+                    onClick={() => void handleAddPreset(preset)}
+                    className="text-left p-2 bg-burp-selected border border-burp-border rounded hover:border-burp-accent transition-colors"
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-burp-text-bright truncate">
-                        {preset.name}
-                      </div>
-                      <div className="text-xs text-burp-text-muted mt-0.5 line-clamp-2">
-                        {preset.description}
-                      </div>
-                      <div className="flex gap-2 mt-1.5">
-                        <span className="text-xs text-burp-accent font-mono">
-                          {RULE_TYPE_LABELS[preset.rule_type as RuleType] ??
-                            preset.rule_type}
-                        </span>
-                        <span className="text-xs text-burp-text-muted">·</span>
-                        <span className="text-xs text-burp-text-muted">
-                          {ACTION_LABELS[preset.action as ActionType] ??
-                            preset.action}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => void handleAddPreset(preset)}
-                      className="burp-btn-accent text-xs py-1 px-2 flex items-center gap-1 shrink-0"
-                      title={`Add "${preset.name}" as a rule`}
-                    >
-                      <Plus size={11} />
-                      Add
-                    </button>
-                  </div>
+                    <div className="text-xs font-medium text-burp-text-bright truncate">{preset.name}</div>
+                    <div className="text-[10px] text-burp-text-muted truncate">{preset.description}</div>
+                  </button>
                 ))}
               </div>
             )}
@@ -1154,10 +1334,21 @@ export function DomEditorTool() {
         )}
 
         {treeOpen && (
-          <DomTreeInspector
-            html={testHtml}
-            onSelectSelector={handleSelectorPick}
-          />
+          <div>
+            <div className="px-3 pt-2 pb-1">
+              <input
+                value={treeFilter}
+                onChange={(e) => setTreeFilter(e.target.value)}
+                className="burp-input w-full text-xs"
+                placeholder="Filter nodes by tag, id, class…"
+              />
+            </div>
+            <DomTreeInspector
+              html={testHtml}
+              onSelectSelector={handleSelectorPick}
+              filter={treeFilter}
+            />
+          </div>
         )}
       </section>
 
