@@ -2665,6 +2665,43 @@ func (a *App) DeleteBCheck(name string) error {
 	return nil
 }
 
+func (a *App) SaveBCheck(name string, content string) error {
+	destDir := a.bcheckDestDir()
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return fmt.Errorf("create bchecks dir: %w", err)
+	}
+
+	bc, err := bcheck.Parse([]byte(content))
+	if err != nil {
+		return fmt.Errorf("invalid BCheck YAML: %w", err)
+	}
+	if bc.Metadata.Name == "" {
+		bc.Metadata.Name = name
+	}
+
+	safe := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|' {
+			return '_'
+		}
+		return r
+	}, name)
+	fileName := safe + ".bcheck"
+	destPath := filepath.Join(destDir, fileName)
+
+	if err := os.WriteFile(destPath, []byte(content), 0644); err != nil {
+		return fmt.Errorf("write bcheck file: %w", err)
+	}
+
+	a.bcheckMu.Lock()
+	defer a.bcheckMu.Unlock()
+
+	a.bchecks = append(a.bchecks, bc)
+	a.bcheckEnabled[bc.Metadata.Name] = true
+	a.bcheckFiles[bc.Metadata.Name] = destPath
+
+	return nil
+}
+
 // ========== WORDLISTS ==========
 
 func (a *App) GetWordlists() []wordlists.WordlistInfo {

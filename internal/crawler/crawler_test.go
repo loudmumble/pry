@@ -138,7 +138,7 @@ func TestCrawlFormExtraction(t *testing.T) {
 func TestCrawlCommentExtraction(t *testing.T) {
 	pages := map[string]string{
 		"/": `<html><body>
-			<!-- TODO: remove debug credentials admin:password123 -->
+			<!-- TODO: remove debug credentials testuser:testpass123 -->
 			<p>Welcome</p>
 			<!-- Another comment -->
 		</body></html>`,
@@ -171,7 +171,7 @@ func TestCrawlCommentExtraction(t *testing.T) {
 
 	found := false
 	for _, c := range node.Comments {
-		if strings.Contains(c, "admin:password123") {
+		if strings.Contains(c, "testuser:testpass123") {
 			found = true
 		}
 	}
