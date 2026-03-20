@@ -7,6 +7,7 @@ import { MonacoEditor } from '../Common/MonacoEditor'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
@@ -144,7 +145,7 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render'>('raw')
+  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector'>('raw')
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
@@ -499,7 +500,7 @@ export function RepeaterTool() {
                       </>
                     )}
                     <div className="ml-auto flex items-center gap-1">
-                      {(['raw', 'headers', 'render'] as const).map((view) => (
+                      {(['raw', 'headers', 'render', 'inspector'] as const).map((view) => (
                         <button
                           key={view}
                           onClick={() => setResponseView(view)}
@@ -554,6 +555,16 @@ export function RepeaterTool() {
                               Response is not HTML — render not available.
                             </div>
                           )
+                        )}
+                        {responseView === 'inspector' && (
+                          <InspectorView
+                            method=""
+                            url=""
+                            protocol={`HTTP/1.1 ${activeTab.response.status}`}
+                            headers={activeTab.response.headers || {}}
+                            body={activeTab.response.body || ''}
+                            isResponse
+                          />
                         )}
                       </>
                     ) : (

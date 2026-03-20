@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { AppShell } from './components/Layout/AppShell'
-import { useProxyStore } from './store/proxyStore'
+import { useProxyStore, decodeGoBody } from './store/proxyStore'
 import { useScannerStore } from './store/scannerStore'
 import { useExtensionStore } from './store/extensionStore'
 import { useIntruderStore } from './store/intruderStore'
@@ -59,8 +59,9 @@ export function App() {
         console.log('[proteus] proxy:request event:', JSON.stringify(data)?.substring(0, 500))
         const d = data as { entry?: proxy.RequestEntry } | null
         if (d?.entry) {
-          console.log('[proteus] request_body type:', typeof d.entry.request_body,
-            'value:', JSON.stringify(d.entry.request_body)?.substring(0, 200))
+          // Normalize bodies — real-time events send plain strings; decode if needed.
+          d.entry.request_body = decodeGoBody(d.entry.request_body) as unknown as number[]
+          d.entry.response_body = decodeGoBody(d.entry.response_body) as unknown as number[]
           addHistoryEntry(d.entry)
           const cur = useProxyStore.getState().status
           setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })

@@ -162,9 +162,9 @@ export function sendToSection(rawRequest: string, url: string, method: string): 
       label: 'Send to Intruder',
       icon: <ExternalLink size={12} />,
       action: () => {
-        useIntruderStore.getState().setTemplate(rawRequest)
+        useIntruderStore.getState().setTemplateFromRequest(rawRequest)
         highlight('intruder')
-        toast('Sent to Intruder', 'success')
+        toast('Sent to Intruder — positions auto-marked', 'success')
       },
     },
     {

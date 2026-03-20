@@ -1,9 +1,10 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import { Play, Wand2, X, Plus } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
+import { InspectorView } from '../Common/InspectorView'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
 import { GetIntruderPositions } from '../../../wailsjs/go/main/App'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection } from '../../utils/contextMenuItems'
@@ -38,6 +39,15 @@ export function Positions() {
   const [autoMarking, setAutoMarking] = useState(false)
   const editorSelectionRef = useRef<{ start: number; end: number } | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
+  const [rightTab, setRightTab] = useState<'type' | 'inspector'>('type')
+
+  const parsedRequest = useMemo(() => {
+    const p = parseRawRequest(template)
+    const url = p.url || extractUrlFromRaw(template)
+    const headers: Record<string, string[]> = {}
+    for (const [k, v] of Object.entries(p.headers || {})) headers[k] = [v as string]
+    return { method: p.method || 'GET', url, headers, body: p.body || '' }
+  }, [template])
 
   const getEditorContextItems = useCallback((): ContextMenuItem[] => {
     const parsed = parseRawRequest(template)
@@ -165,34 +175,65 @@ export function Positions() {
       </div>
 
       <div className="w-64 border-l border-burp-border flex flex-col bg-burp-sidebar">
-        <div className="section-header">Attack Type</div>
-        <div className="p-3 space-y-2 flex-1">
-          {attackTypes.map((type) => (
+        <div className="flex border-b border-burp-border shrink-0">
+          {(['type', 'inspector'] as const).map((tab) => (
             <button
-              key={type.id}
-              onClick={() => setAttackType(type.id)}
+              key={tab}
+              onClick={() => setRightTab(tab)}
               className={clsx(
-                'w-full text-left p-2.5 rounded border transition-all',
-                attackType === type.id
-                  ? 'border-burp-accent bg-burp-selected text-burp-text-bright'
-                  : 'border-burp-border bg-burp-bg text-burp-text hover:border-burp-accent/50'
+                'flex-1 text-xs py-1.5 transition-colors',
+                rightTab === tab
+                  ? 'bg-burp-bg text-burp-text-bright border-b-2 border-burp-accent'
+                  : 'text-burp-text-muted hover:text-burp-text'
               )}
             >
-              <div className="font-semibold text-xs mb-1">{type.name}</div>
-              <div className="text-xs text-burp-text-muted leading-tight">{type.description}</div>
+              {tab === 'type' ? 'Attack Type' : 'Inspector'}
             </button>
           ))}
         </div>
 
-        <div className="p-3 border-t border-burp-border">
-          <button
-            onClick={handleStartAttack}
-            className="burp-btn-accent w-full flex items-center justify-center gap-2 py-2 text-sm font-semibold"
-          >
-            <Play size={14} />
-            Start Attack
-          </button>
-        </div>
+        {rightTab === 'type' && (
+          <>
+            <div className="p-3 space-y-2 flex-1 overflow-y-auto">
+              {attackTypes.map((type) => (
+                <button
+                  key={type.id}
+                  onClick={() => setAttackType(type.id)}
+                  className={clsx(
+                    'w-full text-left p-2.5 rounded border transition-all',
+                    attackType === type.id
+                      ? 'border-burp-accent bg-burp-selected text-burp-text-bright'
+                      : 'border-burp-border bg-burp-bg text-burp-text hover:border-burp-accent/50'
+                  )}
+                >
+                  <div className="font-semibold text-xs mb-1">{type.name}</div>
+                  <div className="text-xs text-burp-text-muted leading-tight">{type.description}</div>
+                </button>
+              ))}
+            </div>
+            <div className="p-3 border-t border-burp-border shrink-0">
+              <button
+                onClick={handleStartAttack}
+                className="burp-btn-accent w-full flex items-center justify-center gap-2 py-2 text-sm font-semibold"
+              >
+                <Play size={14} />
+                Start Attack
+              </button>
+            </div>
+          </>
+        )}
+
+        {rightTab === 'inspector' && (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <InspectorView
+              method={parsedRequest.method}
+              url={parsedRequest.url}
+              protocol="HTTP/1.1"
+              headers={parsedRequest.headers}
+              body={parsedRequest.body}
+            />
+          </div>
+        )}
       </div>
 
       {contextMenu && (

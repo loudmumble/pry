@@ -20,17 +20,12 @@ type InterceptSubTab = 'request' | 'response'
 
 function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
-  if (typeof bodyBytes === 'string') return bodyBytes
   if (Array.isArray(bodyBytes)) {
     if (bodyBytes.length === 0) return ''
-    return new TextDecoder().decode(new Uint8Array(bodyBytes))
+    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes as number[]))
   }
-  return ''
-}
-
-function decodeResponseBody(bodyBytes: unknown): string {
-  if (!bodyBytes) return ''
   if (typeof bodyBytes === 'string') {
+    // Try base64 decode (Wails API encodes []byte as base64); fall back to plain string.
     try {
       const binaryStr = atob(bodyBytes)
       const bytes = new Uint8Array(binaryStr.length)
@@ -40,12 +35,11 @@ function decodeResponseBody(bodyBytes: unknown): string {
       return bodyBytes
     }
   }
-  if (Array.isArray(bodyBytes)) {
-    if (bodyBytes.length === 0) return ''
-    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes))
-  }
   return ''
 }
+
+// decodeResponseBody is the same — kept for clarity at call sites.
+const decodeResponseBody = decodeBody
 
 interface InterceptContextState {
   x: number

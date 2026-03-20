@@ -40,10 +40,19 @@ function formatBytes(n: number): string {
 
 function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
-  if (typeof bodyBytes === 'string') return bodyBytes
   if (Array.isArray(bodyBytes)) {
     if (bodyBytes.length === 0) return ''
-    return new TextDecoder().decode(new Uint8Array(bodyBytes))
+    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes as number[]))
+  }
+  if (typeof bodyBytes === 'string') {
+    try {
+      const binaryStr = atob(bodyBytes)
+      const bytes = new Uint8Array(binaryStr.length)
+      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+    } catch {
+      return bodyBytes
+    }
   }
   return ''
 }
@@ -135,7 +144,7 @@ export function HttpHistory() {
     if (bodySearch) {
       const lower = bodySearch.toLowerCase()
       result = result.filter(e => {
-        const body = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(e.response_body || []))
+        const body = decodeBody(e.response_body)
         return body.toLowerCase().includes(lower)
       })
     }
