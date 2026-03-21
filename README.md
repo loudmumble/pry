@@ -12,7 +12,7 @@ Builds the GUI (primary) and CLI (secondary) in a single run. Auto-detects your 
 ./install.sh
 ```
 
-Requires Go 1.24+. Supports Arch/Manjaro/EndeavourOS and Debian/Ubuntu/Kali/Parrot.
+Requires Go 1.25+. Supports Arch/Manjaro/EndeavourOS and Debian/Ubuntu/Kali/Parrot.
 
 Outputs:
 - `build/proteus-gui` — desktop application (primary)
@@ -20,57 +20,170 @@ Outputs:
 
 ---
 
-### GUI (React + Wails Desktop App) — primary build
-
-The GUI is a modern, dark-themed React + Tailwind frontend bundled into a native desktop application using Wails. It provides full visual parity with enterprise web proxies.
+### Manual build — Arch / Manjaro / EndeavourOS
 
 > **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below or `install.sh`.
 
-**System dependencies (one-time):**
-
-| Distro | Command |
-|--------|---------|
-| Arch / Manjaro / EndeavourOS | `sudo pacman -S --needed webkit2gtk-4.1 gtk3 base-devel nss` |
-| Debian / Ubuntu (older, pre-24.04) | `sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev` |
-| Kali / Ubuntu 24.04+ | `sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev` |
-
-> **Note**: `libwebkit2gtk-4.0-dev` is not available on Kali or Ubuntu 24.04+. Use `libwebkit2gtk-4.1-dev` on those systems. `install.sh` and `make install-gui-deps` detect this automatically.
+**1. Install prerequisites**
 
 ```bash
-# Install Wails CLI (pin to v2.11.0)
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+# Go 1.25+
+sudo pacman -S --needed go
 
-# Build frontend + GUI binary
-cd gui/frontend && npm install && npm run build
+# Node.js (for frontend)
+sudo pacman -S --needed nodejs npm
 
-# Debian/Ubuntu (webkit2gtk-4.0 available)
-cd ../.. && cd gui && go build -tags "desktop,production" -ldflags "-s -w" -o ../build/proteus-gui .
-
-# Kali/Ubuntu 24.04+ / Arch (webkit2gtk-4.1 only)
-cd ../.. && cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/proteus-gui .
-
-# Or use Make (auto-detects webkit version and distro)
-make build-gui
+# GTK3 + WebKit system deps (webkit2gtk-4.1 required on Arch — 4.0 is not available)
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 base-devel nss
 ```
 
-### CLI (fully static, no system deps) — secondary build
+**2. Install Wails CLI**
 
 ```bash
-# Quick build
-CGO_ENABLED=0 go build -o build/proteus .
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+```
 
-# Using Make
-make build-local        # Current OS
-make build-linux        # Cross-compile Linux amd64/arm64
-make build-darwin       # Cross-compile Darwin amd64/arm64
+**3. Build frontend**
+
+```bash
+cd gui/frontend && npm install && npm run build && cd ../..
+```
+
+**4. Build GUI binary** (webkit2_41 tag required on Arch)
+
+```bash
+cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/proteus-gui . && cd ..
+```
+
+**5. Build CLI** (fully static, no GTK needed)
+
+```bash
+CGO_ENABLED=0 go build -ldflags "-s -w" -o build/proteus .
+```
+
+**6. Verify**
+
+```bash
+./build/proteus-gui &
+./build/proteus --version
+```
+
+---
+
+### Manual build — Debian / Ubuntu (before 24.04) / older Kali
+
+> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below or `install.sh`.
+
+**1. Install prerequisites**
+
+```bash
+# Go 1.25+ (download from https://go.dev/dl/ or use your distro package)
+# Verify: go version
+
+# Node.js 20+
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt install -y nodejs
+
+# GTK3 + WebKit system deps (webkit2gtk-4.0 available on Debian 12 / Ubuntu 22.04 and earlier)
+sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev
+```
+
+**2. Install Wails CLI**
+
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+```
+
+**3. Build frontend**
+
+```bash
+cd gui/frontend && npm install && npm run build && cd ../..
+```
+
+**4. Build GUI binary** (no webkit2_41 tag needed when 4.0 is available)
+
+```bash
+cd gui && go build -tags "desktop,production" -ldflags "-s -w" -o ../build/proteus-gui . && cd ..
+```
+
+**5. Build CLI** (fully static, no GTK needed)
+
+```bash
+CGO_ENABLED=0 go build -ldflags "-s -w" -o build/proteus .
+```
+
+**6. Verify**
+
+```bash
+./build/proteus-gui &
+./build/proteus --version
+```
+
+---
+
+### Manual build — Kali (2024+) / Ubuntu 24.04+ (webkit2gtk-4.0 not available)
+
+> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below or `install.sh`.
+
+> Check which webkit is available: `apt-cache show libwebkit2gtk-4.0-dev 2>/dev/null && echo "4.0 available" || echo "use 4.1"`
+
+**1. Install prerequisites**
+
+```bash
+# Go 1.25+ (download from https://go.dev/dl/ or use your distro package)
+# Verify: go version
+
+# Node.js 20+
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt install -y nodejs
+
+# GTK3 + WebKit system deps (webkit2gtk-4.0 is gone on Kali 2024+ and Ubuntu 24.04+, use 4.1)
+sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+```
+
+**2. Install Wails CLI**
+
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+```
+
+**3. Build frontend**
+
+```bash
+cd gui/frontend && npm install && npm run build && cd ../..
+```
+
+**4. Build GUI binary** (webkit2_41 tag required)
+
+```bash
+cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/proteus-gui . && cd ..
+```
+
+**5. Build CLI** (fully static, no GTK needed)
+
+```bash
+CGO_ENABLED=0 go build -ldflags "-s -w" -o build/proteus .
+```
+
+**6. Verify**
+
+```bash
+./build/proteus-gui &
+./build/proteus --version
+```
+
+---
+
+### Make targets (auto-detects webkit version and distro)
+
+```bash
+make build-gui          # GUI (auto-detects webkit version)
+make build-local        # CLI, current OS
+make build-linux        # Cross-compile CLI: Linux amd64/arm64
+make build-darwin       # Cross-compile CLI: Darwin amd64/arm64
+make all                # GUI first, then CLI
 make test               # Run all tests
 make clean              # Remove build artifacts
-```
-
-### Build both (GUI first, then CLI)
-
-```bash
-make all
 ```
 
 Features include:
