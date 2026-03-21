@@ -297,7 +297,7 @@ function buildPayloadList(set: PayloadSet): string[] {
  * Marks: query string params, URL-encoded POST body params, JSON values (leaf strings),
  * Cookie header values. Uses §value§ notation.
  */
-function autoMarkPositions(raw: string): string {
+export function autoMarkPositions(raw: string): string {
   const lines = raw.split(/\r?\n/)
   const headerEnd = lines.findIndex((l) => l.trim() === '')
   const headerLines = headerEnd >= 0 ? lines.slice(0, headerEnd) : lines

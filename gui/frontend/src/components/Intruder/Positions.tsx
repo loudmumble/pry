@@ -1,12 +1,11 @@
 import { useState, useRef, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import { Play, Wand2, X, Plus } from 'lucide-react'
-import { useIntruderStore } from '../../store/intruderStore'
+import { useIntruderStore, autoMarkPositions } from '../../store/intruderStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
-import { GetIntruderPositions } from '../../../wailsjs/go/main/App'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection } from '../../utils/contextMenuItems'
 
 type AttackType = 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
@@ -36,7 +35,6 @@ const attackTypes: { id: AttackType; name: string; description: string }[] = [
 
 export function Positions() {
   const { template, setTemplate, attackType, setAttackType, startAttack, setActiveTab, syncPayloadSetCount } = useIntruderStore()
-  const [autoMarking, setAutoMarking] = useState(false)
   const editorSelectionRef = useRef<{ start: number; end: number } | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [rightTab, setRightTab] = useState<'type' | 'inspector'>('type')
@@ -64,26 +62,11 @@ export function Positions() {
     ]
   }, [template])
 
-  const handleAutoMark = async () => {
-    setAutoMarking(true)
-    try {
-      const positions = await GetIntruderPositions(template)
-      let result = template
-      for (const pos of [...positions].reverse()) {
-        result =
-          result.substring(0, pos.Index) +
-          '§' +
-          pos.Name +
-          '§' +
-          result.substring(pos.Index + pos.FullMatch.length)
-      }
-      setTemplate(result)
-      updatePositionCount(result)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setAutoMarking(false)
-    }
+  const handleAutoMark = () => {
+    // Client-side auto-detection: marks query params, POST body, cookies, JSON values
+    const marked = autoMarkPositions(template)
+    setTemplate(marked)
+    updatePositionCount(marked)
   }
 
   const handleClearMarkers = () => {
@@ -139,11 +122,11 @@ export function Positions() {
           </span>
           <button
             onClick={handleAutoMark}
-            disabled={autoMarking}
+            disabled={false}
             className="burp-btn flex items-center gap-1.5 text-xs py-1 disabled:opacity-60"
           >
             <Wand2 size={12} />
-            {autoMarking ? 'Marking...' : 'Auto §'}
+            'Auto §'
           </button>
           <button
             onClick={handleAddMarker}

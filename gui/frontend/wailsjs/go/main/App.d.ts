@@ -116,6 +116,8 @@ export function StopProxy():Promise<void>;
 
 export function TestScope(arg1:string):Promise<boolean>;
 
+export function SaveBCheck(arg1:string,arg2:string):Promise<void>;
+
 export function ToggleBCheck(arg1:string,arg2:boolean):Promise<void>;
 
 export function ToggleExtension(arg1:string,arg2:boolean):Promise<void>;

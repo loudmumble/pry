@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Upload, FolderOpen, CheckCircle, RefreshCw, Plus, Save, X } from 'lucide-react'
-import { GetBChecks, ImportBCheckFiles, ImportBCheckDir, ToggleBCheck, DeleteBCheck } from '../../../wailsjs/go/main/App'
+import { GetBChecks, ImportBCheckFiles, ImportBCheckDir, SaveBCheck, ToggleBCheck, DeleteBCheck } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
 import clsx from 'clsx'
 
@@ -124,8 +124,8 @@ export function BChecks() {
       return
     }
     try {
-      const w = window as unknown as { go: { main: { App: { SaveBCheck: (name: string, content: string) => Promise<void> } } } }
-      await w.go.main.App.SaveBCheck(editName.trim(), editContent)
+      // Use proper Wails binding
+      await SaveBCheck(editName.trim(), editContent)
       addToast('BCheck saved', 'success')
       setEditing(false)
       setEditName('Custom Check')

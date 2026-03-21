@@ -222,6 +222,10 @@ export function TestScope(arg1) {
   return window['go']['main']['App']['TestScope'](arg1);
 }
 
+export function SaveBCheck(arg1, arg2) {
+  return window['go']['main']['App']['SaveBCheck'](arg1, arg2);
+}
+
 export function ToggleBCheck(arg1, arg2) {
   return window['go']['main']['App']['ToggleBCheck'](arg1, arg2);
 }
