@@ -1,5 +1,6 @@
 .PHONY: build build-local build-linux build-darwin build-gui build-gui-linux \
-        build-frontend install-gui-deps install test clean all
+        build-frontend install-gui-deps install-gui-deps-arch install-gui-deps-apt \
+        install test clean all
 
 BINARY_NAME  := proteus
 GUI_NAME     := proteus-gui
@@ -69,18 +70,31 @@ install-wails:
 	go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
 	@echo "Run: cd gui && \$$(go env GOPATH)/bin/wails build"
 
-# Install Linux GTK/WebKit system dependencies (auto-detects available version)
+# Install Linux GTK/WebKit system dependencies (auto-detects distro + available webkit version)
 install-gui-deps:
-	@if ! command -v apt-get >/dev/null 2>&1; then \
-		echo "Error: install-gui-deps requires apt (Debian/Ubuntu/Kali). Install GTK3+WebKit2GTK manually."; \
+	@if command -v pacman >/dev/null 2>&1; then \
+		echo "Arch-family detected — running install-gui-deps-arch"; \
+		$(MAKE) install-gui-deps-arch; \
+	elif command -v apt-get >/dev/null 2>&1; then \
+		echo "Debian-family detected — running install-gui-deps-apt"; \
+		$(MAKE) install-gui-deps-apt; \
+	else \
+		echo "Error: unsupported package manager. Install libgtk-3-dev + webkit2gtk manually."; \
 		exit 1; \
 	fi
+
+# Arch/Manjaro/EndeavourOS system deps for GUI
+install-gui-deps-arch:
+	sudo pacman -S --needed webkit2gtk-4.1 gtk3 base-devel nss
+
+# Debian/Ubuntu/Kali system deps for GUI (auto-selects 4.0 vs 4.1)
+install-gui-deps-apt:
 	@if apt-cache show libwebkit2gtk-4.0-dev >/dev/null 2>&1; then \
 		echo "Installing webkit2gtk-4.0-dev..."; \
-		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev; \
+		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev; \
 	else \
 		echo "webkit2gtk-4.0 not available — installing 4.1 (Kali/Ubuntu 24+)..."; \
-		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev; \
+		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev; \
 	fi
 
 # Install CLI binary to system PATH
@@ -88,8 +102,8 @@ install: build-local
 	install -m 755 $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/$(BINARY_NAME)
 	@echo "Installed: /usr/local/bin/$(BINARY_NAME)"
 
-# Build both CLI and GUI
-all: build-local build-gui
+# Build GUI (primary) then CLI (secondary)
+all: build-gui build-local
 
 # ─────────────────────────────────────────────
 # Test + clean

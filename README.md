@@ -4,7 +4,56 @@ Web testing proxy with HTTP/HTTPS interception, request repeating, encoding/deco
 
 ## Build
 
-### CLI (fully static, no system deps)
+### Quick install (recommended)
+
+Builds the GUI (primary) and CLI (secondary) in a single run. Auto-detects your distro and installs all required system dependencies.
+
+```bash
+./install.sh
+```
+
+Requires Go 1.24+. Supports Arch/Manjaro/EndeavourOS and Debian/Ubuntu/Kali/Parrot.
+
+Outputs:
+- `build/proteus-gui` — desktop application (primary)
+- `build/proteus`     — CLI static binary (secondary)
+
+---
+
+### GUI (React + Wails Desktop App) — primary build
+
+The GUI is a modern, dark-themed React + Tailwind frontend bundled into a native desktop application using Wails. It provides full visual parity with enterprise web proxies.
+
+> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below or `install.sh`.
+
+**System dependencies (one-time):**
+
+| Distro | Command |
+|--------|---------|
+| Arch / Manjaro / EndeavourOS | `sudo pacman -S --needed webkit2gtk-4.1 gtk3 base-devel nss` |
+| Debian / Ubuntu (older, pre-24.04) | `sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev` |
+| Kali / Ubuntu 24.04+ | `sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev` |
+
+> **Note**: `libwebkit2gtk-4.0-dev` is not available on Kali or Ubuntu 24.04+. Use `libwebkit2gtk-4.1-dev` on those systems. `install.sh` and `make install-gui-deps` detect this automatically.
+
+```bash
+# Install Wails CLI (pin to v2.11.0)
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+
+# Build frontend + GUI binary
+cd gui/frontend && npm install && npm run build
+
+# Debian/Ubuntu (webkit2gtk-4.0 available)
+cd ../.. && cd gui && go build -tags "desktop,production" -ldflags "-s -w" -o ../build/proteus-gui .
+
+# Kali/Ubuntu 24.04+ / Arch (webkit2gtk-4.1 only)
+cd ../.. && cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/proteus-gui .
+
+# Or use Make (auto-detects webkit version and distro)
+make build-gui
+```
+
+### CLI (fully static, no system deps) — secondary build
 
 ```bash
 # Quick build
@@ -18,24 +67,10 @@ make test               # Run all tests
 make clean              # Remove build artifacts
 ```
 
-Requires Go 1.24+.
-
-### GUI (React + Wails Desktop App)
-
-The GUI is a modern, dark-themed React + Tailwind frontend bundled into a native desktop application using Wails. It provides full visual parity with enterprise web proxies.
-
-> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below.
+### Build both (GUI first, then CLI)
 
 ```bash
-# Install Linux system dependencies (Debian/Kali/Ubuntu only, one-time)
-sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev
-
-# Build GUI (builds frontend then Go binary)
-cd gui/frontend && npm install && npm run build  
-cd .. && $(go env GOPATH)/bin/wails build
-
-# Run
-./build/bin/gui
+make all
 ```
 
 Features include:
