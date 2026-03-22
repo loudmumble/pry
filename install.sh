@@ -232,8 +232,28 @@ else
     die "CLI binary failed to execute. Check build output."
 fi
 
-# ─── Step 10: Print summary ───────────────────────────────────────────────────
-GUI_SIZE="$(du -sh "$GUI_BIN" | cut -f1)"
+# ─── Step 10: Create Wayland-first launcher ──────────────────────────────────
+step "Creating Wayland-first launcher for GUI"
+
+GUI_BIN_REAL="${BUILD_DIR}/proteus-gui.bin"
+mv "${GUI_BIN}" "${GUI_BIN_REAL}"
+
+cat > "${GUI_BIN}" << 'WRAPPER'
+#!/usr/bin/env bash
+# Proteus GUI — Wayland-first launcher
+# GDK_BACKEND=wayland,x11  → Wayland with X11 fallback
+# WEBKIT_DISABLE_DMABUF_RENDERER=1 → compatibility fix for WebKit on some Wayland setups
+export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$SCRIPT_DIR/proteus-gui.bin" "$@"
+WRAPPER
+
+chmod +x "${GUI_BIN}"
+ok "Wayland-first launcher: build/proteus-gui (wraps build/proteus-gui.bin)"
+
+# ─── Step 11: Print summary ───────────────────────────────────────────────────
+GUI_SIZE="$(du -sh "$GUI_BIN_REAL" | cut -f1)"
 CLI_SIZE="$(du -sh "$CLI_BIN" | cut -f1)"
 
 echo ""
@@ -242,6 +262,6 @@ echo ""
 echo -e "  ${GREEN}✓ proteus-gui${RESET}  → ${BOLD}build/proteus-gui${RESET}  (${GUI_SIZE})  ${CYAN}[GUI — desktop application]${RESET}"
 echo -e "  ${GREEN}✓ proteus     ${RESET} → ${BOLD}build/proteus    ${RESET}  (${CLI_SIZE})  ${CYAN}[CLI — static binary, no deps]${RESET}"
 echo ""
-echo -e "  Run the GUI:  ${BOLD}./build/proteus-gui${RESET}"
+echo -e "  Run the GUI:  ${BOLD}./build/proteus-gui${RESET}  (Wayland-first; wraps ./build/proteus-gui.bin)"
 echo -e "  Run the CLI:  ${BOLD}./build/proteus --help${RESET}"
 echo ""
