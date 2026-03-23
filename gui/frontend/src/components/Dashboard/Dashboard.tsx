@@ -1,5 +1,5 @@
 import { useMemo, useEffect, useState } from 'react'
-import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, XCircle, Trash2, FolderOpen, FolderPlus, Save, X, Bell, CheckCheck, ChevronDown, ChevronRight, ExternalLink, ShieldAlert, AlertCircle } from 'lucide-react'
+import { Shield, Activity, ScanSearch, Puzzle, RotateCcw, Play, Search, AlertTriangle, Info, Trash2, FolderOpen, FolderPlus, X, Bell, CheckCheck, ChevronDown, ChevronRight, ExternalLink, ShieldAlert, AlertCircle } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useExtensionStore } from '../../store/extensionStore'

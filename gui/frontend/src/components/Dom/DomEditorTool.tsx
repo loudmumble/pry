@@ -10,8 +10,6 @@ import {
   Search,
   ToggleLeft,
   ToggleRight,
-  ChevronDown,
-  ChevronUp,
   ChevronRight,
   Copy,
   AlertTriangle,
@@ -45,8 +43,6 @@ import {
   DomDeleteRule,
   DomToggleRule,
   DomGetPresets,
-  DomApplyRules,
-  DomDetectInjectionPoints,
   DomAddPreset,
 } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
@@ -73,14 +69,6 @@ interface DomPreset {
   payload: string
   position: string
   description: string
-}
-
-interface DomInjectionPoint {
-  type: string
-  location: string
-  parameter: string
-  evidence: string
-  confidence: string
 }
 
 const RULE_TYPES = [
@@ -125,12 +113,6 @@ const ACTION_LABELS: Record<ActionType, string> = {
   replace_action: 'Replace Action',
   replace: 'Replace',
   remove: 'Remove',
-}
-
-const CONFIDENCE_COLORS: Record<string, string> = {
-  high: 'text-burp-method-delete',
-  medium: 'text-yellow-400',
-  low: 'text-burp-text-muted',
 }
 
 interface RuleFormState {

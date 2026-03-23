@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import {
-  Search, ScanSearch, ExternalLink, FileCode, ChevronRight, ChevronDown,
+  Search, ScanSearch, ExternalLink, ChevronRight, ChevronDown,
   Play, Pause, Square, Download, Clock, Terminal, Send, Brain,
-  Copy, Plus, Trash2, Shield, AlertTriangle, AlertCircle, Info,
-  Zap, Check, X, Activity,
+  Copy, Trash2, Shield, AlertTriangle,
+  Check, X, Activity,
 } from 'lucide-react'
 import { useScannerStore } from '../../store/scannerStore'
 import type { ScanTask } from '../../store/scannerStore'
@@ -1035,7 +1035,6 @@ export function ScannerTool() {
     fetchProfiles,
     scanQueue,
     removeScanTask,
-    clearCompletedScans,
     queueScan,
   } = useScannerStore()
 

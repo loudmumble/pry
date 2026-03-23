@@ -13,14 +13,12 @@ import {
   Columns,
   Puzzle,
   ScrollText,
-  FolderOpen,
   Settings,
   Network,
   Workflow,
   ClipboardCheck,
   FileBarChart,
   Radio,
-  Bell,
   Brain,
 } from 'lucide-react'
 import { useAlertStore } from '../../store/alertStore'

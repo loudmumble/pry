@@ -26,10 +26,6 @@ import { useTrackerStore } from '../../store/trackerStore'
 
 const PROVIDERS = ['ollama', 'anthropic', 'openai', 'google', 'custom'] as const
 
-function generateId(): string {
-  return crypto.randomUUID()
-}
-
 function buildScannerContext(): string {
   const findings = useScannerStore.getState().findings
   if (findings.length === 0) return ''

@@ -31,7 +31,6 @@ import {
   copyAsPython,
   copyAsFfuf,
   copyAsGobuster,
-  copyAsSqlmap,
   copyAsDirsearch,
   writeClipboard,
 } from './copyAs'
@@ -51,22 +50,41 @@ export function clipboardSection(): ContextMenuItem[] {
     {
       label: 'Cut',
       icon: <Scissors size={12} />,
-      action: () => { document.execCommand('cut') },
+      action: async () => {
+        const selection = window.getSelection()?.toString() ?? ''
+        if (selection) await navigator.clipboard.writeText(selection)
+      },
     },
     {
       label: 'Copy',
       icon: <Copy size={12} />,
-      action: () => { document.execCommand('copy') },
+      action: async () => {
+        const selection = window.getSelection()?.toString() ?? ''
+        if (selection) await navigator.clipboard.writeText(selection)
+      },
     },
     {
       label: 'Paste',
       icon: <Clipboard size={12} />,
-      action: () => { document.execCommand('paste') },
+      action: async () => {
+        const text = await navigator.clipboard.readText()
+        const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+        if (el && 'value' in el) {
+          const start = el.selectionStart ?? el.value.length
+          const end = el.selectionEnd ?? el.value.length
+          el.value = el.value.slice(0, start) + text + el.value.slice(end)
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+      },
     },
     {
       label: 'Select All',
       icon: <AlignJustify size={12} />,
-      action: () => { document.execCommand('selectAll') },
+      action: () => {
+        const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+        if (el && 'select' in el) el.select()
+        else window.getSelection()?.selectAllChildren(document.body)
+      },
     },
   ]
 }
