@@ -477,6 +477,21 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 					runtime.EventsEmit(a.ctx, "scanner:finding", f)
 					a.importFindingToTracker(f)
 				}
+
+				// Run BChecks against every proxied request
+				for _, check := range a.bchecks {
+					res := bcheck.RunCheck(check, e.URL, e.Method, string(e.RequestBody), reqHeaders)
+					for _, issue := range res.Issues {
+						f := scanner.Finding{
+							CheckName:   res.CheckName,
+							Severity:    scanner.Severity(issue.Severity),
+							URL:         e.URL,
+							Description: issue.Detail,
+						}
+						runtime.EventsEmit(a.ctx, "scanner:finding", f)
+						a.importFindingToTracker(f)
+					}
+				}
 			}(entry)
 		}
 	})

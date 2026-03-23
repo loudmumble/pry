@@ -17,7 +17,8 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, extractContentType, detectRawRequestLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
 import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, convertSelectionSubmenu,
+  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
+  openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu,
 } from '../../utils/contextMenuItems'
 
 export function Results() {
@@ -65,6 +66,9 @@ export function Results() {
       ...sendToSection(rawReq, url, method),
       sep(),
       ...scanSection(url),
+      extensionsSubmenu(url, rawReq),
+      openInBrowserItem(url),
+      openInDomEditorItem(url),
       sep(),
       convertSelectionSubmenu(),
     ]

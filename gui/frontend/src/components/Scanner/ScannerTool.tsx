@@ -19,7 +19,8 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, openInBrowserItem,
+  clipboardSection, sep, copyAsSubmenu, sendToSection,
+  openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
 } from '../../utils/contextMenuItems'
 import { writeClipboard, copyAsCurl } from '../../utils/copyAs'
 import { scanner } from '../../../wailsjs/go/models'
@@ -1064,7 +1065,9 @@ export function ScannerTool() {
       sep(),
       ...sendToSection(rawReq, finding.url, 'GET'),
       sep(),
+      extensionsSubmenu(finding.url, rawReq),
       openInBrowserItem(finding.url),
+      openInDomEditorItem(finding.url),
     ]
   }, [])
 
@@ -1313,11 +1316,17 @@ export function ScannerTool() {
                   </option>
                 ))}
               </select>
-              {selectedProfile && (
-                <p className="text-[10px] text-burp-text-muted mt-0.5">
-                  {profiles.find((p) => p.Name === selectedProfile)?.Description ?? ''}
-                </p>
-              )}
+              {selectedProfile && (() => {
+                const desc = PROFILE_DESCRIPTIONS[selectedProfile.toLowerCase()] ?? DEFAULT_PROFILE_DESC
+                return (
+                  <div className="text-[10px] text-burp-text-muted mt-1 space-y-0.5 bg-burp-sidebar border border-burp-border rounded p-2">
+                    <div className="font-semibold text-burp-text-bright">{desc.summary}</div>
+                    <div><span className="text-burp-accent">Checks: </span>{desc.checks}</div>
+                    <div><span className="text-burp-accent">Speed: </span>{desc.speed}</div>
+                    <div><span className="text-burp-accent">Use for: </span>{desc.use}</div>
+                  </div>
+                )
+              })()}
             </div>
           )}
 

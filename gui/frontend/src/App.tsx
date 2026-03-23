@@ -5,6 +5,7 @@ import { useScannerStore } from './store/scannerStore'
 import { useExtensionStore } from './store/extensionStore'
 import { useIntruderStore } from './store/intruderStore'
 import type { IntruderResult } from './store/intruderStore'
+import { useBambdaStore } from './store/bambdaStore'
 import { setupErrorWatchers } from './store/errorWatcher'
 import { useAlertStore } from './store/alertStore'
 import { useToastStore } from './store/toastStore'
@@ -65,6 +66,39 @@ export function App() {
           addHistoryEntry(d.entry)
           const cur = useProxyStore.getState().status
           setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })
+
+          // Evaluate enabled bambdas — highlight matching entries in HTTP history
+          // NOTE: Function() is intentional — bambdas are user-authored JS filter scripts
+          if (d.entry.id) {
+            const { bambdas } = useBambdaStore.getState()
+            const active = bambdas.filter((b) => b.enabled)
+            if (active.length > 0) {
+              const req = {
+                url: d.entry.url,
+                method: d.entry.method,
+                headers: d.entry.request_headers ?? {},
+                body: String(d.entry.request_body ?? ''),
+              }
+              const resp = {
+                status: d.entry.response_status ?? 0,
+                headers: d.entry.response_headers ?? {},
+                body: String(d.entry.response_body ?? ''),
+              }
+              for (const bambda of active) {
+                try {
+                  // eslint-disable-next-line no-new-func
+                  const fn = Function('request', 'response',
+                    bambda.code + "\nreturn typeof bambda === 'function' ? bambda(request, response) : false;")
+                  if (fn(req, resp) === true) {
+                    useProxyStore.getState().setAnnotation(d.entry.id, 'yellow', undefined)
+                    break
+                  }
+                } catch {
+                  // Malformed bambda code — skip silently
+                }
+              }
+            }
+          }
         }
       }))
 

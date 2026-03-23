@@ -10,7 +10,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
   x: number
@@ -168,7 +168,9 @@ export function RepeaterTool() {
       ...sendToSection(tab.rawRequest, url, parsed.method),
       sep(),
       ...scanSection(url),
+      extensionsSubmenu(url, tab.rawRequest),
       openInBrowserItem(url),
+      openInDomEditorItem(url),
       sep(),
       convertSelectionSubmenu(),
       engagementToolsSubmenu(url),
