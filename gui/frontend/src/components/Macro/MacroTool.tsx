@@ -266,7 +266,7 @@ interface SavedMacroLibrary {
   [name: string]: Macro
 }
 
-const MACRO_STORAGE_KEY = 'proteus-macros'
+const MACRO_STORAGE_KEY = 'pry-macros'
 
 function loadMacroLibrary(): SavedMacroLibrary {
   try {

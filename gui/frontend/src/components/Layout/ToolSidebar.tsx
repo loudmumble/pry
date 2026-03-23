@@ -121,14 +121,14 @@ export function ToolSidebar({ activeTool, onSelect }: Props) {
           onClick={() => onSelect(tool.id)}
           title={tool.label}
           className={clsx(
-            'relative flex flex-col items-center justify-center h-12 w-full transition-all group',
+            'relative flex flex-col items-center justify-center h-12 w-full transition-all duration-150 group',
             activeTool === tool.id
-              ? 'text-burp-accent bg-burp-selected'
+              ? 'text-burp-accent sidebar-item-active'
               : 'text-burp-text-muted hover:text-burp-text hover:bg-burp-selected/50'
           )}
         >
           {activeTool === tool.id && (
-            <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-burp-accent" />
+            <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-burp-accent rounded-r-sm" />
           )}
           {tool.icon}
           <span className="text-[9px] mt-0.5 font-medium tracking-wide">{tool.label}</span>

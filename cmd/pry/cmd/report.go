@@ -33,10 +33,10 @@ from tracked issues.`,
 var reportGenerateCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate a vulnerability report",
-	Example: `  proteus report generate --title "Security Assessment" --author "Proteus" --output report.html
-  proteus report generate --format json --output report.json
-  proteus report generate --format csv --output findings.csv
-  proteus report generate --title "Q1 Pentest" --target example.com --output report.html`,
+	Example: `  pry report generate --title "Security Assessment" --author "pry" --output report.html
+  pry report generate --format json --output report.json
+  pry report generate --format csv --output findings.csv
+  pry report generate --title "Q1 Pentest" --target example.com --output report.html`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if reportFlags.output == "" {
 			return fmt.Errorf("--output is required")
@@ -94,7 +94,7 @@ var reportGenerateCmd = &cobra.Command{
 				Statistics: stats,
 			}
 			if data.Config.Title == "" {
-				data.Config.Title = "Proteus Security Assessment Report"
+				data.Config.Title = "pry Security Assessment Report"
 			}
 
 			output, err = report.GenerateHTML(data)
@@ -115,7 +115,7 @@ var reportGenerateCmd = &cobra.Command{
 				Statistics: stats,
 			}
 			if data.Config.Title == "" {
-				data.Config.Title = "Proteus Security Assessment Report"
+				data.Config.Title = "pry Security Assessment Report"
 			}
 
 			output, err = report.GenerateJSON(data)

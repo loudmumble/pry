@@ -210,7 +210,7 @@ function ConfigPanel({
   const [apiKey, setApiKey] = useState(existing?.api_key ?? '')
   const [model, setModel] = useState(existing?.model ?? '')
   const [systemPrompt, setSystemPrompt] = useState(
-    config?.system_prompt ?? 'You are Proteus AI, a security analysis assistant integrated into a web application testing proxy. Provide actionable security insights, exploitation guidance, and remediation advice.'
+    config?.system_prompt ?? 'You are pry AI, a security analysis assistant integrated into a web application testing proxy. Provide actionable security insights, exploitation guidance, and remediation advice.'
   )
 
   useEffect(() => {
@@ -219,7 +219,7 @@ function ConfigPanel({
     setApiKey(p?.api_key ?? '')
     setModel(p?.model ?? '')
     setSystemPrompt(
-      config?.system_prompt ?? 'You are Proteus AI, a security analysis assistant integrated into a web application testing proxy. Provide actionable security insights, exploitation guidance, and remediation advice.'
+      config?.system_prompt ?? 'You are pry AI, a security analysis assistant integrated into a web application testing proxy. Provide actionable security insights, exploitation guidance, and remediation advice.'
     )
   }, [config, selectedProvider])
 
@@ -349,7 +349,7 @@ function MessageBubble({
         {!isUser && (
           <div className="flex items-center gap-1 mb-1">
             <Brain size={12} className="text-burp-accent" />
-            <span className="text-[10px] font-semibold text-burp-accent">Proteus AI</span>
+            <span className="text-[10px] font-semibold text-burp-accent">pry AI</span>
           </div>
         )}
         {context && <ContextAttachment context={context} />}
@@ -376,7 +376,7 @@ function StreamingBubble({ content }: { content: string }) {
       <div className="max-w-[85%] px-3 py-2 rounded-lg bg-burp-panel border border-burp-border text-[13px] leading-relaxed text-burp-text">
         <div className="flex items-center gap-1 mb-1">
           <Brain size={12} className="text-burp-accent" />
-          <span className="text-[10px] font-semibold text-burp-accent">Proteus AI</span>
+          <span className="text-[10px] font-semibold text-burp-accent">pry AI</span>
         </div>
         <div className="whitespace-pre-wrap break-words">
           {content ? renderMarkdown(content) : null}
@@ -784,7 +784,7 @@ export function AiTool() {
         {messages.length === 0 && !streaming && (
           <div className="flex flex-col items-center justify-center h-full text-center">
             <Sparkles size={40} className="text-burp-border mb-3" />
-            <p className="text-sm text-burp-text-muted mb-1">Proteus AI Security Agent</p>
+            <p className="text-sm text-burp-text-muted mb-1">pry AI Security Agent</p>
             <p className="text-xs text-burp-text-muted/60 max-w-sm mb-4">
               Ask about scan findings, exploitation techniques, request analysis, or security best practices.
             </p>
@@ -873,7 +873,7 @@ export function AiTool() {
             onChange={(e) => setInput(e.target.value)}
             onInput={handleTextareaInput}
             onKeyDown={handleKeyDown}
-            placeholder="Ask Proteus AI..."
+            placeholder="Ask pry AI..."
             rows={1}
             className="burp-input flex-1 text-xs px-3 py-2 resize-none max-h-[120px] leading-relaxed"
           />

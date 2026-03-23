@@ -219,7 +219,7 @@ export function TitleBar() {
       {/* Logo */}
       <div className="flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <Shield size={18} className="text-burp-accent" />
-        <span className="text-burp-accent font-bold text-sm tracking-wider">PROTEUS</span>
+        <span className="text-burp-accent font-bold text-sm tracking-wider">pry</span>
       </div>
 
       <div className="w-px h-5 bg-burp-border" />
@@ -299,8 +299,8 @@ export function TitleBar() {
         <div className="flex items-center gap-1.5">
           <div
             className={clsx(
-              'w-2 h-2 rounded-full',
-              status?.running ? 'bg-green-400 shadow-[0_0_6px_rgba(74,222,128,0.8)]' : 'bg-red-500'
+              'w-2 h-2 rounded-full transition-colors duration-300',
+              status?.running ? 'bg-green-400 status-dot-running' : 'bg-red-500/80'
             )}
           />
           <span className="text-xs text-burp-text-muted">

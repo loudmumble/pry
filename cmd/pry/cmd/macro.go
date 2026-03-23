@@ -34,13 +34,13 @@ var macroRunCmd = &cobra.Command{
 	Short: "Execute a saved macro",
 	Long:  "Load a macro from a JSON file and execute all steps in sequence, displaying extraction values and validation results.",
 	Example: `  # Run a login macro
-  proteus macro run --file login.json
+  pry macro run --file login.json
 
   # Run with verbose output showing full request/response
-  proteus macro run --file login.json --verbose
+  pry macro run --file login.json --verbose
 
   # Run with JSON output for scripting
-  proteus macro run --file login.json --json`,
+  pry macro run --file login.json --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if macroFile == "" {
 			return fmt.Errorf("--file is required")
@@ -156,8 +156,8 @@ var macroValidateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Validate a macro JSON file",
 	Long:  "Check a macro file for configuration errors without executing it.",
-	Example: `  proteus macro validate --file login.json
-  proteus macro validate --file login.json --json`,
+	Example: `  pry macro validate --file login.json
+  pry macro validate --file login.json --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if macroFile == "" {
 			return fmt.Errorf("--file is required")
@@ -205,10 +205,10 @@ var macroCreateCmd = &cobra.Command{
 	Short: "Create a macro template",
 	Long:  "Generate a starter macro JSON file with example steps, extractions, and validations.",
 	Example: `  # Create a login macro template
-  proteus macro create --name "Login Flow" --output login.json
+  pry macro create --name "Login Flow" --output login.json
 
   # Create with default name
-  proteus macro create --output session.json`,
+  pry macro create --output session.json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if macroOutput == "" {
 			return fmt.Errorf("--output is required")

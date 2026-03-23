@@ -59,7 +59,7 @@ interface ExtensionStore {
   loadCustomProfiles: () => void
 }
 
-const CUSTOM_PROFILES_KEY = 'proteus-custom-profiles'
+const CUSTOM_PROFILES_KEY = 'pry-custom-profiles'
 
 function readCustomProfiles(): ExtensionProfile[] {
   const raw = localStorage.getItem(CUSTOM_PROFILES_KEY)

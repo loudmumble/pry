@@ -65,6 +65,6 @@ export const useBambdaStore = create<BambdaStore>()(
 
       setSelectedId: (id) => set({ selectedId: id }),
     }),
-    { name: 'proteus-bambdas' }
+    { name: 'pry-bambdas' }
   )
 )

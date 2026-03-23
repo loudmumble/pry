@@ -49,7 +49,7 @@ export interface TurboIntruderStore {
   deleteScript: (name: string) => void
 }
 
-const DEFAULT_SCRIPT = `// TurboIntruder Script — executed by Proteus Go engine
+const DEFAULT_SCRIPT = `// TurboIntruder Script — executed by pry Go engine
 // Available objects:
 //   target.url      — target URL string
 //   target.request  — raw HTTP request string (from the Request editor above)
@@ -72,7 +72,7 @@ function isInteresting(status, length, duration) {
 
 const DEFAULT_RAW_REQUEST = `GET / HTTP/1.1
 Host: example.com
-User-Agent: Proteus/1.0
+User-Agent: pry/1.0
 Accept: */*
 
 `
@@ -141,7 +141,7 @@ export const useTurboIntruderStore = create<TurboIntruderStore>()(
       },
     }),
     {
-      name: 'proteus-turbo-intruder',
+      name: 'pry-turbo-intruder',
       partialize: (state) => ({
         script: state.script,
         rawRequest: state.rawRequest,

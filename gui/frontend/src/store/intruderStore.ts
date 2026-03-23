@@ -576,9 +576,9 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       maxRedirects: state.maxRedirects,
       requestGroup: state.requestGroup,
     }
-    const saved = JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, typeof config>
+    const saved = JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, typeof config>
     saved[name] = config
-    localStorage.setItem('proteus-saved-attacks', JSON.stringify(saved))
+    localStorage.setItem('pry-saved-attacks', JSON.stringify(saved))
   },
   loadAttack: (name) => {
     type SavedConfig = {
@@ -596,7 +596,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       maxRedirects?: number
       requestGroup?: string[]
     }
-    const saved = JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, SavedConfig>
+    const saved = JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, SavedConfig>
     const cfg = saved[name]
     if (!cfg) return
     set({
@@ -615,10 +615,10 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       ...(cfg.requestGroup !== undefined && { requestGroup: cfg.requestGroup }),
     })
   },
-  listSavedAttacks: () => Object.keys(JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, unknown>),
+  listSavedAttacks: () => Object.keys(JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, unknown>),
   deleteSavedAttack: (name) => {
-    const saved = JSON.parse(localStorage.getItem('proteus-saved-attacks') || '{}') as Record<string, unknown>
+    const saved = JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, unknown>
     delete saved[name]
-    localStorage.setItem('proteus-saved-attacks', JSON.stringify(saved))
+    localStorage.setItem('pry-saved-attacks', JSON.stringify(saved))
   },
 }))

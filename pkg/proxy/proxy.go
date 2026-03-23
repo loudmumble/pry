@@ -1,4 +1,4 @@
-// Package proxy re-exports the internal proxy package for use by external modules (e.g., proteus-gui).
+// Package proxy re-exports the internal proxy package for use by external modules (e.g., pry-gui).
 package proxy
 
 import (

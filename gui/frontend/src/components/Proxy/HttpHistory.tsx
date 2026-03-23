@@ -162,7 +162,7 @@ export function HttpHistory() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'proteus-history.csv'
+    a.download = 'pry-history.csv'
     a.click()
     URL.revokeObjectURL(url)
   }

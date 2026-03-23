@@ -99,7 +99,7 @@ type ProjectInfo struct {
 // CreateProject creates a new .pry project file at the given path.
 // The file must not already exist. Name is stored as project metadata.
 func CreateProject(path string, name string) (*ProjectFile, error) {
-	if !hasProteusSuffix(path) {
+	if !hasPrySuffix(path) {
 		path += ".pry"
 	}
 
@@ -526,7 +526,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func hasProteusSuffix(path string) bool {
+func hasPrySuffix(path string) bool {
 	return len(path) > 4 && path[len(path)-4:] == ".pry"
 }
 

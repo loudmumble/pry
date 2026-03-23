@@ -956,7 +956,7 @@ func (s *Scanner) checkWebSocketHijack(target string, client *http.Client) []Fin
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Sec-WebSocket-Version", "13")
-	req.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString([]byte("proteus-ws-probe-123456=")))
+	req.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString([]byte("pry-ws-probe-123456=")))
 	req.Header.Set("Origin", "https://evil.example.com")
 	resp, err := client.Do(req)
 	if err != nil {

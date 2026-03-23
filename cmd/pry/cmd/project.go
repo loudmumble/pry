@@ -28,8 +28,8 @@ into a single portable SQLite database.`,
 var projectCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new .pry project file",
-	Example: `  proteus project create --name "Bug Bounty - Example.com" --path example.pry
-  proteus project create --name "Pentest Q1" --path ~/projects/pentest.pry`,
+	Example: `  pry project create --name "Bug Bounty - Example.com" --path example.pry
+  pry project create --name "Pentest Q1" --path ~/projects/pentest.pry`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if projectFlags.path == "" {
 			return fmt.Errorf("--path is required")
@@ -53,8 +53,8 @@ var projectCreateCmd = &cobra.Command{
 var projectInfoCmd = &cobra.Command{
 	Use:   "info",
 	Short: "Show project file summary",
-	Example: `  proteus project info --path example.pry
-  proteus project info --path example.pry -f json`,
+	Example: `  pry project info --path example.pry
+  pry project info --path example.pry -f json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if projectFlags.path == "" {
 			return fmt.Errorf("--path is required")
@@ -90,8 +90,8 @@ var projectInfoCmd = &cobra.Command{
 var projectExportHistoryCmd = &cobra.Command{
 	Use:   "export-history",
 	Short: "Export project history to JSON",
-	Example: `  proteus project export-history --path example.pry --output history.json
-  proteus project export-history --path example.pry --limit 100`,
+	Example: `  pry project export-history --path example.pry --output history.json
+  pry project export-history --path example.pry --limit 100`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if projectFlags.path == "" {
 			return fmt.Errorf("--path is required")

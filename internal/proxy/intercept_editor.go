@@ -34,7 +34,7 @@ func (i *Interceptor) InterceptRequest(entry *RequestEntry) (*InterceptDecision,
 	}
 
 	// Write request to temp file
-	tmpFile, err := os.CreateTemp("", "proteus-intercept-*.http")
+	tmpFile, err := os.CreateTemp("", "pry-intercept-*.http")
 	if err != nil {
 		return nil, fmt.Errorf("create temp file: %w", err)
 	}

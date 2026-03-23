@@ -338,7 +338,7 @@ func (p *Proxy) applyResponseIntercept(entry *RequestEntry) bool {
 	if decision.Action == ActionDrop {
 		entry.ResponseStatus = http.StatusForbidden
 		entry.ResponseHeaders = http.Header{"Content-Type": {"text/plain"}}
-		entry.ResponseBody = []byte("Response dropped by Proteus proxy")
+		entry.ResponseBody = []byte("Response dropped by pry proxy")
 		entry.WasModified = true
 		return true
 	}
@@ -748,7 +748,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 						ProtoMajor: 1,
 						ProtoMinor: 1,
 						Header:     http.Header{"Content-Type": {"text/plain"}},
-						Body:       io.NopCloser(strings.NewReader("Request dropped by Proteus proxy")),
+						Body:       io.NopCloser(strings.NewReader("Request dropped by pry proxy")),
 					}
 					resp.Write(tlsClientConn)
 					p.addHistory(entry)
@@ -897,7 +897,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 					ProtoMajor: 1,
 					ProtoMinor: 1,
 					Header:     http.Header{"Content-Type": {"text/plain"}},
-					Body:       io.NopCloser(strings.NewReader("Request dropped by Proteus proxy")),
+					Body:       io.NopCloser(strings.NewReader("Request dropped by pry proxy")),
 				}
 				resp.Write(clientConn)
 				p.addHistory(entry)
@@ -1110,7 +1110,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 					decision := handler(entry)
 					if decision.Action == ActionDrop {
 						w.WriteHeader(http.StatusForbidden)
-						w.Write([]byte("Request dropped by Proteus proxy"))
+						w.Write([]byte("Request dropped by pry proxy"))
 						p.addHistory(entry)
 						return
 					}

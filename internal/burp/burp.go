@@ -342,7 +342,7 @@ func ExportFindingsSARIF(findings []Finding) ([]byte, error) {
 			Results: results,
 		}},
 	}
-	report.Runs[0].Tool.Driver.Name = "Proteus"
+	report.Runs[0].Tool.Driver.Name = "pry"
 	return json.MarshalIndent(report, "", "  ")
 }
 

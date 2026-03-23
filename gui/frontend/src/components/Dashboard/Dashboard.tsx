@@ -85,7 +85,7 @@ export function Dashboard() {
   const { findings } = useScannerStore()
   const { extensions } = useExtensionStore()
   const { projectInfo: currentProject, createProject, openProject, closeProject } = useProjectStore()
-  const [projectPath, setProjectPath] = useState('~/.proteus/projects/new-project.pro')
+  const [projectPath, setProjectPath] = useState('~/.pry/projects/new-project.pro')
   const [projectName, setProjectName] = useState('New Project')
   const [recentLimit, setRecentLimit] = useState(25)
   const [expandedAlertId, setExpandedAlertId] = useState<string | null>(null)
@@ -214,7 +214,7 @@ export function Dashboard() {
               <input
                 value={projectPath}
                 onChange={(e) => setProjectPath(e.target.value)}
-                placeholder="~/.proteus/projects/my-project.proteus"
+                placeholder="~/.pry/projects/my-project.pry"
                 className="burp-input w-full text-xs"
               />
             </div>

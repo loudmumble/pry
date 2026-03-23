@@ -1,4 +1,4 @@
-// Package output provides ANSI terminal color helpers for Proteus CLI output.
+// Package output provides ANSI terminal color helpers for pry CLI output.
 // All color functions are TTY-aware: colors are stripped when output is piped.
 // No external dependencies — pure stdlib + ANSI escape codes.
 package output

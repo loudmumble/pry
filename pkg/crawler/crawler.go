@@ -1,4 +1,4 @@
-// Package crawler re-exports the internal crawler package for use by external modules (e.g., proteus-gui).
+// Package crawler re-exports the internal crawler package for use by external modules (e.g., pry-gui).
 package crawler
 
 import (

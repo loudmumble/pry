@@ -1,4 +1,4 @@
-// Package dom re-exports the internal dom package for use by external modules (e.g., proteus-gui).
+// Package dom re-exports the internal dom package for use by external modules (e.g., pry-gui).
 package dom
 
 import (

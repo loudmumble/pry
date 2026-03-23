@@ -1309,7 +1309,7 @@ func (a *App) importFindingToTracker(f scanner.Finding) {
 func (a *App) ExportReport(format string) (string, error) {
 	filePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:           "Export Security Report",
-		DefaultFilename: "proteus-report." + format,
+		DefaultFilename: "pry-report." + format,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "HTML Report", Pattern: "*.html"},
 			{DisplayName: "JSON Report", Pattern: "*.json"},
@@ -1505,8 +1505,8 @@ func (a *App) ExportCACert() (string, error) {
 	}
 
 	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:           "Export Proteus CA Certificate",
-		DefaultFilename: "proteus-ca.pem",
+		Title:           "Export pry CA Certificate",
+		DefaultFilename: "pry-ca.pem",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "PEM Certificates (*.pem)", Pattern: "*.pem"},
 			{DisplayName: "All Files (*.*)", Pattern: "*.*"},

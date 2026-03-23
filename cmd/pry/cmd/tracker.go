@@ -32,7 +32,7 @@ var trackerFlags struct {
 func defaultTrackerDB() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "proteus-tracker.db"
+		return "pry-tracker.db"
 	}
 	return filepath.Join(home, ".pry", "tracker.db")
 }
@@ -49,8 +49,8 @@ Issues flow through: new → confirmed → fixed/accepted/false_positive → ret
 var trackerImportCmd = &cobra.Command{
 	Use:   "import",
 	Short: "Import findings from scanner JSON output",
-	Example: `  proteus tracker import --scan-results findings.json
-  proteus tracker import --scan-results findings.json --db tracker.db`,
+	Example: `  pry tracker import --scan-results findings.json
+  pry tracker import --scan-results findings.json --db tracker.db`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if trackerFlags.scanResults == "" {
 			return fmt.Errorf("--scan-results is required")
@@ -86,10 +86,10 @@ var trackerImportCmd = &cobra.Command{
 var trackerListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List tracked issues with optional filters",
-	Example: `  proteus tracker list
-  proteus tracker list --status new --severity high
-  proteus tracker list --tag priority --limit 20
-  proteus tracker list -f json`,
+	Example: `  pry tracker list
+  pry tracker list --status new --severity high
+  pry tracker list --tag priority --limit 20
+  pry tracker list -f json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tr, err := tracker.OpenTracker(trackerFlags.dbPath)
 		if err != nil {
@@ -149,8 +149,8 @@ var trackerListCmd = &cobra.Command{
 var trackerUpdateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Update the status of an issue",
-	Example: `  proteus tracker update --id ISS-001 --status confirmed --note "Verified manually"
-  proteus tracker update --id ISS-002 --status fixed`,
+	Example: `  pry tracker update --id ISS-001 --status confirmed --note "Verified manually"
+  pry tracker update --id ISS-002 --status fixed`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if trackerFlags.id == "" {
 			return fmt.Errorf("--id is required")
@@ -177,8 +177,8 @@ var trackerUpdateCmd = &cobra.Command{
 var trackerMarkFPCmd = &cobra.Command{
 	Use:   "mark-fp",
 	Short: "Mark an issue as false positive",
-	Example: `  proteus tracker mark-fp --id ISS-002 --reason "WAF blocks this payload"
-  proteus tracker mark-fp --id ISS-003 --reason "Test environment only"`,
+	Example: `  pry tracker mark-fp --id ISS-002 --reason "WAF blocks this payload"
+  pry tracker mark-fp --id ISS-003 --reason "Test environment only"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if trackerFlags.id == "" {
 			return fmt.Errorf("--id is required")
@@ -205,8 +205,8 @@ var trackerMarkFPCmd = &cobra.Command{
 var trackerStatsCmd = &cobra.Command{
 	Use:   "stats",
 	Short: "Show issue statistics by severity and status",
-	Example: `  proteus tracker stats
-  proteus tracker stats -f json`,
+	Example: `  pry tracker stats
+  pry tracker stats -f json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tr, err := tracker.OpenTracker(trackerFlags.dbPath)
 		if err != nil {

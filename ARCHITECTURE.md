@@ -1,15 +1,15 @@
-# Proteus Architecture
+# pry Architecture
 
 ## Overview
 
-Proteus is a Go CLI web testing proxy inspired by Burp Suite. It provides HTTP/HTTPS interception with TLS MITM, request repeating, intruder fuzzing, encoding/decoding, passive security analysis, match/replace rules, Burp/ZAP/SARIF import/export, DOM manipulation, and out-of-band testing via Interactsh. An MCP server enables AI agent integration.
+pry is a Go CLI web testing proxy inspired by Burp Suite. It provides HTTP/HTTPS interception with TLS MITM, request repeating, intruder fuzzing, encoding/decoding, passive security analysis, match/replace rules, Burp/ZAP/SARIF import/export, DOM manipulation, and out-of-band testing via Interactsh. An MCP server enables AI agent integration.
 
 ## Module Structure
 
 ```
-github.com/loudmumble/proteus
-├── main.go                          Entry point → cmd/proteus/cmd.Execute()
-├── cmd/proteus/cmd/                 CLI layer (Cobra commands)
+github.com/loudmumble/pry
+├── main.go                          Entry point → cmd/pry/cmd.Execute()
+├── cmd/pry/cmd/                     CLI layer (Cobra commands)
 │   ├── root.go                      Root command, version
 │   ├── proxy.go                     proxy (intercepting proxy)
 │   ├── intercept.go                 intercept (proxy with request editing)
@@ -46,7 +46,7 @@ github.com/loudmumble/proteus
 │   ├── interactsh/                  Interactsh OOB testing client (RSA polling)
 │   └── scanner/                     Vulnerability scanner (21 active checks)
 └── node-legacy/                     Original Node.js codebase (preserved, not used)
-└── cmd/proteus/cmd/intruder.go      intruder (fuzzer CLI command)
+└── cmd/pry/cmd/intruder.go          intruder (fuzzer CLI command)
 ```
 
 ## Key Design Decisions
@@ -60,7 +60,7 @@ github.com/loudmumble/proteus
 The proxy engine is a full HTTP/HTTPS intercepting proxy with TLS MITM:
 
 ```
-Client → Proteus Proxy → Target Server
+Client → pry Proxy → Target Server
               ↓
          TLS MITM (dynamic cert generation)
               ↓
@@ -118,17 +118,17 @@ URL filtering using include/exclude regex patterns:
 - Empty include list means all URLs included (only exclude applies)
 
 ### Intruder
-Fuzzing engine with configurable payload positions, wordlists, and concurrent workers. Supports sniper, battering ram, pitchfork, and cluster bomb attack types. Available as both a CLI command (`proteus intruder`) and an MCP tool.
+Fuzzing engine with configurable payload positions, wordlists, and concurrent workers. Supports sniper, battering ram, pitchfork, and cluster bomb attack types. Available as both a CLI command (`pry intruder`) and an MCP tool.
 
 ```bash
-proteus intruder --url "https://example.com/api?q=§test§" --payload admin --payload root --type sniper
+pry intruder --url "https://example.com/api?q=§test§" --payload admin --payload root --type sniper
 ```
 
 ### Vulnerability Scanner
-Active vulnerability scanner with 65+ checks across 17 categories including XSS, SQL injection, path traversal, command injection, open redirect, SSTI, CRLF injection, CORS misconfiguration, information disclosure, GraphQL introspection, OOB/blind injection, and timing-based detection. Five scan profiles: Quick (~8 checks, ~30s), Normal (balanced), Deep (all checks), API (REST/GraphQL focused), Passive (no active requests). Available as both a CLI command (`proteus scan`) and an MCP tool.
+Active vulnerability scanner with 65+ checks across 17 categories including XSS, SQL injection, path traversal, command injection, open redirect, SSTI, CRLF injection, CORS misconfiguration, information disclosure, GraphQL introspection, OOB/blind injection, and timing-based detection. Five scan profiles: Quick (~8 checks, ~30s), Normal (balanced), Deep (all checks), API (REST/GraphQL focused), Passive (no active requests). Available as both a CLI command (`pry scan`) and an MCP tool.
 
 ### BChecks
-Burp-compatible YAML scan checks loaded from `~/.proteus/bchecks/`. Parsed by `gui/internal/bcheck/` (parser + runner). When passive scan is enabled in the GUI, all loaded BChecks are run against every request that flows through the proxy, emitting `scanner:finding` events alongside extension passive scan checks.
+Burp-compatible YAML scan checks loaded from `~/.pry/bchecks/`. Parsed by `gui/internal/bcheck/` (parser + runner). When passive scan is enabled in the GUI, all loaded BChecks are run against every request that flows through the proxy, emitting `scanner:finding` events alongside extension passive scan checks.
 
 ### Bambdas
 User-authored JavaScript filter scripts stored in Zustand (`bambdaStore`). Each bambda is a `function bambda(request, response) { return bool }` evaluated against every proxied request using `Function()` in the browser context. Enabled bambdas that match an entry annotate it with a yellow highlight in HTTP history.
@@ -151,7 +151,7 @@ All tool tables (Proxy HttpHistory, Repeater, Intruder Results, Scanner Findings
 `TitleBar.tsx` renders a permanent `ExtensionsDrawer` component anchored to a button in the top bar. Shows enabled/errored extension counts, per-extension toggle switches, profile selector, and recent extension output log. Dismisses on outside click. State sourced from `extensionStore`.
 
 ### MCP Server
-The MCP server enables AI agents to use Proteus tools over stdin/stdout using JSON-RPC 2.0. It exposes 16 tools:
+The MCP server enables AI agents to use pry tools over stdin/stdout using JSON-RPC 2.0. It exposes 16 tools:
 
 | Tool | Description |
 |------|-------------|
@@ -184,7 +184,7 @@ User → CLI (Cobra) → Internal Package → Network / File Storage
                   ↘ MCP Server → AI Agent (stdin/stdout JSON-RPC)
 ```
 
-## GUI Module (`proteus-gui`)
+## GUI Module (`pry-gui`)
 
 Separate Go module in `gui/` — do not build with `go build ./gui/...` from repo root.
 
@@ -223,8 +223,8 @@ On every `proxy:request` event in `App.tsx`:
 ## Persistence
 
 - **History**: SQLite database (in-memory or file-based)
-- **Bambdas**: `localStorage` via Zustand persist (`proteus-bambdas`)
-- **BChecks**: YAML files in `~/.proteus/bchecks/`
+- **Bambdas**: `localStorage` via Zustand persist (`pry-bambdas`)
+- **BChecks**: YAML files in `~/.pry/bchecks/`
 - **Scope/Match-Replace**: In-memory (session-scoped)
 - **Burp Import/Export**: File-based (XML, SARIF)
 - **Interactsh**: In-memory RSA keys, network polling

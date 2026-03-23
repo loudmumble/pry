@@ -513,7 +513,7 @@ export function ProxyOptions() {
                 const url = URL.createObjectURL(blob)
                 const a = document.createElement('a')
                 a.href = url
-                a.download = 'proteus-ca.pem'
+                a.download = 'pry-ca.pem'
                 a.click()
                 URL.revokeObjectURL(url)
               }}

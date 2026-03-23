@@ -1,4 +1,4 @@
-// Package logger re-exports the internal logger package for use by external modules (e.g., proteus-gui).
+// Package logger re-exports the internal logger package for use by external modules (e.g., pry-gui).
 package logger
 
 import (

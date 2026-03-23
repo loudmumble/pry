@@ -100,7 +100,7 @@ func TestGenerateHTML(t *testing.T) {
 	data := ReportData{
 		Config: ReportConfig{
 			Title:           "Security Assessment Report",
-			Author:          "Proteus Scanner",
+			Author:          "pry Scanner",
 			Target:          "example.com",
 			Description:     "Automated vulnerability scan results",
 			IncludeEvidence: true,
@@ -121,7 +121,7 @@ func TestGenerateHTML(t *testing.T) {
 	checks := []string{
 		"<!DOCTYPE html>",
 		"Security Assessment Report",
-		"Proteus Scanner",
+		"pry Scanner",
 		"example.com",
 		"Executive Summary",
 		"Statistics",

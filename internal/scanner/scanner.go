@@ -2122,7 +2122,7 @@ func (s *Scanner) checkDeserialization(target string, client *http.Client) []Fin
 }
 
 func (s *Scanner) checkFileUpload(target string, client *http.Client) []Finding {
-	marker := "proteus-upload-test-7f3a"
+	marker := "pry-upload-test-7f3a"
 	extensions := []string{".php", ".jsp", ".aspx"}
 
 	for _, ext := range extensions {
@@ -2132,7 +2132,7 @@ func (s *Scanner) checkFileUpload(target string, client *http.Client) []Finding 
 		if err != nil {
 			continue
 		}
-		part.Write([]byte("<?proteus " + marker + " ?>"))
+		part.Write([]byte("<?pry " + marker + " ?>"))
 		writer.Close()
 
 		req, err := http.NewRequest("POST", target, &buf)
@@ -2163,7 +2163,7 @@ func (s *Scanner) checkFileUpload(target string, client *http.Client) []Finding 
 }
 
 func (s *Scanner) checkStoredXSSProbe(target string, client *http.Client) []Finding {
-	canary := fmt.Sprintf("<proteus-xss-%d>", time.Now().UnixNano()%100000)
+	canary := fmt.Sprintf("<pry-xss-%d>", time.Now().UnixNano()%100000)
 	params := []string{"name", "comment", "title", "message", "body", "content", "description", "feedback"}
 
 	for _, param := range params {
@@ -2226,7 +2226,7 @@ func (s *Scanner) checkSuspectTransform(target string, client *http.Client) []Fi
 }
 
 func (s *Scanner) checkIISTilde(target string, client *http.Client) []Finding {
-	_, baseResp, err := doGet(client, target+"/proteus-nonexistent-baseline-404")
+	_, baseResp, err := doGet(client, target+"/pry-nonexistent-baseline-404")
 	if err != nil {
 		return nil
 	}
@@ -2430,7 +2430,7 @@ func (s *Scanner) checkClientPathTraversal(target string, client *http.Client) [
 }
 
 func (s *Scanner) checkHTTPoxy(target string, client *http.Client) []Finding {
-	proxyHost := "proteus-httpoxy-test.invalid"
+	proxyHost := "pry-httpoxy-test.invalid"
 	req, err := http.NewRequest("GET", target, nil)
 	if err != nil {
 		return nil

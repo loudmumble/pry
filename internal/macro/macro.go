@@ -1,6 +1,6 @@
 // Package macro implements session handling macros for recording and replaying
 // HTTP request sequences to maintain authentication during scanning.
-// This is the Proteus equivalent of Burp Suite Pro's Session Handling Rules.
+// This is the pry equivalent of Burp Suite Pro's Session Handling Rules.
 package macro
 
 import (

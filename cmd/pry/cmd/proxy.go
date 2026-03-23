@@ -33,16 +33,16 @@ Use --scope to filter which URLs are intercepted (regex pattern).
 Use --passive-scan to automatically scan proxied responses for vulnerabilities.
 Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security payloads.`,
 	Example: `  # Start a basic proxy on port 8080
-  proteus proxy -p 8080
+  pry proxy -p 8080
 
   # Start with MITM TLS interception
-  proteus proxy --mitm -p 8080
+  pry proxy --mitm -p 8080
 
   # Proxy with scope filtering and passive scanning
-  proteus proxy --mitm --scope ".*example\.com" --passive-scan
+  pry proxy --mitm --scope ".*example\.com" --passive-scan
 
   # Full-featured proxy with auto-fuzzing
-  proteus proxy --mitm --passive-scan --auto-fuzz --scope ".*target\.com"`,
+  pry proxy --mitm --passive-scan --auto-fuzz --scope ".*target\.com"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Open persistent history database
 		histDB, err := proxy.OpenHistoryDB()

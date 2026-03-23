@@ -192,7 +192,7 @@ export const useCrawlerStore = create<CrawlerStore>()(
       },
     }),
     {
-      name: 'proteus-crawler',
+      name: 'pry-crawler',
       partialize: (state) => ({
         authHeaders: state.authHeaders,
         cookies: state.cookies,

@@ -22,13 +22,13 @@ var interceptCmd = &cobra.Command{
 	Long: `Start the proxy in intercept mode, logging all requests and optionally
 auto-dropping out-of-scope traffic.`,
 	Example: `  # Start intercept proxy on default port
-  proteus intercept
+  pry intercept
 
   # Intercept with scope filtering
-  proteus intercept -p 8080 -s ".*example\.com"
+  pry intercept -p 8080 -s ".*example\.com"
 
   # Auto-drop all intercepted requests (for logging only)
-  proteus intercept --drop -s ".*\.internal"`,
+  pry intercept --drop -s ".*\.internal"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		p := proxy.New(
 			proxy.WithPort(interceptPort),

@@ -461,11 +461,11 @@ function handleExport(issues: Issue[], format: 'csv' | 'json' | 'html') {
       `<td style="font-family:monospace;font-size:0.85em">${i.url}</td>` +
       `<td>${statusLabel[i.status]}</td><td>${(i.tags || []).join(', ')}</td></tr>`
     ).join('\n')
-    content = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Proteus Tracker Report</title>
+    content = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>pry Tracker Report</title>
 <style>body{font-family:system-ui;background:#1a1a2e;color:#e0e0e0;padding:2rem}
 table{width:100%;border-collapse:collapse}th,td{padding:8px 12px;border:1px solid #333;text-align:left;font-size:0.85rem}
 th{background:#16213e;color:#ccc}tr:hover{background:#16213e55}h1{color:#0abde3;margin-bottom:1rem}</style></head>
-<body><h1>Proteus Tracker Report</h1><p>${issues.length} issues exported on ${new Date().toLocaleString()}</p>
+<body><h1>pry Tracker Report</h1><p>${issues.length} issues exported on ${new Date().toLocaleString()}</p>
 <table><thead><tr><th>Severity</th><th>Confidence</th><th>Title</th><th>URL</th><th>Status</th><th>Tags</th></tr></thead>
 <tbody>${rows}</tbody></table></body></html>`
     mimeType = 'text/html'
@@ -475,7 +475,7 @@ th{background:#16213e;color:#ccc}tr:hover{background:#16213e55}h1{color:#0abde3;
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `proteus-tracker.${format}`
+  a.download = `pry-tracker.${format}`
   a.click()
   URL.revokeObjectURL(url)
 }

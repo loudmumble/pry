@@ -110,7 +110,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
   trackerContextEnabled: false,
   savedConversations: (() => {
     try {
-      const stored = localStorage.getItem('proteus-ai-conversations')
+      const stored = localStorage.getItem('pry-ai-conversations')
       return stored ? JSON.parse(stored) as Record<string, AiMessage[]> : {}
     } catch {
       return {}
@@ -160,7 +160,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
     const { messages, savedConversations } = get()
     const updated = { ...savedConversations, [name]: [...messages] }
     set({ savedConversations: updated })
-    try { localStorage.setItem('proteus-ai-conversations', JSON.stringify(updated)) } catch { /* noop */ }
+    try { localStorage.setItem('pry-ai-conversations', JSON.stringify(updated)) } catch { /* noop */ }
   },
 
   loadConversation: (name) => {
@@ -176,7 +176,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
     const updated = { ...savedConversations }
     delete updated[name]
     set({ savedConversations: updated })
-    try { localStorage.setItem('proteus-ai-conversations', JSON.stringify(updated)) } catch { /* noop */ }
+    try { localStorage.setItem('pry-ai-conversations', JSON.stringify(updated)) } catch { /* noop */ }
   },
 
   regenerateLastResponse: async () => {

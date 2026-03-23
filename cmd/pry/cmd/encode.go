@@ -21,16 +21,16 @@ var encodeCmd = &cobra.Command{
 	Long: `Encode input data using various encoding schemes.
 Supports base64, URL, hex, HTML entities, unicode, octal, binary, gzip, deflate.`,
 	Example: `  # Base64 encode a string
-  proteus encode -i "hello world"
+  pry encode -i "hello world"
 
   # URL-encode with specific encoding
-  proteus encode --encoding url -i "key=value&foo=bar"
+  pry encode --encoding url -i "key=value&foo=bar"
 
   # Hex-encode from stdin
-  echo "secret" | proteus encode --encoding hex
+  echo "secret" | pry encode --encoding hex
 
   # List all supported encodings
-  proteus encode --list`,
+  pry encode --list`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if encodeListEncodings {
 			encodings := proxy.SupportedEncodings()
@@ -66,13 +66,13 @@ var decodeCmd = &cobra.Command{
 	Short: "Decode data (base64, URL, hex, HTML, etc.)",
 	Long:  "Decode input data using various encoding schemes. Supports base64, URL, hex, HTML, unicode, and more.",
 	Example: `  # Decode base64 data
-  proteus decode -i "aGVsbG8gd29ybGQ="
+  pry decode -i "aGVsbG8gd29ybGQ="
 
   # URL-decode
-  proteus decode --encoding url -i "hello%20world"
+  pry decode --encoding url -i "hello%20world"
 
   # Decode from stdin
-  echo "48656c6c6f" | proteus decode --encoding hex`,
+  echo "48656c6c6f" | pry decode --encoding hex`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := encodeInput
 		if input == "" && !isTerminal() {
@@ -104,13 +104,13 @@ var hashCmd = &cobra.Command{
 	Short: "Hash data (md5, sha1, sha256, sha512)",
 	Long:  "Compute cryptographic hashes of input data. Supports md5, sha1, sha256, sha384, sha512.",
 	Example: `  # SHA256 hash of a string
-  proteus hash -i "password123" --algorithm sha256
+  pry hash -i "password123" --algorithm sha256
 
   # Compute all hashes at once
-  proteus hash -i "test" --all
+  pry hash -i "test" --all
 
   # Hash from stdin
-  echo "data" | proteus hash --algorithm md5`,
+  echo "data" | pry hash --algorithm md5`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := hashInput
 		if input == "" && !isTerminal() {
@@ -146,8 +146,8 @@ var hmacAlgorithm string
 var hmacCmd = &cobra.Command{
 	Use:   "hmac",
 	Short: "Compute HMAC (hmac-sha1, hmac-sha256, hmac-sha512)",
-	Example: `  proteus hmac -i "message" --key "secret" --algorithm hmac-sha256
-  echo "data" | proteus hmac --key "mykey" --algorithm hmac-sha512`,
+	Example: `  pry hmac -i "message" --key "secret" --algorithm hmac-sha256
+  echo "data" | pry hmac --key "mykey" --algorithm hmac-sha512`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := hmacInput
 		if input == "" && !isTerminal() {
@@ -180,8 +180,8 @@ var jwtInput string
 var jwtDecodeCmd = &cobra.Command{
 	Use:   "jwt-decode",
 	Short: "Decode a JWT token into header, payload, and signature",
-	Example: `  proteus jwt-decode -i "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
-  echo "eyJ..." | proteus jwt-decode`,
+	Example: `  pry jwt-decode -i "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+  echo "eyJ..." | pry jwt-decode`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := jwtInput
 		if input == "" && !isTerminal() {
@@ -210,10 +210,10 @@ var smartDecodeCmd = &cobra.Command{
 	Short: "Auto-detect and recursively decode input",
 	Long:  "Automatically detect encoding layers and recursively decode input. Useful for analyzing obfuscated payloads.",
 	Example: `  # Decode a multi-layer encoded string
-  proteus smart-decode -i "YUdWc2JHOD0="
+  pry smart-decode -i "YUdWc2JHOD0="
 
   # Decode from stdin
-  echo "dGVzdA==" | proteus smart-decode`,
+  echo "dGVzdA==" | pry smart-decode`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := smartDecodeInput
 		if input == "" && !isTerminal() {

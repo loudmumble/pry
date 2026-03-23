@@ -158,7 +158,7 @@ export const useProxyOptionsStore = create<PersistedProxyState & PersistedProxyA
         })),
       setHttp2Enabled: (enabled) => set({ http2Enabled: enabled }),
     }),
-    { name: 'proteus-proxy-options' }
+    { name: 'pry-proxy-options' }
   )
 )
 

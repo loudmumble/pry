@@ -109,7 +109,7 @@ func New(config CrawlConfig) *Crawler {
 		config.Timeout = 10 * time.Second
 	}
 	if config.UserAgent == "" {
-		config.UserAgent = "Proteus-Crawler/1.0"
+		config.UserAgent = "pry-crawler/1.0"
 	}
 	if config.MaxRedirects <= 0 {
 		config.MaxRedirects = 10

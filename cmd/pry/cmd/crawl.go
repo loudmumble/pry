@@ -35,16 +35,16 @@ forms, scripts, comments, and other resources. Equivalent to Burp Suite Spider.
 
 The crawler respects scope patterns, avoids duplicates, and can honour robots.txt.`,
 	Example: `  # Basic crawl
-  proteus crawl --url https://example.com --depth 3
+  pry crawl --url https://example.com --depth 3
 
   # Crawl with scope and exclusions
-  proteus crawl --url https://example.com --scope "example\\.com" --exclude "logout|signout"
+  pry crawl --url https://example.com --scope "example\\.com" --exclude "logout|signout"
 
   # High-concurrency crawl with JSON output
-  proteus crawl --url https://example.com --depth 5 --pages 500 --concurrency 10 --json
+  pry crawl --url https://example.com --depth 5 --pages 500 --concurrency 10 --json
 
   # Crawl respecting robots.txt
-  proteus crawl --url https://example.com --respect-robots --depth 3`,
+  pry crawl --url https://example.com --respect-robots --depth 3`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if crawlURL == "" {
 			return fmt.Errorf("--url is required")

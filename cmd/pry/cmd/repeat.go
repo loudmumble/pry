@@ -29,21 +29,21 @@ Specify method, URL, headers, and body. Response is displayed with colored
 status line, formatted headers, and auto-detected body pretty-printing
 (JSON/XML). Use --raw for machine-readable JSON output.`,
 	Example: `  # Simple GET request
-  proteus repeat -u https://example.com/api/users
+  pry repeat -u https://example.com/api/users
 
   # POST with JSON body and custom headers
-  proteus repeat -u https://example.com/api/login -m POST \
+  pry repeat -u https://example.com/api/login -m POST \
     -H "Content-Type: application/json" \
     -b '{"username":"admin","password":"test"}'
 
   # Read body from file
-  proteus repeat -u https://example.com/api -m PUT -f payload.json
+  pry repeat -u https://example.com/api -m PUT -f payload.json
 
   # Pipe body from stdin
-  echo '{"key":"value"}' | proteus repeat -u https://example.com/api -m POST
+  echo '{"key":"value"}' | pry repeat -u https://example.com/api -m POST
 
   # Raw JSON output for scripting
-  proteus repeat -u https://example.com --raw`,
+  pry repeat -u https://example.com --raw`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if repeatURL == "" {
 			return fmt.Errorf("--url is required")

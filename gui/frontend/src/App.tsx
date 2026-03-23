@@ -57,7 +57,7 @@ export function App() {
       const EventsOn = rt.EventsOn.bind(rt)
 
       unsubs.push(EventsOn('proxy:request', (data: unknown) => {
-        console.log('[proteus] proxy:request event:', JSON.stringify(data)?.substring(0, 500))
+        console.log('[pry] proxy:request event:', JSON.stringify(data)?.substring(0, 500))
         const d = data as { entry?: proxy.RequestEntry } | null
         if (d?.entry) {
           // Normalize bodies — real-time events send plain strings; decode if needed.

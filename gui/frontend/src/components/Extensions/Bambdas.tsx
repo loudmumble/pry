@@ -68,7 +68,7 @@ export function Bambdas() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'proteus-bambdas.json'
+    a.download = 'pry-bambdas.json'
     a.click()
     URL.revokeObjectURL(url)
     addToast('Bambdas exported', 'success')

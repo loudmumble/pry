@@ -24,18 +24,18 @@ Use 'cert import' to add a trusted upstream CA certificate.`,
 var certExportCmd = &cobra.Command{
 	Use:   "export",
 	Short: "Export the MITM CA certificate in PEM format",
-	Long: `Print the Proteus MITM CA certificate to stdout in PEM format.
+	Long: `Print the pry MITM CA certificate to stdout in PEM format.
 Import this certificate into your browser or system trust store to intercept HTTPS.`,
 	Example: `  # Print CA certificate to terminal
-  proteus cert export
+  pry cert export
 
   # Save CA certificate to a file
-  proteus cert export > proteus-ca.pem
+  pry cert export > pry-ca.pem
 
   # Import directly on macOS
-  proteus cert export > /tmp/proteus-ca.pem && \
+  pry cert export > /tmp/pry-ca.pem && \
     sudo security add-trusted-cert -d -r trustRoot \
-    -k /Library/Keychains/System.keychain /tmp/proteus-ca.pem`,
+    -k /Library/Keychains/System.keychain /tmp/pry-ca.pem`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		caDir := filepath.Join(os.Getenv("HOME"), ".pry")
 		ca, err := proxy.LoadOrCreateCA(caDir)
@@ -56,7 +56,7 @@ Import this certificate into your browser or system trust store to intercept HTT
 
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, c(output.Dim, "# CA certificate printed above in PEM format."))
-		fmt.Fprintln(stderr, c(output.Dim, "# To save: proteus cert export > proteus-ca.pem"))
+		fmt.Fprintln(stderr, c(output.Dim, "# To save: pry cert export > pry-ca.pem"))
 		fmt.Fprintln(stderr)
 
 		// Rich browser installation box
@@ -87,10 +87,10 @@ with self-signed or internal CA certificates.
 
 The certificate is stored in ~/.pry/trusted-cas/ and loaded at proxy startup.`,
 	Example: `  # Import a self-signed CA certificate
-  proteus cert import -f server-ca.pem
+  pry cert import -f server-ca.pem
 
   # Import corporate internal CA
-  proteus cert import -f /etc/pki/corporate-ca.pem`,
+  pry cert import -f /etc/pki/corporate-ca.pem`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if certImportFile == "" {
 			return fmt.Errorf("--file flag is required")

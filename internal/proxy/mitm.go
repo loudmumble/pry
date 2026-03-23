@@ -107,8 +107,8 @@ func generateCA() (*CA, error) {
 	template := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
-			Organization: []string{"Proteus Proxy"},
-			CommonName:   "Proteus CA",
+			Organization: []string{"pry Proxy"},
+			CommonName:   "pry CA",
 		},
 		NotBefore:             time.Now().Add(-24 * time.Hour),
 		NotAfter:              time.Now().Add(10 * 365 * 24 * time.Hour),
@@ -163,7 +163,7 @@ func (ca *CA) GenerateCert(host string) (*tls.Certificate, error) {
 	template := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
-			Organization: []string{"Proteus Proxy"},
+			Organization: []string{"pry Proxy"},
 			CommonName:   host,
 		},
 		DNSNames:  []string{host},

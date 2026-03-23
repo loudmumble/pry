@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const defaultManifestURL = "https://gitlab.loudmumble.com/loudmumble/proteus-extensions/-/raw/main/marketplace.json"
+const defaultManifestURL = "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/marketplace.json"
 
 // MarketplaceItem represents an extension available in the marketplace.
 type MarketplaceItem struct {

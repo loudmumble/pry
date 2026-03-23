@@ -33,22 +33,22 @@ Use --profile to select a predefined scan configuration:
   deep    — comprehensive, all checks (36 checks)
   api     — API-focused with GraphQL (12 checks)
 
-Run 'proteus scan profiles' to see all available profiles.`,
+Run 'pry scan profiles' to see all available profiles.`,
 	Example: `  # Scan with all checks (default)
-  proteus scan https://example.com/search?q=test
+  pry scan https://example.com/search?q=test
 
   # Scan with a profile
-  proteus scan https://example.com --profile quick
-  proteus scan https://example.com/api --profile api
+  pry scan https://example.com --profile quick
+  pry scan https://example.com/api --profile api
 
   # Scan with specific checks only
-  proteus scan https://example.com/api --checks xss-reflected,sqli-error
+  pry scan https://example.com/api --checks xss-reflected,sqli-error
 
   # JSON output for pipeline integration
-  proteus scan https://example.com --json
+  pry scan https://example.com --json
 
   # List available scan profiles
-  proteus scan profiles`,
+  pry scan profiles`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		targetURL := args[0]
@@ -70,7 +70,7 @@ Run 'proteus scan profiles' to see all available profiles.`,
 		if scanProfile != "" {
 			profile := scanner.GetProfile(scanProfile)
 			if profile == nil {
-				return fmt.Errorf("unknown profile %q — run 'proteus scan profiles' to list available profiles", scanProfile)
+				return fmt.Errorf("unknown profile %q — run 'pry scan profiles' to list available profiles", scanProfile)
 			}
 			if profile.Checks != nil {
 				totalChecks = len(profile.Checks)

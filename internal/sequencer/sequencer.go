@@ -1,7 +1,7 @@
 // Package sequencer provides token randomness analysis for web security testing.
 // It implements character-level entropy analysis, bit-level bias detection,
 // FIPS 140-2 statistical tests, compression analysis, and autocorrelation testing.
-// This is the Proteus equivalent of Burp Suite Pro's Sequencer tool.
+// This is the pry equivalent of Burp Suite Pro's Sequencer tool.
 package sequencer
 
 import (

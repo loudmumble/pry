@@ -1,4 +1,4 @@
-// Package tracker re-exports the internal tracker package for use by external modules (e.g., proteus-gui).
+// Package tracker re-exports the internal tracker package for use by external modules (e.g., pry-gui).
 package tracker
 
 import (

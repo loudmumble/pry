@@ -27,19 +27,19 @@ var historyCmd = &cobra.Command{
 	Long: `Browse, search, and filter the proxy request/response history.
 The history is stored in a local SQLite database at ~/.pry/history.db.`,
 	Example: `  # List recent requests
-  proteus history
+  pry history
 
   # Search by URL pattern
-  proteus history -q "api/users"
+  pry history -q "api/users"
 
   # Filter by method and status range
-  proteus history -m POST --min-status 400 --max-status 499
+  pry history -m POST --min-status 400 --max-status 499
 
   # Filter by host with JSON output
-  proteus history --host example.com -f json
+  pry history --host example.com -f json
 
   # Search response bodies for sensitive data
-  proteus history -b "password" -n 100`,
+  pry history -b "password" -n 100`,
 	RunE: runHistory,
 }
 

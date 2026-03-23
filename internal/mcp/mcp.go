@@ -1,4 +1,4 @@
-// Package mcp provides an MCP stdio server for Proteus.
+// Package mcp provides an MCP stdio server for pry.
 // Tools: repeat, encode, decode, hash, smart-decode, analyze, compare,
 // history-list, history-get, history-clear, scope-add, scope-remove,
 // match-replace-add, match-replace-list, match-replace-remove, match-replace-test.
@@ -18,7 +18,7 @@ import (
 	"github.com/loudmumble/pry/internal/scanner"
 )
 
-const serverName = "proteus"
+const serverName = "pry"
 const serverVersion = "0.2.0"
 
 // Serve runs the MCP stdio server.

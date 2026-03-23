@@ -49,13 +49,16 @@ body {
   border-bottom: 2px solid transparent;
   cursor: pointer;
   color: #5c6370;
-  transition: all 0.15s;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
   white-space: nowrap;
+  user-select: none;
 }
-.tool-tab:hover { color: #abb2bf; }
+.tool-tab:hover { color: #abb2bf; background: rgba(255,255,255,0.03); }
 .tool-tab.active {
   color: #e8612c;
   border-bottom-color: #e8612c;
+  font-weight: 500;
+  background: rgba(232, 97, 44, 0.06);
 }
 
 /* Input styles */
@@ -79,9 +82,11 @@ body {
   border-radius: 3px;
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+  user-select: none;
 }
-.burp-btn:hover { background: #4d5158; color: #e6e6e6; }
+.burp-btn:hover { background: #4d5158; color: #e6e6e6; border-color: #5c6370; }
+.burp-btn:active { background: #353a42; box-shadow: inset 0 1px 3px rgba(0,0,0,0.4); }
 
 .burp-btn-accent {
   background: #e8612c;
@@ -91,20 +96,24 @@ body {
   border-radius: 3px;
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background 0.12s, box-shadow 0.12s;
+  user-select: none;
+  box-shadow: 0 1px 3px rgba(232, 97, 44, 0.25);
 }
-.burp-btn-accent:hover { background: #ff7a42; }
+.burp-btn-accent:hover { background: #ff7a42; box-shadow: 0 2px 6px rgba(232, 97, 44, 0.4); }
+.burp-btn-accent:active { background: #d4561f; box-shadow: inset 0 1px 3px rgba(0,0,0,0.3); }
 
 /* Section header */
 .section-header {
   background: #1e2127;
   border-bottom: 1px solid #3d4148;
+  border-left: 2px solid #e8612c;
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-  color: #e6e6e6;
+  color: #c8cdd6;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.7px;
 }
 
 /* Toast slide-in animation */
@@ -120,6 +129,47 @@ body {
 }
 .animate-slide-in {
   animation: slide-in 0.2s ease-out;
+}
+
+/* Table row hover enhancement */
+.table-row-hover:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+  outline: 1px solid rgba(232, 97, 44, 0.15);
+  outline-offset: -1px;
+}
+
+/* Selected table row */
+.table-row-selected {
+  background: rgba(232, 97, 44, 0.1) !important;
+  outline: 1px solid rgba(232, 97, 44, 0.3);
+  outline-offset: -1px;
+}
+
+/* Sidebar active item glow */
+.sidebar-item-active {
+  background: rgba(232, 97, 44, 0.08);
+  box-shadow: inset 3px 0 0 #e8612c;
+}
+
+/* Smooth focus ring for inputs */
+.burp-input:focus {
+  box-shadow: 0 0 0 2px rgba(232, 97, 44, 0.2);
+}
+
+/* Status dot pulse animation (proxy running) */
+@keyframes status-pulse {
+  0%, 100% { box-shadow: 0 0 4px 1px rgba(74, 222, 128, 0.6); }
+  50% { box-shadow: 0 0 8px 3px rgba(74, 222, 128, 0.3); }
+}
+.status-dot-running {
+  animation: status-pulse 2s ease-in-out infinite;
+}
+
+/* Panel/card separator lines */
+.panel-divider {
+  height: 1px;
+  background: linear-gradient(to right, transparent, #3d4148 20%, #3d4148 80%, transparent);
+  margin: 0;
 }
 
 /* Selection styles */

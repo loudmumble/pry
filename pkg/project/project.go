@@ -1,4 +1,4 @@
-// Package project re-exports the internal project package for use by external modules (e.g., proteus-gui).
+// Package project re-exports the internal project package for use by external modules (e.g., pry-gui).
 package project
 
 import (

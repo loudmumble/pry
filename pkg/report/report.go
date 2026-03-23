@@ -1,4 +1,4 @@
-// Package report re-exports the internal report package for use by external modules (e.g., proteus-gui).
+// Package report re-exports the internal report package for use by external modules (e.g., pry-gui).
 package report
 
 import (

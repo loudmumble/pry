@@ -24,13 +24,13 @@ var interactshCmd = &cobra.Command{
 	Long: `Register with an Interactsh server and generate out-of-band (OOB) testing payloads
 for DNS, HTTP, SMTP, and LDAP. Use --poll to continuously monitor for incoming interactions.`,
 	Example: `  # Generate OOB payloads
-  proteus interactsh
+  pry interactsh
 
   # Generate payloads and poll for interactions
-  proteus interactsh --poll
+  pry interactsh --poll
 
   # Use a custom server with 10s poll interval
-  proteus interactsh --server interact.sh --poll --interval 10`,
+  pry interactsh --server interact.sh --poll --interval 10`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := interactsh.New(interactshServer)
 

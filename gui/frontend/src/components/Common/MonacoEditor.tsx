@@ -63,7 +63,7 @@ export function MonacoEditor({
       }
     })
 
-    monacoInstance.editor.defineTheme('proteus-dark', {
+    monacoInstance.editor.defineTheme('pry-dark', {
       base: 'vs-dark',
       inherit: true,
       rules: [
@@ -91,7 +91,7 @@ export function MonacoEditor({
         'scrollbarSlider.activeBackground': '#e8612c80',
       },
     })
-    monacoInstance.editor.setTheme('proteus-dark')
+    monacoInstance.editor.setTheme('pry-dark')
   }
 
   useEffect(() => {
@@ -109,7 +109,7 @@ export function MonacoEditor({
       height={height}
       language={language}
       value={value}
-      theme="proteus-dark"
+      theme="pry-dark"
       onMount={handleMount}
       onChange={(val) => onChange?.(val ?? '')}
       options={{

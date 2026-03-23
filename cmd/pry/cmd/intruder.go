@@ -38,7 +38,7 @@ var intruderCmd = &cobra.Command{
 	Long: `Run automated payload fuzzing against a target URL with configurable attack types.
 
 Mark payload positions in the URL or body with § characters (or custom --marker).
-Example: proteus intruder --url "https://example.com/login?user=§admin§" --payload admin --payload root
+Example: pry intruder --url "https://example.com/login?user=§admin§" --payload admin --payload root
 
 Attack types:
   sniper        - Test one position at a time with each payload (default)
@@ -46,18 +46,18 @@ Attack types:
   pitchfork     - Iterate payloads in lockstep across positions
   cluster-bomb  - Cartesian product of all payloads across all positions`,
 	Example: `  # Fuzz a login parameter with a wordlist
-  proteus intruder -u "https://example.com/login?user=§admin§" -P admin -P root -P test
+  pry intruder -u "https://example.com/login?user=§admin§" -P admin -P root -P test
 
   # Battering-ram attack on multiple positions
-  proteus intruder -u "https://example.com/§path§?q=§test§" -t battering-ram -P "' OR 1=1--"
+  pry intruder -u "https://example.com/§path§?q=§test§" -t battering-ram -P "' OR 1=1--"
 
   # Fuzz with custom headers and POST body
-  proteus intruder -u "https://example.com/api" -m POST \
+  pry intruder -u "https://example.com/api" -m POST \
     -H "Content-Type: application/json" \
     -b '{"user":"§admin§"}' -P admin -P root
 
   # Output results as CSV for analysis
-  proteus intruder -u "https://example.com/§path§" -P secret -P admin -o csv`,
+  pry intruder -u "https://example.com/§path§" -P secret -P admin -o csv`,
 	RunE: runIntruder,
 }
 

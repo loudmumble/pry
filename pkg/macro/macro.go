@@ -1,4 +1,4 @@
-// Package macro re-exports the internal macro package for use by external modules (e.g., proteus-gui).
+// Package macro re-exports the internal macro package for use by external modules (e.g., pry-gui).
 package macro
 
 import (

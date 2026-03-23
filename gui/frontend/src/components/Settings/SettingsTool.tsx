@@ -1410,7 +1410,7 @@ function InterceptRulesSettings() {
 
 function LoggingSettings() {
   const [logTraffic, setLogTraffic] = useState(false)
-  const [logPath, setLogPath] = useState('~/.proteus/traffic.log')
+  const [logPath, setLogPath] = useState('~/.pry/traffic.log')
   const [logFormat, setLogFormat] = useState<'json' | 'plain'>('json')
   const [maxLogSize, setMaxLogSize] = useState(100)
   const [logRequestBodies, setLogRequestBodies] = useState(false)
@@ -1639,7 +1639,7 @@ function DOMEditorSettings() {
             value={defaultRuleset}
             onChange={(e) => setDefaultRuleset(e.target.value)}
             className="burp-input text-xs w-72 font-mono"
-            placeholder="~/.proteus/dom-rules.json"
+            placeholder="~/.pry/dom-rules.json"
           />
         </SettingRow>
       </div>
@@ -1652,7 +1652,7 @@ function DOMEditorSettings() {
 // ─── Tracker Settings ─────────────────────────────────────────────────────────
 
 function TrackerSettings() {
-  const [dbPath, setDbPath] = useState('~/.proteus/tracker.db')
+  const [dbPath, setDbPath] = useState('~/.pry/tracker.db')
   const [autoOpen, setAutoOpen] = useState(false)
   const [severityFilter, setSeverityFilter] = useState('all')
 
@@ -1685,7 +1685,7 @@ function TrackerSettings() {
             value={dbPath}
             onChange={(e) => setDbPath(e.target.value)}
             className="burp-input text-xs w-72 font-mono"
-            placeholder="~/.proteus/tracker.db"
+            placeholder="~/.pry/tracker.db"
           />
         </SettingRow>
 
@@ -1720,7 +1720,7 @@ function CrawlerSettings() {
   const [maxDepth, setMaxDepth] = useState(5)
   const [maxPages, setMaxPages] = useState(500)
   const [concurrency, setConcurrency] = useState(5)
-  const [userAgent, setUserAgent] = useState('Proteus/1.0')
+  const [userAgent, setUserAgent] = useState('pry/1.0')
   const [respectRobots, setRespectRobots] = useState(true)
 
   useEffect(() => {
@@ -1793,7 +1793,7 @@ function CrawlerSettings() {
             value={userAgent}
             onChange={(e) => setUserAgent(e.target.value)}
             className="burp-input text-xs w-72"
-            placeholder="Proteus/1.0"
+            placeholder="pry/1.0"
           />
         </SettingRow>
 
@@ -1810,7 +1810,7 @@ function CrawlerSettings() {
 // ─── Extensions Settings ──────────────────────────────────────────────────────
 
 function ExtensionsSettings() {
-  const [extDirs, setExtDirs] = useState('~/.proteus/extensions')
+  const [extDirs, setExtDirs] = useState('~/.pry/extensions')
   const [autoUpdate, setAutoUpdate] = useState(false)
   const [marketplaceUrl, setMarketplaceUrl] = useState('')
 
@@ -1844,7 +1844,7 @@ function ExtensionsSettings() {
             onChange={(e) => setExtDirs(e.target.value)}
             rows={3}
             className="burp-input text-xs w-72 font-mono resize-y"
-            placeholder="~/.proteus/extensions"
+            placeholder="~/.pry/extensions"
           />
         </SettingRow>
 
@@ -1987,7 +1987,7 @@ function MacrosSettings() {
             value={cookieJarPath}
             onChange={(e) => setCookieJarPath(e.target.value)}
             className="burp-input text-xs w-72 font-mono"
-            placeholder="~/.proteus/cookies.json"
+            placeholder="~/.pry/cookies.json"
           />
         </SettingRow>
       </div>
@@ -2000,7 +2000,7 @@ function MacrosSettings() {
 // ─── Report Settings ──────────────────────────────────────────────────────────
 
 function ReportSettings() {
-  const [outputDir, setOutputDir] = useState('~/.proteus/reports')
+  const [outputDir, setOutputDir] = useState('~/.pry/reports')
   const [template, setTemplate] = useState('html')
   const [executiveSummary, setExecutiveSummary] = useState(true)
 
@@ -2033,7 +2033,7 @@ function ReportSettings() {
             value={outputDir}
             onChange={(e) => setOutputDir(e.target.value)}
             className="burp-input text-xs w-72 font-mono"
-            placeholder="~/.proteus/reports"
+            placeholder="~/.pry/reports"
           />
         </SettingRow>
 

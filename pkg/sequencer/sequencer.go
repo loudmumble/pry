@@ -1,4 +1,4 @@
-// Package sequencer re-exports the internal sequencer package for use by external modules (e.g., proteus-gui).
+// Package sequencer re-exports the internal sequencer package for use by external modules (e.g., pry-gui).
 package sequencer
 
 import (

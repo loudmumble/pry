@@ -33,7 +33,7 @@ export function StatusBar() {
 
       <div className="flex-1" />
 
-      <span className="text-burp-text-muted">PROTEUS v1.0.0</span>
+      <span className="text-burp-text-muted">pry v1.0.0</span>
     </div>
   )
 }

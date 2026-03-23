@@ -39,13 +39,13 @@ var seqAnalyzeCmd = &cobra.Command{
 	Short: "Analyze tokens from a file",
 	Long:  "Read tokens from a file (one per line) and perform comprehensive randomness analysis.",
 	Example: `  # Analyze tokens from a file
-  proteus sequencer analyze --tokens-file tokens.txt
+  pry sequencer analyze --tokens-file tokens.txt
 
   # Analyze with JSON output
-  proteus sequencer analyze --tokens-file tokens.txt --json
+  pry sequencer analyze --tokens-file tokens.txt --json
 
   # Analyze tokens from stdin
-  cat tokens.txt | proteus sequencer analyze`,
+  cat tokens.txt | pry sequencer analyze`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		tokens, err := readTokens(cmd)
 		if err != nil {
@@ -78,13 +78,13 @@ var seqCaptureCmd = &cobra.Command{
 	Long: `Send repeated requests to a URL and extract tokens from the response.
 Supports extracting from cookies, headers, or response body via regex.`,
 	Example: `  # Capture 100 session tokens from a cookie
-  proteus sequencer capture --url https://example.com/login --location cookie:session_id --count 100
+  pry sequencer capture --url https://example.com/login --location cookie:session_id --count 100
 
   # Capture CSRF tokens from response body
-  proteus sequencer capture --url https://example.com/form --location 'body-regex:csrf_token" value="([^"]+)"' --count 50
+  pry sequencer capture --url https://example.com/form --location 'body-regex:csrf_token" value="([^"]+)"' --count 50
 
   # Capture from a custom header
-  proteus sequencer capture --url https://api.example.com/auth --location header:X-Request-Id --count 200 --json`,
+  pry sequencer capture --url https://api.example.com/auth --location header:X-Request-Id --count 200 --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if seqCaptureURL == "" {
 			return fmt.Errorf("--url is required")
