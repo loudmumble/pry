@@ -125,7 +125,31 @@ proteus intruder --url "https://example.com/api?q=§test§" --payload admin --pa
 ```
 
 ### Vulnerability Scanner
-Active vulnerability scanner with 21 checks across 9 categories: XSS (3), SQL injection (4), path traversal (3), command injection (3), open redirect (2), SSTI (2), CRLF injection (1), CORS misconfiguration (1), and information disclosure (1). Available as both a CLI command (`proteus scan`) and an MCP tool.
+Active vulnerability scanner with 65+ checks across 17 categories including XSS, SQL injection, path traversal, command injection, open redirect, SSTI, CRLF injection, CORS misconfiguration, information disclosure, GraphQL introspection, OOB/blind injection, and timing-based detection. Five scan profiles: Quick (~8 checks, ~30s), Normal (balanced), Deep (all checks), API (REST/GraphQL focused), Passive (no active requests). Available as both a CLI command (`proteus scan`) and an MCP tool.
+
+### BChecks
+Burp-compatible YAML scan checks loaded from `~/.proteus/bchecks/`. Parsed by `gui/internal/bcheck/` (parser + runner). When passive scan is enabled in the GUI, all loaded BChecks are run against every request that flows through the proxy, emitting `scanner:finding` events alongside extension passive scan checks.
+
+### Bambdas
+User-authored JavaScript filter scripts stored in Zustand (`bambdaStore`). Each bambda is a `function bambda(request, response) { return bool }` evaluated against every proxied request using `Function()` in the browser context. Enabled bambdas that match an entry annotate it with a yellow highlight in HTTP history.
+
+### Extensions System
+JS extension runtime (`gui/internal/extensions/`) using goja. Two integration points:
+1. **Passive scan checks** — `RunPassiveScanChecks(req, resp)` called in the proxy pipeline goroutine (same pass as BChecks) when passive scan is enabled
+2. **On-demand scans** — `RunExtensionScansOnURL(url)` called from the "Extensions >" context menu submenu across all tools
+### GUI Context Menus
+All tool tables (Proxy HttpHistory, Repeater, Intruder Results, Scanner Findings) share a consistent context menu via `gui/frontend/src/utils/contextMenuItems.tsx`:
+- **Extensions >** submenu — calls `RunExtensionScansOnURL` for on-demand extension scans
+- **Open in DOM-Editor** — routes the URL to DomEditorTool via `pendingDomUrl` in `navigationStore`
+- **Open in Browser** — calls Wails `BrowserOpenURL`
+- **Send to** — Repeater, Intruder, Scanner
+- **Copy As** — cURL, fetch, Python requests
+- **Engagement Tools** — Discover Content, Generate PoC, Search
+- **Scope** — Add to / Check scope
+
+### GUI Extensions Drawer
+`TitleBar.tsx` renders a permanent `ExtensionsDrawer` component anchored to a button in the top bar. Shows enabled/errored extension counts, per-extension toggle switches, profile selector, and recent extension output log. Dismisses on outside click. State sourced from `extensionStore`.
+
 ### MCP Server
 The MCP server enables AI agents to use Proteus tools over stdin/stdout using JSON-RPC 2.0. It exposes 16 tools:
 
@@ -146,7 +170,7 @@ The MCP server enables AI agents to use Proteus tools over stdin/stdout using JS
 | `match-replace-toggle` | Enable/disable rule |
 | `match-replace-test` | Test pattern against sample input |
 | `intruder` | Run fuzzer attacks (sniper, battering-ram, pitchfork, cluster-bomb) |
-| `scan` | Active vulnerability scanner (21 checks, 9 categories) |
+| `scan` | Active vulnerability scanner (65+ checks, 17 categories, 5 profiles) |
 ### Burp Integration
 Import from Burp Suite XML, OWASP ZAP XML, and SARIF formats. Export findings as SARIF for CI/CD integration.
 
@@ -160,9 +184,47 @@ User → CLI (Cobra) → Internal Package → Network / File Storage
                   ↘ MCP Server → AI Agent (stdin/stdout JSON-RPC)
 ```
 
+## GUI Module (`proteus-gui`)
+
+Separate Go module in `gui/` — do not build with `go build ./gui/...` from repo root.
+
+```
+gui/
+  app.go                    95+ Wails-bound methods; proxy event pipeline; BCheck + extension passive scan goroutine
+  gui/internal/
+    extensions/registry.go  goja JS runtime; RunPassiveScanChecks; RunExtensionScansOnURL
+    bcheck/parser.go         Burp-compatible YAML BCheck parser
+    bcheck/runner.go         RunCheck(check, url, method, body, headers) → RunResult
+    wordlists/               11 embedded production wordlists
+    marketplace/             Extension marketplace HTTP client
+  gui/frontend/src/
+    App.tsx                  Wails event subscriptions; bambda auto-evaluation on proxy:request
+    store/bambdaStore.ts     Zustand — user-authored JS filter scripts (enabled → auto-eval)
+    store/navigationStore.ts pendingDomUrl for context-menu → DomEditor routing
+    utils/contextMenuItems.tsx  Shared context menu factory for all tool tables
+    components/Layout/TitleBar.tsx  ExtensionsDrawer permanent dropdown
+    components/Scanner/ScannerTool.tsx  PROFILE_DESCRIPTIONS tooltip + modal description panel
+```
+
+### Passive Proxy Pipeline
+
+When `passiveScan = true`, every proxied request triggers a goroutine that:
+1. Calls `extRegistry.RunPassiveScanChecks(req, resp)` — runs all enabled JS extensions
+2. Iterates `a.bchecks` — calls `bcheck.RunCheck` for each loaded BCheck
+3. Emits `scanner:finding` Wails events and persists to tracker for all findings
+
+### Bambda Auto-Evaluation
+
+On every `proxy:request` event in `App.tsx`:
+1. Get all enabled bambdas from `useBambdaStore`
+2. Evaluate each via `Function('request', 'response', code + '\nreturn bambda(...)')` with typed `proxy.RequestEntry` fields
+3. First match → `setAnnotation(entryId, 'yellow')` in `proxyStore`
+
 ## Persistence
 
 - **History**: SQLite database (in-memory or file-based)
+- **Bambdas**: `localStorage` via Zustand persist (`proteus-bambdas`)
+- **BChecks**: YAML files in `~/.proteus/bchecks/`
 - **Scope/Match-Replace**: In-memory (session-scoped)
 - **Burp Import/Export**: File-based (XML, SARIF)
 - **Interactsh**: In-memory RSA keys, network polling
