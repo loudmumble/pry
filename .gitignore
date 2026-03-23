@@ -6,7 +6,9 @@ dist/
 *.dll
 *.so
 *.dylib
+/pry
 /proteus
+gui/pry-gui
 gui/proteus-gui
 
 # Test binary
@@ -40,6 +42,7 @@ Thumbs.db
 
 # Data
 data/
+.pry/
 .proteus/
 
 # Node legacy (keep the directory, ignore node_modules within)
