@@ -135,4 +135,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Export API Spec (OpenAPI)", "export");
+callbacks.addContextMenuItem("Aggregate Discovered Endpoints", "aggregate");
 callbacks.printOutput("[API Exporter] Extension loaded — aggregating API endpoints from proxied traffic");

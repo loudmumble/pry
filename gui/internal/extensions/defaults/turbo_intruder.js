@@ -158,4 +158,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Detect Race Condition Opportunities", "scan");
+callbacks.addContextMenuItem("Send High-Speed Attack", "turbo-attack");
 callbacks.printOutput("[Turbo Intruder] Extension loaded — monitoring for race condition opportunities across " + stateChangingPaths.length + " endpoint patterns");

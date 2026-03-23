@@ -285,4 +285,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Detect CMS Platform", "scan");
+callbacks.addContextMenuItem("Fingerprint WordPress / Drupal / Joomla", "fingerprint");
 callbacks.printOutput("[CMS Scanner] Extension loaded — fingerprinting CMS platforms across " + cmsSignatures.length + " signatures");

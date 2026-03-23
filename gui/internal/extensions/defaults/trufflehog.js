@@ -263,4 +263,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Hunt for Secrets (TruffleHog)", "scan");
+callbacks.addContextMenuItem("Scan for API Keys & Tokens", "test-keys");
+callbacks.addContextMenuItem("Find Private Keys / Certificates", "test-certs");
 callbacks.printOutput("[TruffleHog] Extension loaded — scanning for " + secretPatterns.length + " high-precision secret patterns");

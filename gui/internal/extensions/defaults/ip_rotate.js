@@ -182,4 +182,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Detect IP-Based Rate Limiting", "scan");
+callbacks.addContextMenuItem("Test IP Spoofing Headers", "test-ip-spoof");
 callbacks.printOutput("[IP Rotate] Extension loaded — monitoring for IP-based rate limiting and access control");

@@ -194,4 +194,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Analyze Request / Response Flow", "scan");
+callbacks.addContextMenuItem("Detect Multi-Step Sequences", "detect-flow");
 callbacks.printOutput("[Flow Analyzer] Extension loaded — tracking request/response flow patterns");

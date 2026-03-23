@@ -172,4 +172,7 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Analyze TLS / Certificate", "scan");
+callbacks.addContextMenuItem("Detect Weak Cipher Suites", "test-ciphers");
+callbacks.addContextMenuItem("Check Certificate Validity", "test-cert");
 callbacks.printOutput("[TLS Passthrough] Extension loaded — monitoring TLS/certificate and transport security issues");

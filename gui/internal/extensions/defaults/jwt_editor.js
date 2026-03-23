@@ -218,4 +218,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Scan for JWT Issues", "scan");
+callbacks.addContextMenuItem("Decode JWT Token", "decode");
+callbacks.addContextMenuItem("Test alg:none Attack", "test-alg-none");
 callbacks.printOutput("[JWT Editor] Extension loaded — scanning for JWT tokens and security weaknesses");

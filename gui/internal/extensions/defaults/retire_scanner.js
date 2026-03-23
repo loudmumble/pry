@@ -158,4 +158,5 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Scan for Vulnerable JS Libraries", "scan");
 callbacks.printOutput("[Retire Scanner] Extension loaded — monitoring for vulnerable JS libraries");

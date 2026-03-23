@@ -195,4 +195,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Decode / Edit ViewState", "scan");
+callbacks.addContextMenuItem("Test ViewState MAC Bypass", "test-mac");
 callbacks.printOutput("[ViewState Editor] Extension loaded — detecting and analyzing .NET ViewState");

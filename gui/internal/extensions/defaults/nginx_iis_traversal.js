@@ -208,4 +208,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Test Nginx / IIS Path Traversal", "scan");
+callbacks.addContextMenuItem("Generate Server-Specific Payloads", "payloads");
 callbacks.printOutput("[NGINX/IIS Traversal] Extension loaded — generating server-specific path traversal candidates");

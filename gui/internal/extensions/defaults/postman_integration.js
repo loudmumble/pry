@@ -152,4 +152,5 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Export Request to Postman", "export");
 callbacks.printOutput("[Postman Integration] Extension loaded — formatting proxied requests as Postman Collection v2.1 items");

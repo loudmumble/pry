@@ -102,6 +102,20 @@ export namespace main {
 	        this.text = source["text"];
 	    }
 	}
+	export class ExtensionContextMenuItem {
+	    label: string;
+	    action: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ExtensionContextMenuItem(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.action = source["action"];
+	    }
+	}
 	export class ExtensionInfo {
 	    id: string;
 	    name: string;
@@ -112,11 +126,12 @@ export namespace main {
 	    has_errors: boolean;
 	    builtin: boolean;
 	    path: string;
-	
+	    context_menu_items: ExtensionContextMenuItem[];
+
 	    static createFrom(source: any = {}) {
 	        return new ExtensionInfo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -128,6 +143,7 @@ export namespace main {
 	        this.has_errors = source["has_errors"];
 	        this.builtin = source["builtin"];
 	        this.path = source["path"];
+	        this.context_menu_items = source["context_menu_items"] ? source["context_menu_items"].map((item: any) => ExtensionContextMenuItem.createFrom(item)) : [];
 	    }
 	}
 	export class HistorySearchFilter {

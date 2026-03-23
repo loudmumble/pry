@@ -241,4 +241,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("GraphQL Introspection", "scan");
+callbacks.addContextMenuItem("Test GraphQL Batching", "test-batching");
+callbacks.addContextMenuItem("Discover GraphQL Mutations", "test-mutations");
 callbacks.printOutput("[GraphQL Raider] Extension loaded — monitoring for GraphQL security issues");

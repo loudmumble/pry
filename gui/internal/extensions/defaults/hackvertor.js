@@ -209,4 +209,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Encode / Decode Selection", "scan");
+callbacks.addContextMenuItem("Detect Encoding Layers", "test-encoding");
 callbacks.printOutput("[Hackvertor] Extension loaded — detecting encoding opportunities in proxied traffic");

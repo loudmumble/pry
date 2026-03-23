@@ -171,4 +171,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Mine JavaScript for Secrets", "scan");
+callbacks.addContextMenuItem("Extract API Endpoints from JS", "extract-endpoints");
+callbacks.addContextMenuItem("Find Hardcoded Credentials", "test-creds");
 callbacks.printOutput("[JS Miner] Extension loaded — analyzing JavaScript for secrets, endpoints, and sensitive data");

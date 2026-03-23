@@ -140,4 +140,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Classify Parameter Types", "scan");
+callbacks.addContextMenuItem("Identify Injection-Prone Params", "test-injection");
 callbacks.printOutput("[Param Classifier] Extension loaded — classifying parameters across 5 vulnerability categories");

@@ -222,4 +222,7 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Analyze .NET Response", "scan");
+callbacks.addContextMenuItem("Detect .NET Vulnerabilities", "test-dotnet");
+callbacks.addContextMenuItem("Beautify ViewState / YSOSERIAL", "beautify");
 callbacks.printOutput("[.NET Beautifier] Extension loaded — detecting .NET-specific patterns and vulnerabilities");

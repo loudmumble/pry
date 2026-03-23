@@ -156,4 +156,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Apply Reshaper Rules", "scan");
+callbacks.addContextMenuItem("Suggest Request Modifications", "suggest");
 callbacks.printOutput("[Reshaper] Extension loaded — detecting patterns and suggesting request/response modifications");

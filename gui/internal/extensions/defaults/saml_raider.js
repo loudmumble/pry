@@ -234,4 +234,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Analyze SAML Assertions", "scan");
+callbacks.addContextMenuItem("Test SAML Signature Bypass", "test-signature");
+callbacks.addContextMenuItem("Test XXE in SAML", "test-xxe");
 callbacks.printOutput("[SAML Raider] Extension loaded — monitoring for SAML assertions and security weaknesses");

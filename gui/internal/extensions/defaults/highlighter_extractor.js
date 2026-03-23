@@ -159,4 +159,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Extract Sensitive Highlights", "scan");
+callbacks.addContextMenuItem("Find Regex Pattern in Response", "pattern-match");
 callbacks.printOutput("[Highlighter Extractor] Extension loaded — scanning responses for sensitive data patterns");

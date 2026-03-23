@@ -145,4 +145,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Find Backup Files", "scan");
+callbacks.addContextMenuItem("Generate Backup Path Wordlist", "wordlist");
 callbacks.printOutput("[Backup Finder] Extension loaded — generating backup file paths for discovered URLs");

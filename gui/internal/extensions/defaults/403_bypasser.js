@@ -132,4 +132,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Try 403 Bypass Techniques", "scan");
+callbacks.addContextMenuItem("Test HTTP Method Override", "test-method");
+callbacks.addContextMenuItem("Test Path Manipulation", "test-path");
 callbacks.printOutput("[403 Bypasser] Extension loaded — generating bypass candidates for 403/401 responses");

@@ -132,4 +132,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Find Hidden Links / Endpoints", "scan");
+callbacks.addContextMenuItem("Extract All URLs from Response", "extract-urls");
 callbacks.printOutput("[Link Finder] Extension loaded — extracting endpoints from JavaScript and HTML responses");

@@ -85,4 +85,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Convert Content-Type", "scan");
+callbacks.addContextMenuItem("Test JSON → XML Conversion", "test-json-xml");
 callbacks.printOutput("[Content Type Converter] Extension loaded — monitoring request content types for conversion opportunities");

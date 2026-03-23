@@ -196,4 +196,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("GAP Parameter Discovery", "scan");
+callbacks.addContextMenuItem("Extract Hidden Parameters", "extract");
+callbacks.addContextMenuItem("Find Undocumented Endpoints", "find-endpoints");
 callbacks.printOutput("[GAP Param Discovery] Extension loaded — extracting parameters from all response types");

@@ -89,4 +89,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Inject Custom Security Headers", "scan");
+callbacks.addContextMenuItem("Test Header Reflection", "test-reflection");
 callbacks.printOutput("[Custom Header Injector] Extension loaded — testing " + testHeaders.length + " security headers for reflection");

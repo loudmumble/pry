@@ -264,4 +264,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Extended Retire.js Scan", "scan");
+callbacks.addContextMenuItem("Check Additional JS Libraries", "test-libs");
 callbacks.printOutput("[Retire Extended] Extension loaded — monitoring for " + vulnerableLibs.length + " additional vulnerable JS libraries");

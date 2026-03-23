@@ -165,4 +165,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Test SSRF Indicators", "scan");
+callbacks.addContextMenuItem("Test Prototype Pollution", "test-pp");
 callbacks.printOutput("[SSPP Scanner] Extension loaded — monitoring for server-side prototype pollution");

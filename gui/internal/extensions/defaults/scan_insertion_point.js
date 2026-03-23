@@ -252,4 +252,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Scan at Custom Insertion Point", "scan");
+callbacks.addContextMenuItem("Identify Injection Candidates", "identify");
 callbacks.printOutput("[Scan Insertion Point] Extension loaded — identifying custom injection points in requests/responses");

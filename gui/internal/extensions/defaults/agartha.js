@@ -194,4 +194,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Test LFI / Path Traversal", "scan");
+callbacks.addContextMenuItem("Test Remote Code Execution", "test-rce");
+callbacks.addContextMenuItem("Generate Bypass Payloads", "payloads");
 callbacks.printOutput("[Agartha] Extension loaded — " + lfiPayloads.length + " LFI and " + rcePayloads.length + " RCE payloads ready");

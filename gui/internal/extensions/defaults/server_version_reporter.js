@@ -187,4 +187,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Report Server Software Versions", "scan");
+callbacks.addContextMenuItem("Check for Outdated Components", "test-versions");
 callbacks.printOutput("[Server Version Reporter] Extension loaded — scanning " + versionHeaders.length + " headers and " + bodyVersionPatterns.length + " body patterns");

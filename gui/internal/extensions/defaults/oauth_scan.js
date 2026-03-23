@@ -232,4 +232,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Scan OAuth Flow", "scan");
+callbacks.addContextMenuItem("Test Open Redirect in OAuth", "test-redirect");
+callbacks.addContextMenuItem("Check State Parameter", "test-state");
 callbacks.printOutput("[OAuth Scanner] Extension loaded — monitoring for OAuth authorization flows");

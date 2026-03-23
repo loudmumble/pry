@@ -227,4 +227,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Discover Sensitive Information", "scan");
+callbacks.addContextMenuItem("Hunt for API Keys", "test-apikeys");
+callbacks.addContextMenuItem("Find Internal Paths", "test-paths");
 callbacks.printOutput("[Sensitive Discoverer] Extension loaded — scanning for " + (credentialPatterns.length + internalPatterns.length) + " sensitive data patterns");

@@ -184,4 +184,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Mine Hidden Parameters", "scan");
+callbacks.addContextMenuItem("Test Hidden Headers", "test-headers");
+callbacks.addContextMenuItem("Detect Cache Key Manipulation", "test-cache");
 callbacks.printOutput("[Param Miner] Extension loaded — " + hiddenHeaders.length + " headers and " + hiddenQueryParams.length + " params ready for discovery");

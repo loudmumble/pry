@@ -240,4 +240,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Analyze Authentication Controls", "scan");
+callbacks.addContextMenuItem("Check Session Security", "test-session");
+callbacks.addContextMenuItem("Detect CSRF Token Usage", "test-csrf");
 callbacks.printOutput("[Auth Analyzer] Extension loaded — analyzing authentication mechanisms and session security");

@@ -110,17 +110,24 @@ type DiffChunk struct {
 	Text string `json:"text"`
 }
 
+// ExtensionContextMenuItem mirrors extensions.ContextMenuEntry for the Wails boundary.
+type ExtensionContextMenuItem struct {
+	Label  string `json:"label"`
+	Action string `json:"action"`
+}
+
 // ExtensionInfo holds metadata about a loaded extension.
 type ExtensionInfo struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Version     string `json:"version"`
-	Author      string `json:"author"`
-	Enabled     bool   `json:"enabled"`
-	HasErrors   bool   `json:"has_errors"`
-	Builtin     bool   `json:"builtin"`
-	Path        string `json:"path"`
+	ID               string                     `json:"id"`
+	Name             string                     `json:"name"`
+	Description      string                     `json:"description"`
+	Version          string                     `json:"version"`
+	Author           string                     `json:"author"`
+	Enabled          bool                       `json:"enabled"`
+	HasErrors        bool                       `json:"has_errors"`
+	Builtin          bool                       `json:"builtin"`
+	Path             string                     `json:"path"`
+	ContextMenuItems []ExtensionContextMenuItem `json:"context_menu_items"`
 }
 
 // AppSettings holds user-configurable settings persisted to ~/.proteus/settings.json.
@@ -1603,19 +1610,61 @@ func (a *App) GetExtensions() []ExtensionInfo {
 	exts := a.extRegistry.List()
 	infos := make([]ExtensionInfo, len(exts))
 	for i, ext := range exts {
+		items := make([]ExtensionContextMenuItem, len(ext.ContextMenuItems))
+		for j, entry := range ext.ContextMenuItems {
+			items[j] = ExtensionContextMenuItem{Label: entry.Label, Action: entry.Action}
+		}
 		infos[i] = ExtensionInfo{
-			ID:          ext.ID,
-			Name:        ext.Name,
-			Description: ext.Description,
-			Version:     ext.Version,
-			Author:      ext.Author,
-			Enabled:     ext.Enabled,
-			HasErrors:   ext.HasErrors,
-			Builtin:     ext.Builtin,
-			Path:        ext.Path,
+			ID:               ext.ID,
+			Name:             ext.Name,
+			Description:      ext.Description,
+			Version:          ext.Version,
+			Author:           ext.Author,
+			Enabled:          ext.Enabled,
+			HasErrors:        ext.HasErrors,
+			Builtin:          ext.Builtin,
+			Path:             ext.Path,
+			ContextMenuItems: items,
 		}
 	}
 	return infos
+}
+
+// RunSingleExtensionOnURL fires scanner checks for a specific extension against a URL.
+func (a *App) RunSingleExtensionOnURL(extID, targetURL string) []ExtensionFinding {
+	ext := a.extRegistry.Get(extID)
+	if ext == nil || !ext.Enabled {
+		return nil
+	}
+	req := extensions.RequestInfo{
+		Method: "GET",
+		URL:    targetURL,
+		Host:   targetURL,
+		Path:   "/",
+	}
+	resp := extensions.ResponseInfo{
+		Status: 200,
+		Body:   "",
+	}
+	issues := ext.CallScannerChecks(req, resp)
+
+	results := make([]ExtensionFinding, 0, len(issues))
+	for _, iss := range issues {
+		u := iss.URL
+		if u == "" {
+			u = targetURL
+		}
+		results = append(results, ExtensionFinding{
+			Name:        iss.Name,
+			Detail:      iss.Detail,
+			Severity:    iss.Severity,
+			Confidence:  iss.Confidence,
+			Remediation: iss.Remediation,
+			URL:         u,
+			Extension:   ext.Name,
+		})
+	}
+	return results
 }
 
 func (a *App) LoadExtensionDialog() (string, error) {

@@ -241,4 +241,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Detect WAF / CDN", "scan");
+callbacks.addContextMenuItem("Fingerprint Firewall Product", "fingerprint");
 callbacks.printOutput("[WAF Detect] Extension loaded — fingerprinting " + wafSignatures.length + " WAF products");

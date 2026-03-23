@@ -210,4 +210,7 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Test Authorization Bypass", "scan");
+callbacks.addContextMenuItem("Detect IDOR Parameters", "test-idor");
+callbacks.addContextMenuItem("Check Privilege Escalation", "test-privesc");
 callbacks.printOutput("[Autorize] Extension loaded — detecting authorization patterns and IDOR indicators");

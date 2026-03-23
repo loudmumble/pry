@@ -8,17 +8,24 @@ import (
 	"github.com/dop251/goja"
 )
 
+// ContextMenuEntry is a menu item an extension registers for on-demand invocation.
+type ContextMenuEntry struct {
+	Label  string `json:"label"`
+	Action string `json:"action"`
+}
+
 // Extension represents a loaded JavaScript extension.
 type Extension struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Version     string `json:"version"`
-	Author      string `json:"author"`
-	Enabled     bool   `json:"enabled"`
-	HasErrors   bool   `json:"has_errors"`
-	Builtin     bool   `json:"builtin"`
-	Path        string `json:"path"`
+	ID               string             `json:"id"`
+	Name             string             `json:"name"`
+	Description      string             `json:"description"`
+	Version          string             `json:"version"`
+	Author           string             `json:"author"`
+	Enabled          bool               `json:"enabled"`
+	HasErrors        bool               `json:"has_errors"`
+	Builtin          bool               `json:"builtin"`
+	Path             string             `json:"path"`
+	ContextMenuItems []ContextMenuEntry `json:"context_menu_items"`
 
 	runtime        *goja.Runtime
 	proxyListeners []goja.Value
@@ -129,6 +136,16 @@ func LoadExtension(path string, api *ExtensionAPI) (*Extension, error) {
 	callbacks.Set("addScannerCheck", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) >= 1 {
 			ext.scannerChecks = append(ext.scannerChecks, call.Arguments[0])
+		}
+		return goja.Undefined()
+	})
+	callbacks.Set("addContextMenuItem", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 2 {
+			label := call.Arguments[0].String()
+			action := call.Arguments[1].String()
+			if label != "" && action != "" {
+				ext.ContextMenuItems = append(ext.ContextMenuItems, ContextMenuEntry{Label: label, Action: action})
+			}
 		}
 		return goja.Undefined()
 	})
@@ -257,6 +274,16 @@ func LoadExtensionFromSource(id string, src []byte, api *ExtensionAPI) (*Extensi
 	callbacks.Set("addScannerCheck", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) >= 1 {
 			ext.scannerChecks = append(ext.scannerChecks, call.Arguments[0])
+		}
+		return goja.Undefined()
+	})
+	callbacks.Set("addContextMenuItem", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 2 {
+			label := call.Arguments[0].String()
+			action := call.Arguments[1].String()
+			if label != "" && action != "" {
+				ext.ContextMenuItems = append(ext.ContextMenuItems, ContextMenuEntry{Label: label, Action: action})
+			}
 		}
 		return goja.Undefined()
 	})

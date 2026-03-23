@@ -154,7 +154,7 @@ const DEFAULT_FORM: RuleFormState = {
   action: 'inject',
   payload: '',
   position: 'head',
-  enabled: true,
+  enabled: false,
 }
 
 function ruleToForm(rule: DomRule): RuleFormState {
@@ -576,7 +576,7 @@ function RuleForm({ form, onChange }: { form: RuleFormState; onChange: (updates:
       )}
       <div className="flex items-center gap-2">
         <button type="button" onClick={() => onChange({ enabled: !form.enabled })} className="flex items-center gap-2 text-xs text-burp-text hover:text-burp-text-bright transition-colors">
-          {form.enabled ? <ToggleRight size={16} className="text-burp-status-2xx" /> : <ToggleLeft size={16} className="text-burp-text-muted" />}
+          {form.enabled ? <ToggleRight size={16} className="text-orange-400" /> : <ToggleLeft size={16} className="text-burp-text-muted" />}
           <span>{form.enabled ? 'Enabled' : 'Disabled'}</span>
         </button>
       </div>
@@ -594,7 +594,7 @@ export function DomEditorTool() {
   const [targetUrl, setTargetUrl] = useState('')
   const [urlInput, setUrlInput] = useState('')
   const [editorMode, setEditorMode] = useState<EditorMode>('inspect')
-  const [rulesEnabled, setRulesEnabled] = useState(true)
+  const [rulesEnabled, setRulesEnabled] = useState(false)
   const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null)
   const [consoleOutput, setConsoleOutput] = useState<ConsoleEntry[]>([])
   const [consoleInput, setConsoleInput] = useState('')
@@ -803,7 +803,7 @@ export function DomEditorTool() {
         const data = JSON.parse(ev.target?.result as string) as DomRule[]
         if (!Array.isArray(data)) { toast('Invalid JSON: expected an array', 'error'); return }
         for (const rule of data) {
-          const newRule: DomRule = { id: 0, name: rule.name ?? 'Imported', description: rule.description ?? '', rule_type: rule.rule_type ?? 'inject_script', target_url_pattern: rule.target_url_pattern ?? '', css_selector: rule.css_selector ?? '', action: rule.action ?? 'inject', payload: rule.payload ?? '', position: rule.position ?? 'head', enabled: rule.enabled ?? true }
+          const newRule: DomRule = { id: 0, name: rule.name ?? 'Imported', description: rule.description ?? '', rule_type: rule.rule_type ?? 'inject_script', target_url_pattern: rule.target_url_pattern ?? '', css_selector: rule.css_selector ?? '', action: rule.action ?? 'inject', payload: rule.payload ?? '', position: rule.position ?? 'head', enabled: rule.enabled ?? false }
           await DomAddRule(newRule as unknown as Parameters<typeof DomAddRule>[0])
         }
         toast(`Imported ${data.length} rule(s)`, 'success')
@@ -893,7 +893,7 @@ export function DomEditorTool() {
         <div className="w-px h-5 bg-burp-border" />
         <button
           onClick={() => setRulesEnabled((v) => !v)}
-          className={`burp-btn text-xs py-1 px-2 flex items-center gap-1 ${rulesEnabled ? 'text-burp-status-2xx' : 'text-burp-text-muted'}`}
+          className={`burp-btn text-xs py-1 px-2 flex items-center gap-1 ${rulesEnabled ? 'text-orange-400' : 'text-burp-text-muted'}`}
         >
           {rulesEnabled ? <ToggleRight size={14} /> : <ToggleLeft size={14} />}
           Rules
@@ -1039,7 +1039,7 @@ export function DomEditorTool() {
                                 <td className="px-2 py-1 font-mono text-burp-accent">{RULE_TYPE_LABELS[rule.rule_type as RuleType] ?? rule.rule_type}</td>
                                 <td className="px-2 py-1">
                                   <button onClick={() => void handleToggle(rule)}>
-                                    {rule.enabled ? <ToggleRight size={14} className="text-burp-status-2xx" /> : <ToggleLeft size={14} className="text-burp-text-muted" />}
+                                    {rule.enabled ? <ToggleRight size={14} className="text-orange-400" /> : <ToggleLeft size={14} className="text-burp-text-muted" />}
                                   </button>
                                 </td>
                                 <td className="px-2 py-1">

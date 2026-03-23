@@ -180,4 +180,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Scan CORS Misconfigurations", "scan");
+callbacks.addContextMenuItem("Test Null Origin", "test-null-origin");
+callbacks.addContextMenuItem("Test Subdomain Wildcard", "test-subdomain");
 callbacks.printOutput("[CORS Additional] Extension loaded — analyzing advanced CORS configurations");

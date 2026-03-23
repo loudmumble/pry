@@ -182,4 +182,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Check Security Headers", "scan");
+callbacks.addContextMenuItem("Detect Missing CSP", "test-csp");
+callbacks.addContextMenuItem("Check HSTS Configuration", "test-hsts");
 callbacks.printOutput("[Security Headers] Extension loaded — analyzing response security headers");

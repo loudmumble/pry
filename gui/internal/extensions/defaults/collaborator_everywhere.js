@@ -92,4 +92,6 @@ callbacks.addProxyListener({
     }
 });
 
+callbacks.addContextMenuItem("Inject Collaborator OOB Payloads", "scan");
+callbacks.addContextMenuItem("Test Out-of-Band Callbacks", "test-oob");
 callbacks.printOutput("[Collaborator Everywhere] Extension loaded — injecting OOB identifiers into " + injectionHeaders.length + " header types");

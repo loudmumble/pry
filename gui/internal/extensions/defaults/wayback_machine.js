@@ -107,4 +107,6 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Query Wayback Machine Archive", "scan");
+callbacks.addContextMenuItem("Find Historical Endpoints", "archive-lookup");
 callbacks.printOutput("[Wayback Machine] Extension loaded — generating archive URLs for discovered hosts");

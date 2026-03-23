@@ -187,4 +187,7 @@ callbacks.addScannerCheck({
     }
 });
 
+callbacks.addContextMenuItem("Test HTTP Request Smuggling", "scan");
+callbacks.addContextMenuItem("Test TE.CL Desync", "test-tecl");
+callbacks.addContextMenuItem("Test CL.TE Desync", "test-clte");
 callbacks.printOutput("[Request Smuggler] Extension loaded — monitoring for HTTP request smuggling indicators");

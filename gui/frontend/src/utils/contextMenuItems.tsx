@@ -263,20 +263,16 @@ export function openInDomEditorItem(url: string): ContextMenuItem {
   }
 }
 
-// Extensions submenu — shown above "Open in Browser"
-// Lists enabled extensions with scan capabilities and fires them on demand.
+// Extensions submenu — per-extension dynamic submenus reflecting each extension's registered capabilities.
 export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
   const { extensions } = useExtensionStore.getState()
   const enabled = extensions.filter((e) => e.enabled)
 
-  const runAllExtensions = async () => {
+  const runAll = async () => {
     const app = getApp()
-    if (!app.RunExtensionScansOnURL) {
-      toast('Extension scan not available', 'warn')
-      return
-    }
+    if (!app.RunExtensionScansOnURL) { toast('Extension scan not available', 'warn'); return }
     try {
       const findings = await app.RunExtensionScansOnURL(url) as Array<{ name: string; severity: string }>
       highlight('scanner')
@@ -286,61 +282,79 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
       } else {
         toast('Extension scans complete — no issues found', 'success')
       }
-    } catch (e) {
-      toast(`Extension scan failed: ${e}`, 'error')
+    } catch (e) { toast(`Extension scan failed: ${e}`, 'error') }
+  }
+
+  const runSingle = async (extID: string, extName: string, label: string) => {
+    const app = getApp()
+    toast(`${extName}: ${label}\u2026`, 'info')
+    if (!app.RunSingleExtensionOnURL) {
+      // Fallback: fire RunExtensionScansOnURL if RunSingleExtensionOnURL unavailable
+      if (app.RunExtensionScansOnURL) await app.RunExtensionScansOnURL(url)
+      highlight('scanner')
+      return
+    }
+    try {
+      const findings = await app.RunSingleExtensionOnURL(extID, url) as Array<{ name: string; severity: string }>
+      highlight('scanner')
+      if (findings && findings.length > 0) {
+        const hasCritical = findings.some(f => f.severity === 'high' || f.severity === 'critical')
+        toast(`${extName}: ${findings.length} finding(s)`, hasCritical ? 'error' : 'warn')
+      } else {
+        toast(`${extName}: no issues found`, 'success')
+      }
+    } catch (e) { toast(`${extName} failed: ${e}`, 'error') }
+  }
+
+  if (enabled.length === 0) {
+    return {
+      label: 'Extensions',
+      icon: <Puzzle size={12} />,
+      action: () => {},
+      children: [{ label: 'No extensions enabled', action: () => {} }],
     }
   }
 
-  // Curated list of extensions with active scan checks
-  const scanExtensions = enabled.filter((e) =>
-    ['param-miner', 'jwt-editor', '403-bypasser', 'cors-additional', 'retire-scanner',
-     'security-headers', 'sensitive-discoverer', 'auth-analyzer', 'autorize',
-     'waf-detect', 'graphql-raider', 'request-smuggler', 'sspp-scanner',
-     'backup-finder', 'retire-extended', 'scan-insertion-point', 'cms-scanner',
-    ].some(n => (e.id + ' ' + e.name).toLowerCase().includes(n))
-  )
-
+  // Top-level: Run All + separator + one submenu per enabled extension
   const children: ContextMenuItem[] = [
     {
       label: 'Run All Active Extensions',
       icon: <Zap size={12} />,
-      action: () => { void runAllExtensions() },
+      action: () => { void runAll() },
     },
+    sep(),
   ]
 
-  if (scanExtensions.length > 0) {
-    children.push(sep())
-    for (const ext of scanExtensions.slice(0, 12)) {
-      children.push({
-        label: ext.name,
-        icon: <Puzzle size={12} />,
-        action: () => {
-          void runAllExtensions()
-          toast(`Running ${ext.name}\u2026`, 'info')
-        },
+  // Per-extension submenus with their registered context menu items
+  for (const ext of enabled) {
+    const menuItems = (ext as unknown as { context_menu_items?: Array<{ label: string; action: string }> }).context_menu_items ?? []
+    const extChildren: ContextMenuItem[] = menuItems.length > 0
+      ? menuItems.map((item) => ({
+          label: item.label,
+          icon: <Zap size={12} />,
+          action: () => { void runSingle(ext.id, ext.name, item.label) },
+        }))
+      : [{ label: 'Run Extension', icon: <Zap size={12} />, action: () => { void runSingle(ext.id, ext.name, 'scan') } }]
+
+    if (rawRequest) {
+      extChildren.push(sep())
+      extChildren.push({
+        label: 'Passive Check on This Request',
+        icon: <Eye size={12} />,
+        action: () => { void runSingle(ext.id, ext.name, 'passive') },
       })
     }
-  }
 
-  if (rawRequest) {
-    children.push(sep())
     children.push({
-      label: 'Passive Extensions on Request',
-      icon: <Eye size={12} />,
-      action: () => {
-        void runAllExtensions()
-        toast('Running passive extension checks\u2026', 'info')
-      },
+      label: ext.name,
+      icon: <Puzzle size={12} />,
+      action: () => {},
+      children: extChildren,
     })
   }
 
-  if (enabled.length === 0) {
-    children.length = 0
-    children.push({ label: 'No extensions enabled', action: () => {} })
-  }
-
   return {
-    label: 'Extensions',
+    label: `Extensions (${enabled.length})`,
     icon: <Puzzle size={12} />,
     action: () => {},
     children,
