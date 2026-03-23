@@ -20,6 +20,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/loudmumble/proteus/pkg/ai"
 	"github.com/loudmumble/proteus/pkg/crawler"
+	"proteus-gui/internal/turbo"
 	"github.com/loudmumble/proteus/pkg/dom"
 	"github.com/loudmumble/proteus/pkg/interactsh"
 	"github.com/loudmumble/proteus/pkg/logger"
@@ -203,6 +204,9 @@ type App struct {
 	domRulesPath string
 
 	aiRegistry *ai.Registry
+
+	turboMu     sync.Mutex
+	turboCancel context.CancelFunc
 }
 
 // NewApp creates a new App application struct.
@@ -2995,6 +2999,67 @@ func (a *App) RunExtensionScansOnURL(targetURL string) []ExtensionFinding {
 		})
 	}
 	return results
+}
+
+// ========== TURBOINTRUDER ==========
+
+// TurboAttackRequest mirrors the frontend store fields.
+type TurboAttackRequest struct {
+	Script      string `json:"script"`
+	RawRequest  string `json:"raw_request"`
+	TargetURL   string `json:"target_url"`
+	Engine      string `json:"engine"`
+	Concurrency int    `json:"concurrency"`
+	Payloads    string `json:"payloads"`
+}
+
+// TurboAttack starts a TurboIntruder attack. Results are streamed via
+// "turbo:result" events (turbo.Result) and "turbo:done" (turbo.Stats).
+func (a *App) TurboAttack(req TurboAttackRequest) error {
+	a.turboMu.Lock()
+	if a.turboCancel != nil {
+		a.turboCancel()
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.turboCancel = cancel
+	a.turboMu.Unlock()
+
+	if req.Concurrency <= 0 {
+		req.Concurrency = 10
+	}
+
+	eng := turbo.NewEngine(
+		func(r turbo.Result) {
+			runtime.EventsEmit(a.ctx, "turbo:result", r)
+		},
+		func(s turbo.Stats) {
+			runtime.EventsEmit(a.ctx, "turbo:done", s)
+		},
+	)
+
+	go func() {
+		if err := eng.Run(ctx, turbo.AttackRequest{
+			Script:      req.Script,
+			RawRequest:  req.RawRequest,
+			TargetURL:   req.TargetURL,
+			Engine:      req.Engine,
+			Concurrency: req.Concurrency,
+			Payloads:    req.Payloads,
+		}); err != nil {
+			runtime.EventsEmit(a.ctx, "turbo:error", err.Error())
+		}
+	}()
+	return nil
+}
+
+// TurboAbort cancels any in-progress TurboIntruder attack.
+func (a *App) TurboAbort() {
+	a.turboMu.Lock()
+	defer a.turboMu.Unlock()
+	if a.turboCancel != nil {
+		a.turboCancel()
+		a.turboCancel = nil
+	}
 }
 
 // DiscoverContent launches a quick shallow crawler against the target URL

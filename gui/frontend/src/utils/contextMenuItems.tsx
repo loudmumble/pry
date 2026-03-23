@@ -17,6 +17,7 @@ import { useScannerStore } from '../store/scannerStore'
 import { useComparerStore } from '../store/comparerStore'
 import { useDecoderStore } from '../store/decoderStore'
 import { useSequencerStore } from '../store/sequencerStore'
+import { useTurboIntruderStore } from '../store/turboIntruderStore'
 import { useScopeStore } from '../store/scopeStore'
 import { useProxyStore } from '../store/proxyStore'
 import { useAiStore } from '../store/aiStore'
@@ -205,6 +206,15 @@ export function sendToSection(rawRequest: string, url: string, method: string): 
         useSequencerStore.getState().setTokens([rawRequest])
         highlight('sequencer')
         toast('Sent to Sequencer', 'success')
+      },
+    },
+    {
+      label: 'Send to TurboIntruder',
+      icon: <Zap size={12} />,
+      action: () => {
+        useTurboIntruderStore.getState().setRawRequest(rawRequest)
+        highlight('intruder')
+        toast('Sent to TurboIntruder — switch to the TurboIntruder tab', 'success')
       },
     },
   ]
