@@ -164,7 +164,7 @@ export function Marketplace() {
           <div className="flex flex-col items-center justify-center h-full gap-3 text-center px-8">
             <div className="text-burp-text-muted text-sm">No extensions registry configured</div>
             <p className="text-xs text-burp-text-muted/70 max-w-md leading-relaxed">
-              Set the <code className="text-burp-accent font-mono bg-burp-selected px-1.5 py-0.5 rounded">PROTEUS_EXTENSIONS_URL</code> environment
+              Set the <code className="text-burp-accent font-mono bg-burp-selected px-1.5 py-0.5 rounded">PRY_EXTENSIONS_URL</code> environment
               variable to a marketplace manifest URL to browse and install extensions.
             </p>
           </div>

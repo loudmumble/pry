@@ -71,7 +71,7 @@ const createStep = (overrides?: Partial<SequenceStep>): SequenceStep => {
   return {
     id: `step-${Date.now()}-${stepCounter}`,
     name: `Step ${stepCounter}`,
-    rawRequest: 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: PROTEUS/1.0\r\n\r\n',
+    rawRequest: 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: pry/1.0\r\n\r\n',
     method: 'GET',
     url: '',
     delayMs: 0,
@@ -89,7 +89,7 @@ const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
     name: `Repeater ${tabCounter}`,
     method: 'GET',
     url: '',
-    rawRequest: 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: PROTEUS/1.0\r\nAccept: */*\r\n\r\n',
+    rawRequest: 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: pry/1.0\r\nAccept: */*\r\n\r\n',
     response: null,
     history: [],
     historyIndex: -1,

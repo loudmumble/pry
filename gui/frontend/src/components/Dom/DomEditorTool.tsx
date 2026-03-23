@@ -213,23 +213,23 @@ interface TreeNode {
 const INSPECTOR_SCRIPT = `
 (function() {
   // Skip if already injected
-  if (window.__proteus_injected) return;
-  window.__proteus_injected = true;
+  if (window.__pry_injected) return;
+  window.__pry_injected = true;
   let inspecting = true;
   let selectedEl = null;
   let hoverEl = null;
   const overlay = document.createElement('div');
-  overlay.id = '__proteus_overlay';
+  overlay.id = '__pry_overlay';
   overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:999999;border:2px solid #4f96ff;background:rgba(79,150,255,0.1);transition:all 0.05s ease;display:none;';
   document.body.appendChild(overlay);
 
   const selectedOverlay = document.createElement('div');
-  selectedOverlay.id = '__proteus_selected';
+  selectedOverlay.id = '__pry_selected';
   selectedOverlay.style.cssText = 'position:fixed;pointer-events:none;z-index:999998;border:2px solid #ff6b6b;background:rgba(255,107,107,0.1);display:none;';
   document.body.appendChild(selectedOverlay);
 
   const tooltip = document.createElement('div');
-  tooltip.id = '__proteus_tooltip';
+  tooltip.id = '__pry_tooltip';
   tooltip.style.cssText = 'position:fixed;z-index:1000000;pointer-events:none;background:#1a1a2e;color:#e0e0e0;padding:3px 8px;border-radius:3px;font:11px/1.4 monospace;border:1px solid #4f96ff;display:none;max-width:400px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
   document.body.appendChild(tooltip);
 
@@ -246,7 +246,7 @@ const INSPECTOR_SCRIPT = `
   document.addEventListener('mousemove', function(e) {
     if (!inspecting) { overlay.style.display = 'none'; tooltip.style.display = 'none'; return; }
     var el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || (el.id && el.id.indexOf('__proteus') === 0)) return;
+    if (!el || (el.id && el.id.indexOf('__pry') === 0)) return;
     hoverEl = el;
     var rect = el.getBoundingClientRect();
     overlay.style.display = 'block';
@@ -269,7 +269,7 @@ const INSPECTOR_SCRIPT = `
     e.preventDefault();
     e.stopPropagation();
     var el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || (el.id && el.id.indexOf('__proteus') === 0)) return;
+    if (!el || (el.id && el.id.indexOf('__pry') === 0)) return;
     selectedEl = el;
     var rect = el.getBoundingClientRect();
     selectedOverlay.style.display = 'block';
@@ -284,7 +284,7 @@ const INSPECTOR_SCRIPT = `
     }
     var cs = window.getComputedStyle(el);
     window.parent.postMessage({
-      type: 'proteus:element-selected',
+      type: 'pry:element-selected',
       tag: el.tagName.toLowerCase(),
       id: el.id || '',
       className: (typeof el.className === 'string' ? el.className : '') || '',
@@ -342,30 +342,30 @@ const INSPECTOR_SCRIPT = `
 
   window.addEventListener('message', function(e) {
     var d = e.data;
-    if (!d || d.type !== 'proteus:command') return;
+    if (!d || d.type !== 'pry:command') return;
     var cmd = d.command;
     if (cmd === 'toggle-inspect') { inspecting = !inspecting; if (!inspecting) { overlay.style.display='none'; tooltip.style.display='none'; } }
     if (cmd === 'set-inspect') { inspecting = !!d.value; if (!inspecting) { overlay.style.display='none'; tooltip.style.display='none'; } }
     if (cmd === 'hide-element' && selectedEl) selectedEl.style.display = 'none';
     if (cmd === 'show-element' && selectedEl) selectedEl.style.display = '';
     if (cmd === 'remove-element' && selectedEl) { selectedEl.remove(); selectedEl = null; selectedOverlay.style.display='none'; }
-    if (cmd === 'edit-html' && selectedEl) { try { selectedEl.outerHTML = d.value; selectedEl = null; selectedOverlay.style.display='none'; } catch(err) { window.parent.postMessage({ type:'proteus:console', level:'error', message:'Edit HTML failed: '+err }, '*'); } }
+    if (cmd === 'edit-html' && selectedEl) { try { selectedEl.outerHTML = d.value; selectedEl = null; selectedOverlay.style.display='none'; } catch(err) { window.parent.postMessage({ type:'pry:console', level:'error', message:'Edit HTML failed: '+err }, '*'); } }
     if (cmd === 'edit-text' && selectedEl) selectedEl.textContent = d.value;
     if (cmd === 'edit-attr' && selectedEl) selectedEl.setAttribute(d.attr, d.value);
     if (cmd === 'remove-attr' && selectedEl) selectedEl.removeAttribute(d.attr);
     if (cmd === 'set-style' && selectedEl) selectedEl.style.setProperty(d.prop, d.value);
     if (cmd === 'clone-element' && selectedEl && selectedEl.parentNode) selectedEl.parentNode.insertBefore(selectedEl.cloneNode(true), selectedEl.nextSibling);
     if (cmd === 'add-attr' && selectedEl) selectedEl.setAttribute(d.attr || 'data-new', d.value || '');
-    if (cmd === 'unhide-all') { document.querySelectorAll('[type=hidden]').forEach(function(el) { el.type = 'text'; el.style.border = '2px solid #ffd700'; }); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Unhid all hidden fields' }, '*'); }
-    if (cmd === 'enable-all') { document.querySelectorAll('[disabled]').forEach(function(el) { el.removeAttribute('disabled'); }); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Enabled all disabled fields' }, '*'); }
-    if (cmd === 'remove-js') { var count = document.querySelectorAll('script').length; document.querySelectorAll('script').forEach(function(el) { el.remove(); }); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Removed '+count+' script tags' }, '*'); }
-    if (cmd === 'reveal-passwords') { document.querySelectorAll('[type=password]').forEach(function(el) { el.type = 'text'; el.style.border = '2px solid #ff6b6b'; }); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Revealed password fields' }, '*'); }
-    if (cmd === 'remove-maxlength') { document.querySelectorAll('[maxlength]').forEach(function(el) { el.removeAttribute('maxlength'); }); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Removed maxlength limits' }, '*'); }
-    if (cmd === 'strip-csp') { var meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]'); if (meta) { meta.remove(); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Stripped CSP meta tag' }, '*'); } else { window.parent.postMessage({ type:'proteus:console', level:'warn', message:'No CSP meta tag found' }, '*'); } }
-    if (cmd === 'remove-validation') { document.querySelectorAll('form').forEach(function(f) { f.removeAttribute('onsubmit'); f.noValidate = true; }); document.querySelectorAll('[required]').forEach(function(el) { el.removeAttribute('required'); }); document.querySelectorAll('[pattern]').forEach(function(el) { el.removeAttribute('pattern'); }); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Removed form validation' }, '*'); }
-    if (cmd === 'highlight-links') { document.querySelectorAll('a').forEach(function(el) { el.style.border = '2px solid #ff6b6b'; el.style.backgroundColor = 'rgba(255,107,107,0.1)'; }); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Highlighted '+document.querySelectorAll('a').length+' links' }, '*'); }
-    if (cmd === 'extract-urls') { var urls = new Set(); document.querySelectorAll('[href]').forEach(function(el) { urls.add(el.getAttribute('href')); }); document.querySelectorAll('[src]').forEach(function(el) { urls.add(el.getAttribute('src')); }); document.querySelectorAll('[action]').forEach(function(el) { urls.add(el.getAttribute('action')); }); var arr = Array.from(urls).filter(Boolean); window.parent.postMessage({ type:'proteus:console', level:'info', message:'Extracted '+arr.length+' URLs:\\n'+arr.join('\\n') }, '*'); }
-    if (cmd === 'exec-js') { try { var result = eval(d.code); window.parent.postMessage({ type:'proteus:console', level:'result', message: String(result) }, '*'); } catch(err) { window.parent.postMessage({ type:'proteus:console', level:'error', message: String(err) }, '*'); } }
+    if (cmd === 'unhide-all') { document.querySelectorAll('[type=hidden]').forEach(function(el) { el.type = 'text'; el.style.border = '2px solid #ffd700'; }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Unhid all hidden fields' }, '*'); }
+    if (cmd === 'enable-all') { document.querySelectorAll('[disabled]').forEach(function(el) { el.removeAttribute('disabled'); }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Enabled all disabled fields' }, '*'); }
+    if (cmd === 'remove-js') { var count = document.querySelectorAll('script').length; document.querySelectorAll('script').forEach(function(el) { el.remove(); }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Removed '+count+' script tags' }, '*'); }
+    if (cmd === 'reveal-passwords') { document.querySelectorAll('[type=password]').forEach(function(el) { el.type = 'text'; el.style.border = '2px solid #ff6b6b'; }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Revealed password fields' }, '*'); }
+    if (cmd === 'remove-maxlength') { document.querySelectorAll('[maxlength]').forEach(function(el) { el.removeAttribute('maxlength'); }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Removed maxlength limits' }, '*'); }
+    if (cmd === 'strip-csp') { var meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]'); if (meta) { meta.remove(); window.parent.postMessage({ type:'pry:console', level:'info', message:'Stripped CSP meta tag' }, '*'); } else { window.parent.postMessage({ type:'pry:console', level:'warn', message:'No CSP meta tag found' }, '*'); } }
+    if (cmd === 'remove-validation') { document.querySelectorAll('form').forEach(function(f) { f.removeAttribute('onsubmit'); f.noValidate = true; }); document.querySelectorAll('[required]').forEach(function(el) { el.removeAttribute('required'); }); document.querySelectorAll('[pattern]').forEach(function(el) { el.removeAttribute('pattern'); }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Removed form validation' }, '*'); }
+    if (cmd === 'highlight-links') { document.querySelectorAll('a').forEach(function(el) { el.style.border = '2px solid #ff6b6b'; el.style.backgroundColor = 'rgba(255,107,107,0.1)'; }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Highlighted '+document.querySelectorAll('a').length+' links' }, '*'); }
+    if (cmd === 'extract-urls') { var urls = new Set(); document.querySelectorAll('[href]').forEach(function(el) { urls.add(el.getAttribute('href')); }); document.querySelectorAll('[src]').forEach(function(el) { urls.add(el.getAttribute('src')); }); document.querySelectorAll('[action]').forEach(function(el) { urls.add(el.getAttribute('action')); }); var arr = Array.from(urls).filter(Boolean); window.parent.postMessage({ type:'pry:console', level:'info', message:'Extracted '+arr.length+' URLs:\\n'+arr.join('\\n') }, '*'); }
+    if (cmd === 'exec-js') { try { var result = eval(d.code); window.parent.postMessage({ type:'pry:console', level:'result', message: String(result) }, '*'); } catch(err) { window.parent.postMessage({ type:'pry:console', level:'error', message: String(err) }, '*'); } }
   });
 })();
 `
@@ -637,7 +637,7 @@ export function DomEditorTool() {
     const handler = (e: MessageEvent) => {
       const d = e.data
       if (!d || typeof d !== 'object') return
-      if (d.type === 'proteus:element-selected') {
+      if (d.type === 'pry:element-selected') {
         setSelectedElement({
           tag: String(d.tag || ''),
           id: String(d.id || ''),
@@ -650,7 +650,7 @@ export function DomEditorTool() {
           cssSelector: String(d.cssSelector || ''),
         })
       }
-      if (d.type === 'proteus:console') {
+      if (d.type === 'pry:console') {
         setConsoleOutput((prev) => [...prev, { level: String(d.level || 'info'), message: String(d.message || ''), timestamp: Date.now() }])
       }
     }
@@ -672,7 +672,7 @@ export function DomEditorTool() {
   }
 
   const sendCommand = useCallback((command: string, data?: Record<string, string>) => {
-    iframeRef.current?.contentWindow?.postMessage({ type: 'proteus:command', command, ...data }, '*')
+    iframeRef.current?.contentWindow?.postMessage({ type: 'pry:command', command, ...data }, '*')
   }, [])
 
   const handleIframeLoad = useCallback(() => {
@@ -1137,7 +1137,7 @@ export function DomEditorTool() {
                     <div className="text-xs text-burp-text-muted">No attributes</div>
                   ) : (
                     <div className="space-y-1">
-                      {selectedElement.attributes.filter((a) => !a.name.startsWith('__proteus')).map((attr, i) => (
+                      {selectedElement.attributes.filter((a) => !a.name.startsWith('__pry')).map((attr, i) => (
                         <div key={i} className="flex items-center gap-1 text-xs group">
                           <span className="text-burp-accent font-mono shrink-0">{attr.name}</span>
                           <span className="text-burp-text-muted">=</span>

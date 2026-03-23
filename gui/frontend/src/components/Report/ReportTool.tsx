@@ -29,7 +29,7 @@ export function ReportTool() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `proteus-report.${fmt.ext}`
+    a.download = `pry-report.${fmt.ext}`
     a.click()
     URL.revokeObjectURL(url)
   }

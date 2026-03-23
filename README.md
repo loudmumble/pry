@@ -1,4 +1,4 @@
-# Proteus
+# pry
 
 Web testing proxy with HTTP/HTTPS interception, request repeating, encoding/decoding, intruder fuzzing, passive security analysis, match/replace rules, Burp Suite import/export, DOM manipulation, and OOB testing via Interactsh. Includes a modern React/Vite Desktop GUI and an MCP server for AI agent integration.
 
@@ -15,14 +15,14 @@ Builds the GUI (primary) and CLI (secondary) in a single run. Auto-detects your 
 Requires Go 1.25+. Supports Arch/Manjaro/EndeavourOS and Debian/Ubuntu/Kali/Parrot.
 
 Outputs:
-- `build/proteus-gui` — desktop application (primary)
-- `build/proteus`     — CLI static binary (secondary)
+- `build/pry-gui` — desktop application (primary)
+- `build/pry`     — CLI static binary (secondary)
 
 ---
 
 ### Manual build — Arch / Manjaro / EndeavourOS
 
-> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below or `install.sh`.
+> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`pry-gui`). Use the commands below or `install.sh`.
 
 **1. Install prerequisites**
 
@@ -52,27 +52,27 @@ cd gui/frontend && npm install && npm run build && cd ../..
 **4. Build GUI binary** (webkit2_41 tag required on Arch)
 
 ```bash
-cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/proteus-gui . && cd ..
+cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/pry-gui . && cd ..
 ```
 
 **5. Build CLI** (fully static, no GTK needed)
 
 ```bash
-CGO_ENABLED=0 go build -ldflags "-s -w" -o build/proteus .
+CGO_ENABLED=0 go build -ldflags "-s -w" -o build/pry .
 ```
 
 **6. Verify**
 
 ```bash
-./build/proteus-gui &
-./build/proteus --version
+./build/pry-gui &
+./build/pry --version
 ```
 
 ---
 
 ### Manual build — Debian / Ubuntu (before 24.04) / older Kali
 
-> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below or `install.sh`.
+> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`pry-gui`). Use the commands below or `install.sh`.
 
 **1. Install prerequisites**
 
@@ -103,27 +103,27 @@ cd gui/frontend && npm install && npm run build && cd ../..
 **4. Build GUI binary** (no webkit2_41 tag needed when 4.0 is available)
 
 ```bash
-cd gui && go build -tags "desktop,production" -ldflags "-s -w" -o ../build/proteus-gui . && cd ..
+cd gui && go build -tags "desktop,production" -ldflags "-s -w" -o ../build/pry-gui . && cd ..
 ```
 
 **5. Build CLI** (fully static, no GTK needed)
 
 ```bash
-CGO_ENABLED=0 go build -ldflags "-s -w" -o build/proteus .
+CGO_ENABLED=0 go build -ldflags "-s -w" -o build/pry .
 ```
 
 **6. Verify**
 
 ```bash
-./build/proteus-gui &
-./build/proteus --version
+./build/pry-gui &
+./build/pry --version
 ```
 
 ---
 
 ### Manual build — Kali (2024+) / Ubuntu 24.04+ (webkit2gtk-4.0 not available)
 
-> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`proteus-gui`). Use the commands below or `install.sh`.
+> **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`pry-gui`). Use the commands below or `install.sh`.
 
 > Check which webkit is available: `apt-cache show libwebkit2gtk-4.0-dev 2>/dev/null && echo "4.0 available" || echo "use 4.1"`
 
@@ -156,20 +156,20 @@ cd gui/frontend && npm install && npm run build && cd ../..
 **4. Build GUI binary** (webkit2_41 tag required)
 
 ```bash
-cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/proteus-gui . && cd ..
+cd gui && go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o ../build/pry-gui . && cd ..
 ```
 
 **5. Build CLI** (fully static, no GTK needed)
 
 ```bash
-CGO_ENABLED=0 go build -ldflags "-s -w" -o build/proteus .
+CGO_ENABLED=0 go build -ldflags "-s -w" -o build/pry .
 ```
 
 **6. Verify**
 
 ```bash
-./build/proteus-gui &
-./build/proteus --version
+./build/pry-gui &
+./build/pry --version
 ```
 
 ---
@@ -185,16 +185,16 @@ make install-gui         # same via make
 ```
 
 This installs:
-- `/usr/local/bin/proteus-gui` — Wayland-first launcher wrapper
-- `/usr/local/bin/proteus-gui.bin` — real GUI binary
-- `/usr/local/bin/proteus` — CLI static binary
-- `/usr/share/applications/proteus-gui.desktop` — app menu / panel entry
-- `/usr/share/pixmaps/proteus-gui.png` — application icon
+- `/usr/local/bin/pry-gui` — Wayland-first launcher wrapper
+- `/usr/local/bin/pry-gui.bin` — real GUI binary
+- `/usr/local/bin/pry` — CLI static binary
+- `/usr/share/applications/pry-gui.desktop` — app menu / panel entry
+- `/usr/share/pixmaps/pry-gui.png` — application icon
 
-After install, Proteus appears in your application launcher. For Hyprland add a keybind:
+After install, pry appears in your application launcher. For Hyprland add a keybind:
 
 ```
-bind = $mainMod, P, exec, proteus-gui
+bind = $mainMod, P, exec, pry-gui
 ```
 
 ---
@@ -231,35 +231,35 @@ GUI features:
 - **Bambdas**: JavaScript request/response filter scripts — auto-evaluated on every proxied request; matching entries highlighted in HTTP history
 - **Context Menus**: Full context menus on all tools (Proxy, Repeater, Intruder, Scanner) — "Extensions >" submenu, "Open in DOM-Editor", "Open in Browser", Send to Repeater/Intruder/Scanner, Engagement Tools (Discover Content, Generate PoC, Search), Copy As (cURL, fetch, Python), scope management, highlight/annotation
 
-The CLI (`proteus`) and GUI (`proteus-gui`) are independent binaries — build either or both.
+The CLI (`pry`) and GUI (`pry-gui`) are independent binaries — build either or both.
 
 ## Command Reference
 
 ### Proxy
 
 ```bash
-proteus proxy -p 8080                      # Start intercepting proxy on port 8080
-proteus proxy --mitm                       # Enable TLS MITM interception
-proteus proxy --passive-scan               # Auto-scan proxied responses for vulns
-proteus proxy --auto-fuzz                  # Auto-fuzz POST/PUT/PATCH parameters
-proteus proxy --passive-scan --auto-fuzz   # Both modes combined
-proteus intercept -p 8080                  # Proxy with request interception enabled
+pry proxy -p 8080                      # Start intercepting proxy on port 8080
+pry proxy --mitm                       # Enable TLS MITM interception
+pry proxy --passive-scan               # Auto-scan proxied responses for vulns
+pry proxy --auto-fuzz                  # Auto-fuzz POST/PUT/PATCH parameters
+pry proxy --passive-scan --auto-fuzz   # Both modes combined
+pry intercept -p 8080                  # Proxy with request interception enabled
 ```
 
 ### Repeater
 
 ```bash
-proteus repeat -u https://example.com      # Send GET request
-proteus repeat -u URL -m POST -b '{"key":"val"}' -H "Content-Type: application/json"
+pry repeat -u https://example.com      # Send GET request
+pry repeat -u URL -m POST -b '{"key":"val"}' -H "Content-Type: application/json"
 ```
 
 ### Encoder / Decoder / Hasher
 
 ```bash
-proteus encode -t base64 "hello world"     # Encode data
-proteus decode -t base64 "aGVsbG8gd29ybGQ=" # Decode data
-proteus hash -a sha256 "hello world"       # Hash data
-proteus smart-decode "aGVsbG8gd29ybGQ="    # Auto-detect encoding layers
+pry encode -t base64 "hello world"     # Encode data
+pry decode -t base64 "aGVsbG8gd29ybGQ=" # Decode data
+pry hash -a sha256 "hello world"       # Hash data
+pry smart-decode "aGVsbG8gd29ybGQ="    # Auto-detect encoding layers
 ```
 
 Supported encodings (14): `base64`, `base64url`, `url`, `url_all`, `html`, `hex`, `ascii_hex`, `unicode`, `gzip`, `deflate`, `octal`, `binary`, `decimal`, `morse`.
@@ -269,7 +269,7 @@ Supported hash algorithms: `md5`, `sha1`, `sha256`, `sha384`, `sha512`.
 ### Security Analysis
 
 ```bash
-proteus analyze -u https://example.com     # Passive security analysis
+pry analyze -u https://example.com     # Passive security analysis
 ```
 
 Detects: security headers, technologies, cookies, CORS configuration, sensitive data exposure.
@@ -277,25 +277,25 @@ Detects: security headers, technologies, cookies, CORS configuration, sensitive 
 ### Request Comparison
 
 ```bash
-proteus compare "response1" "response2"    # Line-by-line diff
+pry compare "response1" "response2"    # Line-by-line diff
 ```
 
 ### Scanning
 
 ```bash
-proteus scan -u https://example.com                   # Vulnerability scan (normal profile)
-proteus scan -u https://example.com --profile deep    # Deep scan (all 65+ checks)
-proteus scan -u https://example.com --profile quick   # Quick scan (~8 critical checks, ~30s)
-proteus scan -u https://example.com --profile api     # API-focused scan
-proteus scan profiles                                 # List available scan profiles
+pry scan -u https://example.com                   # Vulnerability scan (normal profile)
+pry scan -u https://example.com --profile deep    # Deep scan (all 65+ checks)
+pry scan -u https://example.com --profile quick   # Quick scan (~8 critical checks, ~30s)
+pry scan -u https://example.com --profile api     # API-focused scan
+pry scan profiles                                 # List available scan profiles
 ```
 
 ### Intruder (Fuzzer)
 
 ```bash
-proteus intruder --url "https://example.com/login?user=§admin§" --payload admin --payload root --type sniper
-proteus intruder --url "https://example.com/api?id=§1§" -P 1 -P 2 -P 3 --type battering-ram --output json
-proteus intruder --url URL --method POST --body '{"user":"§test§"}' -P admin -P root --threads 20
+pry intruder --url "https://example.com/login?user=§admin§" --payload admin --payload root --type sniper
+pry intruder --url "https://example.com/api?id=§1§" -P 1 -P 2 -P 3 --type battering-ram --output json
+pry intruder --url URL --method POST --body '{"user":"§test§"}' -P admin -P root --threads 20
 ```
 
 Attack types: `sniper` (one position at a time), `battering-ram` (same payload in all positions), `pitchfork` (lockstep iteration), `cluster-bomb` (cartesian product).
@@ -305,86 +305,86 @@ Output formats: `table` (default), `json`, `csv`.
 ### Crawler / Spider
 
 ```bash
-proteus crawl -u https://example.com                 # Crawl with default settings
-proteus crawl -u https://example.com --depth 5       # Set max crawl depth
-proteus crawl -u https://example.com --scope strict   # Strict same-origin scope
+pry crawl -u https://example.com                 # Crawl with default settings
+pry crawl -u https://example.com --depth 5       # Set max crawl depth
+pry crawl -u https://example.com --scope strict   # Strict same-origin scope
 ```
 
 ### Session Macros
 
 ```bash
-proteus macro list                                    # List saved macros
-proteus macro run --name login-flow                   # Execute a saved macro
-proteus macro record --name login-flow                # Record a new macro
+pry macro list                                    # List saved macros
+pry macro run --name login-flow                   # Execute a saved macro
+pry macro record --name login-flow                # Record a new macro
 ```
 
 ### Issue Tracker
 
 ```bash
-proteus tracker list                                  # List all tracked issues
-proteus tracker add --title "XSS in /search"          # Add a new issue
-proteus tracker update --id 1 --status confirmed      # Update issue status
-proteus tracker export --format json                  # Export issues
+pry tracker list                                  # List all tracked issues
+pry tracker add --title "XSS in /search"          # Add a new issue
+pry tracker update --id 1 --status confirmed      # Update issue status
+pry tracker export --format json                  # Export issues
 ```
 
 ### Report Generation
 
 ```bash
-proteus report generate --format html                 # Generate HTML report
-proteus report generate --format json                 # Generate JSON report
-proteus report generate --format csv                  # Generate CSV report
+pry report generate --format html                 # Generate HTML report
+pry report generate --format json                 # Generate JSON report
+pry report generate --format csv                  # Generate CSV report
 ```
 
 ### History
 
 ```bash
-proteus history                             # List recent proxy history
-proteus history -q example.com             # Search by URL/host/path
-proteus history -m POST --min-status 400   # Filter by method and status
-proteus history -b "password"               # Search in response body content
-proteus history -f json                    # Output as JSON
-proteus history count                      # Show total entry count
-proteus history clear                      # Clear all history
+pry history                             # List recent proxy history
+pry history -q example.com             # Search by URL/host/path
+pry history -m POST --min-status 400   # Filter by method and status
+pry history -b "password"               # Search in response body content
+pry history -f json                    # Output as JSON
+pry history count                      # Show total entry count
+pry history clear                      # Clear all history
 ```
 
-History is stored in SQLite at `~/.proteus/history.db`.
+History is stored in SQLite at `~/.pry/history.db`.
 
 ### Burp Suite Integration
 
 ```bash
-proteus burp-import -f findings.xml        # Import Burp/ZAP/SARIF findings
-proteus burp-export -f output.sarif        # Export findings as SARIF
+pry burp-import -f findings.xml        # Import Burp/ZAP/SARIF findings
+pry burp-export -f output.sarif        # Export findings as SARIF
 ```
 
 ### DOM Manipulation
 
 ```bash
-proteus dom-inject -f rules.json           # Apply DOM manipulation rules
+pry dom-inject -f rules.json           # Apply DOM manipulation rules
 ```
 
 ### OOB Testing (Interactsh)
 
 ```bash
-proteus interactsh                         # Generate OOB payloads
-proteus interactsh --poll                  # Generate payloads and continuously poll for interactions
-proteus interactsh --poll --interval 10    # Poll every 10 seconds
+pry interactsh                         # Generate OOB payloads
+pry interactsh --poll                  # Generate payloads and continuously poll for interactions
+pry interactsh --poll --interval 10    # Poll every 10 seconds
 ```
 
 ### CA Certificate Management
 
 ```bash
-proteus cert export                        # Print MITM CA cert in PEM format
-proteus cert export > proteus-ca.pem       # Save CA cert to file
-proteus cert import --file upstream-ca.pem  # Import trusted upstream CA
+pry cert export                        # Print MITM CA cert in PEM format
+pry cert export > pry-ca.pem           # Save CA cert to file
+pry cert import --file upstream-ca.pem  # Import trusted upstream CA
 ```
 
 ### MCP Server
 
 ```bash
-proteus mcp                                # Start MCP stdio server
+pry mcp                                # Start MCP stdio server
 ```
 
-The MCP server exposes Proteus tools via the Model Context Protocol (JSON-RPC over stdio) for AI agent integration. Available tools:
+The MCP server exposes pry tools via the Model Context Protocol (JSON-RPC over stdio) for AI agent integration. Available tools:
 
 - `repeat` — Send HTTP requests with custom method, headers, body, timeout
 - `encode` / `decode` — Encode/decode data (base64, URL, hex, HTML, gzip, etc.)

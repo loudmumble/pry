@@ -390,7 +390,7 @@ function AttackOptions() {
   const [activeGroupIdx, setActiveGroupIdx] = useState(0)
 
   const addRequest = () => {
-    const updated = [...requestGroup, 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: PROTEUS/1.0\r\n\r\n']
+    const updated = [...requestGroup, 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: pry/1.0\r\n\r\n']
     setRequestGroup(updated)
     setActiveGroupIdx(updated.length - 1)
   }

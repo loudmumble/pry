@@ -1,12 +1,12 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Proteus
+Name=pry
 Comment=Web security testing proxy — intercept, scan, fuzz, analyse
-Exec=/usr/local/bin/proteus-gui
-Icon=proteus-gui
+Exec=/usr/local/bin/pry-gui
+Icon=pry-gui
 Terminal=false
 Categories=Network;Security;Development;
 Keywords=proxy;security;pentest;web;burp;intercept;scanner;
 StartupNotify=true
-StartupWMClass=proteus-gui
+StartupWMClass=pry-gui

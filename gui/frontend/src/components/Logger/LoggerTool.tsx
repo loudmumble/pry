@@ -197,7 +197,7 @@ export function LoggerTool() {
         <ExportDropdown onExport={async (fmt) => {
           const d = await exportLog(fmt); if (!d) return
           const b = new Blob([d], { type: fmt === 'json' ? 'application/json' : 'text/csv' })
-          const u = URL.createObjectURL(b); const a = document.createElement('a'); a.href = u; a.download = `proteus-log.${fmt}`; a.click(); URL.revokeObjectURL(u)
+          const u = URL.createObjectURL(b); const a = document.createElement('a'); a.href = u; a.download = `pry-log.${fmt}`; a.click(); URL.revokeObjectURL(u)
         }} />
         <ConfirmClearButton onConfirm={clearLog} />
       </div>

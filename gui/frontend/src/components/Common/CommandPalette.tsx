@@ -205,7 +205,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
       category: 'Tools',
       icon: <FileBarChart size={14} />,
       action: () => {
-        void useReportStore.getState().generateReport('Proteus Report', 'Proteus', '', 'html')
+        void useReportStore.getState().generateReport('pry Report', 'pry', '', 'html')
         onNavigate('report')
       },
     },

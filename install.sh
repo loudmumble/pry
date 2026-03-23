@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — Unified Proteus installer
+# install.sh — Unified pry installer
 # Builds GUI (primary) + CLI (secondary) in one run.
 # Supports: Arch/Manjaro/EndeavourOS, Debian/Ubuntu/Kali/Parrot
 set -euo pipefail
@@ -200,10 +200,10 @@ cd "$SCRIPT_DIR/gui"
 go build \
     -tags "$GUI_TAGS" \
     -ldflags "$LDFLAGS" \
-    -o "$BUILD_DIR/proteus-gui" \
+    -o "$BUILD_DIR/pry-gui" \
     .
 
-ok "GUI binary built: build/proteus-gui"
+ok "GUI binary built: build/pry-gui"
 
 # ─── Step 8: Build CLI (secondary) ───────────────────────────────────────────
 step "Building CLI (secondary) — static binary"
@@ -211,19 +211,19 @@ step "Building CLI (secondary) — static binary"
 cd "$SCRIPT_DIR"
 CGO_ENABLED=0 go build \
     -ldflags "$LDFLAGS" \
-    -o "$BUILD_DIR/proteus" \
+    -o "$BUILD_DIR/pry" \
     .
 
-ok "CLI binary built: build/proteus"
+ok "CLI binary built: build/pry"
 
 # ─── Step 9: Verify builds ───────────────────────────────────────────────────
 step "Verifying builds"
 
-GUI_BIN="$BUILD_DIR/proteus-gui"
-CLI_BIN="$BUILD_DIR/proteus"
+GUI_BIN="$BUILD_DIR/pry-gui"
+CLI_BIN="$BUILD_DIR/pry"
 
-[[ -x "$GUI_BIN" ]] || die "build/proteus-gui not found or not executable"
-[[ -x "$CLI_BIN" ]] || die "build/proteus not found or not executable"
+[[ -x "$GUI_BIN" ]] || die "build/pry-gui not found or not executable"
+[[ -x "$CLI_BIN" ]] || die "build/pry not found or not executable"
 
 # Verify CLI runs (GUI requires a display — skip headless check)
 if "$CLI_BIN" version &>/dev/null || "$CLI_BIN" --version &>/dev/null || "$CLI_BIN" help &>/dev/null; then
@@ -235,22 +235,22 @@ fi
 # ─── Step 10: Create Wayland-first launcher ──────────────────────────────────
 step "Creating Wayland-first launcher for GUI"
 
-GUI_BIN_REAL="${BUILD_DIR}/proteus-gui.bin"
+GUI_BIN_REAL="${BUILD_DIR}/pry-gui.bin"
 mv "${GUI_BIN}" "${GUI_BIN_REAL}"
 
 cat > "${GUI_BIN}" << 'WRAPPER'
 #!/usr/bin/env bash
-# Proteus GUI — Wayland-first launcher
+# pry GUI — Wayland-first launcher
 # GDK_BACKEND=wayland,x11  → Wayland with X11 fallback
 # WEBKIT_DISABLE_DMABUF_RENDERER=1 → compatibility fix for WebKit on some Wayland setups
 export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
 export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec "$SCRIPT_DIR/proteus-gui.bin" "$@"
+exec "$SCRIPT_DIR/pry-gui.bin" "$@"
 WRAPPER
 
 chmod +x "${GUI_BIN}"
-ok "Wayland-first launcher: build/proteus-gui (wraps build/proteus-gui.bin)"
+ok "Wayland-first launcher: build/pry-gui (wraps build/pry-gui.bin)"
 
 # ─── Step 11: Print summary ───────────────────────────────────────────────────
 GUI_SIZE="$(du -sh "$GUI_BIN_REAL" | cut -f1)"
@@ -259,11 +259,11 @@ CLI_SIZE="$(du -sh "$CLI_BIN" | cut -f1)"
 echo ""
 echo -e "${BOLD}${GREEN}Build complete!${RESET}"
 echo ""
-echo -e "  ${GREEN}✓ proteus-gui${RESET}  → ${BOLD}build/proteus-gui${RESET}  (${GUI_SIZE})  ${CYAN}[GUI — desktop application]${RESET}"
-echo -e "  ${GREEN}✓ proteus     ${RESET} → ${BOLD}build/proteus    ${RESET}  (${CLI_SIZE})  ${CYAN}[CLI — static binary, no deps]${RESET}"
+echo -e "  ${GREEN}✓ pry-gui${RESET}      → ${BOLD}build/pry-gui${RESET}      (${GUI_SIZE})  ${CYAN}[GUI — desktop application]${RESET}"
+echo -e "  ${GREEN}✓ pry         ${RESET} → ${BOLD}build/pry        ${RESET}  (${CLI_SIZE})  ${CYAN}[CLI — static binary, no deps]${RESET}"
 echo ""
-echo -e "  Run the GUI:  ${BOLD}./build/proteus-gui${RESET}  (Wayland-first; wraps ./build/proteus-gui.bin)"
-echo -e "  Run the CLI:  ${BOLD}./build/proteus --help${RESET}"
+echo -e "  Run the GUI:  ${BOLD}./build/pry-gui${RESET}  (Wayland-first; wraps ./build/pry-gui.bin)"
+echo -e "  Run the CLI:  ${BOLD}./build/pry --help${RESET}"
 echo ""
 if [[ "${1:-}" != "--install" ]]; then
   echo -e "  To install system-wide:  ${BOLD}./install.sh --install${RESET}  (requires sudo)"
@@ -272,7 +272,7 @@ fi
 
 # ─── Step 12: System install (--install flag) ─────────────────────────────────
 if [[ "${1:-}" == "--install" ]]; then
-  step "Installing Proteus system-wide (requires sudo)"
+  step "Installing pry system-wide (requires sudo)"
 
   INSTALL_BIN_DIR="/usr/local/bin"
   INSTALL_APPS_DIR="/usr/share/applications"
@@ -283,37 +283,37 @@ if [[ "${1:-}" == "--install" ]]; then
   [[ -f "$CLI_BIN" ]]      || die "CLI binary not found: $CLI_BIN — run without --install first to build"
 
   # Install real GUI binary
-  sudo install -m 755 "$GUI_BIN_REAL" "${INSTALL_BIN_DIR}/proteus-gui.bin"
-  ok "Installed binary → ${INSTALL_BIN_DIR}/proteus-gui.bin"
+  sudo install -m 755 "$GUI_BIN_REAL" "${INSTALL_BIN_DIR}/pry-gui.bin"
+  ok "Installed binary → ${INSTALL_BIN_DIR}/pry-gui.bin"
 
   # Install system-level Wayland-first launcher wrapper
-  sudo tee "${INSTALL_BIN_DIR}/proteus-gui" > /dev/null << 'SYSWRAPPER'
+  sudo tee "${INSTALL_BIN_DIR}/pry-gui" > /dev/null << 'SYSWRAPPER'
 #!/usr/bin/env bash
-# Proteus GUI — system Wayland-first launcher
+# pry GUI — system Wayland-first launcher
 export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
 export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
-exec /usr/local/bin/proteus-gui.bin "$@"
+exec /usr/local/bin/pry-gui.bin "$@"
 SYSWRAPPER
-  sudo chmod 755 "${INSTALL_BIN_DIR}/proteus-gui"
-  ok "Installed launcher → ${INSTALL_BIN_DIR}/proteus-gui"
+  sudo chmod 755 "${INSTALL_BIN_DIR}/pry-gui"
+  ok "Installed launcher → ${INSTALL_BIN_DIR}/pry-gui"
 
   # Install CLI binary
-  sudo install -m 755 "$CLI_BIN" "${INSTALL_BIN_DIR}/proteus"
-  ok "Installed CLI → ${INSTALL_BIN_DIR}/proteus"
+  sudo install -m 755 "$CLI_BIN" "${INSTALL_BIN_DIR}/pry"
+  ok "Installed CLI → ${INSTALL_BIN_DIR}/pry"
 
   # Install .desktop entry
-  if [[ -f "${SCRIPT_DIR}/proteus-gui.desktop" ]]; then
-    sudo install -m 644 "${SCRIPT_DIR}/proteus-gui.desktop" "${INSTALL_APPS_DIR}/proteus-gui.desktop"
-    ok "Installed .desktop → ${INSTALL_APPS_DIR}/proteus-gui.desktop"
+  if [[ -f "${SCRIPT_DIR}/pry-gui.desktop" ]]; then
+    sudo install -m 644 "${SCRIPT_DIR}/pry-gui.desktop" "${INSTALL_APPS_DIR}/pry-gui.desktop"
+    ok "Installed .desktop → ${INSTALL_APPS_DIR}/pry-gui.desktop"
   else
-    warn "proteus-gui.desktop not found — skipping desktop entry"
+    warn "pry-gui.desktop not found — skipping desktop entry"
   fi
 
   # Install icon
   ICON_SRC="${SCRIPT_DIR}/gui/build/appicon.png"
   if [[ -f "$ICON_SRC" ]]; then
-    sudo install -m 644 "$ICON_SRC" "${INSTALL_ICONS_DIR}/proteus-gui.png"
-    ok "Installed icon → ${INSTALL_ICONS_DIR}/proteus-gui.png"
+    sudo install -m 644 "$ICON_SRC" "${INSTALL_ICONS_DIR}/pry-gui.png"
+    ok "Installed icon → ${INSTALL_ICONS_DIR}/pry-gui.png"
   else
     warn "Icon not found at gui/build/appicon.png — skipping icon install"
   fi
@@ -334,12 +334,12 @@ SYSWRAPPER
   echo ""
   echo -e "${BOLD}${GREEN}System install complete!${RESET}"
   echo ""
-  echo -e "  ${GREEN}✓${RESET} Launch from application menu: ${BOLD}Proteus${RESET}"
-  echo -e "  ${GREEN}✓${RESET} Launch from terminal:         ${BOLD}proteus-gui${RESET}"
-  echo -e "  ${GREEN}✓${RESET} CLI available:                ${BOLD}proteus --help${RESET}"
+  echo -e "  ${GREEN}✓${RESET} Launch from application menu: ${BOLD}pry${RESET}"
+  echo -e "  ${GREEN}✓${RESET} Launch from terminal:         ${BOLD}pry-gui${RESET}"
+  echo -e "  ${GREEN}✓${RESET} CLI available:                ${BOLD}pry --help${RESET}"
   echo ""
-  echo -e "  ${CYAN}Taskbar/panel:${RESET} Right-click your panel → Add launcher → search 'Proteus'"
+  echo -e "  ${CYAN}Taskbar/panel:${RESET} Right-click your panel → Add launcher → search 'pry'"
   echo -e "  ${CYAN}Hyprland:${RESET}     Add to your keybind config:"
-  echo -e "            ${BOLD}bind = \$mainMod, P, exec, proteus-gui${RESET}"
+  echo -e "            ${BOLD}bind = \$mainMod, P, exec, pry-gui${RESET}"
   echo ""
 fi

@@ -98,7 +98,7 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
   filter: defaultFilter,
   countByStatus: {},
   countBySeverity: {},
-  dbPath: '~/.proteus/tracker.db',
+  dbPath: '~/.pry/tracker.db',
   dbOpen: true,
   loading: false,
   error: null,
