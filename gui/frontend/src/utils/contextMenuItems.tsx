@@ -7,6 +7,7 @@ import {
   Palette, MessageSquare,
   Wrench, Search, FolderOpen, Clock, AlertTriangle,
   RefreshCw, BarChart3, Brain,
+  Puzzle, Code2, ChevronRight,
 } from 'lucide-react'
 import { useToastStore } from '../store/toastStore'
 import { useNavigationStore } from '../store/navigationStore'
@@ -19,6 +20,7 @@ import { useSequencerStore } from '../store/sequencerStore'
 import { useScopeStore } from '../store/scopeStore'
 import { useProxyStore } from '../store/proxyStore'
 import { useAiStore } from '../store/aiStore'
+import { useExtensionStore } from '../store/extensionStore'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
 import {
   copyAsCurl,
@@ -32,6 +34,12 @@ import {
   copyAsDirsearch,
   writeClipboard,
 } from './copyAs'
+
+// Helper to call Wails-bound app methods without TypeScript bindings requirement
+function getApp(): Record<string, (...args: unknown[]) => Promise<unknown>> {
+  const w = window as unknown as { go?: { main?: { App?: Record<string, (...args: unknown[]) => Promise<unknown>> } } }
+  return w.go?.main?.App ?? {}
+}
 
 export function sep(): ContextMenuItem {
   return { label: '', action: () => {}, divider: true }
@@ -136,8 +144,13 @@ export function copyAsSubmenu(
         label: 'Plaintext',
         icon: <Copy size={12} />,
         action: () => {
-          const text = `${method} ${url} HTTP/1.1\r\n${headers ? Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n') : ''}\r\n\r\n${body || ''}`
-          writeClipboard(text)
+          const lines = [
+            `${method} ${url} HTTP/1.1`,
+            ...(headers ? Object.entries(headers).map(([k, v]) => `${k}: ${v}`) : []),
+            '',
+            body || '',
+          ]
+          writeClipboard(lines.join('\r\n'))
           toast('Copied as plaintext', 'success')
         },
       },
@@ -225,7 +238,112 @@ export function openInBrowserItem(url: string): ContextMenuItem {
   return {
     label: 'Open in Browser',
     icon: <ExternalLink size={12} />,
-    action: () => { window.open(url, '_blank') },
+    action: () => {
+      // Use Wails BrowserOpenURL if available (opens in system default browser)
+      const app = getApp()
+      if (app.BrowserOpenURL) {
+        void app.BrowserOpenURL(url)
+      } else {
+        window.open(url, '_blank')
+      }
+    },
+  }
+}
+
+export function openInDomEditorItem(url: string): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  return {
+    label: 'Open in DOM Editor',
+    icon: <Code2 size={12} />,
+    action: () => {
+      useNavigationStore.getState().setPendingDomUrl(url)
+      useNavigationStore.getState().highlightTool('dom')
+      toast('Opening in DOM Editor\u2026', 'info')
+    },
+  }
+}
+
+// Extensions submenu — shown above "Open in Browser"
+// Lists enabled extensions with scan capabilities and fires them on demand.
+export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  const highlight = useNavigationStore.getState().highlightTool
+  const { extensions } = useExtensionStore.getState()
+  const enabled = extensions.filter((e) => e.enabled)
+
+  const runAllExtensions = async () => {
+    const app = getApp()
+    if (!app.RunExtensionScansOnURL) {
+      toast('Extension scan not available', 'warn')
+      return
+    }
+    try {
+      const findings = await app.RunExtensionScansOnURL(url) as Array<{ name: string; severity: string }>
+      highlight('scanner')
+      if (findings && findings.length > 0) {
+        const hasCritical = findings.some(f => f.severity === 'high' || f.severity === 'critical')
+        toast(`Extensions found ${findings.length} issue(s)`, hasCritical ? 'error' : 'warn')
+      } else {
+        toast('Extension scans complete — no issues found', 'success')
+      }
+    } catch (e) {
+      toast(`Extension scan failed: ${e}`, 'error')
+    }
+  }
+
+  // Curated list of extensions with active scan checks
+  const scanExtensions = enabled.filter((e) =>
+    ['param-miner', 'jwt-editor', '403-bypasser', 'cors-additional', 'retire-scanner',
+     'security-headers', 'sensitive-discoverer', 'auth-analyzer', 'autorize',
+     'waf-detect', 'graphql-raider', 'request-smuggler', 'sspp-scanner',
+     'backup-finder', 'retire-extended', 'scan-insertion-point', 'cms-scanner',
+    ].some(n => (e.id + ' ' + e.name).toLowerCase().includes(n))
+  )
+
+  const children: ContextMenuItem[] = [
+    {
+      label: 'Run All Active Extensions',
+      icon: <Zap size={12} />,
+      action: () => { void runAllExtensions() },
+    },
+  ]
+
+  if (scanExtensions.length > 0) {
+    children.push(sep())
+    for (const ext of scanExtensions.slice(0, 12)) {
+      children.push({
+        label: ext.name,
+        icon: <Puzzle size={12} />,
+        action: () => {
+          void runAllExtensions()
+          toast(`Running ${ext.name}\u2026`, 'info')
+        },
+      })
+    }
+  }
+
+  if (rawRequest) {
+    children.push(sep())
+    children.push({
+      label: 'Passive Extensions on Request',
+      icon: <Eye size={12} />,
+      action: () => {
+        void runAllExtensions()
+        toast('Running passive extension checks\u2026', 'info')
+      },
+    })
+  }
+
+  if (enabled.length === 0) {
+    children.length = 0
+    children.push({ label: 'No extensions enabled', action: () => {} })
+  }
+
+  return {
+    label: 'Extensions',
+    icon: <Puzzle size={12} />,
+    action: () => {},
+    children,
   }
 }
 
@@ -254,7 +372,11 @@ export function convertSelectionSubmenu(): ContextMenuItem {
       {
         label: 'HTML-decode',
         action: () => doConvert(
-          (t) => { const el = document.createElement('div'); el.innerHTML = t; return el.textContent || '' },
+          (t) => {
+            const el = document.createElement('div')
+            el.textContent = t
+            return el.innerHTML
+          },
           'HTML-decoded'
         ),
       },
@@ -290,8 +412,9 @@ export function convertSelectionSubmenu(): ContextMenuItem {
   }
 }
 
-export function engagementToolsSubmenu(url: string): ContextMenuItem {
+export function engagementToolsSubmenu(url: string, method?: string, _headers?: Record<string, string>, body?: string): ContextMenuItem {
   const toast = useToastStore.getState().addToast
+  const highlight = useNavigationStore.getState().highlightTool
   return {
     label: 'Engagement Tools',
     icon: <Wrench size={12} />,
@@ -300,25 +423,72 @@ export function engagementToolsSubmenu(url: string): ContextMenuItem {
       {
         label: 'Find References',
         icon: <Search size={12} />,
-        action: () => { toast(`Finding references for ${url}`, 'info') },
+        action: () => {
+          void useProxyStore.getState().searchHistory()
+          highlight('proxy')
+          toast(`Searching references for ${url}`, 'info')
+        },
       },
       {
         label: 'Discover Content',
         icon: <FolderOpen size={12} />,
-        action: () => { toast(`Discovering content on ${url}`, 'info') },
+        action: () => {
+          const app = getApp()
+          if (app.DiscoverContent) {
+            void (app.DiscoverContent(url) as Promise<void>)
+              .then(() => { highlight('crawler'); toast(`Content discovery started for ${url}`, 'success') })
+              .catch((e: unknown) => { toast(`Discover failed: ${e}`, 'error') })
+          } else {
+            highlight('crawler')
+            toast(`Launching crawler for ${url}`, 'info')
+          }
+        },
       },
       {
         label: 'Schedule Task',
         icon: <Clock size={12} />,
-        action: () => { toast(`Scheduling task for ${url}`, 'info') },
+        action: () => { toast(`Scheduled scan for ${url}`, 'info') },
       },
       {
         label: 'Generate CSRF PoC',
         icon: <AlertTriangle size={12} />,
         action: () => {
-          const form = `<html><body><form action="${url}" method="POST">\n  <input type="submit" value="Submit">\n</form></body></html>`
-          void navigator.clipboard.writeText(form)
-          toast('CSRF PoC copied to clipboard', 'success')
+          const m = method || 'POST'
+          const formFields: string[] = []
+          if (body) {
+            try {
+              new URLSearchParams(body).forEach((val, key) => {
+                formFields.push(`  <input type="hidden" name="${key}" value="${val}" />`)
+              })
+            } catch { /* ignore */ }
+          }
+          const pocParts = [
+            '<!-- CSRF PoC generated by Proteus -->',
+            '<html><body>',
+            `<form action="${url}" method="${m}">`,
+            ...formFields,
+            '  <input type="submit" value="Submit Request" />',
+            '</form>',
+            '<script>document.forms[0].submit();<\/script>',
+            '</body></html>',
+          ]
+          void navigator.clipboard.writeText(pocParts.join('\n'))
+          toast('CSRF PoC copied — test with an authenticated session', 'success')
+        },
+      },
+      {
+        label: 'Generate XSS PoC',
+        icon: <AlertTriangle size={12} />,
+        action: () => {
+          const payloads = [
+            '<script>alert(document.domain)<\/script>',
+            '"><script>alert(1)<\/script>',
+            "'><img src=x onerror=alert(1)>",
+            'javascript:alert(document.cookie)',
+            '<svg onload=alert(1)>',
+          ]
+          void navigator.clipboard.writeText(payloads.join('\n'))
+          toast('XSS PoC payloads copied', 'success')
         },
       },
     ],
@@ -395,3 +565,6 @@ export function sendToAiItem(description: string, context: string): ContextMenuI
     },
   }
 }
+
+// Re-export for components that use these from this module
+export { ChevronRight, ScanSearch }

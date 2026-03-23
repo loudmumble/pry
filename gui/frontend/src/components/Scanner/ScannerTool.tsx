@@ -977,6 +977,47 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
 // Main component
 // ---------------------------------------------------------------------------
 
+// Descriptions for built-in scan profiles
+const PROFILE_DESCRIPTIONS: Record<string, { summary: string; checks: string; speed: string; use: string }> = {
+  quick: {
+    summary: 'Fast surface scan — 8 checks',
+    checks: 'XSS reflected, SQLi error, SSRF, open redirect, security headers, CORS, CSRF, info disclosure',
+    speed: '~30s per target • 10 concurrent • 5s timeout per check',
+    use: 'CI/CD pipelines, quick triage, high-traffic sites where speed matters',
+  },
+  normal: {
+    summary: 'Balanced scan — 19 checks',
+    checks: 'All quick checks + SQLi boolean/time/union, command injection, path traversal, XXE, SSTI, JWT, IDOR, HTTP smuggling',
+    speed: '~3–5 min per target • 5 concurrent • 10s timeout per check',
+    use: 'Standard web app assessments — good coverage without excessive noise',
+  },
+  deep: {
+    summary: 'Comprehensive scan — all 60+ checks',
+    checks: 'Full check suite including GraphQL, cache poisoning, shellshock, Log4Shell, deserialization, DNS rebinding, HTML5 audit, rate limiting, WebSocket injection, and all injection variants',
+    speed: '~15–30 min per target • 3 concurrent • 15s timeout per check',
+    use: 'Full penetration tests, thorough assessments, pre-production security reviews',
+  },
+  api: {
+    summary: 'API-focused scan — REST & GraphQL',
+    checks: 'GraphQL introspection, batch attacks, mass assignment, JWT weakness, CORS, IDOR, injection in JSON/XML bodies, auth bypass, rate limiting',
+    speed: '~5 min per target • 5 concurrent • 12s timeout per check',
+    use: 'REST APIs, GraphQL endpoints, microservices, mobile backend testing',
+  },
+  passive: {
+    summary: 'Passive only — no active requests sent',
+    checks: 'Response analysis only: security headers, sensitive data in responses, CORS headers, cookie flags, CSP policy, SRI, information disclosure',
+    speed: 'Instant — analyses responses already captured by proxy',
+    use: 'Low-impact audit, compliance review, monitoring in-scope traffic without extra requests',
+  },
+}
+
+const DEFAULT_PROFILE_DESC = {
+  summary: 'Default — all enabled checks',
+  checks: 'Uses the current scanner configuration with all loaded checks',
+  speed: 'Variable based on check count',
+  use: 'Custom check selection via the scanner configuration',
+}
+
 export function ScannerTool() {
   const {
     findings,
@@ -1119,16 +1160,38 @@ export function ScannerTool() {
         {profiles.length > 0 && (
           <div className="flex items-center gap-1.5">
             <span className="text-[10px] text-burp-text-muted">Profile:</span>
-            <select
-              value={selectedProfile ?? ''}
-              onChange={(e) => setSelectedProfile(e.target.value || null)}
-              className="burp-input text-xs py-1"
-            >
-              <option value="">Normal</option>
-              {profiles.map((p) => (
-                <option key={p.Name} value={p.Name}>{p.Name}</option>
-              ))}
-            </select>
+            <div className="relative group">
+              <select
+                value={selectedProfile ?? ''}
+                onChange={(e) => setSelectedProfile(e.target.value || null)}
+                className="burp-input text-xs py-1 pr-6"
+              >
+                <option value="">Normal (default)</option>
+                {profiles.map((p) => {
+                  const desc = PROFILE_DESCRIPTIONS[p.Name.toLowerCase()]
+                  return (
+                    <option key={p.Name} value={p.Name} title={desc?.summary ?? p.Description}>
+                      {p.Name.charAt(0).toUpperCase() + p.Name.slice(1)}
+                    </option>
+                  )
+                })}
+              </select>
+              {/* Profile tooltip on hover */}
+              {(() => {
+                const key = (selectedProfile ?? '').toLowerCase()
+                const desc = PROFILE_DESCRIPTIONS[key] ?? DEFAULT_PROFILE_DESC
+                return (
+                  <div className="absolute left-0 top-full mt-1 z-50 w-80 bg-burp-sidebar border border-burp-border rounded shadow-xl p-3 hidden group-hover:block pointer-events-none">
+                    <div className="text-xs font-semibold text-burp-text-bright mb-1">{desc.summary}</div>
+                    <div className="text-[10px] text-burp-text-muted space-y-1">
+                      <div><span className="text-burp-accent">Checks: </span>{desc.checks}</div>
+                      <div><span className="text-burp-accent">Speed: </span>{desc.speed}</div>
+                      <div><span className="text-burp-accent">Use for: </span>{desc.use}</div>
+                    </div>
+                  </div>
+                )
+              })()}
+            </div>
           </div>
         )}
 

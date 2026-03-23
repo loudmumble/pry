@@ -1,7 +1,189 @@
 import { useState, useEffect, useRef } from 'react'
-import { Shield, Play, Square, Power } from 'lucide-react'
+import { Shield, Play, Square, Power, Puzzle, CheckCircle, XCircle, ChevronDown, Layers, ToggleLeft, ToggleRight } from 'lucide-react'
 import clsx from 'clsx'
 import { useProxyStore } from '../../store/proxyStore'
+import { useExtensionStore } from '../../store/extensionStore'
+import { useNavigationStore } from '../../store/navigationStore'
+
+// ─── Extensions Drawer ─────────────────────────────────────────────────────
+
+function ExtensionsDrawer() {
+  const [open, setOpen] = useState(false)
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const {
+    extensions,
+    profiles,
+    customProfiles,
+    activeProfile,
+    logs,
+    toggleExtension,
+    applyProfile,
+    fetchExtensions,
+    fetchProfiles,
+  } = useExtensionStore()
+  const navigate = useNavigationStore((s) => s.highlightTool)
+
+  // Close on outside click
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => {
+      if (drawerRef.current && !drawerRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [open])
+
+  useEffect(() => {
+    if (open) {
+      fetchExtensions()
+      fetchProfiles()
+    }
+  }, [open, fetchExtensions, fetchProfiles])
+
+  const enabled = extensions.filter((e) => e.enabled)
+  const errored = extensions.filter((e) => e.has_errors)
+  const allProfiles = [...profiles, ...customProfiles]
+  const recentLogs = logs.slice(-5).reverse()
+
+  return (
+    <div className="relative" ref={drawerRef}>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className={clsx(
+          'flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-all select-none',
+          open
+            ? 'bg-burp-accent text-white'
+            : 'bg-burp-selected text-burp-text-muted border border-burp-border hover:border-burp-accent/50 hover:text-burp-text'
+        )}
+        title="Extensions"
+      >
+        <Puzzle size={11} />
+        <span>Extensions</span>
+        {errored.length > 0 && (
+          <span className="px-1 rounded bg-red-900/60 text-red-300 text-[10px]">{errored.length}!</span>
+        )}
+        <span className={clsx(
+          'px-1 rounded text-[10px]',
+          enabled.length > 0 ? 'bg-green-900/40 text-green-300' : 'bg-burp-selected text-burp-text-muted'
+        )}>
+          {enabled.length}/{extensions.length}
+        </span>
+        <ChevronDown size={10} className={clsx('transition-transform', open && 'rotate-180')} />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-full mt-1 z-50 w-[420px] bg-burp-sidebar border border-burp-border rounded shadow-2xl flex flex-col max-h-[520px]">
+          {/* Header */}
+          <div className="flex items-center justify-between px-3 py-2 border-b border-burp-border shrink-0">
+            <span className="text-xs font-semibold text-burp-text-bright">
+              Extensions — {enabled.length} active / {extensions.length} loaded
+            </span>
+            <button
+              onClick={() => { navigate('extensions'); setOpen(false) }}
+              className="text-xs text-burp-accent hover:underline"
+            >
+              Manage →
+            </button>
+          </div>
+
+          {/* Profile selector */}
+          {allProfiles.length > 0 && (
+            <div className="flex items-center gap-2 px-3 py-1.5 border-b border-burp-border shrink-0 bg-burp-panel">
+              <Layers size={11} className="text-burp-text-muted shrink-0" />
+              <select
+                value={activeProfile || ''}
+                onChange={(e) => { if (e.target.value) applyProfile(e.target.value) }}
+                className="burp-input text-xs py-0.5 px-1.5 flex-1"
+              >
+                <option value="">Profile: Custom</option>
+                {allProfiles.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Extension list */}
+          <div className="flex-1 overflow-y-auto min-h-0">
+            {extensions.length === 0 ? (
+              <div className="text-xs text-burp-text-muted text-center py-6">
+                No extensions loaded
+              </div>
+            ) : (
+              <div className="py-1">
+                {extensions.map((ext) => (
+                  <div
+                    key={ext.id}
+                    className="flex items-center gap-2 px-3 py-1.5 hover:bg-burp-selected/40 transition-colors"
+                  >
+                    <button
+                      onClick={() => toggleExtension(ext.id, !ext.enabled)}
+                      className="shrink-0 text-burp-text-muted hover:text-burp-accent transition-colors"
+                      title={ext.enabled ? 'Disable' : 'Enable'}
+                    >
+                      {ext.enabled
+                        ? <ToggleRight size={16} className="text-burp-accent" />
+                        : <ToggleLeft size={16} />
+                      }
+                    </button>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-burp-text truncate font-medium">{ext.name}</span>
+                        {ext.builtin && (
+                          <span className="text-[9px] px-1 bg-burp-accent/20 text-burp-accent rounded shrink-0">built-in</span>
+                        )}
+                        {ext.has_errors && (
+                          <span className="text-[9px] px-1 bg-red-900/40 text-red-300 rounded shrink-0">error</span>
+                        )}
+                      </div>
+                      {ext.description && (
+                        <div className="text-[10px] text-burp-text-muted truncate">{ext.description}</div>
+                      )}
+                    </div>
+                    <div className="shrink-0">
+                      {ext.has_errors
+                        ? <XCircle size={12} className="text-red-400" />
+                        : ext.enabled
+                          ? <CheckCircle size={12} className="text-burp-status-2xx" />
+                          : <div className="w-3 h-3 rounded-full border border-burp-border" />
+                      }
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Recent output */}
+          {recentLogs.length > 0 && (
+            <div className="border-t border-burp-border shrink-0">
+              <div className="px-3 py-1 text-[10px] text-burp-text-muted uppercase tracking-wider bg-burp-panel">
+                Recent Output
+              </div>
+              <div className="px-3 pb-2 space-y-0.5 max-h-24 overflow-y-auto font-mono">
+                {recentLogs.map((log) => (
+                  <div key={log.id} className="text-[10px] flex gap-1.5">
+                    <span className={clsx(
+                      'shrink-0',
+                      log.level === 'error' ? 'text-red-400' : log.level === 'warn' ? 'text-yellow-400' : 'text-burp-text-muted'
+                    )}>
+                      [{log.level}]
+                    </span>
+                    <span className="text-burp-text truncate">{log.message}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── TitleBar ───────────────────────────────────────────────────────────────
 
 export function TitleBar() {
   const { status, startProxy, stopProxy, setInterceptEnabled } = useProxyStore()
@@ -31,7 +213,7 @@ export function TitleBar() {
 
   return (
     <div
-      className="flex items-center h-10 bg-burp-sidebar border-b border-burp-border px-3 gap-4 shrink-0 select-none"
+      className="flex items-center h-10 bg-burp-sidebar border-b border-burp-border px-3 gap-3 shrink-0 select-none"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Logo */}
@@ -98,6 +280,13 @@ export function TitleBar() {
             </>
           )}
         </button>
+      </div>
+
+      <div className="w-px h-5 bg-burp-border" />
+
+      {/* Extensions Drawer — always visible in top bar */}
+      <div style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <ExtensionsDrawer />
       </div>
 
       <div className="flex-1" />

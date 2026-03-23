@@ -2886,3 +2886,64 @@ func (a *App) AiSaveConfig(cfg ai.Config) error {
 	proteusDir = filepath.Join(proteusDir, ".proteus")
 	return a.aiRegistry.SaveConfig(proteusDir)
 }
+
+// ========== EXTENSION ON-DEMAND SCAN ==========
+
+// ExtensionFinding is a finding produced by a JS extension scanner check.
+type ExtensionFinding struct {
+	Name        string `json:"name"`
+	Detail      string `json:"detail"`
+	Severity    string `json:"severity"`
+	Confidence  string `json:"confidence"`
+	Remediation string `json:"remediation"`
+	URL         string `json:"url"`
+	Extension   string `json:"extension"`
+}
+
+// RunExtensionScansOnURL fires all enabled extension scanner checks against a URL
+// using a minimal synthetic request/response. Results surface in the Scanner view.
+func (a *App) RunExtensionScansOnURL(targetURL string) []ExtensionFinding {
+	req := extensions.RequestInfo{
+		Method: "GET",
+		URL:    targetURL,
+		Host:   targetURL,
+		Path:   "/",
+	}
+	resp := extensions.ResponseInfo{
+		Status: 200,
+		Body:   "",
+	}
+	issues := a.extRegistry.RunPassiveScanChecks(req, resp)
+
+	results := make([]ExtensionFinding, 0, len(issues))
+	for _, iss := range issues {
+		u := iss.URL
+		if u == "" {
+			u = targetURL
+		}
+		results = append(results, ExtensionFinding{
+			Name:        iss.Name,
+			Detail:      iss.Detail,
+			Severity:    iss.Severity,
+			Confidence:  iss.Confidence,
+			Remediation: iss.Remediation,
+			URL:         u,
+		})
+	}
+	return results
+}
+
+// DiscoverContent launches a quick shallow crawler against the target URL
+// to discover linked pages, directories, and form endpoints.
+func (a *App) DiscoverContent(targetURL string) error {
+	if targetURL == "" {
+		return fmt.Errorf("target URL is required")
+	}
+	seeds := []string{targetURL}
+	graph, err := a.CrawlerStart(seeds, 2, 50, 5, []string{}, []string{})
+	if err != nil {
+		return fmt.Errorf("discover content: %w", err)
+	}
+	runtime.EventsEmit(a.ctx, "crawler:discover:complete", graph)
+	return nil
+}

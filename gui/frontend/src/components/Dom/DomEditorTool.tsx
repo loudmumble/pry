@@ -50,6 +50,7 @@ import {
   DomAddPreset,
 } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
 import { Modal } from '../Common/Modal'
 
 interface DomRule {
@@ -585,6 +586,7 @@ function RuleForm({ form, onChange }: { form: RuleFormState; onChange: (updates:
 
 export function DomEditorTool() {
   const toast = useToastStore.getState().addToast
+  const { pendingDomUrl, setPendingDomUrl } = useNavigationStore()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const consoleInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
@@ -621,6 +623,15 @@ export function DomEditorTool() {
   const [editStyleValue, setEditStyleValue] = useState('')
 
   useEffect(() => { void loadAll() }, [])
+
+  // Consume URL sent from context menu "Open in DOM Editor"
+  useEffect(() => {
+    if (pendingDomUrl) {
+      setTargetUrl(pendingDomUrl)
+      setUrlInput(pendingDomUrl)
+      setPendingDomUrl(null)
+    }
+  }, [pendingDomUrl, setPendingDomUrl])
 
   useEffect(() => {
     const handler = (e: MessageEvent) => {

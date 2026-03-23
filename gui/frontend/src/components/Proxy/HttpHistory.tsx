@@ -27,7 +27,8 @@ import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils
 import { changeMethodInRaw } from '../../utils/copyAs'
 import {
   sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
-  openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu,
+  openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
+  convertSelectionSubmenu, engagementToolsSubmenu,
   scopeSection, highlightSubmenu, commentItem,
 } from '../../utils/contextMenuItems'
 
@@ -297,11 +298,13 @@ export function HttpHistory() {
       sep(),
       ...scanSection(url),
       sep(),
+      extensionsSubmenu(url, raw),
       openInBrowserItem(url),
+      openInDomEditorItem(url),
       sep(),
       convertSelectionSubmenu(),
       sep(),
-      engagementToolsSubmenu(url),
+      engagementToolsSubmenu(url, entry.method, headers, body),
       sep(),
       ...scopeSection(url),
       highlightSubmenu(entry.id),

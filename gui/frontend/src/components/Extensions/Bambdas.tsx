@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback } from 'react'
 import { Plus, Save, Trash2, CheckCircle, XCircle, Download, Upload, Sparkles } from 'lucide-react'
-import { useBambdaStore, BAMBDA_TEMPLATE, Bambda } from '../../store/bambdaStore'
+import { useBambdaStore, BAMBDA_TEMPLATE } from '../../store/bambdaStore'
 import { useToastStore } from '../../store/toastStore'
 import clsx from 'clsx'
 
@@ -75,26 +75,80 @@ export function Bambdas() {
   }, [bambdas, addToast])
 
   const handleImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(reader.result as string) as Bambda[]
-        if (!Array.isArray(parsed)) throw new Error('Expected array')
-        let count = 0
-        for (const b of parsed) {
-          if (b.name && b.code) {
-            addBambda(b.name, b.code)
-            count++
+    const files = Array.from(e.target.files || [])
+    if (!files.length) return
+    let totalCount = 0
+
+    const processFile = (file: File) => new Promise<void>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const raw = reader.result as string
+        const name = file.name.replace(/\.[^.]+$/, '') // strip extension for default name
+
+        // .js file → treat raw content as bambda code directly (Burp native format)
+        if (file.name.endsWith('.js') || file.name.endsWith('.bambda')) {
+          if (raw.trim()) {
+            addBambda(name, raw.trim())
+            totalCount++
+          }
+          resolve()
+          return
+        }
+
+        // JSON file → try multiple structures
+        try {
+          const parsed = JSON.parse(raw)
+          // Array of bambdas: [{name, code}]
+          if (Array.isArray(parsed)) {
+            for (const b of parsed) {
+              const bname = b.name || b.displayName || b.title || name
+              const bcode = b.code || b.script || b.content || b.body
+              if (bname && bcode) {
+                addBambda(bname, bcode)
+                totalCount++
+              }
+            }
+          // Burp export wrapper: {bambdas: [...]} or {items: [...]}
+          } else if (parsed && typeof parsed === 'object') {
+            const arr = parsed.bambdas || parsed.items || parsed.filters
+            if (Array.isArray(arr)) {
+              for (const b of arr) {
+                const bname = b.name || b.displayName || name
+                const bcode = b.code || b.script || b.content
+                if (bname && bcode) {
+                  addBambda(bname, bcode)
+                  totalCount++
+                }
+              }
+            // Single bambda object: {name, code}
+            } else {
+              const bcode = parsed.code || parsed.script || parsed.content
+              const bname = parsed.name || parsed.displayName || name
+              if (bcode) {
+                addBambda(bname, bcode)
+                totalCount++
+              }
+            }
+          }
+        } catch {
+          // Not valid JSON — if it looks like a JS function, import as code
+          if (raw.includes('function') || raw.includes('=>') || raw.includes('bambda')) {
+            addBambda(name, raw.trim())
+            totalCount++
+          } else {
+            addToast(`Could not parse ${file.name}`, 'error')
           }
         }
-        addToast(`Imported ${count} bambda(s)`, 'success')
-      } catch {
-        addToast('Invalid bambda file format', 'error')
+        resolve()
       }
-    }
-    reader.readAsText(file)
+      reader.readAsText(file)
+    })
+
+    Promise.all(files.map(processFile)).then(() => {
+      if (totalCount > 0) addToast(`Imported ${totalCount} bambda(s)`, 'success')
+      else addToast('No valid bambdas found in selected file(s)', 'warn')
+    })
+
     e.target.value = ''
   }, [addBambda, addToast])
 
@@ -124,7 +178,7 @@ export function Bambdas() {
           <button onClick={() => importRef.current?.click()} className="burp-btn text-xs py-1 flex items-center gap-1">
             <Upload size={12} /> Import
           </button>
-          <input ref={importRef} type="file" accept=".json,.js" className="hidden" onChange={handleImport} />
+          <input ref={importRef} type="file" accept=".json,.js,.bambda" multiple className="hidden" onChange={handleImport} />
           <span className="ml-auto text-xs text-burp-text-muted">{bambdas.length}</span>
         </div>
 

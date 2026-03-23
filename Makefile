@@ -1,6 +1,6 @@
 .PHONY: build build-local build-linux build-darwin build-gui build-gui-linux \
         build-frontend install-gui-deps install-gui-deps-arch install-gui-deps-apt \
-        install test clean all
+        install install-gui test clean all
 
 BINARY_NAME  := proteus
 GUI_NAME     := proteus-gui
@@ -101,6 +101,11 @@ install-gui-deps-apt:
 install: build-local
 	install -m 755 $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/$(BINARY_NAME)
 	@echo "Installed: /usr/local/bin/$(BINARY_NAME)"
+
+# Build GUI + CLI then install both to system with .desktop entry and icon
+# (install.sh handles the full build pipeline before installing)
+install-gui:
+	@bash install.sh --install
 
 # Build GUI (primary) then CLI (secondary)
 all: build-gui build-local

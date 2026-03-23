@@ -265,3 +265,81 @@ echo ""
 echo -e "  Run the GUI:  ${BOLD}./build/proteus-gui${RESET}  (Wayland-first; wraps ./build/proteus-gui.bin)"
 echo -e "  Run the CLI:  ${BOLD}./build/proteus --help${RESET}"
 echo ""
+if [[ "${1:-}" != "--install" ]]; then
+  echo -e "  To install system-wide:  ${BOLD}./install.sh --install${RESET}  (requires sudo)"
+  echo ""
+fi
+
+# ─── Step 12: System install (--install flag) ─────────────────────────────────
+if [[ "${1:-}" == "--install" ]]; then
+  step "Installing Proteus system-wide (requires sudo)"
+
+  INSTALL_BIN_DIR="/usr/local/bin"
+  INSTALL_APPS_DIR="/usr/share/applications"
+  INSTALL_ICONS_DIR="/usr/share/pixmaps"
+
+  # Verify builds exist
+  [[ -f "$GUI_BIN_REAL" ]] || die "GUI binary not found: $GUI_BIN_REAL — run without --install first to build"
+  [[ -f "$CLI_BIN" ]]      || die "CLI binary not found: $CLI_BIN — run without --install first to build"
+
+  # Install real GUI binary
+  sudo install -m 755 "$GUI_BIN_REAL" "${INSTALL_BIN_DIR}/proteus-gui.bin"
+  ok "Installed binary → ${INSTALL_BIN_DIR}/proteus-gui.bin"
+
+  # Install system-level Wayland-first launcher wrapper
+  sudo tee "${INSTALL_BIN_DIR}/proteus-gui" > /dev/null << 'SYSWRAPPER'
+#!/usr/bin/env bash
+# Proteus GUI — system Wayland-first launcher
+export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+exec /usr/local/bin/proteus-gui.bin "$@"
+SYSWRAPPER
+  sudo chmod 755 "${INSTALL_BIN_DIR}/proteus-gui"
+  ok "Installed launcher → ${INSTALL_BIN_DIR}/proteus-gui"
+
+  # Install CLI binary
+  sudo install -m 755 "$CLI_BIN" "${INSTALL_BIN_DIR}/proteus"
+  ok "Installed CLI → ${INSTALL_BIN_DIR}/proteus"
+
+  # Install .desktop entry
+  if [[ -f "${SCRIPT_DIR}/proteus-gui.desktop" ]]; then
+    sudo install -m 644 "${SCRIPT_DIR}/proteus-gui.desktop" "${INSTALL_APPS_DIR}/proteus-gui.desktop"
+    ok "Installed .desktop → ${INSTALL_APPS_DIR}/proteus-gui.desktop"
+  else
+    warn "proteus-gui.desktop not found — skipping desktop entry"
+  fi
+
+  # Install icon
+  ICON_SRC="${SCRIPT_DIR}/gui/build/appicon.png"
+  if [[ -f "$ICON_SRC" ]]; then
+    sudo install -m 644 "$ICON_SRC" "${INSTALL_ICONS_DIR}/proteus-gui.png"
+    ok "Installed icon → ${INSTALL_ICONS_DIR}/proteus-gui.png"
+  else
+    warn "Icon not found at gui/build/appicon.png — skipping icon install"
+  fi
+
+  # Refresh desktop database so launchers/panels pick it up immediately
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    sudo update-desktop-database "${INSTALL_APPS_DIR}" 2>/dev/null || true
+    ok "Desktop database updated"
+  fi
+
+  # GTK icon cache (Arch uses gtk-update-icon-cache, Debian uses update-icon-caches)
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    sudo gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
+  elif command -v update-icon-caches >/dev/null 2>&1; then
+    sudo update-icon-caches /usr/share/icons/hicolor 2>/dev/null || true
+  fi
+
+  echo ""
+  echo -e "${BOLD}${GREEN}System install complete!${RESET}"
+  echo ""
+  echo -e "  ${GREEN}✓${RESET} Launch from application menu: ${BOLD}Proteus${RESET}"
+  echo -e "  ${GREEN}✓${RESET} Launch from terminal:         ${BOLD}proteus-gui${RESET}"
+  echo -e "  ${GREEN}✓${RESET} CLI available:                ${BOLD}proteus --help${RESET}"
+  echo ""
+  echo -e "  ${CYAN}Taskbar/panel:${RESET} Right-click your panel → Add launcher → search 'Proteus'"
+  echo -e "  ${CYAN}Hyprland:${RESET}     Add to your keybind config:"
+  echo -e "            ${BOLD}bind = \$mainMod, P, exec, proteus-gui${RESET}"
+  echo ""
+fi
