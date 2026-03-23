@@ -2,7 +2,7 @@
 package macro
 
 import (
-	internal "github.com/loudmumble/proteus/internal/macro"
+	internal "github.com/loudmumble/pry/internal/macro"
 )
 
 // Type aliases — these are identical to the internal types.

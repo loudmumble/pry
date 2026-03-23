@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/loudmumble/proteus/cmd/proteus/cmd"
+	"github.com/loudmumble/pry/cmd/pry/cmd"
 )
 
 func main() {

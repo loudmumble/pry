@@ -16,8 +16,8 @@ func TestRootCmd(t *testing.T) {
 		t.Fatalf("root --help failed: %v", err)
 	}
 	output := buf.String()
-	if !strings.Contains(output, "Proteus") {
-		t.Error("expected 'Proteus' in help output")
+	if !strings.Contains(output, "pry") {
+		t.Error("expected 'pry' in help output")
 	}
 }
 

@@ -2,7 +2,7 @@
 package logger
 
 import (
-	internal "github.com/loudmumble/proteus/internal/logger"
+	internal "github.com/loudmumble/pry/internal/logger"
 )
 
 // Type aliases — identical to the internal types.

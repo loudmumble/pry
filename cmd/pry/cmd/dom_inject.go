@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/loudmumble/proteus/internal/dom"
+	"github.com/loudmumble/pry/internal/dom"
 	"github.com/spf13/cobra"
 )
 

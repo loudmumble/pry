@@ -1,7 +1,7 @@
 package cmd
 
 import (
-	"github.com/loudmumble/proteus/internal/mcp"
+	"github.com/loudmumble/pry/internal/mcp"
 	"github.com/spf13/cobra"
 )
 

@@ -1,4 +1,4 @@
-module github.com/loudmumble/proteus
+module github.com/loudmumble/pry
 
 go 1.25.0
 

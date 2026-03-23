@@ -1,7 +1,7 @@
 package interactsh
 
 import (
-	internal "github.com/loudmumble/proteus/internal/interactsh"
+	internal "github.com/loudmumble/pry/internal/interactsh"
 )
 
 type (

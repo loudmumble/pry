@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/interactsh"
+	"github.com/loudmumble/pry/internal/interactsh"
 	"github.com/spf13/cobra"
 )
 

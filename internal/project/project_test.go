@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/proxy"
-	"github.com/loudmumble/proteus/internal/scanner"
+	"github.com/loudmumble/pry/internal/proxy"
+	"github.com/loudmumble/pry/internal/scanner"
 )
 
 func tempProjectPath(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(t.TempDir(), "test.proteus")
+	return filepath.Join(t.TempDir(), "test.pry")
 }
 
 func TestCreateProject(t *testing.T) {
@@ -45,8 +45,8 @@ func TestCreateProjectAutoSuffix(t *testing.T) {
 	}
 	defer pf.Close()
 
-	if pf.Path != path+".proteus" {
-		t.Errorf("Path = %q, want %q", pf.Path, path+".proteus")
+	if pf.Path != path+".pry" {
+		t.Errorf("Path = %q, want %q", pf.Path, path+".pry")
 	}
 }
 
@@ -86,7 +86,7 @@ func TestOpenProject(t *testing.T) {
 }
 
 func TestOpenProjectNotFound(t *testing.T) {
-	_, err := OpenProject("/nonexistent/path.proteus")
+	_, err := OpenProject("/nonexistent/path.pry")
 	if err == nil {
 		t.Fatal("expected error opening nonexistent file")
 	}

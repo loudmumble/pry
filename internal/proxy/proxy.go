@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/config"
-	"github.com/loudmumble/proteus/internal/scanner"
+	"github.com/loudmumble/pry/internal/config"
+	"github.com/loudmumble/pry/internal/scanner"
 	"golang.org/x/net/http2"
 )
 

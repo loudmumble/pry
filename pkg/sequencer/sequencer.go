@@ -2,7 +2,7 @@
 package sequencer
 
 import (
-	internal "github.com/loudmumble/proteus/internal/sequencer"
+	internal "github.com/loudmumble/pry/internal/sequencer"
 )
 
 // Type aliases — these are identical to the internal types.

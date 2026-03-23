@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/loudmumble/proteus/internal/output"
-	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/loudmumble/pry/internal/output"
+	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/spf13/cobra"
 )
 
@@ -37,7 +37,7 @@ Import this certificate into your browser or system trust store to intercept HTT
     sudo security add-trusted-cert -d -r trustRoot \
     -k /Library/Keychains/System.keychain /tmp/proteus-ca.pem`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		caDir := filepath.Join(os.Getenv("HOME"), ".proteus")
+		caDir := filepath.Join(os.Getenv("HOME"), ".pry")
 		ca, err := proxy.LoadOrCreateCA(caDir)
 		if err != nil {
 			return fmt.Errorf("failed to load/create CA: %w", err)
@@ -85,7 +85,7 @@ The imported certificate will be used to verify upstream server TLS certificates
 instead of the system default pool. This is useful when testing against servers
 with self-signed or internal CA certificates.
 
-The certificate is stored in ~/.proteus/trusted-cas/ and loaded at proxy startup.`,
+The certificate is stored in ~/.pry/trusted-cas/ and loaded at proxy startup.`,
 	Example: `  # Import a self-signed CA certificate
   proteus cert import -f server-ca.pem
 
@@ -112,7 +112,7 @@ The certificate is stored in ~/.proteus/trusted-cas/ and loaded at proxy startup
 		}
 
 		// Store in trusted-cas directory
-		caDir := filepath.Join(os.Getenv("HOME"), ".proteus", "trusted-cas")
+		caDir := filepath.Join(os.Getenv("HOME"), ".pry", "trusted-cas")
 		if err := os.MkdirAll(caDir, 0700); err != nil {
 			return fmt.Errorf("creating trusted-cas directory: %w", err)
 		}
@@ -133,7 +133,7 @@ The certificate is stored in ~/.proteus/trusted-cas/ and loaded at proxy startup
 
 // LoadUpstreamCAs loads all trusted CA certificates from the config directory.
 func LoadUpstreamCAs() (*x509.CertPool, error) {
-	caDir := filepath.Join(os.Getenv("HOME"), ".proteus", "trusted-cas")
+	caDir := filepath.Join(os.Getenv("HOME"), ".pry", "trusted-cas")
 	entries, err := os.ReadDir(caDir)
 	if err != nil {
 		if os.IsNotExist(err) {

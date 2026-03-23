@@ -1,4 +1,4 @@
-// Package project implements .proteus project file save/load using SQLite.
+// Package project implements .pry project file save/load using SQLite.
 // A project file persists all proxy state (history, findings, scope, match/replace
 // rules, and arbitrary metadata) into a single portable file.
 package project
@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/proxy"
-	"github.com/loudmumble/proteus/internal/scanner"
+	"github.com/loudmumble/pry/internal/proxy"
+	"github.com/loudmumble/pry/internal/scanner"
 
 	_ "modernc.org/sqlite"
 )
@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS match_replace_rules (
 );
 `
 
-// ProjectFile represents an open .proteus project backed by SQLite.
+// ProjectFile represents an open .pry project backed by SQLite.
 type ProjectFile struct {
 	db       *sql.DB
 	Path     string
@@ -96,11 +96,11 @@ type ProjectInfo struct {
 	RuleCount    int       `json:"rule_count"`
 }
 
-// CreateProject creates a new .proteus project file at the given path.
+// CreateProject creates a new .pry project file at the given path.
 // The file must not already exist. Name is stored as project metadata.
 func CreateProject(path string, name string) (*ProjectFile, error) {
 	if !hasProteusSuffix(path) {
-		path += ".proteus"
+		path += ".pry"
 	}
 
 	// Ensure parent directory exists
@@ -150,7 +150,7 @@ func CreateProject(path string, name string) (*ProjectFile, error) {
 	return pf, nil
 }
 
-// OpenProject opens an existing .proteus project file.
+// OpenProject opens an existing .pry project file.
 func OpenProject(path string) (*ProjectFile, error) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil, fmt.Errorf("project file not found: %s", path)
@@ -527,7 +527,7 @@ func openDB(path string) (*sql.DB, error) {
 }
 
 func hasProteusSuffix(path string) bool {
-	return len(path) > 8 && path[len(path)-8:] == ".proteus"
+	return len(path) > 4 && path[len(path)-4:] == ".pry"
 }
 
 func boolToInt(b bool) int {

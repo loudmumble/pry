@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/output"
-	"github.com/loudmumble/proteus/internal/sequencer"
+	"github.com/loudmumble/pry/internal/output"
+	"github.com/loudmumble/pry/internal/sequencer"
 	"github.com/spf13/cobra"
 )
 

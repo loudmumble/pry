@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
-	"proteus-gui/internal/wordlists"
+	"pry-gui/internal/wordlists"
 )
 
 // Result is the outcome of a single queued request.

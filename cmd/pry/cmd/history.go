@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/loudmumble/proteus/internal/output"
-	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/loudmumble/pry/internal/output"
+	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/spf13/cobra"
 )
 
@@ -25,7 +25,7 @@ var historyCmd = &cobra.Command{
 	Use:   "history",
 	Short: "Search and filter proxy request history",
 	Long: `Browse, search, and filter the proxy request/response history.
-The history is stored in a local SQLite database at ~/.proteus/history.db.`,
+The history is stored in a local SQLite database at ~/.pry/history.db.`,
 	Example: `  # List recent requests
   proteus history
 

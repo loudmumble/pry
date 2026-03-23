@@ -1,6 +1,6 @@
 package ai
 
-import internal "github.com/loudmumble/proteus/internal/ai"
+import internal "github.com/loudmumble/pry/internal/ai"
 
 type (
 	Message        = internal.Message

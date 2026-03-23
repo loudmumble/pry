@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/proxy"
-	"github.com/loudmumble/proteus/internal/scanner"
+	"github.com/loudmumble/pry/internal/proxy"
+	"github.com/loudmumble/pry/internal/scanner"
 )
 
 const serverName = "proteus"

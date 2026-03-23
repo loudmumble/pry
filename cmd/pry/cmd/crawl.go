@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/crawler"
+	"github.com/loudmumble/pry/internal/crawler"
 	"github.com/spf13/cobra"
 )
 

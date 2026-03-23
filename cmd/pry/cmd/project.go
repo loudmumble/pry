@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/loudmumble/proteus/internal/project"
+	"github.com/loudmumble/pry/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -19,17 +19,17 @@ var projectFlags struct {
 
 var projectCmd = &cobra.Command{
 	Use:   "project",
-	Short: "Manage .proteus project files",
-	Long: `Create, open, and inspect .proteus project files.
+	Short: "Manage .pry project files",
+	Long: `Create, open, and inspect .pry project files.
 Project files persist all proxy state (history, findings, scope, match/replace rules)
 into a single portable SQLite database.`,
 }
 
 var projectCreateCmd = &cobra.Command{
 	Use:   "create",
-	Short: "Create a new .proteus project file",
-	Example: `  proteus project create --name "Bug Bounty - Example.com" --path example.proteus
-  proteus project create --name "Pentest Q1" --path ~/projects/pentest.proteus`,
+	Short: "Create a new .pry project file",
+	Example: `  proteus project create --name "Bug Bounty - Example.com" --path example.pry
+  proteus project create --name "Pentest Q1" --path ~/projects/pentest.pry`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if projectFlags.path == "" {
 			return fmt.Errorf("--path is required")
@@ -53,8 +53,8 @@ var projectCreateCmd = &cobra.Command{
 var projectInfoCmd = &cobra.Command{
 	Use:   "info",
 	Short: "Show project file summary",
-	Example: `  proteus project info --path example.proteus
-  proteus project info --path example.proteus -f json`,
+	Example: `  proteus project info --path example.pry
+  proteus project info --path example.pry -f json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if projectFlags.path == "" {
 			return fmt.Errorf("--path is required")
@@ -90,8 +90,8 @@ var projectInfoCmd = &cobra.Command{
 var projectExportHistoryCmd = &cobra.Command{
 	Use:   "export-history",
 	Short: "Export project history to JSON",
-	Example: `  proteus project export-history --path example.proteus --output history.json
-  proteus project export-history --path example.proteus --limit 100`,
+	Example: `  proteus project export-history --path example.pry --output history.json
+  proteus project export-history --path example.pry --limit 100`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if projectFlags.path == "" {
 			return fmt.Errorf("--path is required")
@@ -133,14 +133,14 @@ var projectExportHistoryCmd = &cobra.Command{
 func init() {
 	// project create
 	projectCreateCmd.Flags().StringVar(&projectFlags.name, "name", "", "Project name")
-	projectCreateCmd.Flags().StringVar(&projectFlags.path, "path", "", "Path for the .proteus project file")
+	projectCreateCmd.Flags().StringVar(&projectFlags.path, "path", "", "Path for the .pry project file")
 
 	// project info
-	projectInfoCmd.Flags().StringVar(&projectFlags.path, "path", "", "Path to .proteus project file")
+	projectInfoCmd.Flags().StringVar(&projectFlags.path, "path", "", "Path to .pry project file")
 	projectInfoCmd.Flags().StringVarP(&projectFlags.format, "format", "f", "table", "Output format: table, json")
 
 	// project export-history
-	projectExportHistoryCmd.Flags().StringVar(&projectFlags.path, "path", "", "Path to .proteus project file")
+	projectExportHistoryCmd.Flags().StringVar(&projectFlags.path, "path", "", "Path to .pry project file")
 	projectExportHistoryCmd.Flags().StringVarP(&projectFlags.output, "output", "o", "", "Output file path (stdout if empty)")
 	projectExportHistoryCmd.Flags().IntVarP(&projectFlags.limit, "limit", "n", 0, "Max entries to export (0 = all)")
 

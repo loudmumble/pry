@@ -1,10 +1,10 @@
-module proteus-gui
+module pry-gui
 
 go 1.25.0
 
 require (
 	github.com/dop251/goja v0.0.0-20250309171923-bcd7cc6bf64c
-	github.com/loudmumble/proteus v0.0.0
+	github.com/loudmumble/pry v0.0.0
 	github.com/wailsapp/wails/v2 v2.11.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -56,4 +56,4 @@ require (
 	modernc.org/sqlite v1.46.1 // indirect
 )
 
-replace github.com/loudmumble/proteus => ../
+replace github.com/loudmumble/pry => ../

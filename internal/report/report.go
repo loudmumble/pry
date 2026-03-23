@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/tracker"
+	"github.com/loudmumble/pry/internal/tracker"
 )
 
 // ReportConfig configures report generation parameters.

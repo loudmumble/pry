@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/loudmumble/proteus/internal/burp"
+	"github.com/loudmumble/pry/internal/burp"
 	"github.com/spf13/cobra"
 )
 

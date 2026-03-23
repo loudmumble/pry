@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/tracker"
+	"github.com/loudmumble/pry/internal/tracker"
 )
 
 func sampleIssues() []tracker.Issue {

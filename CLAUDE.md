@@ -1,12 +1,12 @@
-# Proteus
+# pry
 
 Web testing proxy with intercept, repeat, and analysis — CLI + GUI desktop app.
 
 ## Architecture
 
 - **Language**: Go 1.24+, static CLI binary (CGO_ENABLED=0)
-- **CLI Module**: `github.com/loudmumble/proteus`
-- **GUI Module**: `proteus-gui` (separate module in `gui/`, Wails v2 desktop app)
+- **CLI Module**: `github.com/loudmumble/pry`
+- **GUI Module**: `pry-gui` (separate module in `gui/`, Wails v2 desktop app)
 - **Go Workspace**: `go.work` links both modules (`use . ./gui`)
 - **CLI**: Cobra command framework
 - **GUI**: Wails v2 + React/TypeScript (Burp Suite Pro-equivalent desktop app)
@@ -14,15 +14,16 @@ Web testing proxy with intercept, repeat, and analysis — CLI + GUI desktop app
 ## Project Structure
 
 ```
-proteus/
+pry/
   main.go                       # CLI entry point
   go.mod / go.work              # Module + workspace config
   Makefile                      # Build targets (see below)
-  cmd/proteus/cmd/              # Cobra commands (proxy, repeat, encode, scan, crawl, macro, tracker, report, etc.)
+  cmd/pry/cmd/                  # Cobra commands (proxy, repeat, encode, scan, crawl, macro, tracker, report, etc.)
   internal/proxy/               # Proxy engine, repeater, intruder, encoder, comparer, HTTP/2 MITM, WebSocket editing
-  internal/scanner/             # Active/passive vulnerability scanner (65 checks + 4 scan profiles + GraphQL introspection + OOB/blind + timing-based)
+  internal/scanner/             # Active/passive vulnerability scanner (111 checks + 5 scan profiles + GraphQL + OOB/blind + timing + external tools)
+  internal/toolbridge/          # External tool bridges: sqlmap, ghauri, commix, trufflehog, arjun
   internal/sequencer/           # Token randomness analysis (FIPS 140-2, Shannon entropy)
-  internal/project/             # .proteus project file save/load (SQLite)
+  internal/project/             # .pry project file save/load (SQLite)
   internal/logger/              # Cross-tool traffic capture with ring buffer + filtering
   internal/crawler/             # Web crawler/spider (scope-aware, form extraction, crawl graph, robots.txt)
   internal/macro/               # Session handling macros (record/replay, variable extraction, cookie jar)
@@ -33,6 +34,7 @@ proteus/
   internal/interactsh/          # OOB testing client
   pkg/proxy/                    # Public re-export of internal/proxy (for GUI)
   pkg/scanner/                  # Public re-export of internal/scanner (for GUI)
+  pkg/toolbridge/               # Public re-export of internal/toolbridge (for GUI)
   pkg/sequencer/                # Public re-export of internal/sequencer (for GUI)
   pkg/project/                  # Public re-export of internal/project (for GUI)
   pkg/logger/                   # Public re-export of internal/logger (for GUI)
@@ -40,9 +42,9 @@ proteus/
   pkg/macro/                    # Public re-export of internal/macro (for GUI)
   pkg/tracker/                  # Public re-export of internal/tracker (for GUI)
   pkg/report/                   # Public re-export of internal/report (for GUI)
-  gui/                          # Wails v2 desktop app (separate Go module: proteus-gui)
-    main.go / app.go            # Wails entry + 90 bound backend methods
-    go.mod                      # module: proteus-gui
+  gui/                          # Wails v2 desktop app (separate Go module: pry-gui)
+    main.go / app.go            # Wails entry + 95+ bound backend methods
+    go.mod                      # module: pry-gui
     frontend/src/               # React 18 + TypeScript components
     frontend/dist/              # Built frontend (embedded into binary via go:embed)
     internal/extensions/        # goja JS extension runtime + 43 default embedded extensions + 7 preset profiles
@@ -56,10 +58,10 @@ proteus/
 
 ### CLI (CGO_ENABLED=0, fully static)
 ```bash
-make build-local               # Build CLI for current OS → build/proteus
+make build-local               # Build CLI for current OS → build/pry
 make build-linux               # Cross-compile Linux amd64/arm64
 make build-darwin              # Cross-compile Darwin amd64/arm64
-CGO_ENABLED=0 go build -o build/proteus .  # Manual
+CGO_ENABLED=0 go build -o build/pry .  # Manual
 ```
 
 ### GUI (Wails v2 desktop app)
@@ -71,13 +73,13 @@ CGO_ENABLED=0 go build -o build/proteus .  # Manual
 make install-gui-deps          # Installs libgtk-3-dev + libwebkit2gtk-4.0-dev or 4.1-dev
 
 # Build GUI (auto-detects webkit version, builds React frontend then Go binary)
-make build-gui                 # → build/proteus-gui
+make build-gui                 # → build/pry-gui
 
 # Manual steps:
 cd gui/frontend && npm install && npm run build
-cd gui && go build -tags desktop,production -o ../build/proteus-gui .
+cd gui && go build -tags desktop,production -o ../build/pry-gui .
 # On Kali/Ubuntu 24+ (only webkit2gtk-4.1 available):
-cd gui && go build -tags desktop,production,webkit2_41 -o ../build/proteus-gui .
+cd gui && go build -tags desktop,production,webkit2_41 -o ../build/pry-gui .
 
 # Alternative (Wails CLI):
 go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
@@ -97,7 +99,7 @@ make clean
 
 - 95+ Go methods bound to frontend via Wails (`gui/app.go`)
 - Wails events: `proxy:request`, `intercept:queued`, `intercept:cleared`, `intercept:response:queued`, `intercept:response:cleared`, `scanner:finding`, `intruder:result:{id}`, `extension:output`
-- GUI imports `pkg/proxy` + `pkg/scanner` + `pkg/sequencer` + `pkg/logger` + `pkg/project` + `pkg/crawler` + `pkg/macro` + `pkg/tracker` + `pkg/report` (public re-exports) — NOT `internal/` directly (Go internal pkg rule)
+- GUI imports `pkg/proxy` + `pkg/scanner` + `pkg/toolbridge` + `pkg/sequencer` + `pkg/logger` + `pkg/project` + `pkg/crawler` + `pkg/macro` + `pkg/tracker` + `pkg/report` (public re-exports) — NOT `internal/` directly (Go internal pkg rule)
 - `gui/frontend/wailsjs/` is AUTO-GENERATED by Wails — do not edit
 
 ## Testing

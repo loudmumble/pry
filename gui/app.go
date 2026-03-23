@@ -18,25 +18,26 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
-	"github.com/loudmumble/proteus/pkg/ai"
-	"github.com/loudmumble/proteus/pkg/crawler"
-	"proteus-gui/internal/turbo"
-	"github.com/loudmumble/proteus/pkg/dom"
-	"github.com/loudmumble/proteus/pkg/interactsh"
-	"github.com/loudmumble/proteus/pkg/logger"
-	"github.com/loudmumble/proteus/pkg/macro"
-	"github.com/loudmumble/proteus/pkg/project"
-	"github.com/loudmumble/proteus/pkg/proxy"
-	"github.com/loudmumble/proteus/pkg/report"
-	"github.com/loudmumble/proteus/pkg/scanner"
-	"github.com/loudmumble/proteus/pkg/sequencer"
-	"github.com/loudmumble/proteus/pkg/tracker"
+	"github.com/loudmumble/pry/pkg/ai"
+	"github.com/loudmumble/pry/pkg/crawler"
+	"pry-gui/internal/turbo"
+	"github.com/loudmumble/pry/pkg/dom"
+	"github.com/loudmumble/pry/pkg/interactsh"
+	"github.com/loudmumble/pry/pkg/logger"
+	"github.com/loudmumble/pry/pkg/macro"
+	"github.com/loudmumble/pry/pkg/project"
+	"github.com/loudmumble/pry/pkg/proxy"
+	"github.com/loudmumble/pry/pkg/report"
+	"github.com/loudmumble/pry/pkg/scanner"
+	"github.com/loudmumble/pry/pkg/toolbridge"
+	"github.com/loudmumble/pry/pkg/sequencer"
+	"github.com/loudmumble/pry/pkg/tracker"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"proteus-gui/internal/bcheck"
-	"proteus-gui/internal/extensions"
-	"proteus-gui/internal/marketplace"
-	"proteus-gui/internal/wordlists"
+	"pry-gui/internal/bcheck"
+	"pry-gui/internal/extensions"
+	"pry-gui/internal/marketplace"
+	"pry-gui/internal/wordlists"
 )
 
 // ProxyStatus holds the current proxy state for the frontend.
@@ -131,7 +132,7 @@ type ExtensionInfo struct {
 	ContextMenuItems []ExtensionContextMenuItem `json:"context_menu_items"`
 }
 
-// AppSettings holds user-configurable settings persisted to ~/.proteus/settings.json.
+// AppSettings holds user-configurable settings persisted to ~/.pry/settings.json.
 type AppSettings struct {
 	ProxyAddr       string   `json:"proxy_addr"`
 	ProxyPort       int      `json:"proxy_port"`
@@ -234,7 +235,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	home, _ := os.UserHomeDir()
-	proteusDir := filepath.Join(home, ".proteus")
+	proteusDir := filepath.Join(home, ".pry")
 	os.MkdirAll(proteusDir, 0755)
 
 	// Initialize CA
@@ -1174,6 +1175,39 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 	return findings, nil
 }
 
+// RunExternalTools invokes all available external security tool bridges (sqlmap,
+// ghauri, commix, trufflehog, arjun) against the target. Bridges for tools
+// that are not installed return an informational finding with install guidance
+// instead of silently skipping.
+func (a *App) RunExternalTools(targetURL string) ([]scanner.Finding, error) {
+	bridges := toolbridge.All()
+	sc := scanner.New(1, 60*time.Second)
+
+	// Wrap each toolbridge.Bridge as scanner.ExternalBridge — they share the
+	// same method signature and Finding type so the conversion is direct.
+	ext := make([]scanner.ExternalBridge, len(bridges))
+	for i, b := range bridges {
+		ext[i] = b
+	}
+
+	findings := sc.RunExternalTools(context.Background(), targetURL, ext)
+	for _, f := range findings {
+		runtime.EventsEmit(a.ctx, "scanner:finding", f)
+		a.persistFinding(f, "external")
+		a.importFindingToTracker(f)
+	}
+
+	a.logger.Log(logger.LogEntry{
+		Tool:   "external-tools",
+		Method: "SCAN",
+		URL:    targetURL,
+		Status: len(findings),
+		Length: len(findings),
+	})
+
+	return findings, nil
+}
+
 // GetPassiveScanEnabled returns whether passive scanning is enabled.
 func (a *App) GetPassiveScanEnabled() bool {
 	a.mu.RLock()
@@ -1754,7 +1788,7 @@ func (a *App) InstallFromMarketplace(id string) error {
 	}
 
 	home, _ := os.UserHomeDir()
-	extDir := filepath.Join(home, ".proteus", "extensions")
+	extDir := filepath.Join(home, ".pry", "extensions")
 	path, err := a.marketClient.DownloadItem(*target, extDir)
 	if err != nil {
 		return err
@@ -1848,7 +1882,7 @@ func (a *App) LoggerCount() int {
 
 // ========== PROJECT ==========
 
-// ProjectCreate creates a new .proteus project file.
+// ProjectCreate creates a new .pry project file.
 func (a *App) ProjectCreate(path, name string) error {
 	a.projectMu.Lock()
 	defer a.projectMu.Unlock()
@@ -1865,7 +1899,7 @@ func (a *App) ProjectCreate(path, name string) error {
 	return nil
 }
 
-// ProjectOpen opens an existing .proteus project file.
+// ProjectOpen opens an existing .pry project file.
 func (a *App) ProjectOpen(path string) error {
 	a.projectMu.Lock()
 	defer a.projectMu.Unlock()
@@ -2465,7 +2499,7 @@ func (a *App) CollaboratorGenerateAllPayloads() map[string]string {
 
 func (a *App) settingsPath() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".proteus", "settings.json")
+	return filepath.Join(home, ".pry", "settings.json")
 }
 
 func (a *App) SaveSettings(s AppSettings) error {
@@ -2567,7 +2601,7 @@ func (a *App) GetBChecks() []BCheckInfo {
 
 func (a *App) bcheckDestDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".proteus", "bchecks")
+	return filepath.Join(home, ".pry", "bchecks")
 }
 
 func (a *App) copyFileToBCheckDir(src string) (string, error) {
@@ -2951,7 +2985,7 @@ func (a *App) AiSaveConfig(cfg ai.Config) error {
 	a.aiRegistry.SetConfig(cfg)
 	a.aiRegistry.InitProviders()
 	proteusDir, _ := os.UserHomeDir()
-	proteusDir = filepath.Join(proteusDir, ".proteus")
+	proteusDir = filepath.Join(proteusDir, ".pry")
 	return a.aiRegistry.SaveConfig(proteusDir)
 }
 

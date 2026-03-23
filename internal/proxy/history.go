@@ -65,7 +65,7 @@ func OpenHistoryDB() (*HistoryDB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get home dir: %w", err)
 	}
-	dir := filepath.Join(home, ".proteus")
+	dir := filepath.Join(home, ".pry")
 	return OpenHistoryDBAt(filepath.Join(dir, "history.db"))
 }
 

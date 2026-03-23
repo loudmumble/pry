@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/loudmumble/proteus/internal/scanner"
+	"github.com/loudmumble/pry/internal/scanner"
 )
 
 func tempDB(t *testing.T) (*Tracker, func()) {

@@ -2,7 +2,7 @@
 package dom
 
 import (
-	internal "github.com/loudmumble/proteus/internal/dom"
+	internal "github.com/loudmumble/pry/internal/dom"
 )
 
 // Type aliases — identical to the internal types.

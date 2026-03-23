@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/loudmumble/proteus/internal/dom"
-	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/loudmumble/pry/internal/dom"
+	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/spf13/cobra"
 )
 

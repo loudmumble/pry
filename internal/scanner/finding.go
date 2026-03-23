@@ -12,15 +12,40 @@ const (
 	SeverityInfo     Severity = "info"
 )
 
-// Finding represents a discovered vulnerability.
+// Confidence represents how certain the detection is.
+type Confidence string
+
+const (
+	ConfidenceHigh   Confidence = "high"
+	ConfidenceMedium Confidence = "medium"
+	ConfidenceLow    Confidence = "low"
+)
+
+// CVERef links a finding to a known CVE with PoC availability.
+type CVERef struct {
+	ID          string   `json:"id"`
+	Description string   `json:"description,omitempty"`
+	CVSS        string   `json:"cvss,omitempty"`
+	Severity    string   `json:"severity,omitempty"`
+	PoCURLs     []string `json:"poc_urls,omitempty"`
+}
+
+// Finding represents a discovered vulnerability with full exploitation guidance.
 type Finding struct {
-	CheckName   string   `json:"check_name"`
-	Severity    Severity `json:"severity"`
-	URL         string   `json:"url"`
-	Parameter   string   `json:"parameter,omitempty"`
-	Payload     string   `json:"payload,omitempty"`
-	Evidence    string   `json:"evidence,omitempty"`
-	Description string   `json:"description"`
+	CheckName    string     `json:"check_name"`
+	Severity     Severity   `json:"severity"`
+	CVSS         float64    `json:"cvss,omitempty"`
+	Confidence   Confidence `json:"confidence,omitempty"`
+	URL          string     `json:"url"`
+	Parameter    string     `json:"parameter,omitempty"`
+	Payload      string     `json:"payload,omitempty"`
+	Evidence     string     `json:"evidence,omitempty"`
+	Description  string     `json:"description"`
+	Remediation  string     `json:"remediation,omitempty"`
+	PoC          string     `json:"poc,omitempty"`
+	ExploitSteps []string   `json:"exploit_steps,omitempty"`
+	CVEs         []CVERef   `json:"cves,omitempty"`
+	References   []string   `json:"references,omitempty"`
 }
 
 // SeverityOrder returns a numeric order for sorting (lower = more severe).

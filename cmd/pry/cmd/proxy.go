@@ -8,9 +8,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/loudmumble/proteus/internal/config"
-	"github.com/loudmumble/proteus/internal/output"
-	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/loudmumble/pry/internal/config"
+	"github.com/loudmumble/pry/internal/output"
+	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/spf13/cobra"
 )
 
@@ -28,7 +28,7 @@ var proxyCmd = &cobra.Command{
 	Short: "Start the intercepting HTTP/HTTPS proxy",
 	Long: `Start an intercepting proxy that captures, logs, and optionally modifies HTTP/HTTPS traffic.
 
-Use --mitm to enable TLS interception (generates a CA certificate at ~/.proteus/ca.pem).
+Use --mitm to enable TLS interception (generates a CA certificate at ~/.pry/ca.pem).
 Use --scope to filter which URLs are intercepted (regex pattern).
 Use --passive-scan to automatically scan proxied responses for vulnerabilities.
 Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security payloads.`,
@@ -60,7 +60,7 @@ Use --auto-fuzz to automatically fuzz POST/PUT/PATCH parameters with security pa
 
 		var caDir string
 		if proxyMITM {
-			caDir = filepath.Join(os.Getenv("HOME"), ".proteus")
+			caDir = filepath.Join(os.Getenv("HOME"), ".pry")
 			ca, err := proxy.LoadOrCreateCA(caDir)
 			if err != nil {
 				return fmt.Errorf("failed to initialize CA: %w", err)

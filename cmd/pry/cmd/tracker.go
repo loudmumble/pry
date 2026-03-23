@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/loudmumble/proteus/internal/scanner"
-	"github.com/loudmumble/proteus/internal/tracker"
+	"github.com/loudmumble/pry/internal/scanner"
+	"github.com/loudmumble/pry/internal/tracker"
 	"github.com/spf13/cobra"
 )
 
@@ -34,7 +34,7 @@ func defaultTrackerDB() string {
 	if err != nil {
 		return "proteus-tracker.db"
 	}
-	return filepath.Join(home, ".proteus", "tracker.db")
+	return filepath.Join(home, ".pry", "tracker.db")
 }
 
 var trackerCmd = &cobra.Command{

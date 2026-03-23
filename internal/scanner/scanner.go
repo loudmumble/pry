@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/interactsh"
+	"github.com/loudmumble/pry/internal/interactsh"
 )
 
 // Check is a single vulnerability check function.
@@ -31,6 +31,7 @@ type Scanner struct {
 	Concurrency int
 	Timeout     time.Duration
 	OOBClient   *interactsh.Client
+	CVEDBPath   string // optional: path to local cvedb directory for PoC URL enrichment
 	client      *http.Client
 }
 
@@ -247,6 +248,82 @@ func (s *Scanner) registerChecks() {
 		{Name: "sqli-tamper", Category: "sqli", Run: s.checkSQLiTamper},
 		{Name: "type-confusion", Category: "injection", Run: s.checkTypeConfusion},
 		{Name: "padding-oracle", Category: "injection", Run: s.checkPaddingOracle},
+
+		// Enhanced command execution (Sprint 11)
+		{Name: "cmdi-subshell", Category: "cmdi", Run: s.checkCmdSubshell},
+		{Name: "cmdi-windows", Category: "cmdi", Run: s.checkCmdWindows},
+		{Name: "cmdi-blind-timing", Category: "cmdi", Run: s.checkCmdInjectionTiming},
+
+		// Header injection (Sprint 11)
+		{Name: "x-original-url-bypass", Category: "header", Run: s.checkXOriginalURL},
+		{Name: "xff-bypass", Category: "header", Run: s.checkXForwardedForBypass},
+		{Name: "host-header-poisoning", Category: "header", Run: s.checkHostHeaderPoisoning},
+		{Name: "referer-injection", Category: "header", Run: s.checkRefererInjection},
+		{Name: "via-header-injection", Category: "header", Run: s.checkViaHeaderInjection},
+		{Name: "header-reflection", Category: "header", Run: s.checkArbitraryHeaderReflection},
+
+		// Extended checks (Sprint 10)
+		// JWT
+		{Name: "jwt-none-alg", Category: "jwt", Run: s.checkJWTNoneAlg},
+		{Name: "jwt-rs256-hs256", Category: "jwt", Run: s.checkJWTRS256HS256},
+		{Name: "jwt-kid-injection", Category: "jwt", Run: s.checkJWTKIDInjection},
+
+		// OAuth
+		{Name: "oauth-csrf", Category: "oauth", Run: s.checkOAuthCSRF},
+		{Name: "oauth-redirect-uri", Category: "oauth", Run: s.checkOAuthOpenRedirect},
+
+		// Injection Extended
+		{Name: "ldap-injection", Category: "injection", Run: s.checkLDAPInjection},
+		{Name: "prototype-pollution", Category: "injection", Run: s.checkPrototypePollution},
+		{Name: "mass-assignment", Category: "authz", Run: s.checkMassAssignment},
+		{Name: "spring-el-injection", Category: "rce", Run: s.checkSpringELInjection},
+		{Name: "nosql-mongodb", Category: "nosqli", Run: s.checkNoSQLMongoDB},
+
+		// SSTI Extended
+		{Name: "ssti-twig", Category: "ssti", Run: s.checkSSTITwig},
+		{Name: "ssti-velocity", Category: "ssti", Run: s.checkSSTIVelocity},
+		{Name: "ssti-handlebars", Category: "ssti", Run: s.checkSSTIHandlebars},
+
+		// File/Info Exposure
+		{Name: "git-exposure", Category: "info", Run: s.checkGitExposure},
+		{Name: "env-file-exposure", Category: "info", Run: s.checkEnvFileExposure},
+		{Name: "backup-file-exposure", Category: "info", Run: s.checkBackupFileExposure},
+
+		// Infrastructure
+		{Name: "cloud-metadata-ssrf", Category: "ssrf", Run: s.checkCloudMetadata},
+		{Name: "subdomain-takeover", Category: "info", Run: s.checkSubdomainTakeover},
+		{Name: "tomcat-path-confusion", Category: "traversal", Run: s.checkTomcatPathConfusion},
+		{Name: "nginx-alias-traversal", Category: "traversal", Run: s.checkNginxAliasTraversal},
+
+		// Protocol
+		{Name: "smuggling-clte", Category: "smuggling", Run: s.checkHTTPSmugglingCLTE},
+		{Name: "websocket-hijack", Category: "cors", Run: s.checkWebSocketHijack},
+		{Name: "http-param-pollution", Category: "injection", Run: s.checkHTTPParamPollution},
+
+		// Passive Browser Security
+		{Name: "clickjacking", Category: "passive", Run: s.checkClickjacking},
+		{Name: "cors-null-origin", Category: "cors", Run: s.checkCORSNullOrigin},
+		{Name: "cookie-flags", Category: "passive", Run: s.checkCookieFlags},
+		{Name: "hsts-missing", Category: "passive", Run: s.checkHSTSMissing},
+
+		// Advanced Injection
+		{Name: "php-lfi-wrapper", Category: "traversal", Run: s.checkPHPLFIWrapper},
+		{Name: "xxe-parameter-entity", Category: "xxe", Run: s.checkXXEParameterEntity},
+		{Name: "java-deserialization", Category: "rce", Run: s.checkJavaDeserialization},
+
+		// Enumeration / Logic
+		{Name: "username-enum-timing", Category: "authz", Run: s.checkUsernameEnumTiming},
+		{Name: "business-logic-negative", Category: "logic", Run: s.checkBusinessLogicNegative},
+
+		// XSS Extended
+		{Name: "xss-polyglot", Category: "xss", Run: s.checkXSSPolyglot},
+		{Name: "html-injection", Category: "xss", Run: s.checkHTMLInjection},
+
+		// Misc
+		{Name: "formula-injection", Category: "injection", Run: s.checkFormulaInjection},
+		{Name: "s3-bucket-open", Category: "info", Run: s.checkS3BucketOpen},
+		{Name: "open-redirect-protocol", Category: "redirect", Run: s.checkOpenRedirectProtocol},
+		{Name: "path-traversal-encoded", Category: "traversal", Run: s.checkPathTraversalEncoded},
 	}
 }
 
@@ -2426,7 +2503,7 @@ func (s *Scanner) checkDNSRebinding(target string, client *http.Client) []Findin
 	if err != nil {
 		return nil
 	}
-	req.Host = "evil.proteus-rebind-test.com"
+	req.Host = "evil.pry-rebind-test.com"
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -2441,7 +2518,7 @@ func (s *Scanner) checkDNSRebinding(target string, client *http.Client) []Findin
 			CheckName:   "dns-rebinding",
 			Severity:    SeverityMedium,
 			URL:         target,
-			Payload:     "Host: evil.proteus-rebind-test.com",
+			Payload:     "Host: evil.pry-rebind-test.com",
 			Evidence:    "Server returned identical content with altered Host header",
 			Description: "DNS rebinding susceptibility: server does not validate Host header, allowing DNS rebinding attacks to bypass same-origin policy",
 		}}

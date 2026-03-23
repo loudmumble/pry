@@ -37,8 +37,8 @@ func TestCheckNamesNotEmpty(t *testing.T) {
 func TestCheckNamesCount(t *testing.T) {
 	s := New(1, 5*time.Second)
 	names := s.CheckNames()
-	if len(names) != 64 {
-		t.Errorf("CheckNames returned %d, want 64", len(names))
+	if len(names) != 111 {
+		t.Errorf("CheckNames returned %d, want 111", len(names))
 	}
 }
 
@@ -187,6 +187,8 @@ func TestCheckCategories(t *testing.T) {
 		"cache": true, "smuggling": true, "jwt": true, "idor": true, "ratelimit": true,
 		"graphql": true, "passive": true, "rce": true, "injection": true, "nosqli": true,
 		"upload": true, "transform": true,
+		// Sprint 10 categories
+		"oauth": true, "logic": true,
 	}
 	for _, c := range s.Checks {
 		if !validCategories[c.Category] {

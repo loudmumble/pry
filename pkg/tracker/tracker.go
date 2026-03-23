@@ -2,7 +2,7 @@
 package tracker
 
 import (
-	internal "github.com/loudmumble/proteus/internal/tracker"
+	internal "github.com/loudmumble/pry/internal/tracker"
 )
 
 // Type aliases — identical to the internal types.

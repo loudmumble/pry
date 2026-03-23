@@ -2,12 +2,12 @@
         build-frontend install-gui-deps install-gui-deps-arch install-gui-deps-apt \
         install install-gui test clean all
 
-BINARY_NAME  := proteus
-GUI_NAME     := proteus-gui
+BINARY_NAME  := pry
+GUI_NAME     := pry-gui
 BUILD_DIR    := build
 VERSION      := 0.1.0
-LDFLAGS      := -s -w -X github.com/loudmumble/proteus/internal/config.Version=$(VERSION)
-GUI_LDFLAGS  := -s -w -X github.com/loudmumble/proteus/internal/config.Version=$(VERSION)
+LDFLAGS      := -s -w -X github.com/loudmumble/pry/internal/config.Version=$(VERSION)
+GUI_LDFLAGS  := -s -w -X github.com/loudmumble/pry/internal/config.Version=$(VERSION)
 # Auto-detect webkit2gtk: prefer 4.0, fall back to 4.1 (Kali/Ubuntu 24+)
 HAS_WEBKIT40 := $(shell pkg-config --exists webkit2gtk-4.0 2>/dev/null && echo yes)
 GUI_TAGS_BASE := desktop,production

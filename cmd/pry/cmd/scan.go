@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/output"
-	"github.com/loudmumble/proteus/internal/scanner"
+	"github.com/loudmumble/pry/internal/output"
+	"github.com/loudmumble/pry/internal/scanner"
 	"github.com/spf13/cobra"
 )
 

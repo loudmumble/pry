@@ -7,8 +7,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/loudmumble/proteus/internal/config"
-	"github.com/loudmumble/proteus/internal/proxy"
+	"github.com/loudmumble/pry/internal/config"
+	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/spf13/cobra"
 )
 

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/report"
-	"github.com/loudmumble/proteus/internal/tracker"
+	"github.com/loudmumble/pry/internal/report"
+	"github.com/loudmumble/pry/internal/tracker"
 	"github.com/spf13/cobra"
 )
 

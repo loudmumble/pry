@@ -35,11 +35,11 @@ type DB struct {
 }
 
 // Open opens (or creates) the history database at the given path.
-// Pass an empty path to use the default (~/.proteus/history.db).
+// Pass an empty path to use the default (~/.pry/history.db).
 func Open(path string) (*DB, error) {
 	if path == "" {
 		home, _ := os.UserHomeDir()
-		path = filepath.Join(home, ".proteus", "history.db")
+		path = filepath.Join(home, ".pry", "history.db")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return nil, fmt.Errorf("create history dir: %w", err)

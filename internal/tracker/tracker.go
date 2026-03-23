@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loudmumble/proteus/internal/scanner"
+	"github.com/loudmumble/pry/internal/scanner"
 
 	_ "modernc.org/sqlite"
 )
