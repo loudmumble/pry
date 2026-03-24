@@ -8,6 +8,7 @@ import (
 type ToolchainConfig = internal.ToolchainConfig
 type SidekickConfig = internal.SidekickConfig
 type AthenaConfig = internal.AthenaConfig
+type AgoraConfig = internal.AgoraConfig
 
 var (
 	DefaultConfig = internal.DefaultConfig
@@ -38,4 +39,13 @@ var (
 	// Athena (offensive wiki)
 	AthenaSearch       = internal.AthenaSearch
 	AthenaGetTechnique = internal.AthenaGetTechnique
+
+	// Agora (multi-agent orchestration)
+	AgoraRegisterAgent    = internal.AgoraRegisterAgent
+	AgoraRegisterSentinel = internal.AgoraRegisterSentinel
+	AgoraRegisterAthena   = internal.AgoraRegisterAthena
+	AgoraRegisterAll      = internal.AgoraRegisterAll
+	AgoraSubmitTask       = internal.AgoraSubmitTask
+	AgoraListAgents       = internal.AgoraListAgents
+	AgoraGetTaskStatus    = internal.AgoraGetTaskStatus
 )

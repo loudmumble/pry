@@ -3754,3 +3754,25 @@ func (a *App) AthenaSearch(query string) (string, error) {
 func (a *App) AthenaGetTechnique(id string) (string, error) {
 	return toolchain.AthenaGetTechnique(a.toolchainConfig.Athena, id)
 }
+
+// --- Agora (multi-agent orchestration) ---
+
+// AgoraRegisterAll registers Pry, Sentinel, and Athena as agents in Agora.
+func (a *App) AgoraRegisterAll() (map[string]interface{}, error) {
+	return toolchain.AgoraRegisterAll(a.toolchainConfig.Agora)
+}
+
+// AgoraListAgents lists all registered agents from Agora.
+func (a *App) AgoraListAgents() (string, error) {
+	return toolchain.AgoraListAgents(a.toolchainConfig.Agora)
+}
+
+// AgoraSubmitTask submits a task to an agent via Agora.
+func (a *App) AgoraSubmitTask(agentName, description string) (map[string]interface{}, error) {
+	return toolchain.AgoraSubmitTask(a.toolchainConfig.Agora, agentName, description)
+}
+
+// AgoraGetTaskStatus gets the status of an Agora task.
+func (a *App) AgoraGetTaskStatus(taskID string) (map[string]interface{}, error) {
+	return toolchain.AgoraGetTaskStatus(a.toolchainConfig.Agora, taskID)
+}

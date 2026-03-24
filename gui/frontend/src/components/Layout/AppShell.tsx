@@ -28,6 +28,7 @@ import { TrackerTool } from '../Tracker/TrackerTool'
 import { ReportTool } from '../Report/ReportTool'
 import { AiTool } from '../AI/AiTool'
 import { AlertsPanel } from '../Dashboard/AlertsPanel'
+import { DataFlowPanel } from '../Dashboard/DataFlowPanel'
 
 const toolNames: Record<ToolId, string> = {
   project: 'Project',
@@ -50,6 +51,7 @@ const toolNames: Record<ToolId, string> = {
   logger: 'Logger',
   report: 'Report',
   ai: 'AI',
+  dataflow: 'Data Flow',
   settings: 'Settings',
 }
 
@@ -120,6 +122,7 @@ export function AppShell() {
       case 'project': component = <Dashboard />; break
       case 'report': component = <ReportTool />; break
       case 'ai': component = <AiTool />; break
+      case 'dataflow': component = <DataFlowPanel />; break
       case 'settings': component = <SettingsTool />; break
       default: component = <Dashboard />; break
     }
