@@ -33,6 +33,7 @@ import (
 	"github.com/loudmumble/pry/pkg/scanner"
 	"github.com/loudmumble/pry/pkg/toolbridge"
 	"github.com/loudmumble/pry/pkg/sequencer"
+	"github.com/loudmumble/pry/pkg/toolchain"
 	"github.com/loudmumble/pry/pkg/tracker"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -223,6 +224,9 @@ type App struct {
 
 	// SysReptor integration
 	sysReptorConfig SysReptorConfig
+
+	// Toolchain integrations (Burrow, Jedi-Mindtricks, Secret-Handshake)
+	toolchainConfig toolchain.ToolchainConfig
 }
 
 // NewApp creates a new App application struct.
@@ -361,6 +365,17 @@ func (a *App) startup(ctx context.Context) {
 		if json.Unmarshal(data, &cfg) == nil {
 			a.sysReptorConfig = cfg
 		}
+	}
+
+	// Load toolchain config
+	toolchainPath := filepath.Join(proteusDir, "toolchain.json")
+	if data, err := os.ReadFile(toolchainPath); err == nil {
+		var cfg toolchain.ToolchainConfig
+		if json.Unmarshal(data, &cfg) == nil {
+			a.toolchainConfig = cfg
+		}
+	} else {
+		a.toolchainConfig = toolchain.DefaultConfig()
 	}
 
 	// Load auto-investigate severity setting
@@ -3606,4 +3621,84 @@ func (a *App) PushFindingToSysReptor(findingJSON string, aiAnalysis string) erro
 	}
 
 	return nil
+}
+
+// ========== TOOLCHAIN INTEGRATIONS (Burrow, Jedi-Mindtricks, Secret-Handshake) ==========
+
+func (a *App) toolchainConfigPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".pry", "toolchain.json")
+}
+
+// GetToolchainConfig returns the current toolchain configuration.
+func (a *App) GetToolchainConfig() toolchain.ToolchainConfig {
+	return a.toolchainConfig
+}
+
+// SetToolchainConfig updates and persists the toolchain configuration.
+func (a *App) SetToolchainConfig(cfg toolchain.ToolchainConfig) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal toolchain config: %w", err)
+	}
+	dir := filepath.Dir(a.toolchainConfigPath())
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("create toolchain config dir: %w", err)
+	}
+	if err := os.WriteFile(a.toolchainConfigPath(), data, 0644); err != nil {
+		return fmt.Errorf("write toolchain config: %w", err)
+	}
+	a.toolchainConfig = cfg
+	return nil
+}
+
+// --- Burrow ---
+
+// BurrowStatus returns the current Burrow tunnel status.
+func (a *App) BurrowStatus() (map[string]interface{}, error) {
+	return toolchain.BurrowStatus(a.toolchainConfig.BurrowAPIURL)
+}
+
+// BurrowCreateSOCKS creates a SOCKS5 listener via Burrow.
+func (a *App) BurrowCreateSOCKS(listenAddr string) (map[string]interface{}, error) {
+	return toolchain.BurrowCreateSOCKS(a.toolchainConfig.BurrowAPIURL, listenAddr)
+}
+
+// BurrowCreateRelay creates a relay via Burrow.
+func (a *App) BurrowCreateRelay(localAddr, remoteAddr string) (map[string]interface{}, error) {
+	return toolchain.BurrowCreateRelay(a.toolchainConfig.BurrowAPIURL, localAddr, remoteAddr)
+}
+
+// BurrowListSessions returns all active Burrow sessions.
+func (a *App) BurrowListSessions() ([]map[string]interface{}, error) {
+	return toolchain.BurrowListSessions(a.toolchainConfig.BurrowAPIURL)
+}
+
+// BurrowGenerateConfig generates a Burrow forward proxy config YAML for the given target.
+func (a *App) BurrowGenerateConfig(targetHost string, listenPort int) string {
+	return toolchain.GenerateForwardProxyConfig(targetHost, listenPort)
+}
+
+// --- Jedi-Mindtricks ---
+
+// JediStatus returns the current Jedi-Mindtricks service status.
+func (a *App) JediStatus() (map[string]interface{}, error) {
+	return toolchain.JediStatus(a.toolchainConfig.JediMindtricksURL)
+}
+
+// JediRunProbe triggers an AI security probe run.
+func (a *App) JediRunProbe(targetModel, probeType string) (map[string]interface{}, error) {
+	return toolchain.JediRunProbe(a.toolchainConfig.JediMindtricksURL, targetModel, probeType)
+}
+
+// --- Secret-Handshake (TLS) ---
+
+// TLSAssess triggers a TLS/SSL assessment scan.
+func (a *App) TLSAssess(targetHost string) (map[string]interface{}, error) {
+	return toolchain.TLSAssess(a.toolchainConfig.SecretHandshakeURL, targetHost)
+}
+
+// TLSStatus returns the current Secret-Handshake service status.
+func (a *App) TLSStatus() (map[string]interface{}, error) {
+	return toolchain.TLSStatus(a.toolchainConfig.SecretHandshakeURL)
 }
