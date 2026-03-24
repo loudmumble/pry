@@ -18,6 +18,16 @@ Outputs:
 - `build/pry-gui` — desktop application (primary)
 - `build/pry`     — CLI static binary (secondary)
 
+### Upgrade
+
+Already installed? Pull the latest and rebuild:
+
+```bash
+make upgrade
+```
+
+That's it — pulls, builds, and reinstalls the binaries. No dependency reinstall needed.
+
 ---
 
 ### Manual build — Arch / Manjaro / EndeavourOS

@@ -1,6 +1,6 @@
 .PHONY: build build-local build-linux build-darwin build-gui build-gui-linux \
         build-frontend install-gui-deps install-gui-deps-arch install-gui-deps-apt \
-        install install-gui test clean all
+        install install-gui upgrade test clean all
 
 BINARY_NAME  := pry
 GUI_NAME     := pry-gui
@@ -109,6 +109,14 @@ install-gui:
 
 # Build GUI (primary) then CLI (secondary)
 all: build-gui build-local
+
+# Upgrade: pull latest, rebuild, reinstall binaries (no dep reinstall)
+upgrade:
+	git pull
+	@$(MAKE) all
+	sudo install -m 755 $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/$(BINARY_NAME)
+	sudo install -m 755 $(BUILD_DIR)/$(GUI_NAME) /usr/local/bin/$(GUI_NAME).bin
+	@echo "✓ Upgraded to latest — $(BINARY_NAME) + $(GUI_NAME) installed"
 
 # ─────────────────────────────────────────────
 # Test + clean
