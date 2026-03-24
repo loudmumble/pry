@@ -145,6 +145,26 @@ func toolDefFromName(name string) ToolDef {
 				"required": []string{"goal"},
 			},
 		}
+	case "athena_search":
+		return ToolDef{
+			Name:        "athena_search",
+			Description: "Search the Athena offensive wiki for attack techniques, exploitation methods, and security knowledge.",
+			InputSchema: map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{"query": map[string]interface{}{"type": "string", "description": "Search query for techniques"}},
+				"required":   []string{"query"},
+			},
+		}
+	case "sidekick_query":
+		return ToolDef{
+			Name:        "sidekick_query",
+			Description: "Query the Sidekick knowledge base for existing vulnerabilities and findings for a host IP.",
+			InputSchema: map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{"host_ip": map[string]interface{}{"type": "string", "description": "Target IP address"}},
+				"required":   []string{"host_ip"},
+			},
+		}
 	default:
 		return ToolDef{
 			Name:        name,
@@ -173,7 +193,7 @@ func (a *Agent) investigateNative(
 	// System prompt for native tool calling — simpler since the model understands tool schemas
 	systemPrompt := `You are pry AI Agent — an autonomous security investigator embedded in the pry security testing platform.
 
-You have direct access to tools for sending HTTP requests, testing payloads, analyzing headers, scanning endpoints, searching proxy history, running extensions, and spawning focused subagents.
+You have direct access to tools for sending HTTP requests, testing payloads, analyzing headers, scanning endpoints, searching proxy history, running extensions, spawning focused subagents, searching the Athena offensive wiki for attack techniques, and querying the Sidekick knowledge base for existing findings.
 
 ## Investigation Strategy
 1. Verify the finding by sending a targeted request with the known payload

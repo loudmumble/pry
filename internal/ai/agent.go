@@ -145,6 +145,16 @@ and returns a summary. Use this to parallelize investigation — e.g., "test all
 on parameter X" while you continue analyzing other aspects.
 Params: {"goal": "Detailed description of what to investigate", "provider": "optional-provider", "model": "optional-model"}
 
+### athena_search
+Search the Athena offensive wiki for attack techniques, exploitation methods, and security knowledge matching a query.
+Use this to look up technique details, find bypass methods, or research vulnerability classes.
+Params: {"query": "search query for techniques"}
+
+### sidekick_query
+Query the Sidekick knowledge base for existing vulnerabilities and findings for a specific host IP.
+Use this to check what has already been found for a target before duplicating effort.
+Params: {"host_ip": "target IP address"}
+
 ### report
 End the investigation and provide your final analysis. Use this when you have gathered enough information.
 Params: {"summary": "Your detailed analysis with exploitation guidance, impact assessment, and remediation recommendations"}

@@ -6,6 +6,8 @@ import (
 )
 
 type ToolchainConfig = internal.ToolchainConfig
+type SidekickConfig = internal.SidekickConfig
+type AthenaConfig = internal.AthenaConfig
 
 var (
 	DefaultConfig = internal.DefaultConfig
@@ -27,4 +29,13 @@ var (
 	TLSAssess    = internal.TLSAssess
 	TLSStatus    = internal.TLSStatus
 	TLSGetReport = internal.TLSGetReport
+
+	// Sidekick (knowledge base)
+	SidekickPushFinding = internal.SidekickPushFinding
+	SidekickPushHost    = internal.SidekickPushHost
+	SidekickQueryVulns  = internal.SidekickQueryVulns
+
+	// Athena (offensive wiki)
+	AthenaSearch       = internal.AthenaSearch
+	AthenaGetTechnique = internal.AthenaGetTechnique
 )

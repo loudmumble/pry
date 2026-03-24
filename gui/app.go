@@ -1165,6 +1165,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Fin
 		a.persistFinding(f, "active")
 		a.importFindingToTracker(f)
 		a.maybeAutoInvestigate(f)
+		a.maybeSidekickPush(f)
 	}
 
 	a.bcheckMu.Lock()
@@ -1200,6 +1201,7 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 		a.persistFinding(f, "active")
 		a.importFindingToTracker(f)
 		a.maybeAutoInvestigate(f)
+		a.maybeSidekickPush(f)
 	}
 
 	a.bcheckMu.Lock()
@@ -3148,6 +3150,12 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			data, _ := json.MarshalIndent(findings, "", "  ")
 			return string(data), nil
 		},
+		AthenaSearch: func(query string) (string, error) {
+			return toolchain.AthenaSearch(a.toolchainConfig.Athena, query)
+		},
+		SidekickQuery: func(hostIP string) (string, error) {
+			return toolchain.SidekickQueryVulns(a.toolchainConfig.Sidekick, hostIP)
+		},
 	}
 
 	// SpawnSubagent is set after deps is defined to avoid circular reference
@@ -3623,6 +3631,22 @@ func (a *App) PushFindingToSysReptor(findingJSON string, aiAnalysis string) erro
 	return nil
 }
 
+// maybeSidekickPush auto-pushes a scanner finding to Sidekick if the integration is enabled.
+func (a *App) maybeSidekickPush(f scanner.Finding) {
+	if !a.toolchainConfig.Sidekick.Enabled {
+		return
+	}
+	findingMap := map[string]interface{}{
+		"check_name":  f.CheckName,
+		"severity":    string(f.Severity),
+		"url":         f.URL,
+		"description": f.Description,
+		"parameter":   f.Parameter,
+		"evidence":    f.Evidence,
+	}
+	go toolchain.SidekickPushFinding(a.toolchainConfig.Sidekick, findingMap, "")
+}
+
 // ========== TOOLCHAIN INTEGRATIONS (Burrow, Jedi-Mindtricks, Secret-Handshake) ==========
 
 func (a *App) toolchainConfigPath() string {
@@ -3701,4 +3725,32 @@ func (a *App) TLSAssess(targetHost string) (map[string]interface{}, error) {
 // TLSStatus returns the current Secret-Handshake service status.
 func (a *App) TLSStatus() (map[string]interface{}, error) {
 	return toolchain.TLSStatus(a.toolchainConfig.SecretHandshakeURL)
+}
+
+// --- Sidekick (knowledge base) ---
+
+// SidekickPushFinding pushes a scanner finding to the Sidekick knowledge base.
+func (a *App) SidekickPushFinding(findingJSON, aiAnalysis string) error {
+	var finding map[string]interface{}
+	if err := json.Unmarshal([]byte(findingJSON), &finding); err != nil {
+		return fmt.Errorf("invalid finding JSON: %w", err)
+	}
+	return toolchain.SidekickPushFinding(a.toolchainConfig.Sidekick, finding, aiAnalysis)
+}
+
+// SidekickQueryVulns queries existing vulnerabilities for a host from the Sidekick knowledge base.
+func (a *App) SidekickQueryVulns(hostIP string) (string, error) {
+	return toolchain.SidekickQueryVulns(a.toolchainConfig.Sidekick, hostIP)
+}
+
+// --- Athena (offensive wiki) ---
+
+// AthenaSearch searches the Athena offensive wiki for techniques matching a query.
+func (a *App) AthenaSearch(query string) (string, error) {
+	return toolchain.AthenaSearch(a.toolchainConfig.Athena, query)
+}
+
+// AthenaGetTechnique gets details about a specific technique by ID from Athena.
+func (a *App) AthenaGetTechnique(id string) (string, error) {
+	return toolchain.AthenaGetTechnique(a.toolchainConfig.Athena, id)
 }

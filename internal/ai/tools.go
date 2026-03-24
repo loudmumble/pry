@@ -33,6 +33,12 @@ type ToolDeps struct {
 	// The parent agent provides a focused prompt; the subagent runs its own tool loop.
 	// Returns the subagent's final summary.
 	SpawnSubagent func(ctx context.Context, goal string, provider string, model string) (string, error)
+
+	// AthenaSearch searches the offensive wiki for attack techniques matching a query.
+	AthenaSearch func(query string) (string, error)
+
+	// SidekickQuery queries existing vulnerabilities for a host from the knowledge base.
+	SidekickQuery func(hostIP string) (string, error)
 }
 
 // BuildTools creates the tool executor map from the provided dependencies.
@@ -348,6 +354,40 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 				return "", fmt.Errorf("goal is required — describe what the subagent should investigate")
 			}
 			return deps.SpawnSubagent(ctx, p.Goal, p.Provider, p.Model)
+		}
+	}
+
+	// ─── Athena (offensive wiki) ─────────────────────────────────────────────
+
+	if deps.AthenaSearch != nil {
+		tools["athena_search"] = func(ctx context.Context, params json.RawMessage) (string, error) {
+			var p struct {
+				Query string `json:"query"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return "", fmt.Errorf("invalid params: %v", err)
+			}
+			if p.Query == "" {
+				return "", fmt.Errorf("query is required")
+			}
+			return deps.AthenaSearch(p.Query)
+		}
+	}
+
+	// ─── Sidekick (knowledge base) ──────────────────────────────────────────
+
+	if deps.SidekickQuery != nil {
+		tools["sidekick_query"] = func(ctx context.Context, params json.RawMessage) (string, error) {
+			var p struct {
+				HostIP string `json:"host_ip"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return "", fmt.Errorf("invalid params: %v", err)
+			}
+			if p.HostIP == "" {
+				return "", fmt.Errorf("host_ip is required")
+			}
+			return deps.SidekickQuery(p.HostIP)
 		}
 	}
 

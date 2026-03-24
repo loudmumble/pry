@@ -15,10 +15,12 @@ import (
 
 // ToolchainConfig holds paths/URLs for external tool integrations.
 type ToolchainConfig struct {
-	BurrowBinary       string `json:"burrow_binary"`        // path to burrow binary
-	BurrowAPIURL       string `json:"burrow_api_url"`       // e.g. "http://localhost:8080"
-	JediMindtricksURL  string `json:"jedi_mindtricks_url"`  // e.g. "http://localhost:3002"
-	SecretHandshakeURL string `json:"secret_handshake_url"` // e.g. "http://localhost:3003"
+	BurrowBinary       string         `json:"burrow_binary"`        // path to burrow binary
+	BurrowAPIURL       string         `json:"burrow_api_url"`       // e.g. "http://localhost:8080"
+	JediMindtricksURL  string         `json:"jedi_mindtricks_url"`  // e.g. "http://localhost:3002"
+	SecretHandshakeURL string         `json:"secret_handshake_url"` // e.g. "http://localhost:3003"
+	Sidekick           SidekickConfig `json:"sidekick"`
+	Athena             AthenaConfig   `json:"athena"`
 }
 
 // DefaultConfig returns a ToolchainConfig with sensible defaults.
@@ -87,4 +89,13 @@ func apiPost(url string, payload interface{}, result interface{}) error {
 // trimURL ensures a base URL has no trailing slash.
 func trimURL(base string) string {
 	return strings.TrimRight(base, "/")
+}
+
+// toJSON marshals a value to a JSON string for API consumer use.
+func toJSON(v interface{}) string {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Sprintf("%v", v)
+	}
+	return string(data)
 }
