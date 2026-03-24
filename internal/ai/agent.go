@@ -207,6 +207,12 @@ func (a *Agent) Investigate(
 		}
 	}
 
+	// If provider supports native tool calling, use the native path for better reliability
+	if tcp, ok := provider.(ToolCapableProvider); ok && tcp.SupportsTools() {
+		return a.investigateNative(ctx, tcp, findingJSON, providerName, model, onStep, onThinking)
+	}
+
+	// Fallback: JSON action parsing for providers without native tool support
 	// Build initial messages
 	messages := []Message{
 		{Role: "system", Content: agentSystemPrompt},

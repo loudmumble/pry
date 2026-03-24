@@ -1,94 +1,181 @@
 package ai
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"strings"
+
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
 type AnthropicProvider struct {
 	baseURL string
 	apiKey  string
+	client  anthropic.Client
 }
 
 func NewAnthropicProvider(baseURL, apiKey string) *AnthropicProvider {
-	return &AnthropicProvider{baseURL: baseURL, apiKey: apiKey}
+	opts := []option.RequestOption{
+		option.WithAPIKey(apiKey),
+	}
+	if baseURL != "" && baseURL != "https://api.anthropic.com" {
+		opts = append(opts, option.WithBaseURL(baseURL))
+	}
+
+	return &AnthropicProvider{
+		baseURL: baseURL,
+		apiKey:  apiKey,
+		client:  anthropic.NewClient(opts...),
+	}
 }
 
 func (p *AnthropicProvider) Name() string { return "anthropic" }
 
-func (p *AnthropicProvider) Chat(ctx context.Context, messages []Message, model string, onChunk func(StreamChunk)) error {
-	system := ""
-	chatMsgs := []map[string]string{}
-	for _, m := range messages {
-		if m.Role == "system" {
-			system = m.Content
-			continue
-		}
-		chatMsgs = append(chatMsgs, map[string]string{"role": m.Role, "content": m.Content})
-	}
+func (p *AnthropicProvider) SupportsTools() bool { return true }
 
-	payload := map[string]interface{}{
-		"model":      model,
-		"max_tokens": 4096,
-		"stream":     true,
-		"messages":   chatMsgs,
+// Chat implements the basic Provider interface — streaming text only (no tools).
+func (p *AnthropicProvider) Chat(ctx context.Context, messages []Message, model string, onChunk func(StreamChunk)) error {
+	system, msgs := buildAnthropicMessages(messages)
+
+	params := anthropic.MessageNewParams{
+		Model:     model,
+		MaxTokens: 8192,
+		Messages:  msgs,
 	}
 	if system != "" {
-		payload["system"] = system
+		params.System = []anthropic.TextBlockParam{{Text: system}}
 	}
 
-	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", p.apiKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("anthropic: status %d", resp.StatusCode)
-	}
-
-	scanner := bufio.NewScanner(resp.Body)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		data := line[6:]
-		if data == "[DONE]" {
-			break
-		}
-
-		var event struct {
-			Type  string `json:"type"`
-			Delta struct {
-				Text string `json:"text"`
-			} `json:"delta"`
-		}
-		if err := json.Unmarshal([]byte(data), &event); err != nil {
-			continue
-		}
-
-		if event.Type == "content_block_delta" {
-			onChunk(StreamChunk{Content: event.Delta.Text})
-		} else if event.Type == "message_stop" {
+	stream := p.client.Messages.NewStreaming(ctx, params)
+	for stream.Next() {
+		event := stream.Current()
+		switch event.Type {
+		case "content_block_delta":
+			if event.Delta.Type == "text_delta" {
+				onChunk(StreamChunk{Content: event.Delta.Text})
+			}
+		case "message_stop":
 			onChunk(StreamChunk{Done: true})
 		}
 	}
-	return scanner.Err()
+	if err := stream.Err(); err != nil {
+		return fmt.Errorf("anthropic stream: %w", err)
+	}
+	return nil
+}
+
+// ChatWithTools implements the ToolCapableProvider interface — native tool calling.
+func (p *AnthropicProvider) ChatWithTools(
+	ctx context.Context,
+	messages []Message,
+	model string,
+	tools []ToolDef,
+	toolResults []ToolResult,
+	onText func(text string),
+) (ChatWithToolsResponse, error) {
+	system, msgs := buildAnthropicMessages(messages)
+
+	// Append tool results as user messages with tool_result content blocks
+	if len(toolResults) > 0 {
+		var resultBlocks []anthropic.ContentBlockParamUnion
+		for _, tr := range toolResults {
+			resultBlocks = append(resultBlocks, anthropic.NewToolResultBlock(
+				tr.ToolUseID,
+				tr.Content,
+				tr.IsError,
+			))
+		}
+		msgs = append(msgs, anthropic.NewUserMessage(resultBlocks...))
+	}
+
+	// Convert tool definitions to Anthropic format
+	var anthropicTools []anthropic.ToolUnionParam
+	for _, t := range tools {
+		schemaJSON, _ := json.Marshal(t.InputSchema)
+		anthropicTools = append(anthropicTools, anthropic.ToolUnionParam{
+			OfTool: &anthropic.ToolParam{
+				Name:        t.Name,
+				Description: anthropic.String(t.Description),
+				InputSchema: anthropic.ToolInputSchemaParam{
+					Properties: json.RawMessage(schemaJSON),
+				},
+			},
+		})
+	}
+
+	params := anthropic.MessageNewParams{
+		Model:     model,
+		MaxTokens: 8192,
+		Messages:  msgs,
+		Tools:     anthropicTools,
+	}
+	if system != "" {
+		params.System = []anthropic.TextBlockParam{{Text: system}}
+	}
+
+	// Stream the response
+	stream := p.client.Messages.NewStreaming(ctx, params)
+
+	var result ChatWithToolsResponse
+	type activeBlock struct {
+		id   string
+		name string
+		json string
+	}
+	activeBlocks := map[int64]*activeBlock{}
+
+	for stream.Next() {
+		event := stream.Current()
+		switch event.Type {
+		case "content_block_start":
+			if event.ContentBlock.Type == "tool_use" {
+				activeBlocks[event.Index] = &activeBlock{
+					id:   event.ContentBlock.ID,
+					name: event.ContentBlock.Name,
+				}
+			}
+		case "content_block_delta":
+			switch event.Delta.Type {
+			case "text_delta":
+				result.Text += event.Delta.Text
+				if onText != nil {
+					onText(event.Delta.Text)
+				}
+			case "input_json_delta":
+				if ab, ok := activeBlocks[event.Index]; ok {
+					ab.json += event.Delta.PartialJSON
+				}
+			}
+		case "content_block_stop":
+			if ab, ok := activeBlocks[event.Index]; ok {
+				var args map[string]interface{}
+				if ab.json != "" {
+					json.Unmarshal([]byte(ab.json), &args)
+				}
+				if args == nil {
+					args = map[string]interface{}{}
+				}
+				result.ToolCalls = append(result.ToolCalls, NativeToolCall{
+					ID:        ab.id,
+					Name:      ab.name,
+					Arguments: args,
+				})
+				delete(activeBlocks, event.Index)
+			}
+		case "message_delta":
+			result.StopReason = string(event.Delta.StopReason)
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return result, fmt.Errorf("anthropic tool stream: %w", err)
+	}
+
+	if result.StopReason == "" {
+		result.StopReason = "end_turn"
+	}
+
+	return result, nil
 }
 
 func (p *AnthropicProvider) ListModels(_ context.Context) ([]string, error) {
@@ -98,3 +185,30 @@ func (p *AnthropicProvider) ListModels(_ context.Context) ([]string, error) {
 		"claude-3-5-haiku-20241022",
 	}, nil
 }
+
+// buildAnthropicMessages converts our Message type to Anthropic SDK format.
+func buildAnthropicMessages(messages []Message) (string, []anthropic.MessageParam) {
+	var system string
+	var msgs []anthropic.MessageParam
+
+	for _, m := range messages {
+		switch m.Role {
+		case "system":
+			system = m.Content
+		case "user":
+			msgs = append(msgs, anthropic.NewUserMessage(
+				anthropic.NewTextBlock(m.Content),
+			))
+		case "assistant":
+			msgs = append(msgs, anthropic.NewAssistantMessage(
+				anthropic.NewTextBlock(m.Content),
+			))
+		}
+	}
+
+	return system, msgs
+}
+
+// Ensure AnthropicProvider satisfies both interfaces at compile time.
+var _ Provider = (*AnthropicProvider)(nil)
+var _ ToolCapableProvider = (*AnthropicProvider)(nil)

@@ -25,6 +25,56 @@ type Provider interface {
 	ListModels(ctx context.Context) ([]string, error)
 }
 
+// ToolDef describes a tool the AI can call natively (for providers that support it).
+type ToolDef struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	InputSchema map[string]interface{} `json:"input_schema"`
+}
+
+// NativeToolCall represents a tool call returned by the provider's native tool-use API.
+type NativeToolCall struct {
+	ID        string                 `json:"id"`
+	Name      string                 `json:"name"`
+	Arguments map[string]interface{} `json:"arguments"`
+}
+
+// ToolResult is the result of executing a native tool call, fed back to the model.
+type ToolResult struct {
+	ToolUseID string `json:"tool_use_id"`
+	Content   string `json:"content"`
+	IsError   bool   `json:"is_error,omitempty"`
+}
+
+// ChatWithToolsResponse holds the model's response when using native tool calling.
+type ChatWithToolsResponse struct {
+	Text      string           // Any text content the model produced
+	ToolCalls []NativeToolCall // Tool calls the model wants to make (empty if none)
+	StopReason string          // "end_turn", "tool_use", "max_tokens", etc.
+}
+
+// ToolCapableProvider extends Provider with native tool/function calling support.
+// Providers that implement this interface get the native tool-calling agent loop
+// instead of JSON action parsing. Claude and OpenAI implement this.
+type ToolCapableProvider interface {
+	Provider
+
+	// ChatWithTools sends a message with tool definitions and returns structured tool calls.
+	// Unlike Chat (which streams text), this returns the complete response with parsed tool calls.
+	// The onText callback streams text deltas for real-time UI updates.
+	ChatWithTools(
+		ctx context.Context,
+		messages []Message,
+		model string,
+		tools []ToolDef,
+		toolResults []ToolResult,
+		onText func(text string),
+	) (ChatWithToolsResponse, error)
+
+	// SupportsTools returns true if this provider supports native tool calling.
+	SupportsTools() bool
+}
+
 type ProviderConfig struct {
 	Type    string `json:"type"`
 	BaseURL string `json:"base_url"`
