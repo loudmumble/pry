@@ -206,6 +206,31 @@ function ConfigPanel({
   const [baseUrl, setBaseUrl] = useState(existing?.base_url ?? '')
   const [apiKey, setApiKey] = useState(existing?.api_key ?? '')
   const [model, setModel] = useState(existing?.model ?? '')
+  const [mcpRunning, setMcpRunning] = useState(false)
+  const [mcpLoading, setMcpLoading] = useState(false)
+
+  useEffect(() => {
+    import('../../../wailsjs/go/main/App').then(({ McpServerRunning }) => {
+      McpServerRunning().then(setMcpRunning).catch(() => {})
+    }).catch(() => {})
+  }, [])
+
+  const toggleMcp = async () => {
+    setMcpLoading(true)
+    try {
+      const { McpServerStart, McpServerStop } = await import('../../../wailsjs/go/main/App')
+      if (mcpRunning) {
+        await McpServerStop()
+        setMcpRunning(false)
+      } else {
+        await McpServerStart()
+        setMcpRunning(true)
+      }
+    } catch (err) {
+      console.error('MCP toggle failed:', err)
+    }
+    setMcpLoading(false)
+  }
   const [systemPrompt, setSystemPrompt] = useState(
     config?.system_prompt ?? 'You are pry AI, a security analysis assistant integrated into a web application testing proxy. Provide actionable security insights, exploitation guidance, and remediation advice.'
   )
@@ -279,6 +304,26 @@ function ConfigPanel({
           className="burp-input w-full text-xs px-2 py-1 resize-none"
         />
       </div>
+      {/* MCP Server */}
+      <div className="flex items-center justify-between pt-2 border-t border-burp-border">
+        <div>
+          <span className="text-[10px] font-semibold text-burp-text-bright">MCP Server</span>
+          <p className="text-[9px] text-burp-text-muted">Expose pry tools to external AI agents via Model Context Protocol</p>
+        </div>
+        <button
+          onClick={toggleMcp}
+          disabled={mcpLoading}
+          className={clsx(
+            'text-[10px] px-2.5 py-1 rounded font-medium transition-all',
+            mcpRunning
+              ? 'bg-green-600/20 text-green-400 border border-green-700 hover:bg-red-600/20 hover:text-red-400 hover:border-red-700'
+              : 'burp-btn text-burp-text-muted'
+          )}
+        >
+          {mcpLoading ? '...' : mcpRunning ? 'MCP ON' : 'Start MCP'}
+        </button>
+      </div>
+
       <div className="flex justify-end">
         <button onClick={handleSave} className="burp-btn-accent text-xs px-3 py-1">
           Save
