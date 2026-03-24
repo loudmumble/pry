@@ -42,9 +42,12 @@ type Client struct {
 }
 
 // NewClient creates a new marketplace client.
-// Uses PROTEUS_EXTENSIONS_URL env var if set, otherwise the default GitLab URL.
+// Uses PRY_EXTENSIONS_URL (or legacy PROTEUS_EXTENSIONS_URL) env var if set, otherwise the default GitLab URL.
 func NewClient() *Client {
-	url := os.Getenv("PROTEUS_EXTENSIONS_URL")
+	url := os.Getenv("PRY_EXTENSIONS_URL")
+	if url == "" {
+		url = os.Getenv("PROTEUS_EXTENSIONS_URL") // legacy compat
+	}
 	if url == "" {
 		url = defaultManifestURL
 	}
@@ -69,7 +72,7 @@ func (c *Client) GetItems() ([]MarketplaceItem, error) {
 		if len(c.cachedItems) > 0 {
 			return c.cachedItems, nil
 		}
-		return nil, fmt.Errorf("extensions registry unreachable — set PROTEUS_EXTENSIONS_URL to configure: %w", err)
+		return nil, fmt.Errorf("extensions registry unreachable — set PRY_EXTENSIONS_URL to configure: %w", err)
 	}
 
 	c.cachedItems = items
@@ -137,5 +140,5 @@ func (c *Client) fetchManifest() ([]MarketplaceItem, error) {
 
 // RegistryConfigured reports whether a custom extensions registry URL is set.
 func (c *Client) RegistryConfigured() bool {
-	return os.Getenv("PROTEUS_EXTENSIONS_URL") != ""
+	return os.Getenv("PRY_EXTENSIONS_URL") != "" || os.Getenv("PROTEUS_EXTENSIONS_URL") != ""
 }
