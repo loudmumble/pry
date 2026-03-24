@@ -80,8 +80,8 @@ function RequestChart({ history }: { history: Array<{ timestamp: string; count: 
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 
-export function Dashboard() {
-  const { history, status, startProxy } = useProxyStore()
+export function Dashboard({ onNavigate }: { onNavigate?: (tool: string) => void }) {
+  const { history, status, startProxy, stopProxy } = useProxyStore()
   const { findings } = useScannerStore()
   const { extensions } = useExtensionStore()
   const { projectInfo: currentProject, createProject, openProject, closeProject } = useProjectStore()
@@ -248,18 +248,24 @@ export function Dashboard() {
       <div className="bg-burp-panel border border-burp-border rounded-lg overflow-hidden">
         <div className="flex items-center gap-1 px-3 py-1.5 bg-burp-sidebar border-b border-burp-border">
           <button
-            onClick={() => !status?.running && startProxy(status?.addr || '127.0.0.1', status?.port || 8888)}
+            onClick={() => {
+              if (status?.running) {
+                stopProxy()
+              } else {
+                startProxy(status?.addr || '127.0.0.1', status?.port || 8888)
+              }
+            }}
             className={clsx(
               'flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium transition-all',
-              status?.running ? 'bg-green-600/20 text-green-400 border border-green-700' : 'burp-btn-accent'
+              status?.running ? 'bg-green-600/20 text-green-400 border border-green-700 hover:bg-red-600/20 hover:text-red-400 hover:border-red-700' : 'burp-btn-accent'
             )}
           >
             <Play size={11} />
             {status?.running ? 'Proxy ON' : 'Start Proxy'}
           </button>
-          <button className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><RotateCcw size={11} /> Repeater</button>
-          <button className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><Search size={11} /> Scan</button>
-          <button className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><ScanSearch size={11} /> Findings</button>
+          <button onClick={() => onNavigate?.('repeater')} className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><RotateCcw size={11} /> Repeater</button>
+          <button onClick={() => onNavigate?.('scanner')} className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><Search size={11} /> Scan</button>
+          <button onClick={() => onNavigate?.('tracker')} className="burp-btn text-[11px] px-2.5 py-1 flex items-center gap-1"><ScanSearch size={11} /> Findings</button>
           <div className="ml-auto flex items-center gap-3 text-[10px] text-burp-text-muted">
             <span>2xx: <span className="text-burp-status-2xx font-bold">{history.filter(h => h.response_status >= 200 && h.response_status < 300).length}</span></span>
             <span>3xx: <span className="text-burp-status-3xx font-bold">{history.filter(h => h.response_status >= 300 && h.response_status < 400).length}</span></span>

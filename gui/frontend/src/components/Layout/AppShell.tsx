@@ -102,7 +102,7 @@ export function AppShell() {
   const renderTool = () => {
     let component: React.ReactNode
     switch (activeTool) {
-      case 'dashboard': component = <Dashboard />; break
+      case 'dashboard': component = <Dashboard onNavigate={(t: string) => handleSetActiveTool(t as ToolId)} />; break
       case 'alerts': component = <AlertsPanel />; break
       case 'proxy': component = <ProxyTool />; break
       case 'target': component = <SiteMap />; break
@@ -119,12 +119,12 @@ export function AppShell() {
       case 'dom': component = <DomEditorTool />; break
       case 'extensions': component = <ExtensionsTool />; break
       case 'logger': component = <LoggerTool />; break
-      case 'project': component = <Dashboard />; break
+      case 'project': component = <Dashboard onNavigate={(t: string) => handleSetActiveTool(t as ToolId)} />; break
       case 'report': component = <ReportTool />; break
       case 'ai': component = <AiTool />; break
       case 'dataflow': component = <DataFlowPanel />; break
       case 'settings': component = <SettingsTool />; break
-      default: component = <Dashboard />; break
+      default: component = <Dashboard onNavigate={(t: string) => handleSetActiveTool(t as ToolId)} />; break
     }
     return (
       <TabErrorBoundary key={activeTool} tabName={toolNames[activeTool] || activeTool}>
