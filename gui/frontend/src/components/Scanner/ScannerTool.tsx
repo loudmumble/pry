@@ -12,6 +12,7 @@ import { useToastStore } from '../../store/toastStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useAiStore } from '../../store/aiStore'
+import { useInvestigationStore } from '../../store/investigationStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { Modal } from '../Common/Modal'
@@ -770,6 +771,17 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
     toast('Sent to AI for analysis', 'success')
   }
 
+  const handleInvestigate = () => {
+    const { selectedProvider, selectedModel } = useAiStore.getState()
+    useInvestigationStore.getState().startInvestigation(
+      JSON.stringify(finding, null, 2),
+      selectedProvider,
+      selectedModel
+    )
+    highlight('ai')
+    toast('AI Investigation started', 'success')
+  }
+
   const handleAddToTracker = () => {
     highlight('tracker')
     toast(`Added ${finding.check_name} to issue tracker`, 'success')
@@ -897,6 +909,9 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
                 <button onClick={handleSendToAi} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
                   <Brain size={10} /> Ask AI for exploitation guidance
                 </button>
+                <button onClick={handleInvestigate} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
+                  <ScanSearch size={10} /> Launch autonomous investigation
+                </button>
               </div>
             </div>
           </div>
@@ -927,6 +942,9 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
         </button>
         <button onClick={handleSendToAi} className="burp-btn text-[10px] py-1 px-2 flex items-center gap-1">
           <Brain size={10} /> AI
+        </button>
+        <button onClick={handleInvestigate} className="burp-btn text-[10px] py-1 px-2 flex items-center gap-1 border-burp-accent/40 text-burp-accent">
+          <ScanSearch size={10} /> Investigate
         </button>
         <button onClick={handleAddToTracker} className="burp-btn text-[10px] py-1 px-2 flex items-center gap-1">
           <AlertTriangle size={10} /> Tracker

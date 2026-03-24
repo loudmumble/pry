@@ -205,6 +205,7 @@ type App struct {
 	domRulesPath string
 
 	aiRegistry *ai.Registry
+	aiAgent    *ai.Agent
 
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
@@ -2987,6 +2988,113 @@ func (a *App) AiSaveConfig(cfg ai.Config) error {
 	proteusDir, _ := os.UserHomeDir()
 	proteusDir = filepath.Join(proteusDir, ".pry")
 	return a.aiRegistry.SaveConfig(proteusDir)
+}
+
+// ========== AI INVESTIGATION (AGENT) ==========
+
+// AiInvestigate starts an autonomous AI investigation of a finding.
+// Steps and thinking are emitted as Wails events in real-time.
+func (a *App) AiInvestigate(findingJSON string, providerName string, model string) error {
+	// Build tool deps from existing app methods
+	deps := ai.ToolDeps{
+		SendRequest: func(method, url string, headers map[string]string, body string) (int, map[string][]string, string, int64, error) {
+			rr := proxy.RepeatRequest{
+				Method:  method,
+				URL:     url,
+				Headers: headers,
+				Body:    body,
+				Timeout: 10,
+			}
+			resp, err := proxy.Repeat(rr)
+			if err != nil {
+				return 0, nil, "", 0, err
+			}
+			return resp.Status, resp.Headers, resp.Body, resp.DurationMs, nil
+		},
+		ScanURL: func(url string) (string, error) {
+			sc := scanner.New(4, 10*time.Second)
+			findings := sc.Scan(url)
+			if len(findings) == 0 {
+				return "No vulnerabilities found.", nil
+			}
+			data, _ := json.MarshalIndent(findings, "", "  ")
+			return string(data), nil
+		},
+		SearchHistory: func(host, pathContains string) (string, error) {
+			entries := a.GetHistory(200, 0)
+			var matches []string
+			for _, e := range entries {
+				if e == nil {
+					continue
+				}
+				u, err := url.Parse(e.URL)
+				if err != nil {
+					continue
+				}
+				if host != "" && u.Host != host {
+					continue
+				}
+				if pathContains != "" && !strings.Contains(u.Path, pathContains) {
+					continue
+				}
+				matches = append(matches, fmt.Sprintf("%s %s → %d", e.Method, e.URL, e.ResponseStatus))
+				if len(matches) >= 20 {
+					break
+				}
+			}
+			if len(matches) == 0 {
+				return "No matching history entries found.", nil
+			}
+			return fmt.Sprintf("Found %d matching requests:\n%s", len(matches), strings.Join(matches, "\n")), nil
+		},
+	}
+
+	tools := ai.BuildTools(deps)
+	agent := ai.NewAgent(a.aiRegistry, tools, 15)
+
+	a.mu.Lock()
+	a.aiAgent = agent
+	a.mu.Unlock()
+
+	// Run investigation in background goroutine
+	go func() {
+		result := agent.Investigate(
+			a.ctx,
+			findingJSON,
+			providerName,
+			model,
+			func(step ai.InvestigationStep) {
+				runtime.EventsEmit(a.ctx, "ai:investigate:step", step)
+			},
+			func(chunk ai.StreamChunk) {
+				runtime.EventsEmit(a.ctx, "ai:investigate:thinking", chunk)
+			},
+		)
+		runtime.EventsEmit(a.ctx, "ai:investigate:done", result)
+	}()
+
+	return nil
+}
+
+// AiInvestigateStop cancels a running investigation.
+func (a *App) AiInvestigateStop() {
+	a.mu.RLock()
+	agent := a.aiAgent
+	a.mu.RUnlock()
+	if agent != nil {
+		agent.Stop()
+	}
+}
+
+// AiInvestigateStatus returns the current investigation status.
+func (a *App) AiInvestigateStatus() string {
+	a.mu.RLock()
+	agent := a.aiAgent
+	a.mu.RUnlock()
+	if agent == nil {
+		return "idle"
+	}
+	return string(agent.Status())
 }
 
 // ========== EXTENSION ON-DEMAND SCAN ==========

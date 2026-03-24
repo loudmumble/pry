@@ -23,6 +23,7 @@ import { useAiStore, AiConfig, AiProviderConfig } from '../../store/aiStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useProxyStore } from '../../store/proxyStore'
 import { useTrackerStore } from '../../store/trackerStore'
+import { InvestigationPanel } from './InvestigationPanel'
 
 const PROVIDERS = ['ollama', 'anthropic', 'openai', 'google', 'custom'] as const
 
@@ -601,6 +602,7 @@ export function AiTool() {
   } = useAiStore()
 
   const [input, setInput] = useState('')
+  const [mode, setMode] = useState<'chat' | 'investigate'>('chat')
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const proxySubRef = useRef(false)
@@ -711,8 +713,49 @@ export function AiTool() {
     return -1
   })()
 
+  // If in investigate mode, render the investigation panel instead
+  if (mode === 'investigate') {
+    return (
+      <div className="flex flex-col h-full bg-burp-bg">
+        {/* Mode toggle */}
+        <div className="flex items-center shrink-0 border-b border-burp-border bg-burp-panel">
+          <button
+            onClick={() => setMode('chat')}
+            className="px-3 py-1.5 text-xs text-burp-text-muted hover:text-burp-text transition-colors border-b-2 border-transparent"
+          >
+            Chat
+          </button>
+          <button
+            onClick={() => setMode('investigate')}
+            className="px-3 py-1.5 text-xs text-burp-accent font-semibold border-b-2 border-burp-accent"
+          >
+            Investigate
+          </button>
+        </div>
+        <div className="flex-1 min-h-0">
+          <InvestigationPanel />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col h-full bg-burp-bg">
+      {/* Mode toggle */}
+      <div className="flex items-center shrink-0 border-b border-burp-border bg-burp-panel">
+        <button
+          onClick={() => setMode('chat')}
+          className="px-3 py-1.5 text-xs text-burp-accent font-semibold border-b-2 border-burp-accent"
+        >
+          Chat
+        </button>
+        <button
+          onClick={() => setMode('investigate')}
+          className="px-3 py-1.5 text-xs text-burp-text-muted hover:text-burp-text transition-colors border-b-2 border-transparent"
+        >
+          Investigate
+        </button>
+      </div>
       <div className="flex items-center gap-2 px-3 py-2 border-b border-burp-border bg-burp-panel shrink-0">
         <Brain size={16} className="text-burp-accent shrink-0" />
         <span className="text-sm font-semibold text-burp-text-bright mr-2">AI Security Agent</span>
