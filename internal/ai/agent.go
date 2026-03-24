@@ -52,6 +52,7 @@ type Agent struct {
 	registry *Registry
 	tools    map[string]ToolExecutor
 	maxSteps int
+	tracer   *TraceLogger
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -60,16 +61,21 @@ type Agent struct {
 }
 
 // NewAgent creates a new investigation agent.
-func NewAgent(registry *Registry, tools map[string]ToolExecutor, maxSteps int) *Agent {
+// If tracer is nil, no traces are recorded.
+func NewAgent(registry *Registry, tools map[string]ToolExecutor, maxSteps int, tracer ...*TraceLogger) *Agent {
 	if maxSteps < 1 {
 		maxSteps = 15
 	}
-	return &Agent{
+	a := &Agent{
 		registry: registry,
 		tools:    tools,
 		maxSteps: maxSteps,
 		status:   InvestigationDone,
 	}
+	if len(tracer) > 0 && tracer[0] != nil {
+		a.tracer = tracer[0]
+	}
+	return a
 }
 
 // Status returns the current investigation status.
@@ -181,6 +187,11 @@ func (a *Agent) Investigate(
 		a.mu.Unlock()
 	}()
 
+	// Start trace session
+	if a.tracer != nil {
+		a.tracer.StartSession(providerName, model, findingJSON)
+	}
+
 	provider := a.registry.Get(providerName)
 	if provider == nil {
 		provider = a.registry.Active()
@@ -208,6 +219,9 @@ func (a *Agent) Investigate(
 		// Check cancellation
 		select {
 		case <-ctx.Done():
+			if a.tracer != nil {
+				a.tracer.EndSession("stopped", "")
+			}
 			return InvestigationResult{
 				Status: InvestigationStopped,
 				Steps:  allSteps,
@@ -226,12 +240,19 @@ func (a *Agent) Investigate(
 		})
 		if err != nil {
 			if ctx.Err() != nil {
+				if a.tracer != nil {
+					a.tracer.EndSession("stopped", "")
+				}
 				return InvestigationResult{Status: InvestigationStopped, Steps: allSteps}
+			}
+			errMsg := fmt.Sprintf("AI error at step %d: %v", step, err)
+			if a.tracer != nil {
+				a.tracer.EndSession("error", errMsg)
 			}
 			return InvestigationResult{
 				Status: InvestigationError,
 				Steps:  allSteps,
-				Error:  fmt.Sprintf("AI error at step %d: %v", step, err),
+				Error:  errMsg,
 			}
 		}
 
@@ -264,6 +285,11 @@ func (a *Agent) Investigate(
 			stepRecord.Output = reportParams.Summary
 			allSteps = append(allSteps, stepRecord)
 			onStep(stepRecord)
+
+			if a.tracer != nil {
+				a.tracer.LogStep(step, messages, responseText, action, reportParams.Summary, "")
+				a.tracer.EndSession("done", reportParams.Summary)
+			}
 
 			a.mu.Lock()
 			a.steps = allSteps
@@ -307,6 +333,11 @@ func (a *Agent) Investigate(
 		allSteps = append(allSteps, stepRecord)
 		onStep(stepRecord)
 
+		// Log step to trace
+		if a.tracer != nil {
+			a.tracer.LogStep(step, messages, responseText, action, stepRecord.Output, stepRecord.Error)
+		}
+
 		a.mu.Lock()
 		a.steps = allSteps
 		a.mu.Unlock()
@@ -319,6 +350,10 @@ func (a *Agent) Investigate(
 	}
 
 	// Max steps reached
+	if a.tracer != nil {
+		a.tracer.EndSession("done", "Investigation reached maximum steps.")
+	}
+
 	a.mu.Lock()
 	a.status = InvestigationDone
 	a.mu.Unlock()

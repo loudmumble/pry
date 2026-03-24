@@ -18,9 +18,15 @@ type (
 	StepCallback        = internal.StepCallback
 )
 
+type (
+	TraceLogger      = internal.TraceLogger
+	TraceSessionMeta = internal.TraceSessionMeta
+)
+
 var (
-	NewRegistry   = internal.NewRegistry
-	DefaultConfig = internal.DefaultConfig
-	NewAgent      = internal.NewAgent
-	BuildTools    = internal.BuildTools
+	NewRegistry    = internal.NewRegistry
+	DefaultConfig  = internal.DefaultConfig
+	NewAgent       = internal.NewAgent
+	BuildTools     = internal.BuildTools
+	NewTraceLogger = internal.NewTraceLogger
 )

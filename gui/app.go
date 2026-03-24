@@ -206,6 +206,7 @@ type App struct {
 
 	aiRegistry *ai.Registry
 	aiAgent    *ai.Agent
+	aiTracer   *ai.TraceLogger
 
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
@@ -334,6 +335,10 @@ func (a *App) startup(ctx context.Context) {
 		runtime.LogWarningf(ctx, "Failed to load AI config: %v", err)
 	}
 	a.aiRegistry.InitProviders()
+
+	// Initialize trace logger for SFT training data collection
+	traceDir := filepath.Join(proteusDir, "traces")
+	a.aiTracer = ai.NewTraceLogger(traceDir, false) // Disabled by default; user toggles on
 
 	// Auto-open tracker at default path
 	trackerPath := filepath.Join(proteusDir, "tracker.db")
@@ -3143,7 +3148,7 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 	}
 
 	tools := ai.BuildTools(deps)
-	agent := ai.NewAgent(a.aiRegistry, tools, 15)
+	agent := ai.NewAgent(a.aiRegistry, tools, 15, a.aiTracer)
 
 	a.mu.Lock()
 	a.aiAgent = agent
@@ -3188,6 +3193,43 @@ func (a *App) AiInvestigateStatus() string {
 		return "idle"
 	}
 	return string(agent.Status())
+}
+
+// AiTraceEnabled returns whether trace logging is active.
+func (a *App) AiTraceEnabled() bool {
+	if a.aiTracer == nil {
+		return false
+	}
+	return a.aiTracer.IsEnabled()
+}
+
+// AiSetTraceEnabled toggles trace logging for SFT training data collection.
+func (a *App) AiSetTraceEnabled(enabled bool) {
+	if a.aiTracer != nil {
+		a.aiTracer.SetEnabled(enabled)
+	}
+}
+
+// AiTraceStats returns stats about accumulated training data.
+func (a *App) AiTraceStats() map[string]interface{} {
+	if a.aiTracer == nil {
+		return map[string]interface{}{"examples": 0, "size_bytes": 0, "path": ""}
+	}
+	examples, sizeBytes, _ := a.aiTracer.TrainingDataStats()
+	return map[string]interface{}{
+		"examples":   examples,
+		"size_bytes": sizeBytes,
+		"path":       a.aiTracer.GetTrainingDataPath(),
+	}
+}
+
+// AiListTraces returns metadata for all saved investigation traces.
+func (a *App) AiListTraces() []ai.TraceSessionMeta {
+	if a.aiTracer == nil {
+		return nil
+	}
+	traces, _ := a.aiTracer.ListTraces()
+	return traces
 }
 
 func truncateForSubagent(s string, max int) string {

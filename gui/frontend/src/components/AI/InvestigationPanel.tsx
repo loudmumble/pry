@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import {
   Square, Trash2, Brain, Loader, CheckCircle2, XCircle,
   ChevronDown, ChevronRight, Send as SendIcon, ScanSearch,
-  Globe, Shield, History, FileText, AlertTriangle,
+  Globe, Shield, History, FileText, AlertTriangle, Activity,
 } from 'lucide-react'
 import { useInvestigationStore, InvestigationStep } from '../../store/investigationStore'
 
@@ -96,11 +96,20 @@ function formatJSON(s: string): string {
   }
 }
 
+function getGoApp(): Record<string, (...args: unknown[]) => Promise<unknown>> {
+  if (typeof window === 'undefined' || !('go' in window)) return {}
+  const w = window as unknown as { go: { main: { App: unknown } } }
+  return w.go.main.App as Record<string, (...args: unknown[]) => Promise<unknown>>
+}
+
 export function InvestigationPanel() {
   const {
     running, steps, thinkingBuffer, summary, error, findingContext,
     stopInvestigation, clearInvestigation, subscribe,
   } = useInvestigationStore()
+
+  const [traceEnabled, setTraceEnabled] = useState(false)
+  const [traceStats, setTraceStats] = useState<{ examples: number; size_bytes: number; path: string } | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -109,6 +118,28 @@ export function InvestigationPanel() {
     const unsub = subscribe()
     return unsub
   }, [subscribe])
+
+  // Load trace state on mount
+  useEffect(() => {
+    const app = getGoApp()
+    app.AiTraceEnabled?.().then((v) => setTraceEnabled(v as boolean)).catch(() => {})
+    app.AiTraceStats?.().then((s) => setTraceStats(s as { examples: number; size_bytes: number; path: string })).catch(() => {})
+  }, [])
+
+  const handleToggleTrace = () => {
+    const next = !traceEnabled
+    const app = getGoApp()
+    app.AiSetTraceEnabled?.(next as unknown).catch(() => {})
+    setTraceEnabled(next)
+  }
+
+  // Refresh stats when investigation completes
+  useEffect(() => {
+    if (!running && steps.length > 0) {
+      const app = getGoApp()
+      app.AiTraceStats?.().then((s) => setTraceStats(s as { examples: number; size_bytes: number; path: string })).catch(() => {})
+    }
+  }, [running, steps.length])
 
   // Auto-scroll as steps come in
   useEffect(() => {
@@ -134,6 +165,25 @@ export function InvestigationPanel() {
           </span>
         )}
         <div className="flex-1" />
+        {/* SFT trace toggle */}
+        <button
+          onClick={handleToggleTrace}
+          className={clsx(
+            'flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition-colors',
+            traceEnabled
+              ? 'border-green-600/50 text-green-400 bg-green-900/20'
+              : 'border-burp-border text-burp-text-muted hover:text-burp-text'
+          )}
+          title={traceEnabled
+            ? `Recording traces for SFT training${traceStats ? ` (${traceStats.examples} examples)` : ''}`
+            : 'Enable trace recording for SFT training data'}
+        >
+          <Activity size={10} />
+          {traceEnabled ? 'Tracing' : 'Trace'}
+          {traceEnabled && traceStats && traceStats.examples > 0 && (
+            <span className="text-[9px] text-green-300/70 ml-0.5">{traceStats.examples}</span>
+          )}
+        </button>
         {running && (
           <button
             onClick={stopInvestigation}
