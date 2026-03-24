@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -25,6 +26,7 @@ import (
 	"github.com/loudmumble/pry/pkg/interactsh"
 	"github.com/loudmumble/pry/pkg/logger"
 	"github.com/loudmumble/pry/pkg/macro"
+	"github.com/loudmumble/pry/pkg/mcp"
 	"github.com/loudmumble/pry/pkg/project"
 	"github.com/loudmumble/pry/pkg/proxy"
 	"github.com/loudmumble/pry/pkg/report"
@@ -210,19 +212,31 @@ type App struct {
 
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
+
+	// MCP server
+	mcpMu      sync.Mutex
+	mcpCancel  context.CancelFunc
+	mcpRunning bool
+
+	// Auto-investigate on findings
+	autoInvestigateSeverity string // "disabled", "critical", "high", "medium", "low"
+
+	// SysReptor integration
+	sysReptorConfig SysReptorConfig
 }
 
 // NewApp creates a new App application struct.
 func NewApp() *App {
 	return &App{
-		interceptQueue:         make(map[string]*interceptPending),
-		responseInterceptQueue: make(map[string]*responseInterceptPending),
-		attacks:                make(map[string]context.CancelFunc),
-		extRegistry:            extensions.NewRegistry(),
-		marketClient:           marketplace.NewClient(),
-		logger:                 logger.New(10000),
-		bcheckEnabled:          make(map[string]bool),
-		bcheckFiles:            make(map[string]string),
+		interceptQueue:          make(map[string]*interceptPending),
+		responseInterceptQueue:  make(map[string]*responseInterceptPending),
+		attacks:                 make(map[string]context.CancelFunc),
+		extRegistry:             extensions.NewRegistry(),
+		marketClient:            marketplace.NewClient(),
+		logger:                  logger.New(10000),
+		bcheckEnabled:           make(map[string]bool),
+		bcheckFiles:             make(map[string]string),
+		autoInvestigateSeverity: "disabled",
 	}
 }
 
@@ -339,6 +353,26 @@ func (a *App) startup(ctx context.Context) {
 	// Initialize trace logger for SFT training data collection
 	traceDir := filepath.Join(proteusDir, "traces")
 	a.aiTracer = ai.NewTraceLogger(traceDir, false) // Disabled by default; user toggles on
+
+	// Load SysReptor config
+	sysReptorPath := filepath.Join(proteusDir, "sysreptor.json")
+	if data, err := os.ReadFile(sysReptorPath); err == nil {
+		var cfg SysReptorConfig
+		if json.Unmarshal(data, &cfg) == nil {
+			a.sysReptorConfig = cfg
+		}
+	}
+
+	// Load auto-investigate severity setting
+	autoInvPath := filepath.Join(proteusDir, "auto_investigate.json")
+	if data, err := os.ReadFile(autoInvPath); err == nil {
+		var saved struct {
+			Severity string `json:"severity"`
+		}
+		if json.Unmarshal(data, &saved) == nil && saved.Severity != "" {
+			a.autoInvestigateSeverity = saved.Severity
+		}
+	}
 
 	// Auto-open tracker at default path
 	trackerPath := filepath.Join(proteusDir, "tracker.db")
@@ -1115,6 +1149,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Fin
 		runtime.EventsEmit(a.ctx, "scanner:finding", f)
 		a.persistFinding(f, "active")
 		a.importFindingToTracker(f)
+		a.maybeAutoInvestigate(f)
 	}
 
 	a.bcheckMu.Lock()
@@ -1133,6 +1168,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Fin
 			findings = append(findings, f)
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
 			a.importFindingToTracker(f)
+			a.maybeAutoInvestigate(f)
 		}
 	}
 	a.bcheckMu.Unlock()
@@ -1148,6 +1184,7 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 		runtime.EventsEmit(a.ctx, "scanner:finding", f)
 		a.persistFinding(f, "active")
 		a.importFindingToTracker(f)
+		a.maybeAutoInvestigate(f)
 	}
 
 	a.bcheckMu.Lock()
@@ -1166,6 +1203,7 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 			findings = append(findings, f)
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
 			a.importFindingToTracker(f)
+			a.maybeAutoInvestigate(f)
 		}
 	}
 	a.bcheckMu.Unlock()
@@ -3358,5 +3396,214 @@ func (a *App) DiscoverContent(targetURL string) error {
 		return fmt.Errorf("discover content: %w", err)
 	}
 	runtime.EventsEmit(a.ctx, "crawler:discover:complete", graph)
+	return nil
+}
+
+// ========== MCP SERVER TOGGLE ==========
+
+// McpServerRunning returns whether the MCP server is active.
+func (a *App) McpServerRunning() bool {
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	return a.mcpRunning
+}
+
+// McpServerStart starts the MCP server as a goroutine using OS pipes.
+func (a *App) McpServerStart() error {
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	if a.mcpRunning {
+		return fmt.Errorf("MCP server is already running")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	pr, pw := io.Pipe()
+
+	a.mcpCancel = func() {
+		cancel()
+		pw.Close()
+		pr.Close()
+	}
+	a.mcpRunning = true
+
+	// The MCP server reads from pr and writes to a discard writer (no GUI consumer).
+	// The pipe lets us cleanly shut it down by closing the writer.
+	go func() {
+		_ = mcp.Serve(pr, io.Discard)
+		// Server exited (pipe closed or EOF).
+		_ = ctx
+		a.mcpMu.Lock()
+		a.mcpRunning = false
+		a.mcpCancel = nil
+		a.mcpMu.Unlock()
+		runtime.EventsEmit(a.ctx, "mcp:stopped", nil)
+	}()
+
+	runtime.EventsEmit(a.ctx, "mcp:started", nil)
+	return nil
+}
+
+// McpServerStop stops the running MCP server.
+func (a *App) McpServerStop() {
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	if a.mcpCancel != nil {
+		a.mcpCancel()
+		a.mcpCancel = nil
+		a.mcpRunning = false
+	}
+}
+
+// ========== AUTO-INVESTIGATE ON FINDINGS ==========
+
+// severityOrder returns numeric severity rank (lower = more severe).
+func severityOrder(sev string) int {
+	switch strings.ToLower(sev) {
+	case "critical":
+		return 0
+	case "high":
+		return 1
+	case "medium":
+		return 2
+	case "low":
+		return 3
+	case "info":
+		return 4
+	default:
+		return 5
+	}
+}
+
+// SetAutoInvestigateSeverity sets the auto-investigate threshold.
+// Valid values: "disabled", "critical", "high", "medium", "low".
+func (a *App) SetAutoInvestigateSeverity(severity string) {
+	a.autoInvestigateSeverity = severity
+
+	// Persist
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".pry")
+	data, _ := json.Marshal(map[string]string{"severity": severity})
+	_ = os.WriteFile(filepath.Join(dir, "auto_investigate.json"), data, 0644)
+}
+
+// GetAutoInvestigateSeverity returns the current auto-investigate threshold.
+func (a *App) GetAutoInvestigateSeverity() string {
+	if a.autoInvestigateSeverity == "" {
+		return "disabled"
+	}
+	return a.autoInvestigateSeverity
+}
+
+// maybeAutoInvestigate checks if a finding meets the auto-investigate threshold
+// and, if so, starts an investigation in a goroutine.
+func (a *App) maybeAutoInvestigate(f scanner.Finding) {
+	threshold := a.autoInvestigateSeverity
+	if threshold == "" || threshold == "disabled" {
+		return
+	}
+	thresholdOrder := severityOrder(threshold)
+	findingOrder := severityOrder(string(f.Severity))
+	if findingOrder > thresholdOrder {
+		return // Finding is less severe than threshold
+	}
+
+	findingJSON, err := json.Marshal(f)
+	if err != nil {
+		return
+	}
+	go func() {
+		_ = a.AiInvestigate(string(findingJSON), "", "")
+	}()
+}
+
+// ========== SYSREPTOR INTEGRATION ==========
+
+// SysReptorConfig holds configuration for SysReptor report integration.
+type SysReptorConfig struct {
+	Enabled   bool   `json:"enabled"`
+	BaseURL   string `json:"base_url"`   // e.g. "https://sysreptor.local/api/v1"
+	APIToken  string `json:"api_token"`
+	ProjectID string `json:"project_id"`
+}
+
+// GetSysReptorConfig returns the current SysReptor configuration.
+func (a *App) GetSysReptorConfig() SysReptorConfig {
+	return a.sysReptorConfig
+}
+
+// SetSysReptorConfig saves the SysReptor configuration.
+func (a *App) SetSysReptorConfig(cfg SysReptorConfig) error {
+	a.sysReptorConfig = cfg
+
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".pry")
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal sysreptor config: %w", err)
+	}
+	return os.WriteFile(filepath.Join(dir, "sysreptor.json"), data, 0644)
+}
+
+// PushFindingToSysReptor sends a finding with AI analysis to a SysReptor project.
+func (a *App) PushFindingToSysReptor(findingJSON string, aiAnalysis string) error {
+	cfg := a.sysReptorConfig
+	if !cfg.Enabled {
+		return fmt.Errorf("SysReptor integration is not enabled")
+	}
+	if cfg.BaseURL == "" || cfg.APIToken == "" || cfg.ProjectID == "" {
+		return fmt.Errorf("SysReptor configuration is incomplete (need base_url, api_token, project_id)")
+	}
+
+	var finding struct {
+		CheckName   string `json:"check_name"`
+		Severity    string `json:"severity"`
+		Description string `json:"description"`
+		Remediation string `json:"remediation"`
+		CVSS        string `json:"cvss_string"`
+	}
+	if err := json.Unmarshal([]byte(findingJSON), &finding); err != nil {
+		return fmt.Errorf("invalid finding JSON: %w", err)
+	}
+
+	description := finding.Description
+	if aiAnalysis != "" {
+		description += "\n\n## AI Analysis\n\n" + aiAnalysis
+	}
+
+	body := map[string]interface{}{
+		"data": map[string]interface{}{
+			"title":          finding.CheckName,
+			"cvss":           finding.CVSS,
+			"severity":       finding.Severity,
+			"description":    description,
+			"recommendation": finding.Remediation,
+		},
+	}
+
+	bodyBytes, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("marshal request body: %w", err)
+	}
+
+	apiURL := strings.TrimRight(cfg.BaseURL, "/") + "/pentestprojects/" + cfg.ProjectID + "/findings/"
+	req, err := http.NewRequest("POST", apiURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("SysReptor API request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("SysReptor API returned %d: %s", resp.StatusCode, string(respBody))
+	}
+
 	return nil
 }

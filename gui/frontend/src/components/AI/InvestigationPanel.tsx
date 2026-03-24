@@ -110,6 +110,7 @@ export function InvestigationPanel() {
 
   const [traceEnabled, setTraceEnabled] = useState(false)
   const [traceStats, setTraceStats] = useState<{ examples: number; size_bytes: number; path: string } | null>(null)
+  const [autoSeverity, setAutoSeverity] = useState('disabled')
 
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -119,11 +120,12 @@ export function InvestigationPanel() {
     return unsub
   }, [subscribe])
 
-  // Load trace state on mount
+  // Load trace state and auto-investigate setting on mount
   useEffect(() => {
     const app = getGoApp()
     app.AiTraceEnabled?.().then((v) => setTraceEnabled(v as boolean)).catch(() => {})
     app.AiTraceStats?.().then((s) => setTraceStats(s as { examples: number; size_bytes: number; path: string })).catch(() => {})
+    app.GetAutoInvestigateSeverity?.().then((v) => setAutoSeverity(v as string)).catch(() => {})
   }, [])
 
   const handleToggleTrace = () => {
@@ -131,6 +133,13 @@ export function InvestigationPanel() {
     const app = getGoApp()
     app.AiSetTraceEnabled?.(next as unknown).catch(() => {})
     setTraceEnabled(next)
+  }
+
+  const handleAutoSeverityChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const val = e.target.value
+    setAutoSeverity(val)
+    const app = getGoApp()
+    app.SetAutoInvestigateSeverity?.(val as unknown).catch(() => {})
   }
 
   // Refresh stats when investigation completes
@@ -165,6 +174,19 @@ export function InvestigationPanel() {
           </span>
         )}
         <div className="flex-1" />
+        {/* Auto-investigate severity threshold */}
+        <select
+          value={autoSeverity}
+          onChange={handleAutoSeverityChange}
+          className="text-[10px] bg-burp-bg border border-burp-border text-burp-text rounded px-1.5 py-0.5 focus:outline-none focus:border-burp-accent"
+          title="Auto-investigate findings at or above this severity"
+        >
+          <option value="disabled">Auto: Off</option>
+          <option value="critical">Auto: Critical</option>
+          <option value="high">Auto: &ge; High</option>
+          <option value="medium">Auto: &ge; Medium</option>
+          <option value="low">Auto: &ge; Low</option>
+        </select>
         {/* SFT trace toggle */}
         <button
           onClick={handleToggleTrace}

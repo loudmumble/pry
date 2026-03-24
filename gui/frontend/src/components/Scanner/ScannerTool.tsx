@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import {
   Search, ScanSearch, ExternalLink, ChevronRight, ChevronDown,
   Play, Pause, Square, Download, Clock, Terminal, Send, Brain,
-  Copy, Trash2, Shield, AlertTriangle,
+  Copy, Trash2, Shield, AlertTriangle, Upload,
   Check, X, Activity,
 } from 'lucide-react'
 import { useScannerStore } from '../../store/scannerStore'
@@ -793,6 +793,22 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
     toast('Copied as curl', 'success')
   }
 
+  const handlePushToSysReptor = async () => {
+    try {
+      const goWindow = window as unknown as Record<string, unknown>
+      const goMain = (goWindow.go as Record<string, unknown> | undefined)?.main as Record<string, unknown> | undefined
+      const app = goMain?.App as Record<string, ((...a: unknown[]) => Promise<unknown>)> | undefined
+      if (!app?.PushFindingToSysReptor) {
+        toast('SysReptor backend not available', 'error')
+        return
+      }
+      await app.PushFindingToSysReptor(JSON.stringify(finding), '')
+      toast('Finding pushed to SysReptor', 'success')
+    } catch (err) {
+      toast(`SysReptor push failed: ${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
   const confidenceColor: Record<string, string> = {
     Certain: 'text-green-400',
     Firm: 'text-yellow-400',
@@ -951,6 +967,9 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
         </button>
         <button onClick={handleCopyAsCurl} className="burp-btn text-[10px] py-1 px-2 flex items-center gap-1">
           <Copy size={10} /> curl
+        </button>
+        <button onClick={handlePushToSysReptor} className="burp-btn text-[10px] py-1 px-2 flex items-center gap-1 border-green-600/40 text-green-400">
+          <Upload size={10} /> SysReptor
         </button>
       </div>
 
