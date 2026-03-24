@@ -8,17 +8,23 @@ import {
 import { useInvestigationStore, InvestigationStep } from '../../store/investigationStore'
 
 const ACTION_META: Record<string, { icon: typeof Globe; label: string; color: string }> = {
-  send_request:    { icon: Globe,         label: 'HTTP Request',     color: 'text-blue-400' },
-  try_payloads:    { icon: SendIcon,      label: 'Payload Testing',  color: 'text-orange-400' },
-  analyze_headers: { icon: Shield,        label: 'Header Analysis',  color: 'text-green-400' },
-  scan_endpoint:   { icon: ScanSearch,    label: 'Endpoint Scan',    color: 'text-purple-400' },
-  search_history:  { icon: History,       label: 'History Search',   color: 'text-yellow-400' },
-  report:          { icon: FileText,      label: 'Final Report',     color: 'text-burp-accent' },
+  send_request:      { icon: Globe,         label: 'HTTP Request',     color: 'text-blue-400' },
+  try_payloads:      { icon: SendIcon,      label: 'Payload Testing',  color: 'text-orange-400' },
+  analyze_headers:   { icon: Shield,        label: 'Header Analysis',  color: 'text-green-400' },
+  scan_endpoint:     { icon: ScanSearch,    label: 'Endpoint Scan',    color: 'text-purple-400' },
+  search_history:    { icon: History,       label: 'History Search',   color: 'text-yellow-400' },
+  run_extension:     { icon: ScanSearch,    label: 'Extension Scan',   color: 'text-teal-400' },
+  list_extensions:   { icon: FileText,      label: 'List Extensions',  color: 'text-teal-300' },
+  run_external_tools:{ icon: AlertTriangle, label: 'External Tools',   color: 'text-red-400' },
+  spawn_subagent:    { icon: Brain,         label: 'Subagent',         color: 'text-pink-400' },
+  report:            { icon: FileText,      label: 'Final Report',     color: 'text-burp-accent' },
 }
 
 function StepCard({ step }: { step: InvestigationStep }) {
   const [expanded, setExpanded] = useState(step.action === 'report')
-  const meta = ACTION_META[step.action] || { icon: Brain, label: step.action, color: 'text-burp-text-muted' }
+  const isSubagent = step.action.startsWith('subagent:')
+  const actionKey = isSubagent ? step.action.replace('subagent:', '') : step.action
+  const meta = ACTION_META[actionKey] || { icon: Brain, label: actionKey, color: 'text-burp-text-muted' }
   const Icon = meta.icon
   const hasError = !!step.error
 
@@ -35,7 +41,8 @@ function StepCard({ step }: { step: InvestigationStep }) {
           <Icon size={14} />
         </span>
         <span className="text-xs font-semibold text-burp-text-bright flex-1">
-          Step {step.step_num}: {meta.label}
+          {isSubagent && <span className="text-pink-400 mr-1">↳</span>}
+          Step {step.step_num}: {isSubagent ? `Subagent → ${meta.label}` : meta.label}
         </span>
         {hasError && <XCircle size={12} className="text-red-400 shrink-0" />}
         {!hasError && step.output && <CheckCircle2 size={12} className="text-green-400 shrink-0" />}

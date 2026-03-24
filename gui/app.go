@@ -3047,6 +3047,99 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			}
 			return fmt.Sprintf("Found %d matching requests:\n%s", len(matches), strings.Join(matches, "\n")), nil
 		},
+		RunExtension: func(extID, targetURL string) (string, error) {
+			if extID == "" {
+				// Run all enabled extensions
+				results := a.RunExtensionScansOnURL(targetURL)
+				if len(results) == 0 {
+					return "No findings from extension scans.", nil
+				}
+				data, _ := json.MarshalIndent(results, "", "  ")
+				return string(data), nil
+			}
+			results := a.RunSingleExtensionOnURL(extID, targetURL)
+			if len(results) == 0 {
+				return fmt.Sprintf("Extension %s found no issues.", extID), nil
+			}
+			data, _ := json.MarshalIndent(results, "", "  ")
+			return string(data), nil
+		},
+		ListExtensions: func() (string, error) {
+			exts := a.GetExtensions()
+			var lines []string
+			for _, e := range exts {
+				status := "disabled"
+				if e.Enabled {
+					status = "enabled"
+				}
+				lines = append(lines, fmt.Sprintf("- %s (%s): %s [%s]", e.Name, e.ID, e.Description, status))
+			}
+			if len(lines) == 0 {
+				return "No extensions loaded.", nil
+			}
+			return fmt.Sprintf("%d extensions:\n%s", len(lines), strings.Join(lines, "\n")), nil
+		},
+		RunExternalTools: func(targetURL string) (string, error) {
+			findings, err := a.RunExternalTools(targetURL)
+			if err != nil {
+				return "", err
+			}
+			if len(findings) == 0 {
+				return "External tools found no issues.", nil
+			}
+			data, _ := json.MarshalIndent(findings, "", "  ")
+			return string(data), nil
+		},
+	}
+
+	// SpawnSubagent is set after deps is defined to avoid circular reference
+	deps.SpawnSubagent = func(ctx context.Context, goal string, subProvider string, subModel string) (string, error) {
+		// Subagent gets the same basic tools but no external tools or subagent spawning (prevent recursion)
+		subDeps := ai.ToolDeps{
+			SendRequest:    deps.SendRequest,
+			ScanURL:        deps.ScanURL,
+			SearchHistory:  deps.SearchHistory,
+			RunExtension:   deps.RunExtension,
+			ListExtensions: deps.ListExtensions,
+		}
+		subTools := ai.BuildTools(subDeps)
+		subAgent := ai.NewAgent(a.aiRegistry, subTools, 8)
+
+		if subProvider == "" {
+			subProvider = providerName
+		}
+		if subModel == "" {
+			subModel = model
+		}
+
+		result := subAgent.Investigate(
+			ctx,
+			fmt.Sprintf("SUBAGENT TASK: %s\n\nYou are a focused subagent. Complete this specific task and report. Be concise.", goal),
+			subProvider,
+			subModel,
+			func(step ai.InvestigationStep) {
+				step.Action = "subagent:" + step.Action
+				runtime.EventsEmit(a.ctx, "ai:investigate:step", step)
+			},
+			func(chunk ai.StreamChunk) {},
+		)
+
+		if result.Summary != "" {
+			return fmt.Sprintf("Subagent completed:\n\n%s", result.Summary), nil
+		}
+		if result.Error != "" {
+			return "", fmt.Errorf("subagent error: %s", result.Error)
+		}
+		var parts []string
+		for _, s := range result.Steps {
+			if s.Output != "" {
+				parts = append(parts, fmt.Sprintf("[%s] %s", s.Action, truncateForSubagent(s.Output, 500)))
+			}
+		}
+		if len(parts) > 0 {
+			return fmt.Sprintf("Subagent completed %d steps:\n%s", len(result.Steps), strings.Join(parts, "\n")), nil
+		}
+		return "Subagent completed but produced no findings.", nil
 	}
 
 	tools := ai.BuildTools(deps)
@@ -3095,6 +3188,13 @@ func (a *App) AiInvestigateStatus() string {
 		return "idle"
 	}
 	return string(agent.Status())
+}
+
+func truncateForSubagent(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }
 
 // ========== EXTENSION ON-DEMAND SCAN ==========

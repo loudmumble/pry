@@ -119,6 +119,26 @@ Params: {"url": "https://..."}
 Search proxy history for related requests to the same host/path.
 Params: {"host": "example.com", "path_contains": "/api/"}
 
+### run_extension
+Run pry extension scanner checks against a URL. Extensions are community/custom JS security checks.
+If extension_id is empty, all enabled extensions run. Use list_extensions first to see what's available.
+Params: {"extension_id": "ext-id-or-empty", "url": "https://..."}
+
+### list_extensions
+List all available pry extensions with their ID, name, and enabled status.
+Params: {}
+
+### run_external_tools
+Run external security tools (sqlmap, ghauri, commix, trufflehog, arjun) against a URL.
+These are heavyweight tools — use when you need deep SQL injection testing, secret scanning, or parameter discovery.
+Params: {"url": "https://..."}
+
+### spawn_subagent
+Spawn a focused sub-investigation agent with a specific goal. The subagent gets its own tool loop
+and returns a summary. Use this to parallelize investigation — e.g., "test all XSS bypass techniques
+on parameter X" while you continue analyzing other aspects.
+Params: {"goal": "Detailed description of what to investigate", "provider": "optional-provider", "model": "optional-model"}
+
 ### report
 End the investigation and provide your final analysis. Use this when you have gathered enough information.
 Params: {"summary": "Your detailed analysis with exploitation guidance, impact assessment, and remediation recommendations"}
@@ -263,9 +283,15 @@ func (a *Agent) Investigate(
 			stepRecord.Error = fmt.Sprintf("unknown tool: %s", action.Action)
 			allSteps = append(allSteps, stepRecord)
 			onStep(stepRecord)
+			// Build dynamic tool list from registered tools
+			var toolNames []string
+			for name := range a.tools {
+				toolNames = append(toolNames, name)
+			}
+			toolNames = append(toolNames, "report")
 			messages = append(messages,
 				Message{Role: "assistant", Content: responseText},
-				Message{Role: "user", Content: fmt.Sprintf("Error: unknown tool '%s'. Available tools: send_request, try_payloads, analyze_headers, scan_endpoint, search_history, report", action.Action)},
+				Message{Role: "user", Content: fmt.Sprintf("Error: unknown tool '%s'. Available tools: %s", action.Action, strings.Join(toolNames, ", "))},
 			)
 			continue
 		}

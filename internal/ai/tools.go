@@ -18,6 +18,21 @@ type ToolDeps struct {
 
 	// SearchHistory searches proxy history for requests matching host/path.
 	SearchHistory func(host, pathContains string) (string, error)
+
+	// RunExtension runs a specific extension's scanner checks against a URL.
+	// Returns findings as JSON. If extID is empty, runs all enabled extensions.
+	RunExtension func(extID, url string) (string, error)
+
+	// ListExtensions returns a list of available extensions with id, name, enabled status.
+	ListExtensions func() (string, error)
+
+	// RunExternalTools runs external tool bridges (sqlmap, ghauri, commix, trufflehog, arjun) against a URL.
+	RunExternalTools func(url string) (string, error)
+
+	// SpawnSubagent starts a focused sub-investigation with a specific goal.
+	// The parent agent provides a focused prompt; the subagent runs its own tool loop.
+	// Returns the subagent's final summary.
+	SpawnSubagent func(ctx context.Context, goal string, provider string, model string) (string, error)
 }
 
 // BuildTools creates the tool executor map from the provided dependencies.
@@ -274,6 +289,66 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 			return "", fmt.Errorf("host is required")
 		}
 		return deps.SearchHistory(p.Host, p.PathContains)
+	}
+
+	// ─── Extension tools ─────────────────────────────────────────────────────
+
+	if deps.RunExtension != nil {
+		tools["run_extension"] = func(ctx context.Context, params json.RawMessage) (string, error) {
+			var p struct {
+				ExtensionID string `json:"extension_id"` // empty = run all enabled
+				URL         string `json:"url"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return "", fmt.Errorf("invalid params: %v", err)
+			}
+			if p.URL == "" {
+				return "", fmt.Errorf("url is required")
+			}
+			return deps.RunExtension(p.ExtensionID, p.URL)
+		}
+	}
+
+	if deps.ListExtensions != nil {
+		tools["list_extensions"] = func(ctx context.Context, params json.RawMessage) (string, error) {
+			return deps.ListExtensions()
+		}
+	}
+
+	// ─── External tools (sqlmap, ghauri, commix, trufflehog, arjun) ──────────
+
+	if deps.RunExternalTools != nil {
+		tools["run_external_tools"] = func(ctx context.Context, params json.RawMessage) (string, error) {
+			var p struct {
+				URL string `json:"url"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return "", fmt.Errorf("invalid params: %v", err)
+			}
+			if p.URL == "" {
+				return "", fmt.Errorf("url is required")
+			}
+			return deps.RunExternalTools(p.URL)
+		}
+	}
+
+	// ─── Subagent ────────────────────────────────────────────────────────────
+
+	if deps.SpawnSubagent != nil {
+		tools["spawn_subagent"] = func(ctx context.Context, params json.RawMessage) (string, error) {
+			var p struct {
+				Goal     string `json:"goal"`
+				Provider string `json:"provider,omitempty"`
+				Model    string `json:"model,omitempty"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return "", fmt.Errorf("invalid params: %v", err)
+			}
+			if p.Goal == "" {
+				return "", fmt.Errorf("goal is required — describe what the subagent should investigate")
+			}
+			return deps.SpawnSubagent(ctx, p.Goal, p.Provider, p.Model)
+		}
 	}
 
 	return tools
