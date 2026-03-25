@@ -134,17 +134,14 @@ export function ReportTool() {
             <button onClick={clearReport} className="burp-btn flex items-center gap-1.5 text-xs py-1">
               <Trash2 size={12} /> Clear
             </button>
-            {/* Export buttons for each format */}
-            {FORMAT_OPTIONS.map(fmt => (
-              <button
-                key={fmt.value}
-                onClick={() => handleDownload(fmt.value)}
-                className="burp-btn flex items-center gap-1 text-xs py-1 text-burp-text-muted hover:text-burp-text-bright"
-                title={`Download as ${fmt.label}`}
-              >
-                <Download size={11} /> {fmt.ext.toUpperCase()}
-              </button>
-            ))}
+            {/* Download button for the generated format */}
+            <button
+              onClick={() => handleDownload()}
+              className="burp-btn flex items-center gap-1.5 text-xs py-1 text-burp-status-2xx border border-burp-status-2xx/40 hover:bg-burp-status-2xx/10"
+              title={`Download as ${format.toUpperCase()}`}
+            >
+              <Download size={12} /> {format.toUpperCase()}
+            </button>
           </>
         )}
 

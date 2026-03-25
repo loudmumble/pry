@@ -2413,7 +2413,7 @@ func (a *App) ReportGenerate(title, author, target string, format string) (strin
 
 // ReportGenerateEx generates a report with extended options.
 // configJSON is a JSON object with fields: title, author, target, description,
-// includeEvidence, includeRequests, severityFilter (array of strings).
+// include_evidence, include_requests, severity_filter (array of strings).
 func (a *App) ReportGenerateEx(configJSON string, format string) (string, error) {
 	a.trackerMu.Lock()
 	defer a.trackerMu.Unlock()

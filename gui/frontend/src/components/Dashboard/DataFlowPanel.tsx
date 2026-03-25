@@ -232,8 +232,9 @@ export function DataFlowPanel() {
       const detail = typeof result?.detail === 'string' ? result.detail : undefined
       const error = typeof result?.error === 'string' ? result.error : (connected ? undefined : 'Not configured')
       updateService('sysreptor', { connected, loading: false, detail, error })
-    }).catch(() => {
-      updateService('sysreptor', { connected: false, loading: false, error: 'Not configured' })
+    }).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      updateService('sysreptor', { connected: false, loading: false, error: msg.includes('not available') ? 'Not configured' : msg })
     })
 
     setLastRefresh(new Date())
