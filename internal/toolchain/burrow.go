@@ -3,13 +3,37 @@ package toolchain
 import "fmt"
 
 // BurrowStatus returns the current status from the Burrow REST API.
+// Calls GET /api/sessions and wraps the result in a status object.
+// If Burrow is unreachable or returns non-JSON, reports the error clearly.
 func BurrowStatus(apiURL string) (map[string]interface{}, error) {
 	url := trimURL(apiURL) + "/api/sessions"
-	var result map[string]interface{}
-	if err := apiGet(url, &result); err != nil {
+
+	// The sessions endpoint returns a JSON array, not an object
+	var sessions []map[string]interface{}
+	if err := apiGet(url, &sessions); err != nil {
 		return nil, fmt.Errorf("burrow status: %w (is Burrow running at %s?)", err, apiURL)
 	}
-	return result, nil
+
+	// Build a status summary
+	active := 0
+	totalTunnels := 0
+	for _, s := range sessions {
+		if isActive, ok := s["active"].(bool); ok && isActive {
+			active++
+		}
+		if tc, ok := s["tunnel_count"].(float64); ok {
+			totalTunnels += int(tc)
+		}
+	}
+
+	return map[string]interface{}{
+		"connected":     true,
+		"sessions":      len(sessions),
+		"active":        active,
+		"tunnels":       totalTunnels,
+		"session_list":  sessions,
+		"api_url":       apiURL,
+	}, nil
 }
 
 // BurrowCreateSOCKS creates a SOCKS5 listener via the Burrow API.
