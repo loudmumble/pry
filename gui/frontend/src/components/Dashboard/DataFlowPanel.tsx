@@ -151,6 +151,8 @@ export function DataFlowPanel() {
   const [config, setConfig] = useState<ToolchainConfig>(DEFAULT_CONFIG)
   const [configSaving, setConfigSaving] = useState(false)
   const [autoInvestigate, setAutoInvestigate] = useState('')
+  const [sysReptorConfig, setSysReptorConfig] = useState({ enabled: false, base_url: '', api_token: '', project_id: '' })
+  const [sysReptorSaving, setSysReptorSaving] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const eventIdCounter = useRef(0)
 
@@ -171,6 +173,10 @@ export function DataFlowPanel() {
 
     callWails<string>('GetAutoInvestigateSeverity').then((sev) => {
       if (sev) setAutoInvestigate(sev)
+    }).catch(() => {})
+
+    callWails<{ enabled: boolean; base_url: string; api_token: string; project_id: string }>('GetSysReptorConfig').then((cfg) => {
+      if (cfg) setSysReptorConfig(cfg)
     }).catch(() => {})
   }, [])
 
@@ -220,11 +226,14 @@ export function DataFlowPanel() {
       })
     })
 
-    // SysReptor
-    checkService('SysReptorGetProjectTypes').then((r) => {
-      updateService('sysreptor', { connected: r.ok, loading: false, detail: r.ok ? r.detail : undefined, error: r.error || 'Not yet integrated' })
+    // SysReptor — uses dedicated health check method
+    callWails<Record<string, unknown>>('SysReptorHealthCheck').then((result) => {
+      const connected = result?.connected === true
+      const detail = typeof result?.detail === 'string' ? result.detail : undefined
+      const error = typeof result?.error === 'string' ? result.error : (connected ? undefined : 'Not configured')
+      updateService('sysreptor', { connected, loading: false, detail, error })
     }).catch(() => {
-      updateService('sysreptor', { connected: false, loading: false, error: 'Not yet integrated' })
+      updateService('sysreptor', { connected: false, loading: false, error: 'Not configured' })
     })
 
     setLastRefresh(new Date())
@@ -347,7 +356,56 @@ export function DataFlowPanel() {
                 className="burp-input w-full text-xs px-2 py-1" placeholder="default" />
             </div>
           </div>
-          <p className="text-[9px] text-burp-text-muted">Set remote URLs for services running on other machines. Saved to ~/.pry/toolchain.json.</p>
+
+          {/* SysReptor config */}
+          <div className="mt-3 pt-3 border-t border-burp-border">
+            <div className="flex items-center gap-2 mb-2">
+              <FileText size={12} className="text-burp-accent" />
+              <span className="text-xs font-semibold text-burp-text-bright">SysReptor</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="col-span-2">
+                <label className="block text-[10px] text-burp-text-muted mb-0.5">Base URL</label>
+                <input value={sysReptorConfig.base_url}
+                  onChange={(e) => setSysReptorConfig({ ...sysReptorConfig, base_url: e.target.value })}
+                  className="burp-input w-full text-xs px-2 py-1" placeholder="https://sysreptor.local/api/v1" />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[10px] text-burp-text-muted mb-0.5">API Token</label>
+                <input type="password" value={sysReptorConfig.api_token}
+                  onChange={(e) => setSysReptorConfig({ ...sysReptorConfig, api_token: e.target.value })}
+                  className="burp-input w-full text-xs px-2 py-1" placeholder="sysreptor-api-token" />
+              </div>
+              <div>
+                <label className="block text-[10px] text-burp-text-muted mb-0.5">Project ID</label>
+                <input value={sysReptorConfig.project_id}
+                  onChange={(e) => setSysReptorConfig({ ...sysReptorConfig, project_id: e.target.value })}
+                  className="burp-input w-full text-xs px-2 py-1 font-mono" placeholder="uuid" />
+              </div>
+              <div className="flex items-end">
+                <button
+                  disabled={sysReptorSaving}
+                  onClick={async () => {
+                    setSysReptorSaving(true)
+                    try {
+                      await callWails('SetSysReptorConfig', sysReptorConfig)
+                      addEvent('SysReptor config saved', 'sysreptor', 'config')
+                      refreshStatuses()
+                    } catch (err) {
+                      addEvent(`SysReptor config save failed: ${err instanceof Error ? err.message : String(err)}`, 'sysreptor', 'error')
+                    } finally {
+                      setSysReptorSaving(false)
+                    }
+                  }}
+                  className="burp-btn-accent text-xs py-1 w-full disabled:opacity-60"
+                >
+                  {sysReptorSaving ? 'Saving...' : 'Save SysReptor'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[9px] text-burp-text-muted mt-3">Set remote URLs for services running on other machines. Saved to ~/.pry/toolchain.json.</p>
         </div>
       )}
 
@@ -395,6 +453,19 @@ export function DataFlowPanel() {
                 setConfig(updated)
                 callWails('SetToolchainConfig', updated).then(() => {
                   addEvent(updated.agora.enabled ? 'Agora auto-register enabled' : 'Agora auto-register disabled', 'agora', 'config')
+                }).catch(() => {})
+              }}
+            />
+            <SyncToggle
+              label="Auto-push findings to SysReptor"
+              description="Scanner findings forwarded to SysReptor project"
+              enabled={sysReptorConfig.enabled}
+              onChange={() => {
+                const updated = { ...sysReptorConfig, enabled: !sysReptorConfig.enabled }
+                setSysReptorConfig(updated)
+                callWails('SetSysReptorConfig', updated).then(() => {
+                  addEvent(updated.enabled ? 'SysReptor auto-push enabled' : 'SysReptor auto-push disabled', 'sysreptor', 'config')
+                  refreshStatuses()
                 }).catch(() => {})
               }}
             />

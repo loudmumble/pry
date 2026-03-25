@@ -3694,6 +3694,50 @@ func (a *App) PushFindingToSysReptor(findingJSON string, aiAnalysis string) erro
 	return nil
 }
 
+// SysReptorHealthCheck tests connectivity to the SysReptor API and returns status info.
+func (a *App) SysReptorHealthCheck() (map[string]interface{}, error) {
+	cfg := a.sysReptorConfig
+	if !cfg.Enabled {
+		return map[string]interface{}{"connected": false, "error": "SysReptor is disabled"}, nil
+	}
+	if cfg.BaseURL == "" || cfg.APIToken == "" {
+		return map[string]interface{}{"connected": false, "error": "Missing base URL or API token"}, nil
+	}
+
+	// Try to list project types as a connectivity test
+	apiURL := strings.TrimRight(cfg.BaseURL, "/") + "/pentestprojects/"
+	req, err := http.NewRequest("GET", apiURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return map[string]interface{}{"connected": false, "error": fmt.Sprintf("Connection failed: %v", err)}, nil
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return map[string]interface{}{"connected": false, "error": "Authentication failed (check API token)"}, nil
+	}
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		result := map[string]interface{}{
+			"connected":  true,
+			"project_id": cfg.ProjectID,
+			"base_url":   cfg.BaseURL,
+		}
+		if cfg.ProjectID != "" {
+			result["detail"] = "Project: " + cfg.ProjectID
+		}
+		return result, nil
+	}
+
+	return map[string]interface{}{"connected": false, "error": fmt.Sprintf("API returned %d", resp.StatusCode)}, nil
+}
+
 // maybeSidekickPush auto-pushes a scanner finding to Sidekick if the integration is enabled.
 func (a *App) maybeSidekickPush(f scanner.Finding) {
 	if !a.toolchainConfig.Sidekick.Enabled {
