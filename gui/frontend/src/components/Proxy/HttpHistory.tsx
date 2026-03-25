@@ -117,7 +117,7 @@ interface ContextMenuState {
 export function HttpHistory() {
   const { history, selectedEntry, setSelectedEntry, filter, setFilter, searchHistory, clearHistory, annotations } = useProxyStore()
   const { addTab } = useRepeaterStore()
-  const { setTemplate } = useIntruderStore()
+  const { setTemplateFromRequest } = useIntruderStore()
   const { includeRules } = useScopeStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
@@ -501,7 +501,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                     </button>
                     <button
                       onClick={() => {
-                        setTemplate(getEntryRawRequest(selectedEntry))
+                        setTemplateFromRequest(getEntryRawRequest(selectedEntry))
                         useNavigationStore.getState().highlightTool('intruder')
                       }}
                       className="burp-btn text-xs py-0.5 flex items-center gap-1"
