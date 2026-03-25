@@ -2411,6 +2411,69 @@ func (a *App) ReportGenerate(title, author, target string, format string) (strin
 	return string(output), nil
 }
 
+// ReportGenerateEx generates a report with extended options.
+// configJSON is a JSON object with fields: title, author, target, description,
+// includeEvidence, includeRequests, severityFilter (array of strings).
+func (a *App) ReportGenerateEx(configJSON string, format string) (string, error) {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+
+	if a.tracker == nil {
+		return "", fmt.Errorf("no tracker open — import findings first")
+	}
+
+	var cfg report.ReportConfig
+	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
+		return "", fmt.Errorf("invalid config: %w", err)
+	}
+
+	filter := tracker.IssueFilter{}
+	// If severity filter is provided, filter issues after retrieval (IssueFilter.Severity is a single string)
+	_ = cfg.SeverityFilter // used in post-filter below
+
+	allIssues, err := a.tracker.ListIssues(filter, 10000, 0)
+	if err != nil {
+		return "", err
+	}
+
+	// Post-filter by severity if specified
+	issues := allIssues
+	if len(cfg.SeverityFilter) > 0 {
+		allowed := make(map[string]bool, len(cfg.SeverityFilter))
+		for _, s := range cfg.SeverityFilter {
+			allowed[strings.ToLower(s)] = true
+		}
+		filtered := make([]tracker.Issue, 0, len(allIssues))
+		for _, iss := range allIssues {
+			if allowed[strings.ToLower(iss.Severity)] {
+				filtered = append(filtered, iss)
+			}
+		}
+		issues = filtered
+	}
+
+	data := report.ReportData{
+		Config:     cfg,
+		Issues:     issues,
+		ScanDate:   time.Now(),
+		Statistics: report.ComputeStats(issues),
+	}
+
+	var output []byte
+	switch format {
+	case "json":
+		output, err = report.GenerateJSON(data)
+	case "csv":
+		output, err = report.GenerateCSV(issues)
+	default:
+		output, err = report.GenerateHTML(data)
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(output), nil
+}
+
 // ========== WEBSOCKET ==========
 
 func (a *App) WSSetInterceptEnabled(enabled bool) {

@@ -3,13 +3,19 @@ import { isWailsReady } from './wailsEnv'
 
 export type ReportFormat = 'html' | 'json' | 'csv'
 
+export interface ReportConfig {
+  title: string
+  author: string
+  target: string
+  description: string
+  include_evidence: boolean
+  include_requests: boolean
+  severity_filter: string[]
+}
+
 interface ReportGoApp {
-  ReportGenerate?: (
-    title: string,
-    author: string,
-    target: string,
-    format: string
-  ) => Promise<string>
+  ReportGenerate?: (title: string, author: string, target: string, format: string) => Promise<string>
+  ReportGenerateEx?: (configJSON: string, format: string) => Promise<string>
 }
 
 function getGoApp(): ReportGoApp {
@@ -27,6 +33,7 @@ interface ReportStore {
   setFormat: (format: ReportFormat) => void
   clearReport: () => void
   generateReport: (title: string, author: string, target: string, format: ReportFormat) => Promise<void>
+  generateReportEx: (config: ReportConfig, format: ReportFormat) => Promise<void>
 }
 
 export const useReportStore = create<ReportStore>((set) => ({
@@ -49,6 +56,25 @@ export const useReportStore = create<ReportStore>((set) => ({
       }
       const content = await app.ReportGenerate(title, author, target, format)
       set({ reportContent: content, format, loading: false })
+    } catch (e) {
+      set({ error: String(e), loading: false })
+    }
+  },
+
+  generateReportEx: async (config, format) => {
+    if (!isWailsReady()) return
+    try {
+      set({ loading: true, error: null, reportContent: null })
+      const app = getGoApp()
+      if (app.ReportGenerateEx) {
+        const content = await app.ReportGenerateEx(JSON.stringify(config), format)
+        set({ reportContent: content, format, loading: false })
+      } else if (app.ReportGenerate) {
+        const content = await app.ReportGenerate(config.title, config.author, config.target, format)
+        set({ reportContent: content, format, loading: false })
+      } else {
+        set({ error: 'Report generation not available', loading: false })
+      }
     } catch (e) {
       set({ error: String(e), loading: false })
     }
