@@ -59,6 +59,7 @@ type IntruderConfig struct {
 	PayloadFiles []string            `json:"payload_files,omitempty"`
 	AttackType   AttackType          `json:"attack_type"`
 	Concurrency  int                 `json:"concurrency"`
+	Scheme       string              `json:"scheme,omitempty"`
 	Processor    *PayloadProcessor   `json:"processor,omitempty"`
 	Processors   []*PayloadProcessor `json:"processors,omitempty"`
 	Generator    PayloadGenerator    `json:"-"`
@@ -590,7 +591,10 @@ func generateClusterBombMulti(positions []IntruderPosition, payloadSets [][]stri
 }
 
 // ParseHTTPTemplate parses a raw HTTP template into method, URL, headers, body.
-func ParseHTTPTemplate(template string) (method, rawURL string, headers map[string]string, body string) {
+// An optional defaultScheme ("http" or "https") controls the scheme when the
+// request line contains a relative path. If empty, the scheme is inferred from
+// the Host header port (443 → https, everything else → http).
+func ParseHTTPTemplate(template string, defaultScheme ...string) (method, rawURL string, headers map[string]string, body string) {
 	// Remove markers
 	clean := strings.ReplaceAll(template, "§", "")
 	lines := strings.Split(clean, "\n")
@@ -640,7 +644,17 @@ func ParseHTTPTemplate(template string) (method, rawURL string, headers map[stri
 	if strings.HasPrefix(urlPath, "http") {
 		rawURL = urlPath
 	} else {
-		rawURL = fmt.Sprintf("https://%s%s", host, urlPath)
+		scheme := ""
+		if len(defaultScheme) > 0 && defaultScheme[0] != "" {
+			scheme = defaultScheme[0]
+		} else {
+			// Infer from host port: 443 → https, otherwise http
+			scheme = "http"
+			if strings.HasSuffix(host, ":443") {
+				scheme = "https"
+			}
+		}
+		rawURL = fmt.Sprintf("%s://%s%s", scheme, host, urlPath)
 	}
 
 	return method, rawURL, headers, body
@@ -750,7 +764,7 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 				mu.Unlock()
 
 				filled := FillTemplate(tmpl, positions, c.Values)
-				method, urlStr, headers, body := ParseHTTPTemplate(filled)
+				method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
 
 				start := time.Now()
 				rr := RepeatRequest{

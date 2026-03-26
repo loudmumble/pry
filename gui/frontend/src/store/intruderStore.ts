@@ -80,6 +80,7 @@ export interface PayloadSet {
 
 interface IntruderStore {
   template: string
+  scheme: 'http' | 'https'
   payloadSets: PayloadSet[]
   activePayloadSetIndex: number
   attackType: 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
@@ -103,8 +104,9 @@ interface IntruderStore {
   activeTab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo'
 
   setTemplate: (template: string) => void
+  setScheme: (scheme: 'http' | 'https') => void
   /** Set template from an external request (e.g., "Send to Intruder") and auto-detect positions. */
-  setTemplateFromRequest: (rawRequest: string) => void
+  setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => void
   setAttackType: (type: IntruderStore['attackType']) => void
   setConcurrency: (n: number) => void
   setThrottleMs: (ms: number) => void
@@ -381,6 +383,7 @@ const DEFAULT_TEMPLATE = [
 
 export const useIntruderStore = create<IntruderStore>((set, get) => ({
   template: DEFAULT_TEMPLATE,
+  scheme: 'https',
   payloadSets: [defaultPayloadSet()],
   activePayloadSetIndex: 0,
   attackType: 'sniper',
@@ -404,7 +407,8 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   activeTab: 'positions',
 
   setTemplate: (template) => set({ template }),
-  setTemplateFromRequest: (rawRequest) => {
+  setScheme: (scheme) => set({ scheme }),
+  setTemplateFromRequest: (rawRequest, scheme) => {
     // Mark injectable parameters automatically using heuristics:
     // query params, POST body params, cookie values, common header values.
     const marked = autoMarkPositions(rawRequest)
@@ -413,7 +417,9 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     const needed = Math.max(1, count)
     const sets = [...state.payloadSets]
     while (sets.length < needed) sets.push(defaultPayloadSet())
-    set({ template: marked, payloadSets: sets.slice(0, needed), activePayloadSetIndex: 0 })
+    const update: Partial<IntruderStore> = { template: marked, payloadSets: sets.slice(0, needed), activePayloadSetIndex: 0 }
+    if (scheme) update.scheme = scheme
+    set(update as IntruderStore)
   },
   setAttackType: (type) => set({ attackType: type }),
   setConcurrency: (n) => set({ concurrency: n }),
@@ -537,6 +543,9 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     if (allExtracts.length > 0) {
       Object.assign(cfg, { grep_extracts: allExtracts })
     }
+    if (state.scheme) {
+      Object.assign(cfg, { scheme: state.scheme })
+    }
 
     try {
       set({ isRunning: true, results: [], progress: 0, total: totalPayloads, error: null, activeTab: 'results' })
@@ -563,6 +572,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     const state = get()
     const config = {
       template: state.template,
+      scheme: state.scheme,
       attackType: state.attackType,
       payloadSets: state.payloadSets,
       grepMatch: state.grepMatch,
@@ -583,6 +593,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   loadAttack: (name) => {
     type SavedConfig = {
       template?: string
+      scheme?: 'http' | 'https'
       attackType?: IntruderStore['attackType']
       payloadSets?: PayloadSet[]
       grepMatch?: string
@@ -601,6 +612,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     if (!cfg) return
     set({
       ...(cfg.template !== undefined && { template: cfg.template }),
+      ...(cfg.scheme !== undefined && { scheme: cfg.scheme }),
       ...(cfg.attackType !== undefined && { attackType: cfg.attackType }),
       ...(cfg.payloadSets !== undefined && { payloadSets: cfg.payloadSets }),
       ...(cfg.grepMatch !== undefined && { grepMatch: cfg.grepMatch }),

@@ -201,7 +201,8 @@ export function Intercept() {
     if (!item) return []
 
     const raw = editedRequest || getRawRequest(item)
-    const parsed = parseRawRequest(raw, item.entry ? `http://${item.entry.host}${item.entry.path}` : undefined)
+    const entryScheme = item.entry?.protocol === 'HTTPS' ? 'https' : 'http'
+    const parsed = parseRawRequest(raw, item.entry ? `${entryScheme}://${item.entry.host}${item.entry.path}` : undefined)
 
     const baseItems: ContextMenuItem[] = [
       ...clipboardSection(),

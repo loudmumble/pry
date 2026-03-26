@@ -108,10 +108,9 @@ export function ReportTool() {
     await generateReportEx(config, selectedFormat)
   }
 
-  const handleDownload = (fmt?: ReportFormat) => {
+  const handleDownload = () => {
     if (!reportContent) return
-    const targetFmt = fmt ?? format
-    const fmtOpt = FORMAT_OPTIONS.find(f => f.value === targetFmt) ?? FORMAT_OPTIONS[0]
+    const fmtOpt = FORMAT_OPTIONS.find(f => f.value === format) ?? FORMAT_OPTIONS[0]
     const blob = new Blob([reportContent], { type: fmtOpt.mime })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

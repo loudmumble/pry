@@ -180,6 +180,7 @@ export function copyAsSubmenu(
 export function sendToSection(rawRequest: string, url: string, method: string): ContextMenuItem[] {
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
+  const scheme: 'http' | 'https' = url.startsWith('https://') ? 'https' : 'http'
   return [
     {
       label: 'Send to Repeater',
@@ -194,7 +195,7 @@ export function sendToSection(rawRequest: string, url: string, method: string): 
       label: 'Send to Intruder',
       icon: <ExternalLink size={12} />,
       action: () => {
-        useIntruderStore.getState().setTemplateFromRequest(rawRequest)
+        useIntruderStore.getState().setTemplateFromRequest(rawRequest, scheme)
         highlight('intruder')
         toast('Sent to Intruder — positions auto-marked', 'success')
       },

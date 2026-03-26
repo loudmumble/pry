@@ -130,8 +130,8 @@ func TestParseHTTPTemplate(t *testing.T) {
 	if method != "GET" {
 		t.Errorf("expected GET, got %s", method)
 	}
-	if rawURL != "https://example.com/api/test" {
-		t.Errorf("expected https://example.com/api/test, got %s", rawURL)
+	if rawURL != "http://example.com/api/test" {
+		t.Errorf("expected http://example.com/api/test, got %s", rawURL)
 	}
 	if headers["host"] != "example.com" {
 		t.Errorf("expected host example.com, got %s", headers["host"])

@@ -34,22 +34,22 @@ const attackTypes: { id: AttackType; name: string; description: string }[] = [
 ]
 
 export function Positions() {
-  const { template, setTemplate, attackType, setAttackType, startAttack, setActiveTab, syncPayloadSetCount } = useIntruderStore()
+  const { template, scheme, setTemplate, attackType, setAttackType, startAttack, setActiveTab, syncPayloadSetCount } = useIntruderStore()
   const editorSelectionRef = useRef<{ start: number; end: number } | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [rightTab, setRightTab] = useState<'type' | 'inspector'>('type')
 
   const parsedRequest = useMemo(() => {
-    const p = parseRawRequest(template)
-    const url = p.url || extractUrlFromRaw(template)
+    const p = parseRawRequest(template, undefined, scheme)
+    const url = p.url || extractUrlFromRaw(template, scheme)
     const headers: Record<string, string[]> = {}
     for (const [k, v] of Object.entries(p.headers || {})) headers[k] = [v as string]
     return { method: p.method || 'GET', url, headers, body: p.body || '' }
-  }, [template])
+  }, [template, scheme])
 
   const getEditorContextItems = useCallback((): ContextMenuItem[] => {
-    const parsed = parseRawRequest(template)
-    const url = parsed.url || extractUrlFromRaw(template)
+    const parsed = parseRawRequest(template, undefined, scheme)
+    const url = parsed.url || extractUrlFromRaw(template, scheme)
 
     return [
       ...clipboardSection(),

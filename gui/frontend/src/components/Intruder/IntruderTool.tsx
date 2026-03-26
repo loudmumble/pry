@@ -10,7 +10,7 @@ import { TurboIntruder } from './TurboIntruder'
 // ─── TargetBar ───────────────────────────────────────────────────────────────
 
 function TargetBar() {
-  const { template, attackType, isRunning, results, total } = useIntruderStore()
+  const { template, scheme, attackType, isRunning, results, total } = useIntruderStore()
 
   const hostMatch = template.match(/Host:\s*([^\r\n:]+)(?::(\d+))?/i)
   const methodMatch = template.match(/^(\S+)\s+(\S+)/m)
@@ -20,9 +20,9 @@ function TargetBar() {
   const path = methodMatch?.[2] || '/'
   const positions = (template.match(/§/g) || []).length / 2
 
-  const isHttps = template.includes(':443') || path.startsWith('https://')
+  const isHttps = scheme === 'https'
   const port = portFromHost ?? (isHttps ? 443 : 80)
-  const proto = isHttps ? 'https' : 'http'
+  const proto = scheme
 
   const methodColors: Record<string, string> = {
     GET: 'text-burp-method-get', POST: 'text-burp-method-post',

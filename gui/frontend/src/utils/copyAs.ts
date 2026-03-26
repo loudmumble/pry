@@ -11,7 +11,7 @@ interface CopyParams {
 }
 
 /** Parse raw HTTP request into structured CopyParams */
-export function parseRawRequest(raw: string, fallbackUrl?: string): CopyParams {
+export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackScheme?: string): CopyParams {
   const lines = raw.split(/\r?\n/)
   const firstLine = lines[0] || ''
   const parts = firstLine.split(' ')
@@ -39,7 +39,7 @@ export function parseRawRequest(raw: string, fallbackUrl?: string): CopyParams {
   }
 
   const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
-  const url = fallbackUrl || (host ? `http://${host}${path}` : path)
+  const url = fallbackUrl || (host ? `${fallbackScheme ?? 'http'}://${host}${path}` : path)
 
   return { method, url, headers, body }
 }
@@ -166,12 +166,13 @@ export function writeClipboard(text: string): void {
 }
 
 /** Extract URL from a raw request string */
-export function extractUrlFromRaw(raw: string): string {
+export function extractUrlFromRaw(raw: string, scheme?: string): string {
   const match = raw.match(/(?:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(\S+)/)
   const path = match?.[1] || '/'
   const hostMatch = raw.match(/^Host:\s*(.+)$/im)
   const host = hostMatch?.[1]?.trim() || ''
-  return host ? `http://${host}${path}` : path
+  const proto = scheme || (host.endsWith(':443') ? 'https' : 'http')
+  return host ? `${proto}://${host}${path}` : path
 }
 
 /** Change HTTP method in a raw request string */

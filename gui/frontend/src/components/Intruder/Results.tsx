@@ -22,7 +22,7 @@ import {
 } from '../../utils/contextMenuItems'
 
 export function Results() {
-  const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId } =
+  const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId, scheme } =
     useIntruderStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
@@ -53,8 +53,8 @@ export function Results() {
   }
 
   const getResultContextItems = (result: IntruderResult): ContextMenuItem[] => {
-    const parsed = result.request ? parseRawRequest(result.request) : null
-    const url = result.request ? extractUrlFromRaw(result.request) : ''
+    const parsed = result.request ? parseRawRequest(result.request, undefined, scheme) : null
+    const url = result.request ? extractUrlFromRaw(result.request, scheme) : ''
     const method = parsed?.method || 'GET'
     const rawReq = result.request || ''
 

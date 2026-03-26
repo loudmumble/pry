@@ -501,7 +501,10 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                     </button>
                     <button
                       onClick={() => {
-                        setTemplateFromRequest(getEntryRawRequest(selectedEntry))
+                        setTemplateFromRequest(
+                          getEntryRawRequest(selectedEntry),
+                          selectedEntry.protocol === 'HTTPS' ? 'https' : 'http',
+                        )
                         useNavigationStore.getState().highlightTool('intruder')
                       }}
                       className="burp-btn text-xs py-0.5 flex items-center gap-1"
