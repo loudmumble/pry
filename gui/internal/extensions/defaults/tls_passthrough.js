@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "TLS Passthrough",
     extensionDescription: "Detects TLS/certificate issues: mixed content, HSTS, certificate transparency, and transport security problems",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenFindings = {};

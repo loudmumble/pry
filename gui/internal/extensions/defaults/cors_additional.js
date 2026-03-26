@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "CORS Additional",
     extensionDescription: "Advanced CORS misconfiguration detection including null origin, regex bypass, subdomain wildcards, and pre-flight cache poisoning",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

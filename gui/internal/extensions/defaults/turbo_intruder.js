@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Turbo Intruder",
     extensionDescription: "Detects race condition opportunities by identifying state-changing endpoints and rate limiting patterns",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

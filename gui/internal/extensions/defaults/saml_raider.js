@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "SAML Raider",
     extensionDescription: "Detects SAML assertions in requests and responses, decodes them, and checks for signature validation weaknesses",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

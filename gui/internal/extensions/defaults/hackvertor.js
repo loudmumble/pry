@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "Hackvertor",
     extensionDescription: "Detects encoding patterns in requests/responses and suggests encoding chain transformations for testing",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenFindings = {};

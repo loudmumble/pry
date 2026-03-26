@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Server Version Reporter",
     extensionDescription: "Extracts server and technology version information from headers and response bodies for fingerprinting",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

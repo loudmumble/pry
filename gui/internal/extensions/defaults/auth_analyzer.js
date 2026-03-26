@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "Auth Analyzer",
     extensionDescription: "Analyzes authentication mechanisms: login forms, OAuth, JWT, API keys, session cookies, CSRF tokens",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenFindings = {};

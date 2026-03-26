@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "403 Bypasser",
     extensionDescription: "Suggests access control bypass techniques for 403/401 responses: header injection, path manipulation, method override",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenPaths = {};

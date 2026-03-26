@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Param Classifier",
     extensionDescription: "HUNT-style classification of interesting HTTP parameters by vulnerability category",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var paramCategories = {

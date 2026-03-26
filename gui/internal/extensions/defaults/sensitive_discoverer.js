@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Sensitive Discoverer",
     extensionDescription: "Comprehensive detection of secrets, credentials, API keys, private keys, and sensitive data in HTTP responses",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var credentialPatterns = [

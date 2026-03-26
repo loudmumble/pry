@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "OAuth Scanner",
     extensionDescription: "Detects OAuth authorization flows and checks for security misconfigurations including missing state and open redirect",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Agartha",
     extensionDescription: "Generates advanced LFI and RCE payloads for discovered parameters including PHP wrappers, OGNL, and command injection",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var lfiPayloads = [

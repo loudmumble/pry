@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "Reshaper",
     extensionDescription: "Detects common request/response patterns and suggests modifications for security testing",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenFindings = {};

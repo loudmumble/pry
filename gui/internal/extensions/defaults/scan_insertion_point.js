@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Scan Insertion Point",
     extensionDescription: "Identifies custom injection points by finding reflected parameters, JSON body values, cookies, and headers in responses",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

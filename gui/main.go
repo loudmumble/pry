@@ -27,7 +27,7 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:     "Proteus",
+		Title:     "Pry",
 		Width:     1600,
 		Height:    1000,
 		MinWidth:  1200,

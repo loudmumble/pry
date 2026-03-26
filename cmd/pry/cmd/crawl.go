@@ -162,7 +162,7 @@ func init() {
 	crawlCmd.Flags().StringSliceVar(&crawlScope, "scope", nil, "Regex scope patterns (repeatable)")
 	crawlCmd.Flags().StringSliceVar(&crawlExclude, "exclude", nil, "Regex exclude patterns (repeatable)")
 	crawlCmd.Flags().BoolVar(&crawlRespectRobots, "respect-robots", false, "Honour robots.txt rules")
-	crawlCmd.Flags().StringVar(&crawlUserAgent, "user-agent", "Proteus-Crawler/1.0", "Custom User-Agent string")
+	crawlCmd.Flags().StringVar(&crawlUserAgent, "user-agent", "Pry-Crawler/1.0", "Custom User-Agent string")
 	crawlCmd.Flags().BoolVar(&crawlJSON, "json", false, "Output results as JSON lines")
 	crawlCmd.Flags().BoolVar(&crawlFollowRedirects, "follow-redirects", true, "Follow HTTP redirects")
 	crawlCmd.Flags().IntVar(&crawlMaxRedirects, "max-redirects", 10, "Maximum redirect hops")

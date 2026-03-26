@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Content Type Converter",
     extensionDescription: "Detects request content types and identifies conversion opportunities for security testing",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenUrls = {};

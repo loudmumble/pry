@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Request Smuggler",
     extensionDescription: "Detects HTTP request smuggling indicators including TE/CL conflicts, TE.CL and CL.TE patterns, and HTTP/2 downgrade opportunities",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

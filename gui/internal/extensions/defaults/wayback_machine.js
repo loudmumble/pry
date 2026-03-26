@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Wayback Machine",
     extensionDescription: "Generates Wayback Machine archive URLs for discovered hosts to check historical content",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenHosts = {};

@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Retire Extended",
     extensionDescription: "Extended detection of vulnerable JavaScript libraries including Vue.js, Ember, Backbone, Handlebars, D3, Socket.io, Axios, and more",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var vulnerableLibs = [

@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "NGINX/IIS Traversal",
     extensionDescription: "Detects server-specific path traversal patterns: NGINX alias, IIS short names, Tomcat path params, Apache rewrite bypass",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenPaths = {};

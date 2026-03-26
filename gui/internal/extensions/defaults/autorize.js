@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "Autorize",
     extensionDescription: "Detects authorization patterns: auth headers, privileged endpoints, IDOR-susceptible parameters for auth testing",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenFindings = {};

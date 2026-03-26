@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "WAF Detect",
     extensionDescription: "Fingerprints WAF products from response headers and bodies: Cloudflare, AWS WAF, Akamai, Imperva, ModSecurity, and more",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var detectedWafs = {};

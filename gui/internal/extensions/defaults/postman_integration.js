@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Postman Integration",
     extensionDescription: "Formats proxied requests into Postman Collection v2.1 JSON for copy-paste import",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var requestCount = 0;

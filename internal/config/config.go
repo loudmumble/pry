@@ -1,4 +1,4 @@
-// Package config holds build-time configuration for Proteus.
+// Package config holds build-time configuration for Pry.
 package config
 
 // Version is set via -ldflags at build time.

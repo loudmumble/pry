@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Param Miner",
     extensionDescription: "Discovers hidden parameters by detecting common hidden headers, query parameters, and cache key manipulation opportunities",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

@@ -69,7 +69,7 @@ auto-dropping out-of-scope traffic.`,
 			return fmt.Errorf("failed to start proxy: %w", err)
 		}
 
-		fmt.Fprintf(cmd.OutOrStdout(), "Proteus intercept proxy on %s (intercept=on)\n", p.ListenAddr())
+		fmt.Fprintf(cmd.OutOrStdout(), "Pry intercept proxy on %s (intercept=on)\n", p.ListenAddr())
 
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Collaborator Everywhere",
     extensionDescription: "Injects unique OOB identifiers into HTTP headers to detect SSRF, blind injection, and backend interactions",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var injectCounter = 0;
@@ -44,11 +44,11 @@ callbacks.addProxyListener({
             } else if (header === "X-Original-URL" || header === "X-Rewrite-URL") {
                 payload = "/" + id;
             } else if (header === "Referer") {
-                payload = "https://" + id + ".ref.proteus.local/" + helpers.urlEncode(req.path || "/");
+                payload = "https://" + id + ".ref.pry.local/" + helpers.urlEncode(req.path || "/");
             } else if (header === "Origin") {
-                payload = "https://" + id + ".origin.proteus.local";
+                payload = "https://" + id + ".origin.pry.local";
             } else if (header === "X-Forwarded-Host") {
-                payload = id + ".fwd.proteus.local";
+                payload = id + ".fwd.pry.local";
             } else {
                 payload = id;
             }

@@ -124,7 +124,7 @@ func printProxyBanner(cmd *cobra.Command, listenAddr, caDir string, hasUpstreamC
 	w := cmd.OutOrStdout()
 	c := func(color, text string) string { return output.ColorWrap(color, text) }
 
-	title := fmt.Sprintf("PROTEUS v%s — Security Proxy", config.Version)
+	title := fmt.Sprintf("PRY v%s — Security Proxy", config.Version)
 	boxWidth := len(title) + 6
 	if boxWidth < 40 {
 		boxWidth = 40

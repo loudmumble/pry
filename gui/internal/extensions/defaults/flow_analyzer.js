@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Flow Analyzer",
     extensionDescription: "Tracks request/response flow patterns including redirect chains, authentication flows, and API call sequences",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

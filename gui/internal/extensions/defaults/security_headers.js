@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Security Headers",
     extensionDescription: "Analyzes HTTP responses for missing or misconfigured security headers",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

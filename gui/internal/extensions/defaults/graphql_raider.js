@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "GraphQL Raider",
     extensionDescription: "Extended GraphQL security analysis including query complexity limits, field suggestions, alias batching bypass, and mutation discovery",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

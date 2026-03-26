@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "IP Rotate",
     extensionDescription: "Detects IP-based rate limiting and access control by tracking response code changes per endpoint",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "ViewState Editor",
     extensionDescription: "Detects and analyzes .NET ViewState: base64 decode, MAC validation check, structure analysis",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenViewStates = {};

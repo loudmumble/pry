@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: ".NET Beautifier",
     extensionDescription: "Detects .NET-specific patterns: error pages, stack traces, session cookies, ELMAH, trace.axd endpoints",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenFindings = {};

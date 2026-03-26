@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "GAP Param Discovery",
     extensionDescription: "Extracts all parameters from HTTP responses including form fields, JSON keys, URL params, and path segments",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var hostParams = {};

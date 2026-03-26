@@ -26,7 +26,7 @@ var macroCmd = &cobra.Command{
 Record login flows, CSRF token acquisition, and other multi-step sequences,
 then replay them automatically to keep sessions alive.
 
-This is the Proteus equivalent of Burp Suite Pro's Session Handling Rules.`,
+This is the Pry equivalent of Burp Suite Pro's Session Handling Rules.`,
 }
 
 var macroRunCmd = &cobra.Command{

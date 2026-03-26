@@ -255,11 +255,11 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	home, _ := os.UserHomeDir()
-	proteusDir := filepath.Join(home, ".pry")
-	os.MkdirAll(proteusDir, 0755)
+	pryDir := filepath.Join(home, ".pry")
+	os.MkdirAll(pryDir, 0755)
 
 	// Initialize CA
-	ca, err := proxy.LoadOrCreateCA(proteusDir)
+	ca, err := proxy.LoadOrCreateCA(pryDir)
 	if err != nil {
 		runtime.LogErrorf(ctx, "Failed to initialize CA: %v", err)
 	} else {
@@ -294,19 +294,19 @@ func (a *App) startup(ctx context.Context) {
 	if err := a.extRegistry.LoadDefaults(); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load default extensions: %v", err)
 	}
-	extDir := filepath.Join(proteusDir, "extensions")
+	extDir := filepath.Join(pryDir, "extensions")
 	if err := a.extRegistry.LoadFromDir(extDir); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load user extensions: %v", err)
 	}
 
 	// Restore extension enablement state across restarts
-	statePath := filepath.Join(proteusDir, "extensions_state.json")
+	statePath := filepath.Join(pryDir, "extensions_state.json")
 	if err := a.extRegistry.RestoreState(statePath); err != nil {
 		runtime.LogDebugf(ctx, "No previous extension state found or failed to load: %v", err)
 	}
 
 	// Load BChecks
-	bcheckDir := filepath.Join(proteusDir, "bchecks")
+	bcheckDir := filepath.Join(pryDir, "bchecks")
 	bchecks, err := bcheck.ParseDir(bcheckDir)
 	if err != nil {
 		runtime.LogWarningf(ctx, "Failed to load bchecks: %v", err)
@@ -336,7 +336,7 @@ func (a *App) startup(ctx context.Context) {
 	// Load persisted settings
 	a.settings = a.LoadSettings()
 
-	a.domRulesPath = filepath.Join(proteusDir, "dom_rules.json")
+	a.domRulesPath = filepath.Join(pryDir, "dom_rules.json")
 	if loaded, err := dom.LoadRules(a.domRulesPath); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load DOM rules: %v", err)
 	} else if loaded != nil {
@@ -349,17 +349,17 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	a.aiRegistry = ai.NewRegistry()
-	if err := a.aiRegistry.LoadConfig(proteusDir); err != nil {
+	if err := a.aiRegistry.LoadConfig(pryDir); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load AI config: %v", err)
 	}
 	a.aiRegistry.InitProviders()
 
 	// Initialize trace logger for SFT training data collection
-	traceDir := filepath.Join(proteusDir, "traces")
+	traceDir := filepath.Join(pryDir, "traces")
 	a.aiTracer = ai.NewTraceLogger(traceDir, false) // Disabled by default; user toggles on
 
 	// Load SysReptor config
-	sysReptorPath := filepath.Join(proteusDir, "sysreptor.json")
+	sysReptorPath := filepath.Join(pryDir, "sysreptor.json")
 	if data, err := os.ReadFile(sysReptorPath); err == nil {
 		var cfg SysReptorConfig
 		if json.Unmarshal(data, &cfg) == nil {
@@ -368,7 +368,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	// Load toolchain config
-	toolchainPath := filepath.Join(proteusDir, "toolchain.json")
+	toolchainPath := filepath.Join(pryDir, "toolchain.json")
 	if data, err := os.ReadFile(toolchainPath); err == nil {
 		var cfg toolchain.ToolchainConfig
 		if json.Unmarshal(data, &cfg) == nil {
@@ -379,7 +379,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	// Load auto-investigate severity setting
-	autoInvPath := filepath.Join(proteusDir, "auto_investigate.json")
+	autoInvPath := filepath.Join(pryDir, "auto_investigate.json")
 	if data, err := os.ReadFile(autoInvPath); err == nil {
 		var saved struct {
 			Severity string `json:"severity"`
@@ -390,7 +390,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	// Auto-open tracker at default path
-	trackerPath := filepath.Join(proteusDir, "tracker.db")
+	trackerPath := filepath.Join(pryDir, "tracker.db")
 	t, err := tracker.OpenTracker(trackerPath)
 	if err != nil {
 		runtime.LogWarningf(ctx, "Failed to auto-open tracker: %v", err)
@@ -1398,7 +1398,7 @@ func (a *App) ExportReport(format string) (string, error) {
 	case "html":
 		rd := report.ReportData{
 			Config: report.ReportConfig{
-				Title:           "Proteus Security Report",
+				Title:           "Pry Security Report",
 				IncludeEvidence: true,
 			},
 			Issues:     issues,
@@ -1409,7 +1409,7 @@ func (a *App) ExportReport(format string) (string, error) {
 	case "json":
 		rd := report.ReportData{
 			Config: report.ReportConfig{
-				Title:           "Proteus Security Report",
+				Title:           "Pry Security Report",
 				IncludeEvidence: true,
 			},
 			Issues:     issues,
@@ -3108,9 +3108,9 @@ func (a *App) AiGetConfig() ai.Config {
 func (a *App) AiSaveConfig(cfg ai.Config) error {
 	a.aiRegistry.SetConfig(cfg)
 	a.aiRegistry.InitProviders()
-	proteusDir, _ := os.UserHomeDir()
-	proteusDir = filepath.Join(proteusDir, ".pry")
-	return a.aiRegistry.SaveConfig(proteusDir)
+	pryDir, _ := os.UserHomeDir()
+	pryDir = filepath.Join(pryDir, ".pry")
+	return a.aiRegistry.SaveConfig(pryDir)
 }
 
 // ========== AI INVESTIGATION (AGENT) ==========

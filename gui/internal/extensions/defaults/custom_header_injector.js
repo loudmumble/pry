@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Custom Header Injector",
     extensionDescription: "Injects custom security testing headers and detects reflection in responses for SSRF and header injection",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var injectorCounter = 0;

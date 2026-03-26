@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "TruffleHog",
     extensionDescription: "High-precision detection of platform-specific API tokens including GitHub, GitLab, Slack, npm, and cloud provider secrets",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var secretPatterns = [

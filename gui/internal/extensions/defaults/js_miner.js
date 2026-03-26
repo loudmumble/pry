@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "JS Miner",
     extensionDescription: "Analyzes JavaScript responses for API endpoints, hardcoded secrets, cloud credentials, and sensitive data",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getContentType(headers) {

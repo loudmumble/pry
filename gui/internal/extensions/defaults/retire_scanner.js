@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Retire Scanner",
     extensionDescription: "Passive detection of vulnerable JavaScript libraries in HTTP responses",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var vulnerableLibs = [

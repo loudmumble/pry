@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Link Finder",
     extensionDescription: "Extracts endpoints, URLs, API routes, and file references from JavaScript and HTML responses",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getContentType(headers) {

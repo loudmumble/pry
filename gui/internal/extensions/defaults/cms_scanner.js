@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "CMS Scanner",
     extensionDescription: "Fingerprints CMS platforms (WordPress, Drupal, Joomla, Magento, Shopify, Ghost) from response signatures",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenHosts = {};

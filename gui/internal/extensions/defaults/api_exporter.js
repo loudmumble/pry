@@ -6,7 +6,7 @@ registerExtenderCallbacks({
     extensionName: "API Exporter",
     extensionDescription: "Aggregates discovered API endpoints from proxied traffic and logs them in a structured exportable format",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var apiEndpoints = {};

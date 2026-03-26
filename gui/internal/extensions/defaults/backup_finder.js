@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Backup Finder",
     extensionDescription: "Generates potential backup file paths for each URL to suggest active testing targets",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var seenPaths = {};

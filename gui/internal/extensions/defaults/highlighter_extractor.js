@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "Highlighter Extractor",
     extensionDescription: "Detects sensitive data patterns in HTTP responses including credit cards, SSNs, JWTs, and internal IPs",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 var sensitivePatterns = [

@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "JWT Editor",
     extensionDescription: "Detects and analyzes JWT tokens in HTTP responses for security weaknesses including alg:none and weak algorithms",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {

@@ -5,7 +5,7 @@ registerExtenderCallbacks({
     extensionName: "SSPP Scanner",
     extensionDescription: "Server-Side Prototype Pollution scanner that detects __proto__ and constructor.prototype pollution patterns in requests and responses",
     extensionVersion: "1.0.0",
-    extensionAuthor: "Proteus"
+    extensionAuthor: "Pry"
 });
 
 function getHeader(headers, name) {
