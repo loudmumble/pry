@@ -27,6 +27,9 @@ export interface GrepExtractConfig {
   pattern: string
   isRegex: boolean
   group: number
+  useOffsets: boolean
+  startOffset: number
+  endOffset: number
 }
 
 export interface GrepMatchConfig {
@@ -50,9 +53,22 @@ export interface PayloadFileInfo {
   preview: string[]
 }
 
+export type PayloadType =
+  | 'list' | 'numbers' | 'dates' | 'bruteforce' | 'usernames'
+  | 'null_payloads' | 'recursive_grep' | 'char_substitution'
+  | 'case_modification' | 'runtime_file'
+  | 'character_frobber' | 'bit_flipper' | 'custom_iterator'
+  | 'ecb_block_shuffler' | 'extension_generated' | 'copy_other_payload'
+  | 'illegal_unicode'
+
+export interface IteratorPosition {
+  items: string
+  separator: string
+}
+
 export interface PayloadSet {
   payloads: string
-  type: 'list' | 'numbers' | 'dates' | 'bruteforce' | 'usernames' | 'null_payloads' | 'recursive_grep' | 'char_substitution' | 'case_modification' | 'runtime_file'
+  type: PayloadType
   payloadFile: PayloadFileInfo | null
   numberFrom: number
   numberTo: number
@@ -76,6 +92,23 @@ export interface PayloadSet {
   caseModification: 'none' | 'lower' | 'upper' | 'proper' | 'toggle'
   processingRules: ProcessingRuleConfig[]
   grepExtracts: GrepExtractConfig[]
+  // Character Frobber
+  frobberBaseValue: string
+  // Bit Flipper
+  bitFlipperBaseValue: string
+  bitFlipperFormat: 'ascii' | 'hex'
+  // Custom Iterator
+  iteratorPositions: IteratorPosition[]
+  // ECB Block Shuffler
+  ecbBaseValue: string
+  ecbBlockSize: number
+  // Extension-generated
+  extensionScript: string
+  // Copy Other Payload
+  copyFromSet: number
+  // Illegal Unicode
+  unicodeBasePayloads: string
+  unicodeEncodings: string[]
 }
 
 interface IntruderStore {
@@ -89,6 +122,12 @@ interface IntruderStore {
   timeout: number
   followRedirects: boolean
   maxRedirects: number
+  // Resource Pool
+  resourcePoolEnabled: boolean
+  resourcePoolMaxConcurrency: number
+  resourcePoolRequestDelay: number
+  resourcePoolDelayIncrement: number
+  resourcePoolRandomDelay: boolean
   grepMatch: string
   grepMatchLines: GrepMatchConfig[]
   grepExtracts: GrepExtractConfig[]
@@ -113,6 +152,11 @@ interface IntruderStore {
   setTimeout: (ms: number) => void
   setFollowRedirects: (v: boolean) => void
   setMaxRedirects: (n: number) => void
+  setResourcePoolEnabled: (v: boolean) => void
+  setResourcePoolMaxConcurrency: (n: number) => void
+  setResourcePoolRequestDelay: (n: number) => void
+  setResourcePoolDelayIncrement: (n: number) => void
+  setResourcePoolRandomDelay: (v: boolean) => void
   setGrepMatch: (grepMatch: string) => void
   setGrepMatchLines: (lines: GrepMatchConfig[]) => void
   setGrepExtracts: (extracts: GrepExtractConfig[]) => void
@@ -165,6 +209,23 @@ const defaultPayloadSet = (): PayloadSet => ({
   caseModification: 'none',
   processingRules: [],
   grepExtracts: [],
+  // Character Frobber
+  frobberBaseValue: '',
+  // Bit Flipper
+  bitFlipperBaseValue: '',
+  bitFlipperFormat: 'ascii',
+  // Custom Iterator
+  iteratorPositions: [{ items: '', separator: '' }],
+  // ECB Block Shuffler
+  ecbBaseValue: '',
+  ecbBlockSize: 16,
+  // Extension-generated
+  extensionScript: '',
+  // Copy Other Payload
+  copyFromSet: 0,
+  // Illegal Unicode
+  unicodeBasePayloads: '',
+  unicodeEncodings: ['overlong_utf8_2', 'overlong_utf8_3', 'utf7', 'double_url'],
 })
 
 function formatGoDate(date: Date, fmt: string): string {
@@ -199,6 +260,162 @@ function generateCombinations(chars: string[], targetLen: number, current: strin
     if (results.length >= maxResults) return
     generateCombinations(chars, targetLen, current + c, results, maxResults)
   }
+}
+
+function generateCharacterFrobber(base: string): string[] {
+  if (!base) return []
+  const results: string[] = []
+  for (let i = 0; i < base.length; i++) {
+    const chars = base.split('')
+    chars[i] = String.fromCharCode(base.charCodeAt(i) + 1)
+    results.push(chars.join(''))
+  }
+  return results
+}
+
+function generateBitFlipper(base: string, format: 'ascii' | 'hex'): string[] {
+  let bytes: number[]
+  if (format === 'hex') {
+    const hex = base.replace(/\s/g, '')
+    bytes = []
+    for (let i = 0; i < hex.length; i += 2) {
+      bytes.push(parseInt(hex.substring(i, i + 2), 16) || 0)
+    }
+  } else {
+    bytes = Array.from(base).map(c => c.charCodeAt(0))
+  }
+  if (bytes.length === 0) return []
+  const results: string[] = []
+  for (let byteIdx = 0; byteIdx < bytes.length; byteIdx++) {
+    for (let bit = 0; bit < 8; bit++) {
+      const flipped = [...bytes]
+      flipped[byteIdx] = flipped[byteIdx] ^ (1 << bit)
+      if (format === 'hex') {
+        results.push(flipped.map(b => b.toString(16).padStart(2, '0')).join(''))
+      } else {
+        results.push(flipped.map(b => String.fromCharCode(b)).join(''))
+      }
+    }
+  }
+  return results
+}
+
+function generateCustomIterator(positions: IteratorPosition[]): string[] {
+  if (positions.length === 0) return []
+  const lists = positions.map(p => p.items.split('\n').map(s => s.trim()).filter(Boolean))
+  if (lists.some(l => l.length === 0)) return []
+
+  const results: string[] = []
+  const maxResults = 100000
+
+  function combine(depth: number, current: string) {
+    if (results.length >= maxResults) return
+    if (depth === lists.length) {
+      results.push(current)
+      return
+    }
+    const sep = depth > 0 ? positions[depth].separator : ''
+    for (const item of lists[depth]) {
+      if (results.length >= maxResults) return
+      combine(depth + 1, depth === 0 ? item : current + sep + item)
+    }
+  }
+  combine(0, '')
+  return results
+}
+
+function generateEcbBlockShuffler(baseHex: string, blockSize: number): string[] {
+  const hex = baseHex.replace(/\s/g, '')
+  const bytesPerBlock = blockSize
+  const charsPerBlock = bytesPerBlock * 2
+  if (hex.length === 0 || hex.length % charsPerBlock !== 0) return []
+
+  const blocks: string[] = []
+  for (let i = 0; i < hex.length; i += charsPerBlock) {
+    blocks.push(hex.substring(i, i + charsPerBlock))
+  }
+  if (blocks.length < 2 || blocks.length > 10) return blocks.length < 2 ? [] : [hex]
+
+  const results: string[] = []
+  const maxResults = 10000
+
+  function permute(arr: string[], start: number) {
+    if (results.length >= maxResults) return
+    if (start === arr.length) {
+      results.push(arr.join(''))
+      return
+    }
+    for (let i = start; i < arr.length; i++) {
+      if (results.length >= maxResults) return
+      ;[arr[start], arr[i]] = [arr[i], arr[start]]
+      permute([...arr], start + 1)
+    }
+  }
+  permute(blocks, 0)
+  return results
+}
+
+function generateIllegalUnicode(basePayloads: string, encodings: string[]): string[] {
+  const bases = basePayloads.split('\n').map(s => s.trim()).filter(Boolean)
+  if (bases.length === 0 || encodings.length === 0) return []
+  const results: string[] = []
+
+  for (const base of bases) {
+    for (const enc of encodings) {
+      switch (enc) {
+        case 'overlong_utf8_2':
+          // 2-byte overlong encoding of ASCII chars
+          results.push(Array.from(base).map(c => {
+            const cp = c.charCodeAt(0)
+            if (cp < 0x80) return String.fromCharCode(0xC0 | (cp >> 6), 0x80 | (cp & 0x3F))
+            return c
+          }).join(''))
+          break
+        case 'overlong_utf8_3':
+          // 3-byte overlong encoding of ASCII chars
+          results.push(Array.from(base).map(c => {
+            const cp = c.charCodeAt(0)
+            if (cp < 0x80) return String.fromCharCode(0xE0, 0x80 | (cp >> 6), 0x80 | (cp & 0x3F))
+            return c
+          }).join(''))
+          break
+        case 'overlong_utf8_4':
+          // 4-byte overlong encoding
+          results.push(Array.from(base).map(c => {
+            const cp = c.charCodeAt(0)
+            if (cp < 0x80) return String.fromCharCode(0xF0, 0x80, 0x80 | (cp >> 6), 0x80 | (cp & 0x3F))
+            return c
+          }).join(''))
+          break
+        case 'utf7':
+          // UTF-7 encoding: +<base64>-
+          results.push('+' + btoa(Array.from(base).map(c => String.fromCharCode(0, c.charCodeAt(0))).join('')) + '-')
+          break
+        case 'double_url':
+          results.push(Array.from(base).map(c => '%25' + c.charCodeAt(0).toString(16).padStart(2, '0')).join(''))
+          break
+        case 'utf16_le':
+          results.push(Array.from(base).map(c => {
+            const cp = c.charCodeAt(0)
+            return String.fromCharCode(cp & 0xFF, (cp >> 8) & 0xFF)
+          }).join(''))
+          break
+        case 'utf16_be':
+          results.push(Array.from(base).map(c => {
+            const cp = c.charCodeAt(0)
+            return String.fromCharCode((cp >> 8) & 0xFF, cp & 0xFF)
+          }).join(''))
+          break
+        case 'hex_entities':
+          results.push(Array.from(base).map(c => '&#x' + c.charCodeAt(0).toString(16) + ';').join(''))
+          break
+        case 'decimal_entities':
+          results.push(Array.from(base).map(c => '&#' + c.charCodeAt(0) + ';').join(''))
+          break
+      }
+    }
+  }
+  return results
 }
 
 function generateUsernameVariants(first: string, last: string): string[] {
@@ -291,6 +508,22 @@ function buildPayloadList(set: PayloadSet): string[] {
         }
       })
     }
+    case 'character_frobber':
+      return generateCharacterFrobber(set.frobberBaseValue)
+    case 'bit_flipper':
+      return generateBitFlipper(set.bitFlipperBaseValue, set.bitFlipperFormat)
+    case 'custom_iterator':
+      return generateCustomIterator(set.iteratorPositions)
+    case 'ecb_block_shuffler':
+      return generateEcbBlockShuffler(set.ecbBaseValue, set.ecbBlockSize)
+    case 'extension_generated':
+      return [] // Evaluated server-side by goja runtime
+    case 'copy_other_payload':
+      return [] // Resolved at attack time from referenced set
+    case 'illegal_unicode':
+      return generateIllegalUnicode(set.unicodeBasePayloads, set.unicodeEncodings)
+    default:
+      return []
   }
 }
 
@@ -392,6 +625,11 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   timeout: 30000,
   followRedirects: true,
   maxRedirects: 10,
+  resourcePoolEnabled: false,
+  resourcePoolMaxConcurrency: 10,
+  resourcePoolRequestDelay: 0,
+  resourcePoolDelayIncrement: 0,
+  resourcePoolRandomDelay: false,
   grepMatch: '',
   grepMatchLines: [],
   grepExtracts: [],
@@ -427,6 +665,11 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   setTimeout: (ms) => set({ timeout: ms }),
   setFollowRedirects: (v) => set({ followRedirects: v }),
   setMaxRedirects: (n) => set({ maxRedirects: n }),
+  setResourcePoolEnabled: (v) => set({ resourcePoolEnabled: v }),
+  setResourcePoolMaxConcurrency: (n) => set({ resourcePoolMaxConcurrency: n }),
+  setResourcePoolRequestDelay: (n) => set({ resourcePoolRequestDelay: n }),
+  setResourcePoolDelayIncrement: (n) => set({ resourcePoolDelayIncrement: n }),
+  setResourcePoolRandomDelay: (v) => set({ resourcePoolRandomDelay: v }),
   setGrepMatch: (grepMatch) => set({ grepMatch }),
   setGrepMatchLines: (lines) => set({ grepMatchLines: lines }),
   setGrepExtracts: (extracts) => set({ grepExtracts: extracts }),
@@ -585,6 +828,11 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       followRedirects: state.followRedirects,
       maxRedirects: state.maxRedirects,
       requestGroup: state.requestGroup,
+      resourcePoolEnabled: state.resourcePoolEnabled,
+      resourcePoolMaxConcurrency: state.resourcePoolMaxConcurrency,
+      resourcePoolRequestDelay: state.resourcePoolRequestDelay,
+      resourcePoolDelayIncrement: state.resourcePoolDelayIncrement,
+      resourcePoolRandomDelay: state.resourcePoolRandomDelay,
     }
     const saved = JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, typeof config>
     saved[name] = config
@@ -606,6 +854,11 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       followRedirects?: boolean
       maxRedirects?: number
       requestGroup?: string[]
+      resourcePoolEnabled?: boolean
+      resourcePoolMaxConcurrency?: number
+      resourcePoolRequestDelay?: number
+      resourcePoolDelayIncrement?: number
+      resourcePoolRandomDelay?: boolean
     }
     const saved = JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, SavedConfig>
     const cfg = saved[name]
@@ -625,6 +878,11 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       ...(cfg.followRedirects !== undefined && { followRedirects: cfg.followRedirects }),
       ...(cfg.maxRedirects !== undefined && { maxRedirects: cfg.maxRedirects }),
       ...(cfg.requestGroup !== undefined && { requestGroup: cfg.requestGroup }),
+      ...(cfg.resourcePoolEnabled !== undefined && { resourcePoolEnabled: cfg.resourcePoolEnabled }),
+      ...(cfg.resourcePoolMaxConcurrency !== undefined && { resourcePoolMaxConcurrency: cfg.resourcePoolMaxConcurrency }),
+      ...(cfg.resourcePoolRequestDelay !== undefined && { resourcePoolRequestDelay: cfg.resourcePoolRequestDelay }),
+      ...(cfg.resourcePoolDelayIncrement !== undefined && { resourcePoolDelayIncrement: cfg.resourcePoolDelayIncrement }),
+      ...(cfg.resourcePoolRandomDelay !== undefined && { resourcePoolRandomDelay: cfg.resourcePoolRandomDelay }),
     })
   },
   listSavedAttacks: () => Object.keys(JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, unknown>),

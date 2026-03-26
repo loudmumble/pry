@@ -6,6 +6,8 @@ import {
   ScanURL,
   GetPassiveScanEnabled,
   SetPassiveScanEnabled,
+  GetAutoFuzzEnabled,
+  SetAutoFuzzEnabled,
 } from '../../wailsjs/go/main/App'
 
 export interface ScanProfile {
@@ -45,6 +47,7 @@ const progressIntervals = new Map<string, ReturnType<typeof setInterval>>()
 interface ScannerStore {
   findings: scanner.Finding[]
   passiveScanEnabled: boolean
+  autoFuzzEnabled: boolean
   selectedFinding: scanner.Finding | null
   scanning: boolean
   error: string | null
@@ -72,6 +75,8 @@ interface ScannerStore {
   scanURL: (url: string) => Promise<void>
   fetchPassiveScanEnabled: () => Promise<void>
   togglePassiveScan: (enabled: boolean) => Promise<void>
+  fetchAutoFuzzEnabled: () => Promise<void>
+  toggleAutoFuzz: (enabled: boolean) => Promise<void>
   fetchProfiles: () => Promise<void>
   scanWithProfile: (url: string, profileName: string) => Promise<void>
 }
@@ -79,6 +84,7 @@ interface ScannerStore {
 export const useScannerStore = create<ScannerStore>((set, get) => ({
   findings: [],
   passiveScanEnabled: false,
+  autoFuzzEnabled: false,
   selectedFinding: null,
   scanning: false,
   error: null,
@@ -249,6 +255,26 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
     try {
       await SetPassiveScanEnabled(enabled)
       set({ passiveScanEnabled: enabled })
+    } catch (e) {
+      set({ error: String(e) })
+    }
+  },
+
+  fetchAutoFuzzEnabled: async () => {
+    if (!isWailsReady()) return
+    try {
+      const enabled = await GetAutoFuzzEnabled()
+      set({ autoFuzzEnabled: enabled })
+    } catch (e) {
+      set({ error: String(e) })
+    }
+  },
+
+  toggleAutoFuzz: async (enabled) => {
+    if (!isWailsReady()) return
+    try {
+      await SetAutoFuzzEnabled(enabled)
+      set({ autoFuzzEnabled: enabled })
     } catch (e) {
       set({ error: String(e) })
     }

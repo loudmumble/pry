@@ -27,7 +27,7 @@ export function App() {
     setStatus,
   } = useProxyStore()
 
-  const { addFinding, fetchFindings, fetchPassiveScanEnabled } = useScannerStore()
+  const { addFinding, fetchFindings, fetchPassiveScanEnabled, fetchAutoFuzzEnabled } = useScannerStore()
   const { fetchExtensions, addLog } = useExtensionStore()
   const { addResult } = useIntruderStore()
   const addAlert = useAlertStore((s) => s.addAlert)
@@ -42,6 +42,7 @@ export function App() {
     fetchResponseInterceptEnabled()
     fetchFindings()
     fetchPassiveScanEnabled()
+    fetchAutoFuzzEnabled()
     fetchExtensions()
 
     // Surface store errors as toasts

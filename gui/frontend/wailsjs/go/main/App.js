@@ -270,6 +270,10 @@ export function GetMatchReplaceRules() {
   return window['go']['main']['App']['GetMatchReplaceRules']();
 }
 
+export function GetAutoFuzzEnabled() {
+  return window['go']['main']['App']['GetAutoFuzzEnabled']();
+}
+
 export function GetPassiveScanEnabled() {
   return window['go']['main']['App']['GetPassiveScanEnabled']();
 }
@@ -516,6 +520,10 @@ export function SetAutoInvestigateSeverity(arg1) {
 
 export function SetInterceptEnabled(arg1) {
   return window['go']['main']['App']['SetInterceptEnabled'](arg1);
+}
+
+export function SetAutoFuzzEnabled(arg1) {
+  return window['go']['main']['App']['SetAutoFuzzEnabled'](arg1);
 }
 
 export function SetPassiveScanEnabled(arg1) {

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import clsx from 'clsx'
-import { Plus, Trash2, Save, FolderOpen, ChevronDown, X, Shield, ShieldOff, Target, Clock, Repeat2, ToggleLeft, ToggleRight, Hash } from 'lucide-react'
+import { Plus, Trash2, Save, FolderOpen, ChevronDown, X, Clock, Repeat2, ToggleLeft, ToggleRight, Hash } from 'lucide-react'
 import { useIntruderStore, GrepMatchConfig, GrepExtractConfig, CustomHeader } from '../../store/intruderStore'
 import { Positions } from './Positions'
 import { Payloads } from './Payloads'
@@ -52,54 +52,52 @@ function TargetBar() {
     }
   }
 
+  const targetUrl = `${scheme}://${host}${port !== (isHttps ? 443 : 80) ? `:${port}` : ''}${path}`
+
+  const setTargetUrl = (raw: string) => {
+    try {
+      const u = new URL(raw)
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        setScheme(u.protocol.replace(':', '') as 'http' | 'https')
+        const newHost = u.hostname
+        const newPort = u.port ? parseInt(u.port) : null
+        updateHost(newHost)
+        if (newPort) updatePort(String(newPort))
+        // Update request line path
+        const requestLine = template.match(/^(\S+)\s+(\S+)\s*(.*)/m)
+        if (requestLine) {
+          const newPath = u.pathname + u.search + u.hash || '/'
+          setTemplate(template.replace(requestLine[0], `${requestLine[1]} ${newPath} ${requestLine[3] || ''}`.trimEnd()))
+        }
+      }
+    } catch {
+      // Allow partial typing — update host directly for non-URL input
+      updateHost(raw)
+    }
+  }
+
   return (
-    <div className="flex items-center gap-0 px-0 py-0 bg-burp-sidebar border-b-2 border-burp-accent shrink-0">
-      {/* Protocol toggle */}
-      <button
-        onClick={() => setScheme(isHttps ? 'http' : 'https')}
-        className={clsx(
-          'flex items-center gap-1.5 px-3 py-2 border-r border-burp-border shrink-0 cursor-pointer hover:bg-burp-hover transition-colors',
-          isHttps ? 'text-green-400' : 'text-burp-text-muted'
-        )}
-        title={`Click to switch to ${isHttps ? 'HTTP' : 'HTTPS'}`}
-      >
-        {isHttps ? <Shield size={13} /> : <ShieldOff size={13} />}
-        <span className="text-[10px] font-bold uppercase">{scheme}</span>
-      </button>
+    <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
+      {/* Method (read-only, derived from template) */}
+      <span className={clsx('burp-input text-xs py-1 px-2 font-mono font-bold text-center w-20 shrink-0', methodColor)}>
+        {method}
+      </span>
 
-      {/* Host — editable */}
-      <div className="flex items-center gap-1.5 px-2 py-1 border-r border-burp-border">
-        <Target size={12} className="text-burp-accent shrink-0" />
-        <input
-          type="text"
-          value={host}
-          onChange={(e) => updateHost(e.target.value)}
-          placeholder="target host"
-          className="bg-transparent text-xs font-mono text-burp-text-bright font-semibold border-none outline-none w-40 placeholder:text-burp-text-muted/50"
-          spellCheck={false}
-        />
-        <span className="text-[10px] text-burp-text-muted font-mono">:</span>
-        <input
-          type="text"
-          value={port}
-          onChange={(e) => updatePort(e.target.value)}
-          className="bg-transparent text-[10px] text-burp-text-muted font-mono border-none outline-none w-12 text-center"
-          spellCheck={false}
-        />
-      </div>
-
-      {/* Method + Path */}
-      <div className="flex items-center gap-2 px-3 py-2 border-r border-burp-border min-w-0 flex-1">
-        <span className={clsx('text-xs font-mono font-bold shrink-0', methodColor)}>{method}</span>
-        <span className="text-xs font-mono text-burp-text truncate">{path}</span>
-      </div>
+      {/* Target URL — editable */}
+      <input
+        value={targetUrl}
+        onChange={(e) => setTargetUrl(e.target.value)}
+        placeholder="https://target.example.com/path"
+        className="burp-input flex-1 text-xs py-1 font-mono"
+        spellCheck={false}
+      />
 
       {/* Stats */}
-      <div className="flex items-center gap-3 px-3 py-2 text-[11px] text-burp-text-muted shrink-0">
+      <div className="flex items-center gap-3 text-[11px] text-burp-text-muted shrink-0">
         <span className="flex items-center gap-1">
           <Hash size={11} />
           <span className="text-burp-text-bright font-medium">{positions}</span>
-          <span>position{positions !== 1 ? 's' : ''}</span>
+          <span>pos</span>
         </span>
         <span className="flex items-center gap-1">
           <Repeat2 size={11} />
@@ -279,7 +277,7 @@ function GrepExtractEditor() {
   const { grepExtracts, setGrepExtracts } = useIntruderStore()
 
   const add = () => {
-    setGrepExtracts([...grepExtracts, { name: '', pattern: '', isRegex: true, group: 1 }])
+    setGrepExtracts([...grepExtracts, { name: '', pattern: '', isRegex: true, group: 1, useOffsets: false, startOffset: 0, endOffset: 0 }])
   }
 
   const update = (idx: number, updates: Partial<GrepExtractConfig>) => {
@@ -343,6 +341,42 @@ function GrepExtractEditor() {
                 <button onClick={() => remove(idx)} className="text-burp-text-muted hover:text-burp-method-delete shrink-0">
                   <X size={12} />
                 </button>
+              </div>
+              {/* Offset-based extraction toggle */}
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-1 text-[10px] text-burp-text-muted cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={ge.useOffsets}
+                    onChange={e => update(idx, { useOffsets: e.target.checked })}
+                    className="accent-burp-accent"
+                  />
+                  Extract by offset
+                </label>
+                {ge.useOffsets && (
+                  <>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] text-burp-text-muted">Start</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={ge.startOffset}
+                        onChange={e => update(idx, { startOffset: Number(e.target.value) })}
+                        className="burp-input text-xs py-0.5 w-16"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] text-burp-text-muted">End</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={ge.endOffset}
+                        onChange={e => update(idx, { endOffset: Number(e.target.value) })}
+                        className="burp-input text-xs py-0.5 w-16"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           ))}
@@ -425,6 +459,11 @@ function AttackOptions() {
     followRedirects, setFollowRedirects,
     maxRedirects, setMaxRedirects,
     requestGroup, setRequestGroup,
+    resourcePoolEnabled, setResourcePoolEnabled,
+    resourcePoolMaxConcurrency, setResourcePoolMaxConcurrency,
+    resourcePoolRequestDelay, setResourcePoolRequestDelay,
+    resourcePoolDelayIncrement, setResourcePoolDelayIncrement,
+    resourcePoolRandomDelay, setResourcePoolRandomDelay,
   } = useIntruderStore()
   const [activeGroupIdx, setActiveGroupIdx] = useState(0)
 
@@ -498,6 +537,66 @@ function AttackOptions() {
                 onChange={(e) => setMaxRedirects(Number(e.target.value))}
                 className="burp-input w-20 text-xs"
               />
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Resource Pool */}
+      <section>
+        <h3 className="text-xs font-semibold text-burp-text-bright uppercase tracking-wider mb-3">Resource Pool</h3>
+        <div className="space-y-3">
+          <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+            <input
+              type="checkbox" checked={resourcePoolEnabled}
+              onChange={(e) => setResourcePoolEnabled(e.target.checked)}
+              className="accent-burp-accent"
+            />
+            Use custom resource pool
+          </label>
+          {resourcePoolEnabled && (
+            <div className="ml-6 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-burp-text-muted mb-1">Max concurrent requests</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range" min={1} max={100} value={resourcePoolMaxConcurrency}
+                      onChange={(e) => setResourcePoolMaxConcurrency(Number(e.target.value))}
+                      className="flex-1 accent-burp-accent"
+                    />
+                    <span className="text-xs font-mono text-burp-text-bright w-8 text-right">{resourcePoolMaxConcurrency}</span>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs text-burp-text-muted mb-1">Delay between requests (ms)</label>
+                  <input
+                    type="number" min={0} max={60000} value={resourcePoolRequestDelay}
+                    onChange={(e) => setResourcePoolRequestDelay(Number(e.target.value))}
+                    className="burp-input w-full text-xs"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-burp-text-muted mb-1">Delay increment on failure (ms)</label>
+                  <input
+                    type="number" min={0} max={60000} value={resourcePoolDelayIncrement}
+                    onChange={(e) => setResourcePoolDelayIncrement(Number(e.target.value))}
+                    className="burp-input w-full text-xs"
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
+                    <input
+                      type="checkbox" checked={resourcePoolRandomDelay}
+                      onChange={(e) => setResourcePoolRandomDelay(e.target.checked)}
+                      className="accent-burp-accent"
+                    />
+                    Add random jitter to delay
+                  </label>
+                </div>
+              </div>
             </div>
           )}
         </div>

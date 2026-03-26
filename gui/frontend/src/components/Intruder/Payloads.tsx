@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { ChevronDown, BookOpen, Loader2, Plus, X } from 'lucide-react'
-import { useIntruderStore, type ProcessingRuleConfig, type GrepExtractConfig } from '../../store/intruderStore'
+import { useIntruderStore, type ProcessingRuleConfig, type GrepExtractConfig, type IteratorPosition } from '../../store/intruderStore'
 import { GetWordlists, GetWordlistContent } from '../../../wailsjs/go/main/App'
 import { isWailsReady } from '../../store/wailsEnv'
 
@@ -166,6 +166,13 @@ const PAYLOAD_TYPES = [
   { value: 'char_substitution', label: 'Char Substitution' },
   { value: 'case_modification', label: 'Case Modification' },
   { value: 'runtime_file', label: 'Runtime File' },
+  { value: 'character_frobber', label: 'Character Frobber' },
+  { value: 'bit_flipper', label: 'Bit Flipper' },
+  { value: 'custom_iterator', label: 'Custom Iterator' },
+  { value: 'ecb_block_shuffler', label: 'ECB Block Shuffler' },
+  { value: 'extension_generated', label: 'Extension-generated' },
+  { value: 'copy_other_payload', label: 'Copy Other Payload' },
+  { value: 'illegal_unicode', label: 'Illegal Unicode' },
 ] as const
 
 const RULE_TYPES: { value: ProcessingRuleConfig['type']; label: string }[] = [
@@ -221,6 +228,38 @@ function computePayloadCount(activeSet: ReturnType<typeof useIntruderStore.getSt
     }
     case 'case_modification':
       return activeSet.payloads.split('\n').filter(Boolean).length
+    case 'character_frobber':
+      return activeSet.frobberBaseValue.length
+    case 'bit_flipper': {
+      const byteLen = activeSet.bitFlipperFormat === 'hex'
+        ? Math.floor(activeSet.bitFlipperBaseValue.replace(/\s/g, '').length / 2)
+        : activeSet.bitFlipperBaseValue.length
+      return byteLen * 8
+    }
+    case 'custom_iterator': {
+      const lists = activeSet.iteratorPositions.map(p => p.items.split('\n').filter(Boolean).length)
+      if (lists.some(l => l === 0)) return 0
+      return lists.reduce((a, b) => a * b, 1)
+    }
+    case 'ecb_block_shuffler': {
+      const hex = activeSet.ecbBaseValue.replace(/\s/g, '')
+      const charsPerBlock = activeSet.ecbBlockSize * 2
+      if (hex.length === 0 || hex.length % charsPerBlock !== 0) return 0
+      const blockCount = hex.length / charsPerBlock
+      let factorial = 1
+      for (let i = 2; i <= blockCount; i++) factorial *= i
+      return factorial
+    }
+    case 'extension_generated':
+      return 0
+    case 'copy_other_payload':
+      return 0
+    case 'illegal_unicode': {
+      const bases = activeSet.unicodeBasePayloads.split('\n').filter(Boolean).length
+      return bases * activeSet.unicodeEncodings.length
+    }
+    default:
+      return 0
   }
 }
 
@@ -342,7 +381,7 @@ export function Payloads() {
   }
 
   const addGrepExtract = () => {
-    updateActive({ grepExtracts: [...activeSet.grepExtracts, { name: '', pattern: '', isRegex: false, group: 0 }] })
+    updateActive({ grepExtracts: [...activeSet.grepExtracts, { name: '', pattern: '', isRegex: false, group: 0, useOffsets: false, startOffset: 0, endOffset: 0 }] })
   }
 
   const updateGrepExtract = (idx: number, updates: Partial<GrepExtractConfig>) => {
@@ -913,6 +952,261 @@ export function Payloads() {
             )}
           </div>
         )}
+
+        {activeSet.type === 'character_frobber' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Character Frobber</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Base value</label>
+              <input
+                type="text"
+                value={activeSet.frobberBaseValue}
+                onChange={(e) => updateActive({ frobberBaseValue: e.target.value })}
+                className="burp-input w-full text-xs font-mono"
+                placeholder="Enter base string to frob"
+              />
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-2">
+              For each character position, generates a payload where that character is incremented by one. Useful for testing parser edge cases and off-by-one vulnerabilities.
+            </p>
+          </div>
+        )}
+
+        {activeSet.type === 'bit_flipper' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Bit Flipper</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Input format</label>
+                <select
+                  value={activeSet.bitFlipperFormat}
+                  onChange={(e) => updateActive({ bitFlipperFormat: e.target.value as 'ascii' | 'hex' })}
+                  className="burp-input text-xs w-36"
+                >
+                  <option value="ascii">ASCII / Raw</option>
+                  <option value="hex">Hex</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Base value</label>
+                <input
+                  type="text"
+                  value={activeSet.bitFlipperBaseValue}
+                  onChange={(e) => updateActive({ bitFlipperBaseValue: e.target.value })}
+                  className="burp-input w-full text-xs font-mono"
+                  placeholder={activeSet.bitFlipperFormat === 'hex' ? 'deadbeef' : 'test'}
+                />
+              </div>
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-2">
+              Flips each bit in the input one at a time. For N bytes, generates N&times;8 payloads. Effective for testing deserialization, cryptographic, and binary parsing logic.
+            </p>
+          </div>
+        )}
+
+        {activeSet.type === 'custom_iterator' && (() => {
+          const positions = activeSet.iteratorPositions
+          const addPosition = () => updateActive({ iteratorPositions: [...positions, { items: '', separator: ':' }] })
+          const removePosition = (idx: number) => updateActive({ iteratorPositions: positions.filter((_, i) => i !== idx) })
+          const updatePosition = (idx: number, updates: Partial<IteratorPosition>) => {
+            const next = [...positions]
+            next[idx] = { ...next[idx], ...updates }
+            updateActive({ iteratorPositions: next })
+          }
+          return (
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-burp-text-bright">Custom Iterator</h3>
+                <span className="text-xs text-burp-text-muted">{payloadCount > 100000 ? `${payloadCount.toLocaleString()} (capped)` : `${payloadCount.toLocaleString()} payloads`}</span>
+              </div>
+              <div className="space-y-3">
+                {positions.map((pos, idx) => (
+                  <div key={idx} className="bg-burp-bg/50 rounded border border-burp-border/50 p-2 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-burp-text-bright">Position {idx + 1}</span>
+                      <div className="flex items-center gap-2">
+                        {idx > 0 && (
+                          <div className="flex items-center gap-1">
+                            <label className="text-[10px] text-burp-text-muted">Separator</label>
+                            <input
+                              type="text"
+                              value={pos.separator}
+                              onChange={(e) => updatePosition(idx, { separator: e.target.value })}
+                              className="burp-input text-xs font-mono w-16 text-center"
+                              placeholder=":"
+                            />
+                          </div>
+                        )}
+                        {positions.length > 1 && (
+                          <button onClick={() => removePosition(idx)} className="text-burp-text-muted hover:text-burp-method-delete">
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <textarea
+                      value={pos.items}
+                      onChange={(e) => updatePosition(idx, { items: e.target.value })}
+                      placeholder="Items (one per line)"
+                      className="burp-input w-full text-xs font-mono h-16 resize-none"
+                    />
+                    <span className="text-[10px] text-burp-text-muted">{pos.items.split('\n').filter(Boolean).length} items</span>
+                  </div>
+                ))}
+              </div>
+              <button onClick={addPosition} className="burp-btn text-xs py-1 mt-2 flex items-center gap-1">
+                <Plus size={12} /> Add Position
+              </button>
+              <p className="text-[10px] text-burp-text-muted mt-2">
+                Generates all combinations across positions. Each position contributes its items joined by the separator to the next position.
+              </p>
+            </div>
+          )
+        })()}
+
+        {activeSet.type === 'ecb_block_shuffler' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">ECB Block Shuffler</h3>
+              <span className="text-xs text-burp-text-muted">{payloadCount > 0 ? `${payloadCount.toLocaleString()} permutations` : 'Invalid input'}</span>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Block size (bytes)</label>
+                <select
+                  value={activeSet.ecbBlockSize}
+                  onChange={(e) => updateActive({ ecbBlockSize: Number(e.target.value) })}
+                  className="burp-input text-xs w-24"
+                >
+                  <option value={8}>8</option>
+                  <option value={16}>16</option>
+                  <option value={32}>32</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Ciphertext (hex)</label>
+                <textarea
+                  value={activeSet.ecbBaseValue}
+                  onChange={(e) => updateActive({ ecbBaseValue: e.target.value })}
+                  className="burp-input w-full text-xs font-mono h-20 resize-none"
+                  placeholder="Paste hex-encoded ciphertext..."
+                />
+              </div>
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-2">
+              Splits hex ciphertext into blocks and generates all permutations. ECB mode encrypts each block independently — shuffling blocks can reveal structure in encrypted data. Max 10 blocks.
+            </p>
+          </div>
+        )}
+
+        {activeSet.type === 'extension_generated' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Extension-generated</h3>
+              <span className="text-xs text-burp-text-muted">dynamic</span>
+            </div>
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Generator script (JavaScript)</label>
+              <textarea
+                value={activeSet.extensionScript}
+                onChange={(e) => updateActive({ extensionScript: e.target.value })}
+                className="burp-input w-full text-xs font-mono h-40 resize-y"
+                placeholder={'// Return an array of payload strings\nfunction generate() {\n  return ["payload1", "payload2"];\n}'}
+                spellCheck={false}
+              />
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-2">
+              Payloads generated by the goja JS runtime at attack time. Define a <code className="text-burp-accent">generate()</code> function that returns a string array.
+            </p>
+          </div>
+        )}
+
+        {activeSet.type === 'copy_other_payload' && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-burp-text-bright">Copy Other Payload</h3>
+              <span className="text-xs text-burp-text-muted">mirrors set {activeSet.copyFromSet + 1}</span>
+            </div>
+            <div>
+              <label className="block text-xs text-burp-text-muted mb-1">Copy from payload set</label>
+              <select
+                value={activeSet.copyFromSet}
+                onChange={(e) => updateActive({ copyFromSet: Number(e.target.value) })}
+                className="burp-input text-xs w-24"
+              >
+                {payloadSets.map((_, i) => (
+                  <option key={i} value={i} disabled={i === activeIdx}>Set {i + 1}</option>
+                ))}
+              </select>
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-2">
+              Copies the payload value from the specified position in Pitchfork/Cluster Bomb attacks. Useful when the same value must appear in multiple positions.
+            </p>
+          </div>
+        )}
+
+        {activeSet.type === 'illegal_unicode' && (() => {
+          const ALL_UNICODE_ENCODINGS = [
+            { value: 'overlong_utf8_2', label: 'Overlong UTF-8 (2-byte)' },
+            { value: 'overlong_utf8_3', label: 'Overlong UTF-8 (3-byte)' },
+            { value: 'overlong_utf8_4', label: 'Overlong UTF-8 (4-byte)' },
+            { value: 'utf7', label: 'UTF-7' },
+            { value: 'double_url', label: 'Double URL-encode' },
+            { value: 'utf16_le', label: 'UTF-16 LE' },
+            { value: 'utf16_be', label: 'UTF-16 BE' },
+            { value: 'hex_entities', label: 'Hex HTML entities' },
+            { value: 'decimal_entities', label: 'Decimal HTML entities' },
+          ]
+          return (
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-semibold text-burp-text-bright">Illegal Unicode</h3>
+                <span className="text-xs text-burp-text-muted">{payloadCount} payloads</span>
+              </div>
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs text-burp-text-muted mb-1">Base payloads (one per line)</label>
+                  <textarea
+                    value={activeSet.unicodeBasePayloads}
+                    onChange={(e) => updateActive({ unicodeBasePayloads: e.target.value })}
+                    className="burp-input w-full text-xs font-mono h-20 resize-none"
+                    placeholder={'<script>alert(1)</script>\n../../../etc/passwd'}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-burp-text-muted mb-1">Encoding variants</label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {ALL_UNICODE_ENCODINGS.map(enc => (
+                      <label key={enc.value} className="flex items-center gap-1 text-xs text-burp-text cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={activeSet.unicodeEncodings.includes(enc.value)}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...activeSet.unicodeEncodings, enc.value]
+                              : activeSet.unicodeEncodings.filter(v => v !== enc.value)
+                            updateActive({ unicodeEncodings: next })
+                          }}
+                          className="accent-burp-accent"
+                        />
+                        {enc.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <p className="text-[10px] text-burp-text-muted mt-2">
+                Generates payloads using non-standard Unicode encodings to bypass WAF and input validation filters. Each base payload is re-encoded in every selected variant.
+              </p>
+            </div>
+          )
+        })()}
       </section>
 
       <section>

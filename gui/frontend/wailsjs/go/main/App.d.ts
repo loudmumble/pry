@@ -149,6 +149,8 @@ export function GetMarketplace():Promise<Array<marketplace.MarketplaceItem>>;
 
 export function GetMatchReplaceRules():Promise<Array<proxy.MatchReplaceRule>>;
 
+export function GetAutoFuzzEnabled():Promise<boolean>;
+
 export function GetPassiveScanEnabled():Promise<boolean>;
 
 export function GetPayloadFileInfo(arg1:string):Promise<main.PayloadFileInfo>;
@@ -272,6 +274,8 @@ export function SequencerCapture(arg1:string,arg2:string,arg3:number):Promise<Ar
 export function SetAutoInvestigateSeverity(arg1:string):Promise<void>;
 
 export function SetInterceptEnabled(arg1:boolean):Promise<void>;
+
+export function SetAutoFuzzEnabled(arg1:boolean):Promise<void>;
 
 export function SetPassiveScanEnabled(arg1:boolean):Promise<void>;
 
