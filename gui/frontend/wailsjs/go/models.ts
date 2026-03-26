@@ -396,28 +396,68 @@ export namespace proxy {
 	    template: string;
 	    payloads: string[];
 	    payload_sets?: string[][];
+	    payload_files?: string[];
 	    attack_type: string;
 	    concurrency: number;
+	    scheme?: string;
 	    processor?: PayloadProcessor;
 	    processors?: PayloadProcessor[];
 	    grep_matches?: GrepMatch[];
+	    grep_extracts?: any[];
 	    request_group?: string[];
-	
+	    request_delay?: number;
+	    delay_increment?: number;
+	    random_jitter?: boolean;
+	    timeout?: number;
+	    follow_redirects?: boolean;
+	    max_redirects?: number;
+
 	    static createFrom(source: any = {}) {
 	        return new IntruderConfig(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.template = source["template"];
 	        this.payloads = source["payloads"];
 	        this.payload_sets = source["payload_sets"];
+	        this.payload_files = source["payload_files"];
 	        this.attack_type = source["attack_type"];
 	        this.concurrency = source["concurrency"];
+	        this.scheme = source["scheme"];
 	        this.processor = source["processor"];
 	        this.processors = source["processors"];
 	        this.grep_matches = source["grep_matches"];
+	        this.grep_extracts = source["grep_extracts"];
 	        this.request_group = source["request_group"];
+	        this.request_delay = source["request_delay"];
+	        this.delay_increment = source["delay_increment"];
+	        this.random_jitter = source["random_jitter"];
+	        this.timeout = source["timeout"];
+	        this.follow_redirects = source["follow_redirects"];
+	        this.max_redirects = source["max_redirects"];
+	    }
+	}
+	export class ByteDiffResult {
+	    mode: string;
+	    size1: number;
+	    size2: number;
+	    difference_count: number;
+	    identical: boolean;
+	    differences: {offset: number; byte1: string | null; byte2: string | null}[];
+
+	    static createFrom(source: any = {}) {
+	        return new ByteDiffResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.size1 = source["size1"];
+	        this.size2 = source["size2"];
+	        this.difference_count = source["difference_count"];
+	        this.identical = source["identical"];
+	        this.differences = source["differences"];
 	    }
 	}
 	export class IntruderPosition {

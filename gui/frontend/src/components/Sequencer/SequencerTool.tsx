@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { Dices, Play, RefreshCw, Trash2, Radio, ClipboardList } from 'lucide-react'
+import { Dices, RefreshCw, Trash2, Radio, ClipboardList } from 'lucide-react'
 import { useSequencerStore, type SequencerResult, type FIPSTestResult, type CharPosition, type BitPosition } from '../../store/sequencerStore'
 
 type Mode = 'manual' | 'capture'
@@ -189,6 +189,7 @@ export function SequencerTool() {
   const [manualInput, setManualInput] = useState('')
   const [captureUrl, setCaptureUrl] = useState('')
   const [captureLocation, setCaptureLocation] = useState('cookie')
+  const [captureLocationName, setCaptureLocationName] = useState('session')
   const [captureCount, setCaptureCount] = useState(100)
 
   const handleAnalyze = async () => {
@@ -203,7 +204,7 @@ export function SequencerTool() {
 
   const handleCapture = async () => {
     if (!captureUrl.trim()) return
-    await captureTokens(captureUrl.trim(), captureLocation, captureCount)
+    await captureTokens(captureUrl.trim(), `${captureLocation}:${captureLocationName.trim()}`, captureCount)
   }
 
   return (
@@ -312,6 +313,17 @@ export function SequencerTool() {
                     <option value="body">Body</option>
                     <option value="query">Query Param</option>
                   </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-burp-text-muted mb-1">
+                    Token Name <span className="text-burp-text-muted/50">(e.g., session, CSRF-Token)</span>
+                  </label>
+                  <input
+                    value={captureLocationName}
+                    onChange={(e) => setCaptureLocationName(e.target.value)}
+                    placeholder={captureLocation === 'cookie' ? 'session' : captureLocation === 'header' ? 'X-CSRF-Token' : 'token'}
+                    className="burp-input w-full text-xs"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs text-burp-text-muted mb-1">

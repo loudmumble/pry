@@ -126,6 +126,10 @@ export function CollaboratorRegister(arg1) {
   return window['go']['main']['App']['CollaboratorRegister'](arg1);
 }
 
+export function CompareBytes(arg1, arg2) {
+  return window['go']['main']['App']['CompareBytes'](arg1, arg2);
+}
+
 export function CompareText(arg1, arg2) {
   return window['go']['main']['App']['CompareText'](arg1, arg2);
 }

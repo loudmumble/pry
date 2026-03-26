@@ -93,7 +93,7 @@ export const useCollaboratorStore = create<CollaboratorStore>((set, get) => ({
     try {
       get().stopPolling()
       await app.CollaboratorDeregister()
-      set({ status: defaultStatus, interactions: [], payloads: {}, polling: false })
+      set({ status: defaultStatus, interactions: [], payloads: {}, polling: false, error: null })
     } catch (e) {
       set({ error: String(e) })
     }
@@ -104,7 +104,7 @@ export const useCollaboratorStore = create<CollaboratorStore>((set, get) => ({
     if (!app) return
     try {
       const status = await app.CollaboratorGetStatus()
-      set({ status })
+      set({ status, error: null })
     } catch (e) {
       set({ error: String(e) })
     }
@@ -118,6 +118,7 @@ export const useCollaboratorStore = create<CollaboratorStore>((set, get) => ({
       if (newInteractions && newInteractions.length > 0) {
         set((state) => ({
           interactions: [...state.interactions, ...newInteractions],
+          error: null,
         }))
       }
     } catch (e) {
@@ -130,7 +131,7 @@ export const useCollaboratorStore = create<CollaboratorStore>((set, get) => ({
     if (!app) return
     try {
       const payloads = await app.CollaboratorGenerateAllPayloads()
-      set({ payloads: payloads || {} })
+      set({ payloads: payloads || {}, error: null })
     } catch (e) {
       set({ error: String(e) })
     }

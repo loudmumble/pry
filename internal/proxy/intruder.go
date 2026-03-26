@@ -2,12 +2,16 @@ package proxy
 
 import (
 	"bufio"
+	"encoding/hex"
 	"fmt"
+	"math/rand"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // AttackType represents an intruder attack strategy.
@@ -66,6 +70,14 @@ type IntruderConfig struct {
 	GrepMatches  []GrepMatch         `json:"grep_matches,omitempty"`
 	GrepExtracts []GrepExtract       `json:"grep_extracts,omitempty"`
 	RequestGroup []string            `json:"request_group,omitempty"`
+
+	// Resource pool settings
+	RequestDelay    int  `json:"request_delay"`     // milliseconds between requests
+	DelayIncrement  int  `json:"delay_increment"`   // ms to add per consecutive error/timeout
+	RandomJitter    bool `json:"random_jitter"`      // add random 0-100% jitter to delay
+	Timeout         int  `json:"timeout"`            // request timeout in ms (default 15000)
+	FollowRedirects bool `json:"follow_redirects"`
+	MaxRedirects    int  `json:"max_redirects"`
 }
 
 // ProcessingRule defines a single transformation in the payload processing pipeline.
@@ -351,17 +363,553 @@ func (g *NullPayloadGenerator) Next() (string, bool) {
 
 func (g *NullPayloadGenerator) Reset() { g.current = 0 }
 
+// CharSubstitutionGenerator yields original payloads plus variants with character substitutions applied.
+type CharSubstitutionGenerator struct {
+	BasePayloads  []string
+	Substitutions map[rune]rune
+	variants      []string
+	index         int
+	built         bool
+}
+
+// NewCharSubstitutionGenerator creates a character substitution generator.
+func NewCharSubstitutionGenerator(payloads []string, subs map[rune]rune) *CharSubstitutionGenerator {
+	return &CharSubstitutionGenerator{BasePayloads: payloads, Substitutions: subs}
+}
+
+func (g *CharSubstitutionGenerator) build() {
+	if g.built {
+		return
+	}
+	g.built = true
+	for _, p := range g.BasePayloads {
+		g.variants = append(g.variants, p)
+		substituted := []rune(p)
+		changed := false
+		for i, r := range substituted {
+			if rep, ok := g.Substitutions[r]; ok {
+				substituted[i] = rep
+				changed = true
+			}
+		}
+		if changed {
+			g.variants = append(g.variants, string(substituted))
+		}
+	}
+}
+
+func (g *CharSubstitutionGenerator) Next() (string, bool) {
+	g.build()
+	if g.index >= len(g.variants) {
+		return "", false
+	}
+	v := g.variants[g.index]
+	g.index++
+	return v, true
+}
+
+func (g *CharSubstitutionGenerator) Reset() { g.index = 0 }
+
+// CaseModificationGenerator yields case-modified versions of base payloads.
+type CaseModificationGenerator struct {
+	BasePayloads []string
+	Mode         string // "lower", "upper", "proper", "toggle"
+	variants     []string
+	index        int
+	built        bool
+}
+
+// NewCaseModificationGenerator creates a case modification generator.
+func NewCaseModificationGenerator(payloads []string, mode string) *CaseModificationGenerator {
+	if mode == "" {
+		mode = "lower"
+	}
+	return &CaseModificationGenerator{BasePayloads: payloads, Mode: mode}
+}
+
+func (g *CaseModificationGenerator) build() {
+	if g.built {
+		return
+	}
+	g.built = true
+	for _, p := range g.BasePayloads {
+		switch g.Mode {
+		case "upper":
+			g.variants = append(g.variants, strings.ToUpper(p))
+		case "proper":
+			g.variants = append(g.variants, toProperCase(p))
+		case "toggle":
+			runes := []rune(p)
+			for i, r := range runes {
+				if r >= 'a' && r <= 'z' {
+					runes[i] = r - 32
+				} else if r >= 'A' && r <= 'Z' {
+					runes[i] = r + 32
+				}
+			}
+			g.variants = append(g.variants, string(runes))
+		default:
+			g.variants = append(g.variants, strings.ToLower(p))
+		}
+	}
+}
+
+// toProperCase capitalizes the first letter of each word.
+func toProperCase(s string) string {
+	prev := ' '
+	return strings.Map(func(r rune) rune {
+		if prev == ' ' || prev == '\t' || prev == '-' || prev == '_' {
+			prev = r
+			if r >= 'a' && r <= 'z' {
+				return r - 32
+			}
+			return r
+		}
+		prev = r
+		return r
+	}, s)
+}
+
+func (g *CaseModificationGenerator) Next() (string, bool) {
+	g.build()
+	if g.index >= len(g.variants) {
+		return "", false
+	}
+	v := g.variants[g.index]
+	g.index++
+	return v, true
+}
+
+func (g *CaseModificationGenerator) Reset() { g.index = 0 }
+
+// RuntimeFileGenerator reads payloads lazily from a file, one line per call.
+type RuntimeFileGenerator struct {
+	Path    string
+	file    *os.File
+	scanner *bufio.Scanner
+	done    bool
+}
+
+// NewRuntimeFileGenerator creates a runtime file generator.
+func NewRuntimeFileGenerator(path string) *RuntimeFileGenerator {
+	return &RuntimeFileGenerator{Path: path}
+}
+
+func (g *RuntimeFileGenerator) open() {
+	if g.file != nil || g.done {
+		return
+	}
+	f, err := os.Open(g.Path)
+	if err != nil {
+		g.done = true
+		return
+	}
+	g.file = f
+	g.scanner = bufio.NewScanner(f)
+	g.scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
+}
+
+func (g *RuntimeFileGenerator) Next() (string, bool) {
+	g.open()
+	if g.done {
+		return "", false
+	}
+	for g.scanner.Scan() {
+		line := g.scanner.Text()
+		if line != "" {
+			return line, true
+		}
+	}
+	g.done = true
+	if g.file != nil {
+		g.file.Close()
+	}
+	return "", false
+}
+
+func (g *RuntimeFileGenerator) Reset() {
+	if g.file != nil {
+		g.file.Close()
+		g.file = nil
+	}
+	g.scanner = nil
+	g.done = false
+}
+
+// CharacterFrobberGenerator takes a base string and yields variations where each byte
+// is incremented by 1 one position at a time.
+type CharacterFrobberGenerator struct {
+	Base  string
+	index int
+}
+
+// NewCharacterFrobberGenerator creates a character frobber generator.
+func NewCharacterFrobberGenerator(base string) *CharacterFrobberGenerator {
+	return &CharacterFrobberGenerator{Base: base}
+}
+
+func (g *CharacterFrobberGenerator) Next() (string, bool) {
+	if g.index >= len(g.Base) {
+		return "", false
+	}
+	buf := []byte(g.Base)
+	buf[g.index]++
+	g.index++
+	return string(buf), true
+}
+
+func (g *CharacterFrobberGenerator) Reset() { g.index = 0 }
+
+// BitFlipperGenerator takes a base value and flips each bit position to produce variants.
+type BitFlipperGenerator struct {
+	Base   string
+	IsHex  bool // if true, Base is hex-decoded first
+	data   []byte
+	bitPos int
+	built  bool
+}
+
+// NewBitFlipperGenerator creates a bit flipper generator. If isHex is true, base is hex-decoded first.
+func NewBitFlipperGenerator(base string, isHex bool) *BitFlipperGenerator {
+	return &BitFlipperGenerator{Base: base, IsHex: isHex}
+}
+
+func (g *BitFlipperGenerator) build() {
+	if g.built {
+		return
+	}
+	g.built = true
+	if g.IsHex {
+		decoded, err := hex.DecodeString(g.Base)
+		if err != nil {
+			g.data = []byte(g.Base)
+		} else {
+			g.data = decoded
+		}
+	} else {
+		g.data = []byte(g.Base)
+	}
+}
+
+func (g *BitFlipperGenerator) Next() (string, bool) {
+	g.build()
+	totalBits := len(g.data) * 8
+	if g.bitPos >= totalBits {
+		return "", false
+	}
+	flipped := make([]byte, len(g.data))
+	copy(flipped, g.data)
+	byteIdx := g.bitPos / 8
+	bitIdx := uint(7 - g.bitPos%8)
+	flipped[byteIdx] ^= 1 << bitIdx
+	g.bitPos++
+	if g.IsHex {
+		return hex.EncodeToString(flipped), true
+	}
+	return string(flipped), true
+}
+
+func (g *BitFlipperGenerator) Reset() { g.bitPos = 0 }
+
+// CustomIteratorGenerator generates the cartesian product of multiple position lists
+// concatenated with separators.
+type CustomIteratorGenerator struct {
+	Positions  [][]string // value lists per position
+	Separators []string   // separator after each position (len should be >= len(Positions)-1)
+	results    []string
+	index      int
+	built      bool
+}
+
+// NewCustomIteratorGenerator creates a custom iterator generator.
+func NewCustomIteratorGenerator(positions [][]string, separators []string) *CustomIteratorGenerator {
+	return &CustomIteratorGenerator{Positions: positions, Separators: separators}
+}
+
+func (g *CustomIteratorGenerator) build() {
+	if g.built {
+		return
+	}
+	g.built = true
+	if len(g.Positions) == 0 {
+		return
+	}
+	const maxResults = 100000
+	total := 1
+	for _, pos := range g.Positions {
+		if len(pos) == 0 {
+			return
+		}
+		total *= len(pos)
+		if total > maxResults {
+			total = maxResults
+			break
+		}
+	}
+	g.results = make([]string, 0, total)
+	indices := make([]int, len(g.Positions))
+	for len(g.results) < maxResults {
+		var sb strings.Builder
+		for i, idx := range indices {
+			sb.WriteString(g.Positions[i][idx])
+			if i < len(indices)-1 && i < len(g.Separators) {
+				sb.WriteString(g.Separators[i])
+			}
+		}
+		g.results = append(g.results, sb.String())
+		carry := true
+		for j := len(indices) - 1; j >= 0 && carry; j-- {
+			indices[j]++
+			if indices[j] >= len(g.Positions[j]) {
+				indices[j] = 0
+			} else {
+				carry = false
+			}
+		}
+		if carry {
+			break
+		}
+	}
+}
+
+func (g *CustomIteratorGenerator) Next() (string, bool) {
+	g.build()
+	if g.index >= len(g.results) {
+		return "", false
+	}
+	v := g.results[g.index]
+	g.index++
+	return v, true
+}
+
+func (g *CustomIteratorGenerator) Reset() { g.index = 0 }
+
+// ECBBlockShufflerGenerator takes hex ciphertext and a block size, then generates
+// all permutations of block ordering. Limited to max 10 blocks.
+type ECBBlockShufflerGenerator struct {
+	HexCiphertext string
+	BlockSize     int // in bytes
+	results       []string
+	index         int
+	built         bool
+}
+
+// NewECBBlockShufflerGenerator creates an ECB block shuffler generator.
+func NewECBBlockShufflerGenerator(hexCiphertext string, blockSize int) *ECBBlockShufflerGenerator {
+	if blockSize <= 0 {
+		blockSize = 16
+	}
+	return &ECBBlockShufflerGenerator{HexCiphertext: hexCiphertext, BlockSize: blockSize}
+}
+
+func (g *ECBBlockShufflerGenerator) build() {
+	if g.built {
+		return
+	}
+	g.built = true
+	data, err := hex.DecodeString(g.HexCiphertext)
+	if err != nil || len(data) < g.BlockSize {
+		return
+	}
+	var blocks [][]byte
+	for i := 0; i+g.BlockSize <= len(data) && len(blocks) < 10; i += g.BlockSize {
+		block := make([]byte, g.BlockSize)
+		copy(block, data[i:i+g.BlockSize])
+		blocks = append(blocks, block)
+	}
+	if len(blocks) <= 1 {
+		return
+	}
+	perm := make([]int, len(blocks))
+	for i := range perm {
+		perm[i] = i
+	}
+	g.ecbPermute(perm, 0, blocks)
+}
+
+func (g *ECBBlockShufflerGenerator) ecbPermute(perm []int, k int, blocks [][]byte) {
+	if len(g.results) >= 100000 {
+		return
+	}
+	if k == len(perm) {
+		var buf []byte
+		for _, idx := range perm {
+			buf = append(buf, blocks[idx]...)
+		}
+		g.results = append(g.results, hex.EncodeToString(buf))
+		return
+	}
+	for i := k; i < len(perm); i++ {
+		perm[k], perm[i] = perm[i], perm[k]
+		g.ecbPermute(perm, k+1, blocks)
+		perm[k], perm[i] = perm[i], perm[k]
+	}
+}
+
+func (g *ECBBlockShufflerGenerator) Next() (string, bool) {
+	g.build()
+	if g.index >= len(g.results) {
+		return "", false
+	}
+	v := g.results[g.index]
+	g.index++
+	return v, true
+}
+
+func (g *ECBBlockShufflerGenerator) Reset() { g.index = 0 }
+
+// ExtensionGeneratedGenerator is a placeholder that accepts a pre-built list of payloads
+// provided by extensions at runtime.
+type ExtensionGeneratedGenerator struct {
+	Payloads []string
+	index    int
+}
+
+// NewExtensionGeneratedGenerator creates an extension-generated generator from a pre-built list.
+func NewExtensionGeneratedGenerator(payloads []string) *ExtensionGeneratedGenerator {
+	return &ExtensionGeneratedGenerator{Payloads: payloads}
+}
+
+func (g *ExtensionGeneratedGenerator) Next() (string, bool) {
+	if g.index >= len(g.Payloads) {
+		return "", false
+	}
+	v := g.Payloads[g.index]
+	g.index++
+	return v, true
+}
+
+func (g *ExtensionGeneratedGenerator) Reset() { g.index = 0 }
+
+// CopyOtherPayloadGenerator wraps another PayloadGenerator, yielding its values.
+type CopyOtherPayloadGenerator struct {
+	Source PayloadGenerator
+}
+
+// NewCopyOtherPayloadGenerator creates a generator that copies from another generator.
+func NewCopyOtherPayloadGenerator(source PayloadGenerator) *CopyOtherPayloadGenerator {
+	return &CopyOtherPayloadGenerator{Source: source}
+}
+
+func (g *CopyOtherPayloadGenerator) Next() (string, bool) {
+	if g.Source == nil {
+		return "", false
+	}
+	return g.Source.Next()
+}
+
+func (g *CopyOtherPayloadGenerator) Reset() {
+	if g.Source != nil {
+		g.Source.Reset()
+	}
+}
+
+// IllegalUnicodeGenerator takes base payloads and generates overlong UTF-8 (2-byte, 3-byte),
+// UTF-7, and double-URL-encoded variants for each character.
+type IllegalUnicodeGenerator struct {
+	BasePayloads []string
+	variants     []string
+	index        int
+	built        bool
+}
+
+// NewIllegalUnicodeGenerator creates an illegal unicode generator.
+func NewIllegalUnicodeGenerator(payloads []string) *IllegalUnicodeGenerator {
+	return &IllegalUnicodeGenerator{BasePayloads: payloads}
+}
+
+func (g *IllegalUnicodeGenerator) build() {
+	if g.built {
+		return
+	}
+	g.built = true
+	for _, p := range g.BasePayloads {
+		g.variants = append(g.variants, p)
+		g.variants = append(g.variants, illegalOverlong2(p))
+		g.variants = append(g.variants, illegalOverlong3(p))
+		g.variants = append(g.variants, illegalUTF7(p))
+		g.variants = append(g.variants, illegalDoubleURLEncode(p))
+	}
+}
+
+// illegalOverlong2 produces 2-byte overlong UTF-8 for ASCII characters.
+func illegalOverlong2(s string) string {
+	var buf []byte
+	for _, r := range s {
+		if r < 0x80 {
+			buf = append(buf, byte(0xC0|((r>>6)&0x1F)), byte(0x80|(r&0x3F)))
+		} else {
+			var tmp [4]byte
+			n := utf8.EncodeRune(tmp[:], r)
+			buf = append(buf, tmp[:n]...)
+		}
+	}
+	return string(buf)
+}
+
+// illegalOverlong3 produces 3-byte overlong UTF-8 for characters that fit in 11 bits.
+func illegalOverlong3(s string) string {
+	var buf []byte
+	for _, r := range s {
+		if r < 0x800 {
+			buf = append(buf, byte(0xE0|((r>>12)&0x0F)), byte(0x80|((r>>6)&0x3F)), byte(0x80|(r&0x3F)))
+		} else {
+			var tmp [4]byte
+			n := utf8.EncodeRune(tmp[:], r)
+			buf = append(buf, tmp[:n]...)
+		}
+	}
+	return string(buf)
+}
+
+// illegalUTF7 encodes special characters in UTF-7 style (+XXXX-).
+func illegalUTF7(s string) string {
+	var sb strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r < 0x7F && r != '+' {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteString(fmt.Sprintf("+%04X-", r))
+		}
+	}
+	return sb.String()
+}
+
+// illegalDoubleURLEncode double-URL-encodes each byte (%25XX).
+func illegalDoubleURLEncode(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		sb.WriteString(fmt.Sprintf("%%25%02X", s[i]))
+	}
+	return sb.String()
+}
+
+func (g *IllegalUnicodeGenerator) Next() (string, bool) {
+	g.build()
+	if g.index >= len(g.variants) {
+		return "", false
+	}
+	v := g.variants[g.index]
+	g.index++
+	return v, true
+}
+
+func (g *IllegalUnicodeGenerator) Reset() { g.index = 0 }
+
 // GrepMatch flags results where the response matches a pattern.
 type GrepMatch struct {
 	Pattern string `json:"pattern"`
 	IsRegex bool   `json:"is_regex"`
 }
 
-// GrepExtract extracts values from responses using regex capture groups.
+// GrepExtract extracts values from responses using regex capture groups or byte offsets.
 type GrepExtract struct {
-	Name    string `json:"name"`    // column name for extracted value
-	Pattern string `json:"pattern"` // regex with capture group
-	Group   int    `json:"group"`   // which capture group (0 = whole match, 1 = first group)
+	Name        string `json:"name"`         // column name for extracted value
+	Pattern     string `json:"pattern"`      // regex with capture group
+	Group       int    `json:"group"`        // which capture group (0 = whole match, 1 = first group)
+	UseOffsets  bool   `json:"use_offsets"`  // extract by byte position instead of regex
+	StartOffset int    `json:"start_offset"` // start byte position (inclusive)
+	EndOffset   int    `json:"end_offset"`   // end byte position (exclusive)
 }
 
 // drainGenerator converts a PayloadGenerator into a string slice.
@@ -398,10 +946,26 @@ func applyGrepMatches(body string, matches []GrepMatch) map[string]bool {
 	return results
 }
 
-// applyGrepExtracts extracts values from response body using GrepExtract patterns.
+// applyGrepExtracts extracts values from response body using GrepExtract patterns or byte offsets.
 func applyGrepExtracts(body string, extracts []GrepExtract) map[string]string {
 	results := make(map[string]string, len(extracts))
 	for _, ge := range extracts {
+		if ge.UseOffsets {
+			start := ge.StartOffset
+			end := ge.EndOffset
+			if start < 0 {
+				start = 0
+			}
+			if end > len(body) {
+				end = len(body)
+			}
+			if start >= end || start >= len(body) {
+				results[ge.Name] = ""
+			} else {
+				results[ge.Name] = body[start:end]
+			}
+			continue
+		}
 		re, err := regexp.Compile(ge.Pattern)
 		if err != nil {
 			results[ge.Name] = ""
@@ -722,6 +1286,18 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 		templates = append(templates, cfg.RequestGroup...)
 	}
 
+	// Resource pool: timeout defaults to 15s
+	requestTimeout := 15
+	if cfg.Timeout > 0 {
+		requestTimeout = cfg.Timeout / 1000
+		if requestTimeout < 1 {
+			requestTimeout = 1
+		}
+	}
+
+	// Consecutive error counter for delay increment
+	var consecutiveErrors int64
+
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, concurrency)
 	resultID := 0
@@ -757,6 +1333,25 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 			defer wg.Done()
 			defer func() { <-sem }()
 
+			// Resource pool: apply request delay
+			if cfg.RequestDelay > 0 {
+				delay := time.Duration(cfg.RequestDelay) * time.Millisecond
+
+				// Add delay increment based on consecutive errors
+				if cfg.DelayIncrement > 0 {
+					errCount := atomic.LoadInt64(&consecutiveErrors)
+					delay += time.Duration(cfg.DelayIncrement*int(errCount)) * time.Millisecond
+				}
+
+				// Add random jitter: 0-100% of the base RequestDelay
+				if cfg.RandomJitter {
+					jitter := rand.Int63n(int64(cfg.RequestDelay))
+					delay += time.Duration(jitter) * time.Millisecond
+				}
+
+				time.Sleep(delay)
+			}
+
 			for _, tmpl := range templates {
 				mu.Lock()
 				resultID++
@@ -768,11 +1363,13 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 
 				start := time.Now()
 				rr := RepeatRequest{
-					Method:  method,
-					URL:     urlStr,
-					Headers: headers,
-					Body:    body,
-					Timeout: 15,
+					Method:          method,
+					URL:             urlStr,
+					Headers:         headers,
+					Body:            body,
+					Timeout:         requestTimeout,
+					FollowRedirects: cfg.FollowRedirects,
+					MaxRedirects:    cfg.MaxRedirects,
 				}
 
 				resp, err := Repeat(rr)
@@ -786,7 +1383,9 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 				}
 				if err != nil {
 					result.Error = err.Error()
+					atomic.AddInt64(&consecutiveErrors, 1)
 				} else {
+					atomic.StoreInt64(&consecutiveErrors, 0)
 					result.Status = resp.Status
 					result.Length = resp.Size
 					result.Response = resp.Body

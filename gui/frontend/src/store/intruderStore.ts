@@ -519,7 +519,7 @@ function buildPayloadList(set: PayloadSet): string[] {
     case 'extension_generated':
       return [] // Evaluated server-side by goja runtime
     case 'copy_other_payload':
-      return [] // Resolved at attack time from referenced set
+      return [] // Resolved at attack time via resolveCopyPayload
     case 'illegal_unicode':
       return generateIllegalUnicode(set.unicodeBasePayloads, set.unicodeEncodings)
     default:
@@ -718,9 +718,20 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     const processors: (proxy.PayloadProcessor | undefined)[] = []
 
     if (useMultiSet) {
+      // First pass: build all non-copy payload sets
       for (const ps of state.payloadSets) {
-        payloadSets.push(buildPayloadList(ps))
+        payloadSets.push(ps.type === 'copy_other_payload' ? [] : buildPayloadList(ps))
         processors.push(buildProcessor(ps))
+      }
+      // Second pass: resolve copy_other_payload references
+      for (let i = 0; i < state.payloadSets.length; i++) {
+        const ps = state.payloadSets[i]
+        if (ps.type === 'copy_other_payload') {
+          const srcIdx = ps.copyFromSet
+          if (srcIdx >= 0 && srcIdx < payloadSets.length && srcIdx !== i) {
+            payloadSets[i] = [...payloadSets[srcIdx]]
+          }
+        }
       }
     } else {
       const ps = state.payloadSets[0] || defaultPayloadSet()
@@ -747,18 +758,18 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
 
     const totalPayloads = payloadSets.reduce((sum, s) => sum + s.length, 0)
 
-    const allExtracts: { name: string; pattern: string; is_regex: boolean; group: number }[] = []
+    const allExtracts: { name: string; pattern: string; is_regex: boolean; group: number; use_offsets?: boolean; start_offset?: number; end_offset?: number }[] = []
     // Store-level grep extracts (from Options tab)
     for (const ge of state.grepExtracts) {
-      if (ge.name && ge.pattern) {
-        allExtracts.push({ name: ge.name, pattern: ge.pattern, is_regex: ge.isRegex, group: ge.group })
+      if (ge.name && (ge.pattern || ge.useOffsets)) {
+        allExtracts.push({ name: ge.name, pattern: ge.pattern, is_regex: ge.isRegex, group: ge.group, use_offsets: ge.useOffsets, start_offset: ge.startOffset, end_offset: ge.endOffset })
       }
     }
     // Per-payload-set grep extracts (legacy)
     for (const ps of state.payloadSets) {
       for (const ge of ps.grepExtracts) {
-        if (ge.name && ge.pattern) {
-          allExtracts.push({ name: ge.name, pattern: ge.pattern, is_regex: ge.isRegex, group: ge.group })
+        if (ge.name && (ge.pattern || ge.useOffsets)) {
+          allExtracts.push({ name: ge.name, pattern: ge.pattern, is_regex: ge.isRegex, group: ge.group, use_offsets: ge.useOffsets, start_offset: ge.startOffset, end_offset: ge.endOffset })
         }
       }
     }
@@ -770,17 +781,25 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       }
     }
 
+    const effectiveConcurrency = state.resourcePoolEnabled ? state.resourcePoolMaxConcurrency : state.concurrency
+
     const cfg = new proxy.IntruderConfig({
       template: state.template,
       payloads: payloadSets[0] || [],
       payload_sets: useMultiSet ? payloadSets : undefined,
       payload_files: payloadFiles.length > 0 ? payloadFiles : undefined,
       attack_type: state.attackType,
-      concurrency: state.concurrency,
+      concurrency: effectiveConcurrency,
       processor: processors[0],
       processors: useMultiSet ? processors.filter((p): p is proxy.PayloadProcessor => p !== undefined) : undefined,
       grep_matches: grepMatches.length > 0 ? grepMatches : undefined,
       request_group: state.requestGroup.length > 0 ? state.requestGroup : undefined,
+      request_delay: state.resourcePoolEnabled ? state.resourcePoolRequestDelay : state.throttleMs,
+      delay_increment: state.resourcePoolEnabled ? state.resourcePoolDelayIncrement : 0,
+      random_jitter: state.resourcePoolEnabled ? state.resourcePoolRandomDelay : false,
+      timeout: state.timeout,
+      follow_redirects: state.followRedirects,
+      max_redirects: state.maxRedirects,
     })
 
     if (allExtracts.length > 0) {

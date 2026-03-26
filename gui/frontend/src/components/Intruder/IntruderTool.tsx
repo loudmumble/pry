@@ -66,7 +66,7 @@ function TargetBar() {
         // Update request line path
         const requestLine = template.match(/^(\S+)\s+(\S+)\s*(.*)/m)
         if (requestLine) {
-          const newPath = u.pathname + u.search + u.hash || '/'
+          const newPath = (u.pathname + u.search + u.hash) || '/'
           setTemplate(template.replace(requestLine[0], `${requestLine[1]} ${newPath} ${requestLine[3] || ''}`.trimEnd()))
         }
       }
@@ -631,24 +631,39 @@ function AttackOptions() {
           Additional requests sent alongside the main template for each payload — useful for session token refresh, CSRF, etc.
         </p>
         {requestGroup.length > 0 && (
-          <div className="flex items-center gap-1 flex-wrap">
-            {requestGroup.map((_, idx) => (
-              <div key={idx} className="flex items-center gap-0.5">
-                <button
-                  onClick={() => setActiveGroupIdx(idx)}
-                  className={clsx(
-                    'text-xs px-2 py-0.5 rounded',
-                    activeGroupIdx === idx ? 'bg-burp-accent text-white' : 'text-burp-text-muted hover:text-burp-text hover:bg-burp-selected'
-                  )}
-                >
-                  #{idx + 1}
-                </button>
-                <button onClick={() => removeRequest(idx)} className="text-burp-text-muted hover:text-burp-method-delete p-0.5">
-                  <Trash2 size={10} />
-                </button>
-              </div>
-            ))}
-          </div>
+          <>
+            <div className="flex items-center gap-1 flex-wrap">
+              {requestGroup.map((_, idx) => (
+                <div key={idx} className="flex items-center gap-0.5">
+                  <button
+                    onClick={() => setActiveGroupIdx(idx)}
+                    className={clsx(
+                      'text-xs px-2 py-0.5 rounded',
+                      activeGroupIdx === idx ? 'bg-burp-accent text-white' : 'text-burp-text-muted hover:text-burp-text hover:bg-burp-selected'
+                    )}
+                  >
+                    #{idx + 1}
+                  </button>
+                  <button onClick={() => removeRequest(idx)} className="text-burp-text-muted hover:text-burp-method-delete p-0.5">
+                    <Trash2 size={10} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            {requestGroup[activeGroupIdx] !== undefined && (
+              <textarea
+                value={requestGroup[activeGroupIdx]}
+                onChange={(e) => {
+                  const updated = [...requestGroup]
+                  updated[activeGroupIdx] = e.target.value
+                  setRequestGroup(updated)
+                }}
+                className="w-full h-40 mt-2 bg-burp-bg border border-burp-border rounded text-xs font-mono text-burp-text p-2 resize-y focus:outline-none focus:border-burp-accent"
+                spellCheck={false}
+                placeholder="GET / HTTP/1.1&#10;Host: example.com&#10;..."
+              />
+            )}
+          </>
         )}
       </section>
     </div>

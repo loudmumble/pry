@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import clsx from 'clsx'
 import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed, Send, Terminal } from 'lucide-react'
-import { CompareText } from '../../../wailsjs/go/main/App'
+import { CompareText, CompareBytes } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useComparerStore } from '../../store/comparerStore'
@@ -28,6 +28,7 @@ export function ComparerTool() {
   const [chunks, setChunks] = useState<main.DiffChunk[]>([])
   const [loading, setLoading] = useState(false)
   const [compared, setCompared] = useState(false)
+  const [byteDiffResult, setByteDiffResult] = useState<{ size1: number; size2: number; difference_count: number; identical: boolean; differences: { offset: number; byte1: string | null; byte2: string | null }[] } | null>(null)
   const { addTab } = useRepeaterStore()
 
   // "Compare with original" feature — stores original text on first snapshot
@@ -116,9 +117,16 @@ export function ComparerTool() {
     if (!textA.trim() && !textB.trim()) return
     setLoading(true)
     setShowSideBySide(false)
+    setByteDiffResult(null)
     try {
-      const result = await CompareText(textA, textB)
-      setChunks(result || [])
+      if (diffMode === 'bytes' && typeof CompareBytes === 'function') {
+        const result = await CompareBytes(textA, textB)
+        setByteDiffResult(result)
+        setChunks([])
+      } else {
+        const result = await CompareText(textA, textB)
+        setChunks(result || [])
+      }
       setCompared(true)
     } catch (e) {
       useToastStore.getState().addToast(`Compare failed: ${e}`, 'error')
@@ -398,6 +406,47 @@ export function ComparerTool() {
                 )}
               </div>
             </div>
+          ) : byteDiffResult ? (
+            byteDiffResult.identical ? (
+              <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                No differences found — {byteDiffResult.size1} bytes identical
+              </div>
+            ) : (
+              <div className="p-4 space-y-3">
+                <div className="flex gap-4 text-xs text-burp-text-muted">
+                  <span>Size A: <span className="text-burp-text-bright font-mono">{byteDiffResult.size1}</span> bytes</span>
+                  <span>Size B: <span className="text-burp-text-bright font-mono">{byteDiffResult.size2}</span> bytes</span>
+                  <span>Differences: <span className="text-burp-status-5xx font-mono">{byteDiffResult.difference_count}</span></span>
+                </div>
+                <table className="w-full text-xs border-collapse font-mono">
+                  <thead className="sticky top-0 bg-burp-sidebar">
+                    <tr>
+                      <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">Offset</th>
+                      <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">Byte A</th>
+                      <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">Byte B</th>
+                      <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">Char A</th>
+                      <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">Char B</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {byteDiffResult.differences.map((d, i) => {
+                      const charA = d.byte1 ? String.fromCharCode(parseInt(d.byte1, 16)) : ''
+                      const charB = d.byte2 ? String.fromCharCode(parseInt(d.byte2, 16)) : ''
+                      const printable = (c: string) => c && c.charCodeAt(0) >= 32 && c.charCodeAt(0) < 127 ? c : '.'
+                      return (
+                        <tr key={i} className="border-b border-burp-border/30 hover:bg-burp-selected/50">
+                          <td className="px-3 py-1 text-burp-accent">0x{d.offset.toString(16).padStart(4, '0')}</td>
+                          <td className={clsx('px-3 py-1', d.byte1 ? 'text-burp-status-5xx' : 'text-burp-text-muted')}>{d.byte1 ?? '—'}</td>
+                          <td className={clsx('px-3 py-1', d.byte2 ? 'text-burp-status-2xx' : 'text-burp-text-muted')}>{d.byte2 ?? '—'}</td>
+                          <td className="px-3 py-1 text-burp-text-muted">{printable(charA)}</td>
+                          <td className="px-3 py-1 text-burp-text-muted">{printable(charB)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )
           ) : chunks.length === 0 ? (
             <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
               No differences found — texts are identical

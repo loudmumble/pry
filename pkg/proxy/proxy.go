@@ -35,6 +35,8 @@ type (
 	SmartDecodeStep           = internal.SmartDecodeStep
 	DiffResult                = internal.DiffResult
 	DiffEntry                 = internal.DiffEntry
+	ByteDiffResult            = internal.ByteDiffResult
+	ByteDiff                  = internal.ByteDiff
 	FindingRow                = internal.FindingRow
 	RedirectHop               = internal.RedirectHop
 	PayloadProcessor          = internal.PayloadProcessor
@@ -45,6 +47,16 @@ type (
 	BruteForceGenerator       = internal.BruteForceGenerator
 	UsernameGenerator         = internal.UsernameGenerator
 	NullPayloadGenerator      = internal.NullPayloadGenerator
+	CharSubstitutionGenerator = internal.CharSubstitutionGenerator
+	CaseModificationGenerator = internal.CaseModificationGenerator
+	RuntimeFileGenerator      = internal.RuntimeFileGenerator
+	CharacterFrobberGenerator = internal.CharacterFrobberGenerator
+	BitFlipperGenerator       = internal.BitFlipperGenerator
+	CustomIteratorGenerator   = internal.CustomIteratorGenerator
+	ECBBlockShufflerGenerator = internal.ECBBlockShufflerGenerator
+	ExtensionGeneratedGenerator = internal.ExtensionGeneratedGenerator
+	CopyOtherPayloadGenerator = internal.CopyOtherPayloadGenerator
+	IllegalUnicodeGenerator   = internal.IllegalUnicodeGenerator
 	GrepMatch                 = internal.GrepMatch
 	GrepExtract               = internal.GrepExtract
 	PayloadCombination        = internal.PayloadCombination
@@ -82,12 +94,23 @@ var (
 	JWTDecode               = internal.JWTDecode
 	JWTDecodeString         = internal.JWTDecodeString
 	DiffLines               = internal.DiffLines
+	DiffBytes               = internal.DiffBytes
 	NewNumberGenerator      = internal.NewNumberGenerator
 	NewDateGenerator        = internal.NewDateGenerator
 	NewBruteForceGenerator  = internal.NewBruteForceGenerator
 	NewUsernameGenerator    = internal.NewUsernameGenerator
-	NewNullPayloadGenerator = internal.NewNullPayloadGenerator
-	GenerateCombinations    = internal.GenerateCombinations
+	NewNullPayloadGenerator      = internal.NewNullPayloadGenerator
+	NewCharSubstitutionGenerator = internal.NewCharSubstitutionGenerator
+	NewCaseModificationGenerator = internal.NewCaseModificationGenerator
+	NewRuntimeFileGenerator      = internal.NewRuntimeFileGenerator
+	NewCharacterFrobberGenerator = internal.NewCharacterFrobberGenerator
+	NewBitFlipperGenerator       = internal.NewBitFlipperGenerator
+	NewCustomIteratorGenerator   = internal.NewCustomIteratorGenerator
+	NewECBBlockShufflerGenerator = internal.NewECBBlockShufflerGenerator
+	NewExtensionGeneratedGenerator = internal.NewExtensionGeneratedGenerator
+	NewCopyOtherPayloadGenerator = internal.NewCopyOtherPayloadGenerator
+	NewIllegalUnicodeGenerator   = internal.NewIllegalUnicodeGenerator
+	GenerateCombinations         = internal.GenerateCombinations
 )
 
 // Option constructors

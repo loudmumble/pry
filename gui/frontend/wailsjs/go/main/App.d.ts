@@ -77,6 +77,8 @@ export function CollaboratorPoll():Promise<Array<main.CollaboratorInteraction>>;
 
 export function CollaboratorRegister(arg1:string):Promise<void>;
 
+export function CompareBytes(arg1:string,arg2:string):Promise<proxy.ByteDiffResult>;
+
 export function CompareText(arg1:string,arg2:string):Promise<Array<main.DiffChunk>>;
 
 export function CrawlerStart(arg1:Array<string>,arg2:number,arg3:number,arg4:number,arg5:Array<string>,arg6:Array<string>):Promise<main.GUICrawlGraph>;

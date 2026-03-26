@@ -1581,6 +1581,15 @@ func (a *App) CompareText(textA string, textB string) []DiffChunk {
 	return chunks
 }
 
+// CompareBytes performs a byte-level diff of two strings.
+func (a *App) CompareBytes(textA string, textB string) proxy.ByteDiffResult {
+	result := proxy.DiffBytes(textA, textB)
+	if result == nil {
+		return proxy.ByteDiffResult{Mode: "bytes", Identical: true}
+	}
+	return *result
+}
+
 // ========== CERTIFICATES ==========
 
 // GetCACertPEM returns the CA certificate in PEM format.
