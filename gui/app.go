@@ -143,6 +143,7 @@ type AppSettings struct {
 	ScanTimeout     int      `json:"scan_timeout"`
 	PassiveScan     bool     `json:"passive_scan"`
 	OOBServerURL    string   `json:"oob_server_url"`
+	AutoFuzz        bool     `json:"auto_fuzz"`
 	UpstreamProxy   string   `json:"upstream_proxy"`
 	UpstreamType    string   `json:"upstream_type"` // none, http, socks5
 	SSLVerify       bool     `json:"ssl_verify"`
@@ -179,6 +180,7 @@ type App struct {
 	responseInterceptSeq   int
 
 	passiveScan bool
+	autoFuzz    bool
 	attacks     map[string]context.CancelFunc
 	attacksMu   sync.Mutex
 
@@ -335,6 +337,8 @@ func (a *App) startup(ctx context.Context) {
 
 	// Load persisted settings
 	a.settings = a.LoadSettings()
+	a.passiveScan = a.settings.PassiveScan
+	a.autoFuzz = a.settings.AutoFuzz
 
 	a.domRulesPath = filepath.Join(pryDir, "dom_rules.json")
 	if loaded, err := dom.LoadRules(a.domRulesPath); err != nil {
@@ -453,6 +457,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	}
 	if a.passiveScan {
 		opts = append(opts, proxy.WithPassiveScan(true))
+	}
+	if a.autoFuzz {
+		opts = append(opts, proxy.WithAutoFuzz(true))
 	}
 
 	p := proxy.New(opts...)
@@ -1326,6 +1333,20 @@ func (a *App) GetPayloadFileInfo(path string) (*PayloadFileInfo, error) {
 func (a *App) SetPassiveScanEnabled(enabled bool) {
 	a.mu.Lock()
 	a.passiveScan = enabled
+	a.mu.Unlock()
+}
+
+// GetAutoFuzzEnabled returns whether automatic fuzzing is enabled.
+func (a *App) GetAutoFuzzEnabled() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.autoFuzz
+}
+
+// SetAutoFuzzEnabled enables or disables automatic fuzzing of POST/PUT/PATCH requests.
+func (a *App) SetAutoFuzzEnabled(enabled bool) {
+	a.mu.Lock()
+	a.autoFuzz = enabled
 	a.mu.Unlock()
 }
 

@@ -99,6 +99,7 @@ var (
 	WithMatchReplace = internal.WithMatchReplace
 	WithHistoryDB    = internal.WithHistoryDB
 	WithPassiveScan  = internal.WithPassiveScan
+	WithAutoFuzz     = internal.WithAutoFuzz
 	WithHTTP2        = internal.WithHTTP2
 	WithDomRules     = internal.WithDomRules
 )

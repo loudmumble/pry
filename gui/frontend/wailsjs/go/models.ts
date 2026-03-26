@@ -6,6 +6,7 @@ export namespace main {
 	    scan_concurrency: number;
 	    scan_timeout: number;
 	    passive_scan: boolean;
+	    auto_fuzz: boolean;
 	    oob_server_url: string;
 	    upstream_proxy: string;
 	    upstream_type: string;
@@ -33,6 +34,7 @@ export namespace main {
 	        this.scan_concurrency = source["scan_concurrency"];
 	        this.scan_timeout = source["scan_timeout"];
 	        this.passive_scan = source["passive_scan"];
+	        this.auto_fuzz = source["auto_fuzz"];
 	        this.oob_server_url = source["oob_server_url"];
 	        this.upstream_proxy = source["upstream_proxy"];
 	        this.upstream_type = source["upstream_type"];

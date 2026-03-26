@@ -33,6 +33,7 @@ interface AppSettings {
   scan_concurrency: number
   scan_timeout: number
   passive_scan: boolean
+  auto_fuzz: boolean
   oob_server_url: string
   upstream_type: string
   upstream_proxy: string
@@ -709,6 +710,7 @@ function ScannerSettings() {
   const [concurrency, setConcurrency] = useState(10)
   const [scanTimeout, setScanTimeout] = useState(30)
   const [passiveScan, setPassiveScan] = useState(false)
+  const [autoFuzz, setAutoFuzz] = useState(false)
   const [oobServerUrl, setOobServerUrl] = useState('')
 
   useEffect(() => {
@@ -716,6 +718,7 @@ function ScannerSettings() {
       if (s.scan_concurrency) setConcurrency(s.scan_concurrency)
       if (s.scan_timeout) setScanTimeout(s.scan_timeout)
       if (s.passive_scan !== undefined) setPassiveScan(s.passive_scan)
+      if (s.auto_fuzz !== undefined) setAutoFuzz(s.auto_fuzz)
       if (s.oob_server_url) setOobServerUrl(s.oob_server_url)
     }).catch(() => {})
   }, [])
@@ -727,6 +730,7 @@ function ScannerSettings() {
       scan_concurrency: concurrency,
       scan_timeout: scanTimeout,
       passive_scan: passiveScan,
+      auto_fuzz: autoFuzz,
       oob_server_url: oobServerUrl,
     })
   }
@@ -764,6 +768,10 @@ function ScannerSettings() {
 
         <SettingRow label="Passive Scan">
           <Toggle checked={passiveScan} onChange={setPassiveScan} />
+        </SettingRow>
+
+        <SettingRow label="Auto-Fuzz POST/PUT/PATCH">
+          <Toggle checked={autoFuzz} onChange={setAutoFuzz} />
         </SettingRow>
 
         <SettingRow label="OOB Server URL">
