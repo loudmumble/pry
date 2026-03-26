@@ -134,11 +134,11 @@ function EventFeed({ events }: { events: DataFlowEvent[] }) {
 
 const DEFAULT_CONFIG: ToolchainConfig = {
   burrow_binary: 'burrow',
-  burrow_api_url: 'http://localhost:8080',
+  burrow_api_url: 'http://localhost:8420',
   jedi_mindtricks_url: 'http://localhost:3002',
   secret_handshake_url: 'http://localhost:3003',
   sidekick: { enabled: false, base_url: 'http://localhost:3002', engagement_id: '' },
-  athena: { enabled: false, base_url: 'http://localhost:8080' },
+  athena: { enabled: false, base_url: 'http://localhost:8420' },
   agora: { enabled: false, base_url: 'http://localhost:8420' },
 }
 
@@ -326,7 +326,7 @@ export function DataFlowPanel() {
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Burrow API URL</label>
               <input value={config.burrow_api_url} onChange={(e) => setConfig({ ...config, burrow_api_url: e.target.value })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8080" />
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Burrow Binary</label>
@@ -341,7 +341,7 @@ export function DataFlowPanel() {
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Athena URL</label>
               <input value={config.athena.base_url} onChange={(e) => setConfig({ ...config, athena: { ...config.athena, base_url: e.target.value } })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8080" />
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Agora URL</label>

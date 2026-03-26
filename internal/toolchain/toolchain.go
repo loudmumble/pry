@@ -16,7 +16,7 @@ import (
 // ToolchainConfig holds paths/URLs for external tool integrations.
 type ToolchainConfig struct {
 	BurrowBinary       string         `json:"burrow_binary"`        // path to burrow binary
-	BurrowAPIURL       string         `json:"burrow_api_url"`       // e.g. "http://localhost:8080"
+	BurrowAPIURL       string         `json:"burrow_api_url"`       // e.g. "http://localhost:8420"
 	JediMindtricksURL  string         `json:"jedi_mindtricks_url"`  // e.g. "http://localhost:3002"
 	SecretHandshakeURL string         `json:"secret_handshake_url"` // e.g. "http://localhost:3003"
 	Sidekick           SidekickConfig `json:"sidekick"`
@@ -28,7 +28,7 @@ type ToolchainConfig struct {
 func DefaultConfig() ToolchainConfig {
 	return ToolchainConfig{
 		BurrowBinary:       "burrow",
-		BurrowAPIURL:       "http://localhost:8080",
+		BurrowAPIURL:       "http://localhost:8420",
 		JediMindtricksURL:  "http://localhost:3002",
 		SecretHandshakeURL: "http://localhost:3003",
 	}
