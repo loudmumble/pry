@@ -37,12 +37,19 @@ interface ToolchainConfig {
 
 // ─── Wails bridge ────────────────────────────────────────────────────────────
 
+interface WailsWindow extends Window {
+  go?: {
+    main?: {
+      App?: Record<string, (...args: unknown[]) => Promise<unknown>>  // eslint-disable-line @typescript-eslint/no-redundant-type-constituents
+    }
+  }
+}
+
 function callWails<T>(method: string, ...args: unknown[]): Promise<T> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any
+  const w = window as WailsWindow
   const app = w?.go?.main?.App
   if (!app?.[method]) return Promise.reject(new Error(`${method} not available`))
-  return app[method](...args)
+  return app[method](...args).then(r => r as T)
 }
 
 async function checkService(method: string, ...args: unknown[]): Promise<{ ok: boolean; detail?: string; error?: string }> {

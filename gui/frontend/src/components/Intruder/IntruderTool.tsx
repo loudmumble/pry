@@ -10,11 +10,11 @@ import { TurboIntruder } from './TurboIntruder'
 // ─── TargetBar ───────────────────────────────────────────────────────────────
 
 function TargetBar() {
-  const { template, scheme, attackType, isRunning, results, total } = useIntruderStore()
+  const { template, scheme, setScheme, setTemplate, attackType, isRunning, results, total } = useIntruderStore()
 
   const hostMatch = template.match(/Host:\s*([^\r\n:]+)(?::(\d+))?/i)
   const methodMatch = template.match(/^(\S+)\s+(\S+)/m)
-  const host = hostMatch?.[1]?.trim() || 'example.com'
+  const host = hostMatch?.[1]?.trim() || ''
   const portFromHost = hostMatch?.[2] ? parseInt(hostMatch[2]) : null
   const method = methodMatch?.[1] || 'GET'
   const path = methodMatch?.[2] || '/'
@@ -22,7 +22,6 @@ function TargetBar() {
 
   const isHttps = scheme === 'https'
   const port = portFromHost ?? (isHttps ? 443 : 80)
-  const proto = scheme
 
   const methodColors: Record<string, string> = {
     GET: 'text-burp-method-get', POST: 'text-burp-method-post',
@@ -31,22 +30,62 @@ function TargetBar() {
   }
   const methodColor = methodColors[method] ?? 'text-burp-text'
 
+  const updateHost = (newHost: string) => {
+    const hostLine = template.match(/^(Host:\s*)([^\r\n]+)/im)
+    if (hostLine) {
+      const portSuffix = portFromHost ? `:${portFromHost}` : ''
+      setTemplate(template.replace(hostLine[0], `${hostLine[1]}${newHost}${portSuffix}`))
+    } else {
+      const firstLine = template.match(/^[^\r\n]+\r?\n/m)
+      if (firstLine) {
+        setTemplate(template.replace(firstLine[0], `${firstLine[0]}Host: ${newHost}\r\n`))
+      }
+    }
+  }
+
+  const updatePort = (newPort: string) => {
+    const portNum = parseInt(newPort)
+    if (isNaN(portNum) || portNum < 1 || portNum > 65535) return
+    const hostLine = template.match(/^(Host:\s*)([^\r\n:]+)(?::(\d+))?/im)
+    if (hostLine) {
+      setTemplate(template.replace(hostLine[0], `${hostLine[1]}${hostLine[2].trim()}:${portNum}`))
+    }
+  }
+
   return (
     <div className="flex items-center gap-0 px-0 py-0 bg-burp-sidebar border-b-2 border-burp-accent shrink-0">
-      {/* Protocol badge */}
-      <div className={clsx(
-        'flex items-center gap-1.5 px-3 py-2 border-r border-burp-border shrink-0',
-        isHttps ? 'text-green-400' : 'text-burp-text-muted'
-      )}>
+      {/* Protocol toggle */}
+      <button
+        onClick={() => setScheme(isHttps ? 'http' : 'https')}
+        className={clsx(
+          'flex items-center gap-1.5 px-3 py-2 border-r border-burp-border shrink-0 cursor-pointer hover:bg-burp-hover transition-colors',
+          isHttps ? 'text-green-400' : 'text-burp-text-muted'
+        )}
+        title={`Click to switch to ${isHttps ? 'HTTP' : 'HTTPS'}`}
+      >
         {isHttps ? <Shield size={13} /> : <ShieldOff size={13} />}
-        <span className="text-[10px] font-bold uppercase">{proto}</span>
-      </div>
+        <span className="text-[10px] font-bold uppercase">{scheme}</span>
+      </button>
 
-      {/* Host */}
-      <div className="flex items-center gap-1.5 px-3 py-2 border-r border-burp-border">
+      {/* Host — editable */}
+      <div className="flex items-center gap-1.5 px-2 py-1 border-r border-burp-border">
         <Target size={12} className="text-burp-accent shrink-0" />
-        <span className="text-xs font-mono text-burp-text-bright font-semibold">{host}</span>
-        <span className="text-[10px] text-burp-text-muted font-mono">:{port}</span>
+        <input
+          type="text"
+          value={host}
+          onChange={(e) => updateHost(e.target.value)}
+          placeholder="target host"
+          className="bg-transparent text-xs font-mono text-burp-text-bright font-semibold border-none outline-none w-40 placeholder:text-burp-text-muted/50"
+          spellCheck={false}
+        />
+        <span className="text-[10px] text-burp-text-muted font-mono">:</span>
+        <input
+          type="text"
+          value={port}
+          onChange={(e) => updatePort(e.target.value)}
+          className="bg-transparent text-[10px] text-burp-text-muted font-mono border-none outline-none w-12 text-center"
+          spellCheck={false}
+        />
       </div>
 
       {/* Method + Path */}

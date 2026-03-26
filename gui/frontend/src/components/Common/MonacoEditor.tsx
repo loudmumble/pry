@@ -37,11 +37,20 @@ export function MonacoEditor({
     editor.updateOptions({ contextmenu: false })
     const domNode = editor.getDomNode()
     if (domNode) {
-      domNode.addEventListener('contextmenu', (e) => {
+      domNode.addEventListener('contextmenu', (e: MouseEvent) => {
         if (onContextMenu) {
           e.preventDefault()
           e.stopPropagation()
-          onContextMenu(e as any)
+          // Bridge native MouseEvent to React.MouseEvent shape expected by the handler
+          const syntheticEvent = Object.assign(Object.create(e), {
+            nativeEvent: e,
+            currentTarget: e.currentTarget as EventTarget & Element,
+            target: e.target as EventTarget & Element,
+            isDefaultPrevented: () => e.defaultPrevented,
+            isPropagationStopped: () => false,
+            persist: () => {},
+          }) as unknown as React.MouseEvent
+          onContextMenu(syntheticEvent)
         }
       })
     }

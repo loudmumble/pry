@@ -2695,15 +2695,7 @@ func (a *App) GetBChecks() []BCheckInfo {
 
 	result := make([]BCheckInfo, 0, len(a.bchecks))
 	for _, bc := range a.bchecks {
-		var tags []string
-		if bc.Metadata.Tags != "" {
-			for _, t := range strings.Split(bc.Metadata.Tags, ",") {
-				trimmed := strings.TrimSpace(t)
-				if trimmed != "" {
-					tags = append(tags, trimmed)
-				}
-			}
-		}
+		tags := bc.Metadata.Tags
 		if tags == nil {
 			tags = []string{}
 		}

@@ -22,7 +22,7 @@ type BCheckMetadata struct {
 	Name        string `yaml:"name" json:"name"`
 	Description string `yaml:"description" json:"description"`
 	Author      string `yaml:"author" json:"author"`
-	Tags        string `yaml:"tags" json:"tags"`
+	Tags        []string `yaml:"tags" json:"tags"`
 }
 
 // BCheckStep represents a single step in the BCheck 'then' block.
@@ -72,7 +72,7 @@ type bcheckRaw struct {
 		Name        string `yaml:"name"`
 		Description string `yaml:"description"`
 		Author      string `yaml:"author"`
-		Tags        string `yaml:"tags"`
+		Tags        interface{} `yaml:"tags"`
 	} `yaml:"metadata"`
 	Given    interface{}            `yaml:"given"`
 	Then  []map[string]interface{} `yaml:"then"`
@@ -123,13 +123,37 @@ func Parse(data []byte) (*BCheck, error) {
 		}, nil
 	}
 
+	// Parse tags: YAML may provide a string ("xss, sqli") or a list ["xss","sqli"]
+	var parsedTags []string
+	switch t := raw.Metadata.Tags.(type) {
+	case string:
+		for _, s := range strings.Split(t, ",") {
+			trimmed := strings.TrimSpace(s)
+			if trimmed != "" {
+				parsedTags = append(parsedTags, trimmed)
+			}
+		}
+	case []interface{}:
+		for _, item := range t {
+			if s, ok := item.(string); ok {
+				trimmed := strings.TrimSpace(s)
+				if trimmed != "" {
+					parsedTags = append(parsedTags, trimmed)
+				}
+			}
+		}
+	}
+	if parsedTags == nil {
+		parsedTags = []string{}
+	}
+
 	bc := &BCheck{
 		Metadata: BCheckMetadata{
 			Language:    raw.Metadata.Language,
 			Name:        raw.Metadata.Name,
 			Description: raw.Metadata.Description,
 			Author:      raw.Metadata.Author,
-			Tags:        raw.Metadata.Tags,
+			Tags:        parsedTags,
 		},
 	}
 
