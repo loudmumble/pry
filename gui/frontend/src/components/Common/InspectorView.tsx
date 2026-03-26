@@ -1,7 +1,17 @@
 import { useState } from 'react'
-import { Search, Copy, ChevronDown, ChevronRight } from 'lucide-react'
+import { Search, Copy, ChevronDown, ChevronRight, Eye, EyeOff } from 'lucide-react'
 import clsx from 'clsx'
 import { useToastStore } from '../../store/toastStore'
+
+function renderNonPrintable(text: string): string {
+  return text
+    .replace(/\r\n/g, '\\r\\n\n')
+    .replace(/\r/g, '\\r\n')
+    .replace(/\n/g, '\\n\n')
+    .replace(/\t/g, '\\t')
+    .replace(/\0/g, '\\0')
+    .replace(/[\x01-\x08\x0B\x0C\x0E-\x1F\x7F]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+}
 
 interface InspectorViewProps {
   method: string
@@ -150,6 +160,7 @@ function HeaderValueCell({ value }: { value: string }) {
 
 export function InspectorView({ method, url, protocol, headers, body, isResponse }: InspectorViewProps) {
   const [showBody, setShowBody] = useState(false)
+  const [showNonPrintable, setShowNonPrintable] = useState(false)
 
   let parsedHost = ''
   let parsedPath = ''
@@ -242,16 +253,31 @@ export function InspectorView({ method, url, protocol, headers, body, isResponse
 
       {body && body.length > 0 && (
         <div>
-          <button
-            onClick={() => setShowBody(!showBody)}
-            className="flex items-center gap-1 text-[10px] text-burp-text-muted uppercase tracking-wider font-semibold mb-2 border-b border-burp-border pb-1 w-full text-left hover:text-burp-text transition-colors"
-          >
-            {showBody ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-            Body ({body.length} bytes)
-          </button>
+          <div className="flex items-center gap-2 mb-2 border-b border-burp-border pb-1">
+            <button
+              onClick={() => setShowBody(!showBody)}
+              className="flex items-center gap-1 text-[10px] text-burp-text-muted uppercase tracking-wider font-semibold text-left hover:text-burp-text transition-colors flex-1"
+            >
+              {showBody ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+              Body ({body.length} bytes)
+            </button>
+            {showBody && (
+              <button
+                onClick={() => setShowNonPrintable(!showNonPrintable)}
+                className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded transition-colors ${showNonPrintable ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted hover:text-burp-text'}`}
+                title={showNonPrintable ? 'Hide non-printable characters' : 'Show non-printable characters (\\n, \\r, \\t, etc.)'}
+              >
+                {showNonPrintable ? <EyeOff size={10} /> : <Eye size={10} />}
+                <span>{'\\n'}</span>
+              </button>
+            )}
+          </div>
           {showBody && (
             <pre className="text-xs font-mono text-burp-text bg-burp-bg border border-burp-border rounded p-2 max-h-48 overflow-auto whitespace-pre-wrap break-all">
-              {body.length > 5000 ? body.slice(0, 5000) + '\n...(truncated)' : body}
+              {(() => {
+                const display = body.length > 5000 ? body.slice(0, 5000) + '\n...(truncated)' : body
+                return showNonPrintable ? renderNonPrintable(display) : display
+              })()}
             </pre>
           )}
         </div>
