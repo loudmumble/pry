@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2, Zap } from 'lucide-react'
+import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2, Zap, ArrowLeftRight } from 'lucide-react'
 import { useRepeaterStore, SequenceStep, VariableExtraction, FollowRedirectsMode } from '../../store/repeaterStore'
 import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
@@ -9,7 +9,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
-import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
+import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -160,6 +160,7 @@ export function RepeaterTool() {
     const parsed = parseRawRequest(tab.rawRequest, tab.url)
     const url = parsed.url || extractUrlFromRaw(tab.rawRequest)
 
+    const methods = ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD']
     return [
       ...clipboardSection(),
       sep(),
@@ -174,6 +175,20 @@ export function RepeaterTool() {
       sep(),
       convertSelectionSubmenu(),
       engagementToolsSubmenu(url),
+      sep(),
+      {
+        label: 'Change Request Method',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => {},
+        children: methods.map((m) => ({
+          label: m,
+          action: () => {
+            const updated = changeMethodInRaw(tab.rawRequest, m)
+            updateTab(tab.id, { rawRequest: updated, method: m })
+            addToast(`Method changed to ${m}`, 'success')
+          },
+        })),
+      },
       sep(),
       ...scopeSection(url),
     ]
