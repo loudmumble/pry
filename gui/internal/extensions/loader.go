@@ -331,7 +331,9 @@ func (ext *Extension) CallProxyListeners(req RequestInfo, resp ResponseInfo) []I
 		if reqReceivedFn != nil && !goja.IsUndefined(reqReceivedFn) {
 			fn, ok := goja.AssertFunction(reqReceivedFn)
 			if ok {
-				_, _ = fn(listener, vm.ToValue(req), vm.ToValue(resp))
+				if _, err := fn(listener, vm.ToValue(req), vm.ToValue(resp)); err != nil {
+					ext.api.AddOutput(fmt.Sprintf("[%s] requestReceived error: %v", ext.Name, err), "error")
+				}
 			}
 		}
 
@@ -340,7 +342,9 @@ func (ext *Extension) CallProxyListeners(req RequestInfo, resp ResponseInfo) []I
 		if respReceivedFn != nil && !goja.IsUndefined(respReceivedFn) {
 			fn, ok := goja.AssertFunction(respReceivedFn)
 			if ok {
-				_, _ = fn(listener, vm.ToValue(req), vm.ToValue(resp))
+				if _, err := fn(listener, vm.ToValue(req), vm.ToValue(resp)); err != nil {
+					ext.api.AddOutput(fmt.Sprintf("[%s] responseReceived error: %v", ext.Name, err), "error")
+				}
 			}
 		}
 	}

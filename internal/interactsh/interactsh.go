@@ -42,15 +42,16 @@ type Session struct {
 
 // Client is the Interactsh OOB testing client with real RSA-based registration and polling.
 type Client struct {
-	mu            sync.RWMutex
-	serverURL     string
-	registered    bool
-	correlationID string
-	secretKey     string
-	sessions      map[string]*Session
-	privateKey    *rsa.PrivateKey
-	publicKeyPEM  string
-	httpClient    *http.Client
+	mu              sync.RWMutex
+	serverURL       string
+	registered      bool
+	serverConnected bool // true only when server responded with 200
+	correlationID   string
+	secretKey       string
+	sessions        map[string]*Session
+	privateKey      *rsa.PrivateKey
+	publicKeyPEM    string
+	httpClient      *http.Client
 }
 
 // New creates a new Interactsh client.
@@ -147,17 +148,19 @@ func (c *Client) Register() error {
 	url := fmt.Sprintf("https://%s/register", c.serverURL)
 	resp, err := c.httpClient.Post(url, "application/json", strings.NewReader(string(body)))
 	if err != nil {
-		// If server is unreachable, register locally for payload generation
+		// Server unreachable — register locally for payload generation only
 		c.registered = true
+		c.serverConnected = false
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() {
+		io.Copy(io.Discard, resp.Body) //nolint:errcheck
+		resp.Body.Close()
+	}()
 
+	c.registered = true
 	if resp.StatusCode == http.StatusOK {
-		c.registered = true
-	} else {
-		// Still mark as registered for local payload generation
-		c.registered = true
+		c.serverConnected = true
 	}
 
 	return nil
@@ -323,7 +326,10 @@ func (c *Client) GeneratePayload(protocol string) string {
 		return ""
 	}
 
-	subdomain, _ := generateRandomID(8)
+	subdomain, err := generateRandomID(8)
+	if err != nil {
+		return ""
+	}
 	base := fmt.Sprintf("%s.%s.%s", subdomain, c.correlationID, c.serverURL)
 
 	switch strings.ToLower(protocol) {

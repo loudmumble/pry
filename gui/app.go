@@ -197,7 +197,7 @@ type App struct {
 	macroHandler *macro.SessionHandler
 	settings     AppSettings
 
-	bcheckMu      sync.Mutex
+	bcheckMu      sync.RWMutex
 	bcheckEnabled map[string]bool
 	bcheckFiles   map[string]string
 
@@ -222,12 +222,15 @@ type App struct {
 	mcpRunning bool
 
 	// Auto-investigate on findings
+	autoInvestigateMu       sync.RWMutex
 	autoInvestigateSeverity string // "disabled", "critical", "high", "medium", "low"
 
 	// SysReptor integration
+	sysReptorMu     sync.RWMutex
 	sysReptorConfig SysReptorConfig
 
 	// Toolchain integrations (Burrow, Jedi-Mindtricks, Secret-Handshake)
+	toolchainMu     sync.RWMutex
 	toolchainConfig toolchain.ToolchainConfig
 }
 
@@ -959,7 +962,7 @@ func (a *App) GetHistory(limit int, offset int) []*proxy.RequestEntry {
 	if a.proxyInst != nil {
 		return a.proxyInst.History(limit, offset)
 	}
-	return nil
+	return []*proxy.RequestEntry{}
 }
 
 // GetEntry returns a single history entry by ID.
@@ -1175,11 +1178,16 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Fin
 		a.maybeSidekickPush(f)
 	}
 
-	a.bcheckMu.Lock()
+	a.bcheckMu.RLock()
+	var enabledChecks []*bcheck.BCheck
 	for _, bc := range a.bchecks {
-		if !a.bcheckEnabled[bc.Metadata.Name] {
-			continue
+		if a.bcheckEnabled[bc.Metadata.Name] {
+			enabledChecks = append(enabledChecks, bc)
 		}
+	}
+	a.bcheckMu.RUnlock()
+
+	for _, bc := range enabledChecks {
 		result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
 		for _, issue := range result.Issues {
 			f := scanner.Finding{
@@ -1194,7 +1202,6 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Fin
 			a.maybeAutoInvestigate(f)
 		}
 	}
-	a.bcheckMu.Unlock()
 
 	return findings, nil
 }
@@ -1211,11 +1218,16 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 		a.maybeSidekickPush(f)
 	}
 
-	a.bcheckMu.Lock()
+	a.bcheckMu.RLock()
+	var enabledChecks2 []*bcheck.BCheck
 	for _, bc := range a.bchecks {
-		if !a.bcheckEnabled[bc.Metadata.Name] {
-			continue
+		if a.bcheckEnabled[bc.Metadata.Name] {
+			enabledChecks2 = append(enabledChecks2, bc)
 		}
+	}
+	a.bcheckMu.RUnlock()
+
+	for _, bc := range enabledChecks2 {
 		result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
 		for _, issue := range result.Issues {
 			f := scanner.Finding{
@@ -1230,7 +1242,6 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 			a.maybeAutoInvestigate(f)
 		}
 	}
-	a.bcheckMu.Unlock()
 
 	a.logger.Log(logger.LogEntry{
 		Tool:   "scanner",
@@ -1332,8 +1343,8 @@ func (a *App) GetPayloadFileInfo(path string) (*PayloadFileInfo, error) {
 
 func (a *App) SetPassiveScanEnabled(enabled bool) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.passiveScan = enabled
-	a.mu.Unlock()
 }
 
 // GetAutoFuzzEnabled returns whether automatic fuzzing is enabled.
@@ -1346,8 +1357,8 @@ func (a *App) GetAutoFuzzEnabled() bool {
 // SetAutoFuzzEnabled enables or disables automatic fuzzing of POST/PUT/PATCH requests.
 func (a *App) SetAutoFuzzEnabled(enabled bool) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.autoFuzz = enabled
-	a.mu.Unlock()
 }
 
 // persistFinding saves a scanner finding to the history database.
@@ -1628,7 +1639,7 @@ func (a *App) GetCAFingerprint() string {
 // GetMatchReplaceRules returns all match/replace rules.
 func (a *App) GetMatchReplaceRules() []*proxy.MatchReplaceRule {
 	if a.matchReplace == nil {
-		return nil
+		return []*proxy.MatchReplaceRule{}
 	}
 	return a.matchReplace.ListRules()
 }
@@ -1683,7 +1694,7 @@ func (a *App) GetScopePatterns() []string {
 	if a.proxyInst != nil {
 		return a.proxyInst.ScopePatterns()
 	}
-	return nil
+	return []string{}
 }
 
 // SetScopePatterns replaces all scope include patterns.
@@ -1846,7 +1857,9 @@ func (a *App) ApplyExtensionProfile(profileID string) error {
 	return fmt.Errorf("profile %q not found", profileID)
 }
 
-// GetMarketplace fetches available extensions from the marketplace.
+
+// GetMarketplace returns all available extensions (built-in catalog).
+// This is self-contained — no external registry required.
 func (a *App) GetMarketplace() ([]marketplace.MarketplaceItem, error) {
 	return a.marketClient.GetItems()
 }
@@ -3227,10 +3240,12 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			return string(data), nil
 		},
 		AthenaSearch: func(query string) (string, error) {
-			return toolchain.AthenaSearch(a.toolchainConfig.Athena, query)
+			cfg := a.GetToolchainConfig()
+			return toolchain.AthenaSearch(cfg.Athena, query)
 		},
 		SidekickQuery: func(hostIP string) (string, error) {
-			return toolchain.SidekickQueryVulns(a.toolchainConfig.Sidekick, hostIP)
+			cfg := a.GetToolchainConfig()
+			return toolchain.SidekickQueryVulns(cfg.Sidekick, hostIP)
 		},
 	}
 
@@ -3363,7 +3378,7 @@ func (a *App) AiTraceStats() map[string]interface{} {
 // AiListTraces returns metadata for all saved investigation traces.
 func (a *App) AiListTraces() []ai.TraceSessionMeta {
 	if a.aiTracer == nil {
-		return nil
+		return []ai.TraceSessionMeta{}
 	}
 	traces, _ := a.aiTracer.ListTraces()
 	return traces
@@ -3576,7 +3591,9 @@ func severityOrder(sev string) int {
 // SetAutoInvestigateSeverity sets the auto-investigate threshold.
 // Valid values: "disabled", "critical", "high", "medium", "low".
 func (a *App) SetAutoInvestigateSeverity(severity string) {
+	a.autoInvestigateMu.Lock()
 	a.autoInvestigateSeverity = severity
+	a.autoInvestigateMu.Unlock()
 
 	// Persist
 	home, _ := os.UserHomeDir()
@@ -3587,6 +3604,8 @@ func (a *App) SetAutoInvestigateSeverity(severity string) {
 
 // GetAutoInvestigateSeverity returns the current auto-investigate threshold.
 func (a *App) GetAutoInvestigateSeverity() string {
+	a.autoInvestigateMu.RLock()
+	defer a.autoInvestigateMu.RUnlock()
 	if a.autoInvestigateSeverity == "" {
 		return "disabled"
 	}
@@ -3596,7 +3615,9 @@ func (a *App) GetAutoInvestigateSeverity() string {
 // maybeAutoInvestigate checks if a finding meets the auto-investigate threshold
 // and, if so, starts an investigation in a goroutine.
 func (a *App) maybeAutoInvestigate(f scanner.Finding) {
+	a.autoInvestigateMu.RLock()
 	threshold := a.autoInvestigateSeverity
+	a.autoInvestigateMu.RUnlock()
 	if threshold == "" || threshold == "disabled" {
 		return
 	}
@@ -3627,12 +3648,16 @@ type SysReptorConfig struct {
 
 // GetSysReptorConfig returns the current SysReptor configuration.
 func (a *App) GetSysReptorConfig() SysReptorConfig {
+	a.sysReptorMu.RLock()
+	defer a.sysReptorMu.RUnlock()
 	return a.sysReptorConfig
 }
 
 // SetSysReptorConfig saves the SysReptor configuration.
 func (a *App) SetSysReptorConfig(cfg SysReptorConfig) error {
+	a.sysReptorMu.Lock()
 	a.sysReptorConfig = cfg
+	a.sysReptorMu.Unlock()
 
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".pry")
@@ -3645,7 +3670,9 @@ func (a *App) SetSysReptorConfig(cfg SysReptorConfig) error {
 
 // PushFindingToSysReptor sends a finding with AI analysis to a SysReptor project.
 func (a *App) PushFindingToSysReptor(findingJSON string, aiAnalysis string) error {
+	a.sysReptorMu.RLock()
 	cfg := a.sysReptorConfig
+	a.sysReptorMu.RUnlock()
 	if !cfg.Enabled {
 		return fmt.Errorf("SysReptor integration is not enabled")
 	}
@@ -3709,7 +3736,9 @@ func (a *App) PushFindingToSysReptor(findingJSON string, aiAnalysis string) erro
 
 // SysReptorHealthCheck tests connectivity to the SysReptor API and returns status info.
 func (a *App) SysReptorHealthCheck() (map[string]interface{}, error) {
+	a.sysReptorMu.RLock()
 	cfg := a.sysReptorConfig
+	a.sysReptorMu.RUnlock()
 	if !cfg.Enabled {
 		return map[string]interface{}{"connected": false, "error": "SysReptor is disabled"}, nil
 	}
@@ -3753,7 +3782,8 @@ func (a *App) SysReptorHealthCheck() (map[string]interface{}, error) {
 
 // maybeSidekickPush auto-pushes a scanner finding to Sidekick if the integration is enabled.
 func (a *App) maybeSidekickPush(f scanner.Finding) {
-	if !a.toolchainConfig.Sidekick.Enabled {
+	cfg := a.GetToolchainConfig()
+	if !cfg.Sidekick.Enabled {
 		return
 	}
 	findingMap := map[string]interface{}{
@@ -3764,7 +3794,7 @@ func (a *App) maybeSidekickPush(f scanner.Finding) {
 		"parameter":   f.Parameter,
 		"evidence":    f.Evidence,
 	}
-	go toolchain.SidekickPushFinding(a.toolchainConfig.Sidekick, findingMap, "")
+	go toolchain.SidekickPushFinding(cfg.Sidekick, findingMap, "")
 }
 
 // ========== TOOLCHAIN INTEGRATIONS (Burrow, Jedi-Mindtricks, Secret-Handshake) ==========
@@ -3776,6 +3806,8 @@ func (a *App) toolchainConfigPath() string {
 
 // GetToolchainConfig returns the current toolchain configuration.
 func (a *App) GetToolchainConfig() toolchain.ToolchainConfig {
+	a.toolchainMu.RLock()
+	defer a.toolchainMu.RUnlock()
 	return a.toolchainConfig
 }
 
@@ -3792,7 +3824,9 @@ func (a *App) SetToolchainConfig(cfg toolchain.ToolchainConfig) error {
 	if err := os.WriteFile(a.toolchainConfigPath(), data, 0644); err != nil {
 		return fmt.Errorf("write toolchain config: %w", err)
 	}
+	a.toolchainMu.Lock()
 	a.toolchainConfig = cfg
+	a.toolchainMu.Unlock()
 	return nil
 }
 
@@ -3800,22 +3834,26 @@ func (a *App) SetToolchainConfig(cfg toolchain.ToolchainConfig) error {
 
 // BurrowStatus returns the current Burrow tunnel status.
 func (a *App) BurrowStatus() (map[string]interface{}, error) {
-	return toolchain.BurrowStatus(a.toolchainConfig.BurrowAPIURL)
+	cfg := a.GetToolchainConfig()
+	return toolchain.BurrowStatus(cfg.BurrowAPIURL)
 }
 
 // BurrowCreateSOCKS creates a SOCKS5 listener via Burrow.
 func (a *App) BurrowCreateSOCKS(listenAddr string) (map[string]interface{}, error) {
-	return toolchain.BurrowCreateSOCKS(a.toolchainConfig.BurrowAPIURL, listenAddr)
+	cfg := a.GetToolchainConfig()
+	return toolchain.BurrowCreateSOCKS(cfg.BurrowAPIURL, listenAddr)
 }
 
 // BurrowCreateRelay creates a relay via Burrow.
 func (a *App) BurrowCreateRelay(localAddr, remoteAddr string) (map[string]interface{}, error) {
-	return toolchain.BurrowCreateRelay(a.toolchainConfig.BurrowAPIURL, localAddr, remoteAddr)
+	cfg := a.GetToolchainConfig()
+	return toolchain.BurrowCreateRelay(cfg.BurrowAPIURL, localAddr, remoteAddr)
 }
 
 // BurrowListSessions returns all active Burrow sessions.
 func (a *App) BurrowListSessions() ([]map[string]interface{}, error) {
-	return toolchain.BurrowListSessions(a.toolchainConfig.BurrowAPIURL)
+	cfg := a.GetToolchainConfig()
+	return toolchain.BurrowListSessions(cfg.BurrowAPIURL)
 }
 
 // BurrowGenerateConfig generates a Burrow forward proxy config YAML for the given target.
@@ -3827,24 +3865,28 @@ func (a *App) BurrowGenerateConfig(targetHost string, listenPort int) string {
 
 // JediStatus returns the current Jedi-Mindtricks service status.
 func (a *App) JediStatus() (map[string]interface{}, error) {
-	return toolchain.JediStatus(a.toolchainConfig.JediMindtricksURL)
+	cfg := a.GetToolchainConfig()
+	return toolchain.JediStatus(cfg.JediMindtricksURL)
 }
 
 // JediRunProbe triggers an AI security probe run.
 func (a *App) JediRunProbe(targetModel, probeType string) (map[string]interface{}, error) {
-	return toolchain.JediRunProbe(a.toolchainConfig.JediMindtricksURL, targetModel, probeType)
+	cfg := a.GetToolchainConfig()
+	return toolchain.JediRunProbe(cfg.JediMindtricksURL, targetModel, probeType)
 }
 
 // --- Secret-Handshake (TLS) ---
 
 // TLSAssess triggers a TLS/SSL assessment scan.
 func (a *App) TLSAssess(targetHost string) (map[string]interface{}, error) {
-	return toolchain.TLSAssess(a.toolchainConfig.SecretHandshakeURL, targetHost)
+	cfg := a.GetToolchainConfig()
+	return toolchain.TLSAssess(cfg.SecretHandshakeURL, targetHost)
 }
 
 // TLSStatus returns the current Secret-Handshake service status.
 func (a *App) TLSStatus() (map[string]interface{}, error) {
-	return toolchain.TLSStatus(a.toolchainConfig.SecretHandshakeURL)
+	cfg := a.GetToolchainConfig()
+	return toolchain.TLSStatus(cfg.SecretHandshakeURL)
 }
 
 // --- Sidekick (knowledge base) ---
@@ -3855,44 +3897,52 @@ func (a *App) SidekickPushFinding(findingJSON, aiAnalysis string) error {
 	if err := json.Unmarshal([]byte(findingJSON), &finding); err != nil {
 		return fmt.Errorf("invalid finding JSON: %w", err)
 	}
-	return toolchain.SidekickPushFinding(a.toolchainConfig.Sidekick, finding, aiAnalysis)
+	cfg := a.GetToolchainConfig()
+	return toolchain.SidekickPushFinding(cfg.Sidekick, finding, aiAnalysis)
 }
 
 // SidekickQueryVulns queries existing vulnerabilities for a host from the Sidekick knowledge base.
 func (a *App) SidekickQueryVulns(hostIP string) (string, error) {
-	return toolchain.SidekickQueryVulns(a.toolchainConfig.Sidekick, hostIP)
+	cfg := a.GetToolchainConfig()
+	return toolchain.SidekickQueryVulns(cfg.Sidekick, hostIP)
 }
 
 // --- Athena (offensive wiki) ---
 
 // AthenaSearch searches the Athena offensive wiki for techniques matching a query.
 func (a *App) AthenaSearch(query string) (string, error) {
-	return toolchain.AthenaSearch(a.toolchainConfig.Athena, query)
+	cfg := a.GetToolchainConfig()
+	return toolchain.AthenaSearch(cfg.Athena, query)
 }
 
 // AthenaGetTechnique gets details about a specific technique by ID from Athena.
 func (a *App) AthenaGetTechnique(id string) (string, error) {
-	return toolchain.AthenaGetTechnique(a.toolchainConfig.Athena, id)
+	cfg := a.GetToolchainConfig()
+	return toolchain.AthenaGetTechnique(cfg.Athena, id)
 }
 
 // --- Agora (multi-agent orchestration) ---
 
 // AgoraRegisterAll registers Pry, Sentinel, and Athena as agents in Agora.
 func (a *App) AgoraRegisterAll() (map[string]interface{}, error) {
-	return toolchain.AgoraRegisterAll(a.toolchainConfig.Agora)
+	cfg := a.GetToolchainConfig()
+	return toolchain.AgoraRegisterAll(cfg.Agora)
 }
 
 // AgoraListAgents lists all registered agents from Agora.
 func (a *App) AgoraListAgents() (string, error) {
-	return toolchain.AgoraListAgents(a.toolchainConfig.Agora)
+	cfg := a.GetToolchainConfig()
+	return toolchain.AgoraListAgents(cfg.Agora)
 }
 
 // AgoraSubmitTask submits a task to an agent via Agora.
 func (a *App) AgoraSubmitTask(agentName, description string) (map[string]interface{}, error) {
-	return toolchain.AgoraSubmitTask(a.toolchainConfig.Agora, agentName, description)
+	cfg := a.GetToolchainConfig()
+	return toolchain.AgoraSubmitTask(cfg.Agora, agentName, description)
 }
 
 // AgoraGetTaskStatus gets the status of an Agora task.
 func (a *App) AgoraGetTaskStatus(taskID string) (map[string]interface{}, error) {
-	return toolchain.AgoraGetTaskStatus(a.toolchainConfig.Agora, taskID)
+	cfg := a.GetToolchainConfig()
+	return toolchain.AgoraGetTaskStatus(cfg.Agora, taskID)
 }

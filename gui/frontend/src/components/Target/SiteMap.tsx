@@ -16,25 +16,7 @@ import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
 import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
-
-function decodeBody(bodyBytes: unknown): string {
-  if (!bodyBytes) return ''
-  if (Array.isArray(bodyBytes)) {
-    if (bodyBytes.length === 0) return ''
-    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes as number[]))
-  }
-  if (typeof bodyBytes === 'string') {
-    try {
-      const binaryStr = atob(bodyBytes)
-      const bytes = new Uint8Array(binaryStr.length)
-      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
-      return new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-    } catch {
-      return bodyBytes
-    }
-  }
-  return ''
-}
+import { decodeBody } from '../../utils/decodeBody'
 
 function getEntryRawRequest(entry: proxy.RequestEntry): string {
   const headers = entry.request_headers || {}

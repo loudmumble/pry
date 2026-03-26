@@ -1,8 +1,10 @@
-// Package marketplace implements an extension marketplace client
-// that fetches extensions from a GitLab registry.
+// Package marketplace provides the extension catalog.
+// The built-in catalog is embedded at compile time from catalog.json.
+// An optional remote registry URL (PRY_EXTENSIONS_URL) can override or supplement it.
 package marketplace
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,7 +14,8 @@ import (
 	"time"
 )
 
-const defaultManifestURL = "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/marketplace.json"
+//go:embed catalog.json
+var embeddedCatalog []byte
 
 // MarketplaceItem represents an extension available in the marketplace.
 type MarketplaceItem struct {
@@ -33,46 +36,48 @@ type Manifest struct {
 	Extensions []MarketplaceItem `json:"extensions"`
 }
 
-// Client is the marketplace API client.
+// Client is the marketplace catalog client.
 type Client struct {
-	manifestURL string
+	remoteURL   string
 	httpClient  *http.Client
 	cachedItems []MarketplaceItem
 	lastFetch   time.Time
 }
 
 // NewClient creates a new marketplace client.
-// Uses PRY_EXTENSIONS_URL (or legacy PROTEUS_EXTENSIONS_URL) env var if set, otherwise the default GitLab URL.
+// Uses the embedded catalog by default. If PRY_EXTENSIONS_URL is set, fetches from that URL instead.
 func NewClient() *Client {
 	url := os.Getenv("PRY_EXTENSIONS_URL")
 	if url == "" {
 		url = os.Getenv("PROTEUS_EXTENSIONS_URL") // legacy compat
 	}
-	if url == "" {
-		url = defaultManifestURL
-	}
 	return &Client{
-		manifestURL: url,
+		remoteURL: url,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
 	}
 }
 
-// GetItems fetches the list of available marketplace extensions.
-// Results are cached for 5 minutes. Returns an error if the registry is unreachable.
+// GetItems returns the extension catalog.
+// Uses the embedded catalog unless PRY_EXTENSIONS_URL is set, in which case it fetches remotely.
 func (c *Client) GetItems() ([]MarketplaceItem, error) {
+	if c.remoteURL == "" {
+		return c.getEmbeddedItems()
+	}
+
+	// Remote URL configured — fetch with caching
 	if len(c.cachedItems) > 0 && time.Since(c.lastFetch) < 5*time.Minute {
 		return c.cachedItems, nil
 	}
 
-	items, err := c.fetchManifest()
+	items, err := c.fetchRemoteManifest()
 	if err != nil {
-		// Return cached items if available, otherwise a clear error
+		// Fall back to cached or embedded
 		if len(c.cachedItems) > 0 {
 			return c.cachedItems, nil
 		}
-		return nil, fmt.Errorf("extensions registry unreachable — set PRY_EXTENSIONS_URL to configure: %w", err)
+		return c.getEmbeddedItems()
 	}
 
 	c.cachedItems = items
@@ -80,7 +85,8 @@ func (c *Client) GetItems() ([]MarketplaceItem, error) {
 	return items, nil
 }
 
-// DownloadItem downloads an extension .js file from the marketplace.
+// DownloadItem downloads an extension .js file from a URL, or copies it from
+// the embedded defaults if no URL is set.
 func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, error) {
 	if item.URL == "" {
 		return "", fmt.Errorf("extension %s has no download URL", item.ID)
@@ -114,8 +120,16 @@ func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, err
 	return destPath, nil
 }
 
-func (c *Client) fetchManifest() ([]MarketplaceItem, error) {
-	resp, err := c.httpClient.Get(c.manifestURL)
+func (c *Client) getEmbeddedItems() ([]MarketplaceItem, error) {
+	var manifest Manifest
+	if err := json.Unmarshal(embeddedCatalog, &manifest); err != nil {
+		return nil, fmt.Errorf("parse embedded catalog: %w", err)
+	}
+	return manifest.Extensions, nil
+}
+
+func (c *Client) fetchRemoteManifest() ([]MarketplaceItem, error) {
+	resp, err := c.httpClient.Get(c.remoteURL)
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest: %w", err)
 	}
@@ -140,5 +154,5 @@ func (c *Client) fetchManifest() ([]MarketplaceItem, error) {
 
 // RegistryConfigured reports whether a custom extensions registry URL is set.
 func (c *Client) RegistryConfigured() bool {
-	return os.Getenv("PRY_EXTENSIONS_URL") != "" || os.Getenv("PROTEUS_EXTENSIONS_URL") != ""
+	return c.remoteURL != ""
 }

@@ -60,7 +60,7 @@ export function Positions() {
       sep(),
       ...scanSection(url),
     ]
-  }, [template])
+  }, [template, scheme])
 
   const handleAutoMark = () => {
     // Client-side auto-detection: marks query params, POST body, cookies, JSON values

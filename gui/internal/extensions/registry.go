@@ -139,8 +139,17 @@ func (r *ExtensionRegistry) Toggle(id string, enabled bool) error {
 		return fmt.Errorf("extension %s not found", id)
 	}
 	ext.Enabled = enabled
+	// Snapshot state under write lock to avoid TOCTOU with concurrent toggles
+	state := make(map[string]bool, len(r.extensions))
+	for eid, e := range r.extensions {
+		state[eid] = e.Enabled
+	}
 	r.mu.Unlock()
-	r.SaveState() // Save after dropping lock
+
+	if r.statePath != "" {
+		data, _ := json.MarshalIndent(state, "", "  ")
+		_ = os.WriteFile(r.statePath, data, 0644)
+	}
 	return nil
 }
 

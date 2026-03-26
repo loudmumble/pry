@@ -386,6 +386,5 @@ func init() {
 	intruderCmd.Flags().StringSliceVar(&intruderFlags.grepMatch, "grep-match", nil, "Grep match patterns (repeatable, prefix regex: for regex)")
 	intruderCmd.Flags().StringSliceVar(&intruderFlags.grepExtract, "grep-extract", nil, "Grep extract rules (repeatable, format: name:pattern[:group])")
 
-	_ = os.Stdout
 	rootCmd.AddCommand(intruderCmd)
 }

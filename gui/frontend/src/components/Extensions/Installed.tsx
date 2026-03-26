@@ -3,6 +3,7 @@ import { Upload, Trash2, CheckCircle, XCircle, Layers, Copy, Save, Eye } from 'l
 import { useExtensionStore, ExtensionLog } from '../../store/extensionStore'
 import { useToastStore } from '../../store/toastStore'
 import { SplitPane } from '../Common/SplitPane'
+import { LoadExtensionDialog } from '../../../wailsjs/go/main/App'
 import clsx from 'clsx'
 
 export function Installed() {
@@ -40,13 +41,12 @@ export function Installed() {
 
   const handleLoadExtension = async () => {
     try {
-      const w = window as unknown as { go: { main: { App: { LoadExtensionDialog: () => Promise<string> } } } }
-      const name = await w.go.main.App.LoadExtensionDialog()
+      const name = await LoadExtensionDialog()
       if (name) {
         await fetchExtensions()
       }
     } catch (e) {
-      console.error('Failed to load extension:', e)
+      addToast('Failed to load extension', 'error')
     }
   }
 

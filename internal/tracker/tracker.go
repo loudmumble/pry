@@ -186,8 +186,8 @@ func (t *Tracker) ImportFromScanner(findings []scanner.Finding) (int, error) {
 		if err != nil {
 			return imported, fmt.Errorf("insert finding %s: %w", f.CheckName, err)
 		}
-		affected, _ := result.RowsAffected()
-		if affected > 0 {
+		affected, raErr := result.RowsAffected()
+		if raErr == nil && affected > 0 {
 			imported++
 		}
 	}
@@ -319,7 +319,10 @@ func (t *Tracker) UpdateStatus(id string, status IssueStatus, notes string) erro
 	if err != nil {
 		return fmt.Errorf("update status: %w", err)
 	}
-	affected, _ := result.RowsAffected()
+	affected, raErr := result.RowsAffected()
+	if raErr != nil {
+		return fmt.Errorf("rows affected: %w", raErr)
+	}
 	if affected == 0 {
 		return fmt.Errorf("issue %q not found", id)
 	}
@@ -340,7 +343,10 @@ func (t *Tracker) AddNote(id string, note string) error {
 	if err != nil {
 		return fmt.Errorf("add note: %w", err)
 	}
-	affected, _ := result.RowsAffected()
+	affected, raErr := result.RowsAffected()
+	if raErr != nil {
+		return fmt.Errorf("rows affected: %w", raErr)
+	}
 	if affected == 0 {
 		return fmt.Errorf("issue %q not found", id)
 	}
@@ -557,7 +563,10 @@ func (t *Tracker) DeleteIssue(id string) error {
 	if err != nil {
 		return fmt.Errorf("delete issue: %w", err)
 	}
-	affected, _ := result.RowsAffected()
+	affected, raErr := result.RowsAffected()
+	if raErr != nil {
+		return fmt.Errorf("rows affected: %w", raErr)
+	}
 	if affected == 0 {
 		return fmt.Errorf("issue %q not found", id)
 	}
