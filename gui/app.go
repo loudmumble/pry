@@ -26,7 +26,6 @@ import (
 	"github.com/loudmumble/pry/pkg/interactsh"
 	"github.com/loudmumble/pry/pkg/logger"
 	"github.com/loudmumble/pry/pkg/macro"
-	"github.com/loudmumble/pry/pkg/mcp"
 	"github.com/loudmumble/pry/pkg/project"
 	"github.com/loudmumble/pry/pkg/proxy"
 	"github.com/loudmumble/pry/pkg/report"
@@ -216,7 +215,7 @@ type App struct {
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
 
-	// MCP server
+	// MCP server (coming soon — fields reserved for future implementation)
 	mcpMu      sync.Mutex
 	mcpCancel  context.CancelFunc
 	mcpRunning bool
@@ -241,7 +240,7 @@ func NewApp() *App {
 		responseInterceptQueue:  make(map[string]*responseInterceptPending),
 		attacks:                 make(map[string]context.CancelFunc),
 		extRegistry:             extensions.NewRegistry(),
-		marketClient:            marketplace.NewClient(),
+		marketClient:            marketplace.NewClient(&extensions.DefaultExtensions),
 		logger:                  logger.New(10000),
 		bcheckEnabled:           make(map[string]bool),
 		bcheckFiles:             make(map[string]string),
@@ -1079,7 +1078,7 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 			a.attacksMu.Unlock()
 		}()
 
-		go proxy.RunIntruder(cfg, resultCh)
+		go proxy.RunIntruder(ctx, cfg, resultCh)
 
 		for {
 			select {
@@ -1345,6 +1344,10 @@ func (a *App) SetPassiveScanEnabled(enabled bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.passiveScan = enabled
+	a.settings.PassiveScan = enabled
+	if a.proxyInst != nil {
+		a.proxyInst.SetPassiveScan(enabled)
+	}
 }
 
 // GetAutoFuzzEnabled returns whether automatic fuzzing is enabled.
@@ -1359,6 +1362,10 @@ func (a *App) SetAutoFuzzEnabled(enabled bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.autoFuzz = enabled
+	a.settings.AutoFuzz = enabled
+	if a.proxyInst != nil {
+		a.proxyInst.SetAutoFuzz(enabled)
+	}
 }
 
 // persistFinding saves a scanner finding to the history database.
@@ -1662,20 +1669,12 @@ func (a *App) AddMatchReplaceRule(rule proxy.MatchReplaceRule) error {
 	return err
 }
 
-// UpdateMatchReplaceRule updates an existing match/replace rule by removing and re-adding it.
+// UpdateMatchReplaceRule updates an existing match/replace rule in-place, preserving its ID.
 func (a *App) UpdateMatchReplaceRule(rule proxy.MatchReplaceRule) error {
 	if a.matchReplace == nil {
 		return fmt.Errorf("match/replace engine not initialized")
 	}
-	existing := a.matchReplace.GetRule(rule.ID)
-	if existing == nil {
-		return fmt.Errorf("rule %s not found", rule.ID)
-	}
-	if err := a.matchReplace.RemoveRule(rule.ID); err != nil {
-		return err
-	}
-	_, err := a.matchReplace.AddRule(rule.Name, rule.Target, rule.Match, rule.Replace, rule.IsRegex)
-	return err
+	return a.matchReplace.UpdateRule(rule.ID, rule.Name, rule.Target, rule.Match, rule.Replace, rule.IsRegex)
 }
 
 // DeleteMatchReplaceRule removes a match/replace rule by ID.
@@ -3526,55 +3525,16 @@ func (a *App) DiscoverContent(targetURL string) error {
 
 // McpServerRunning returns whether the MCP server is active.
 func (a *App) McpServerRunning() bool {
-	a.mcpMu.Lock()
-	defer a.mcpMu.Unlock()
-	return a.mcpRunning
+	return false
 }
 
 // McpServerStart starts the MCP server as a goroutine using OS pipes.
 func (a *App) McpServerStart() error {
-	a.mcpMu.Lock()
-	defer a.mcpMu.Unlock()
-	if a.mcpRunning {
-		return fmt.Errorf("MCP server is already running")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	pr, pw := io.Pipe()
-
-	a.mcpCancel = func() {
-		cancel()
-		pw.Close()
-		pr.Close()
-	}
-	a.mcpRunning = true
-
-	// The MCP server reads from pr and writes to a discard writer (no GUI consumer).
-	// The pipe lets us cleanly shut it down by closing the writer.
-	go func() {
-		_ = mcp.Serve(pr, io.Discard)
-		// Server exited (pipe closed or EOF).
-		_ = ctx
-		a.mcpMu.Lock()
-		a.mcpRunning = false
-		a.mcpCancel = nil
-		a.mcpMu.Unlock()
-		runtime.EventsEmit(a.ctx, "mcp:stopped", nil)
-	}()
-
-	runtime.EventsEmit(a.ctx, "mcp:started", nil)
-	return nil
+	return fmt.Errorf("MCP server is coming soon")
 }
 
 // McpServerStop stops the running MCP server.
 func (a *App) McpServerStop() {
-	a.mcpMu.Lock()
-	defer a.mcpMu.Unlock()
-	if a.mcpCancel != nil {
-		a.mcpCancel()
-		a.mcpCancel = nil
-		a.mcpRunning = false
-	}
 }
 
 // ========== AUTO-INVESTIGATE ON FINDINGS ==========

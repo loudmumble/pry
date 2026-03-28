@@ -4,10 +4,11 @@
 package marketplace
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,17 +43,20 @@ type Client struct {
 	httpClient  *http.Client
 	cachedItems []MarketplaceItem
 	lastFetch   time.Time
+	embeddedFS  *embed.FS
 }
 
 // NewClient creates a new marketplace client.
 // Uses the embedded catalog by default. If PRY_EXTENSIONS_URL is set, fetches from that URL instead.
-func NewClient() *Client {
+// Pass an embed.FS to enable air-gapped installation of built-in extensions without HTTP requests.
+func NewClient(embedded *embed.FS) *Client {
 	url := os.Getenv("PRY_EXTENSIONS_URL")
 	if url == "" {
 		url = os.Getenv("PROTEUS_EXTENSIONS_URL") // legacy compat
 	}
 	return &Client{
-		remoteURL: url,
+		remoteURL:  url,
+		embeddedFS: embedded,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -90,6 +94,22 @@ func (c *Client) GetItems() ([]MarketplaceItem, error) {
 func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, error) {
 	if item.URL == "" {
 		return "", fmt.Errorf("extension %s has no download URL", item.ID)
+	}
+
+	// Try embedded defaults first (self-contained for air-gapped use)
+	if c.embeddedFS != nil {
+		embeddedPath := "defaults/" + item.ID + ".js"
+		if data, err := fs.ReadFile(c.embeddedFS, embeddedPath); err == nil {
+			if err := os.MkdirAll(destDir, 0755); err != nil {
+				return "", fmt.Errorf("create dest dir: %w", err)
+			}
+			filename := item.ID + ".js"
+			destPath := filepath.Join(destDir, filename)
+			if err := os.WriteFile(destPath, data, 0644); err != nil {
+				return "", fmt.Errorf("write extension file: %w", err)
+			}
+			return destPath, nil
+		}
 	}
 
 	if err := os.MkdirAll(destDir, 0755); err != nil {

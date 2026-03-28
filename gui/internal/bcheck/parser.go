@@ -94,7 +94,7 @@ func Parse(data []byte) (*BCheck, error) {
 	lines := strings.Split(str, "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "given ") && !strings.Contains(trimmed, ":") {
+		if strings.HasPrefix(trimmed, "given ") && !strings.Contains(trimmed, ":") && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
 			lines[i] = strings.Replace(line, "given ", "given: ", 1)
 		}
 	}

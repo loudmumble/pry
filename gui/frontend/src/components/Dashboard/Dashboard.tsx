@@ -252,7 +252,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (tool: string) => void 
               if (status?.running) {
                 stopProxy()
               } else {
-                startProxy(status?.addr || '127.0.0.1', status?.port || 8888)
+                startProxy(status?.addr || '127.0.0.1', status?.port || 8080)
               }
             }}
             className={clsx(

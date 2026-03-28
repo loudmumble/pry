@@ -800,6 +800,9 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       timeout: state.timeout,
       follow_redirects: state.followRedirects,
       max_redirects: state.maxRedirects,
+      custom_headers: Object.fromEntries(
+        state.customHeaders.filter(h => h.enabled && h.name).map(h => [h.name, h.value])
+      ),
     })
 
     if (allExtracts.length > 0) {

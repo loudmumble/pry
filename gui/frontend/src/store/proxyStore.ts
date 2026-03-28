@@ -209,7 +209,7 @@ interface ProxyStore {
 // Pre-fetch fallback; overwritten by fetchStatus() which reads backend-defined defaults
 const defaultStatus = new main.ProxyStatus({
   running: false,
-  port: 8888,
+  port: 8080,
   addr: '127.0.0.1',
   intercept_enabled: false,
   request_count: 0,

@@ -206,31 +206,6 @@ function ConfigPanel({
   const [baseUrl, setBaseUrl] = useState(existing?.base_url ?? '')
   const [apiKey, setApiKey] = useState(existing?.api_key ?? '')
   const [model, setModel] = useState(existing?.model ?? '')
-  const [mcpRunning, setMcpRunning] = useState(false)
-  const [mcpLoading, setMcpLoading] = useState(false)
-
-  useEffect(() => {
-    import('../../../wailsjs/go/main/App').then(({ McpServerRunning }) => {
-      McpServerRunning().then(setMcpRunning).catch(() => {})
-    }).catch(() => {})
-  }, [])
-
-  const toggleMcp = async () => {
-    setMcpLoading(true)
-    try {
-      const { McpServerStart, McpServerStop } = await import('../../../wailsjs/go/main/App')
-      if (mcpRunning) {
-        await McpServerStop()
-        setMcpRunning(false)
-      } else {
-        await McpServerStart()
-        setMcpRunning(true)
-      }
-    } catch (err) {
-      console.error('MCP toggle failed:', err)
-    }
-    setMcpLoading(false)
-  }
   const [systemPrompt, setSystemPrompt] = useState(
     config?.system_prompt ?? 'You are pry AI, a security analysis assistant integrated into a web application testing proxy. Provide actionable security insights, exploitation guidance, and remediation advice.'
   )
@@ -311,16 +286,10 @@ function ConfigPanel({
           <p className="text-[9px] text-burp-text-muted">Expose pry tools to external AI agents via Model Context Protocol</p>
         </div>
         <button
-          onClick={toggleMcp}
-          disabled={mcpLoading}
-          className={clsx(
-            'text-[10px] px-2.5 py-1 rounded font-medium transition-all',
-            mcpRunning
-              ? 'bg-green-600/20 text-green-400 border border-green-700 hover:bg-red-600/20 hover:text-red-400 hover:border-red-700'
-              : 'burp-btn text-burp-text-muted'
-          )}
+          disabled
+          className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium bg-burp-sidebar text-burp-muted border border-burp-border cursor-not-allowed"
         >
-          {mcpLoading ? '...' : mcpRunning ? 'MCP ON' : 'Start MCP'}
+          MCP Server — Coming Soon
         </button>
       </div>
 

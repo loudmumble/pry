@@ -110,6 +110,33 @@ func (e *MatchReplaceEngine) ListRules() []*MatchReplaceRule {
 	return result
 }
 
+// UpdateRule updates an existing rule in-place, preserving its ID, position, and enabled state.
+func (e *MatchReplaceEngine) UpdateRule(id string, name string, target MatchReplaceTarget, match, replace string, isRegex bool) error {
+	if isRegex {
+		if _, err := regexp.Compile(match); err != nil {
+			return fmt.Errorf("invalid regex pattern %q: %w", match, err)
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, r := range e.rules {
+		if r.ID == id {
+			r.Name = name
+			r.Target = target
+			r.Match = match
+			r.Replace = replace
+			r.IsRegex = isRegex
+			if isRegex {
+				r.compiled, _ = regexp.Compile(match)
+			} else {
+				r.compiled = nil
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("rule %s not found", id)
+}
+
 // GetRule returns a rule by ID.
 func (e *MatchReplaceEngine) GetRule(id string) *MatchReplaceRule {
 	e.mu.RLock()

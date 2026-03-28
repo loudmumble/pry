@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"encoding/hex"
 	"fmt"
 	"math/rand"
@@ -76,8 +77,9 @@ type IntruderConfig struct {
 	DelayIncrement  int  `json:"delay_increment"`   // ms to add per consecutive error/timeout
 	RandomJitter    bool `json:"random_jitter"`      // add random 0-100% jitter to delay
 	Timeout         int  `json:"timeout"`            // request timeout in ms (default 15000)
-	FollowRedirects bool `json:"follow_redirects"`
-	MaxRedirects    int  `json:"max_redirects"`
+	FollowRedirects bool              `json:"follow_redirects"`
+	MaxRedirects    int               `json:"max_redirects"`
+	CustomHeaders   map[string]string `json:"custom_headers,omitempty"`
 }
 
 // ProcessingRule defines a single transformation in the payload processing pipeline.
@@ -232,6 +234,7 @@ type BruteForceGenerator struct {
 	CharSet   string
 	MinLength int
 	MaxLength int
+	charRunes []rune
 	current   []int
 	curLen    int
 	done      bool
@@ -248,29 +251,31 @@ func NewBruteForceGenerator(charset string, minLen, maxLen int) *BruteForceGener
 	if charset == "" {
 		charset = "abcdefghijklmnopqrstuvwxyz"
 	}
-	return &BruteForceGenerator{
+	g := &BruteForceGenerator{
 		CharSet:   charset,
 		MinLength: minLen,
 		MaxLength: maxLen,
+		charRunes: []rune(charset),
 		curLen:    minLen,
 		current:   make([]int, minLen),
 	}
+	return g
 }
 
 func (g *BruteForceGenerator) Next() (string, bool) {
 	if g.done {
 		return "", false
 	}
-	result := make([]byte, g.curLen)
+	result := make([]rune, g.curLen)
 	for i, idx := range g.current {
-		result[i] = g.CharSet[idx]
+		result[i] = g.charRunes[idx]
 	}
 
 	// Increment indices
 	carry := true
 	for i := g.curLen - 1; i >= 0 && carry; i-- {
 		g.current[i]++
-		if g.current[i] >= len(g.CharSet) {
+		if g.current[i] >= len(g.charRunes) {
 			g.current[i] = 0
 		} else {
 			carry = false
@@ -1011,13 +1016,14 @@ func ExtractPositions(template string) []IntruderPosition {
 // FillTemplate replaces position markers with values.
 func FillTemplate(template string, positions []IntruderPosition, values []string) string {
 	result := template
-	// Replace in reverse order to preserve indices.
+	// Replace in reverse order to preserve byte indices.
 	for i := len(positions) - 1; i >= 0; i-- {
 		val := positions[i].Name
 		if i < len(values) {
 			val = values[i]
 		}
-		result = strings.Replace(result, positions[i].FullMatch, val, 1)
+		end := positions[i].Index + len(positions[i].FullMatch)
+		result = result[:positions[i].Index] + val + result[end:]
 	}
 	return result
 }
@@ -1242,7 +1248,7 @@ func streamFilePayloads(path string) ([]string, error) {
 	return lines, sc.Err()
 }
 
-func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
+func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 	positions := ExtractPositions(cfg.Template)
 	if len(positions) == 0 {
 		return fmt.Errorf("no §marker§ positions found in template")
@@ -1327,8 +1333,13 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 		}
 
 		c := PayloadCombination{Values: processedValues, Label: combo.Label}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			close(resultCh)
+			return ctx.Err()
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(c PayloadCombination) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -1358,8 +1369,16 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 				id := resultID
 				mu.Unlock()
 
-				filled := FillTemplate(tmpl, positions, c.Values)
+				tmplPositions := positions
+				if tmpl != cfg.Template {
+					tmplPositions = ExtractPositions(tmpl)
+				}
+				filled := FillTemplate(tmpl, tmplPositions, c.Values)
 				method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
+
+				for k, v := range cfg.CustomHeaders {
+					headers[k] = v
+				}
 
 				start := time.Now()
 				rr := RepeatRequest{
@@ -1398,7 +1417,11 @@ func RunIntruder(cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 					}
 				}
 
-				resultCh <- result
+				select {
+				case resultCh <- result:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}(c)
 	}

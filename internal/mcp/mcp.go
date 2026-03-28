@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -728,7 +729,7 @@ func (s *server) toolIntruder(args map[string]interface{}) map[string]interface{
 	resultCh := make(chan proxy.IntruderResult, 100)
 	var results []map[string]interface{}
 	go func() {
-		proxy.RunIntruder(cfg, resultCh)
+		proxy.RunIntruder(context.Background(), cfg, resultCh)
 	}()
 
 	for r := range resultCh {

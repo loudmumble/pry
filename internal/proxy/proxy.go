@@ -412,6 +412,20 @@ func (p *Proxy) SetScopeEnforced(enforced bool) {
 	p.scopeEnforced = enforced
 }
 
+// SetPassiveScan enables or disables passive scanning at runtime.
+func (p *Proxy) SetPassiveScan(enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.passiveScan = enabled
+}
+
+// SetAutoFuzz enables or disables automatic fuzzing at runtime.
+func (p *Proxy) SetAutoFuzz(enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.autoFuzz = enabled
+}
+
 // ScopePatterns returns current scope patterns (deprecated, returns nil).
 func (p *Proxy) ScopePatterns() []string {
 	return nil
@@ -1018,7 +1032,10 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	}
 
 	// Passive scan in background if enabled
-	if p.passiveScan && entry.ResponseStatus > 0 {
+	p.mu.RLock()
+	doPassiveScan := p.passiveScan
+	p.mu.RUnlock()
+	if doPassiveScan && entry.ResponseStatus > 0 {
 		go func(id, targetURL string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -1056,7 +1073,10 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	}
 
 	// Auto-fuzz in background if enabled and method is POST/PUT/PATCH
-	if p.autoFuzz && (entry.Method == "POST" || entry.Method == "PUT" || entry.Method == "PATCH") && len(entry.RequestBody) > 0 {
+	p.mu.RLock()
+	doAutoFuzz := p.autoFuzz
+	p.mu.RUnlock()
+	if doAutoFuzz && (entry.Method == "POST" || entry.Method == "PUT" || entry.Method == "PATCH") && len(entry.RequestBody) > 0 {
 		go p.runAutoFuzz(entry)
 	}
 }

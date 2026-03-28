@@ -41,7 +41,7 @@ export function Results() {
       if (filterMaxStatus && r.status > Number(filterMaxStatus)) return false
       if (filterMinLength && r.length < Number(filterMinLength)) return false
       if (filterMaxLength && r.length > Number(filterMaxLength)) return false
-      if (filterGrepOnly && r.grep_matches && !Object.values(r.grep_matches).some(v => v)) return false
+      if (filterGrepOnly && (!r.grep_matches || !Object.values(r.grep_matches).some(v => v))) return false
       if (filterErrorOnly && !r.error) return false
       return true
     })

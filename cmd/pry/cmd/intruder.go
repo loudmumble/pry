@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -184,7 +185,7 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 
 	start := time.Now()
 	go func() {
-		proxy.RunIntruder(cfg, resultCh)
+		proxy.RunIntruder(context.Background(), cfg, resultCh)
 	}()
 
 	isTTY := output.IsTTY()
