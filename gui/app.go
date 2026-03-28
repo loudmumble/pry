@@ -773,7 +773,11 @@ func (a *App) ModifyAndForward(id string, rawRequest string) error {
 		}
 		fullURL := pending.entry.Protocol + "://" + host + urlPath
 		bodyReader := strings.NewReader(string(modifiedBody))
-		req, _ = http.NewRequest(method, fullURL, bodyReader)
+		var err error
+		req, err = http.NewRequest(method, fullURL, bodyReader)
+		if err != nil {
+			return fmt.Errorf("failed to create modified request: %w", err)
+		}
 		if req != nil {
 			for _, hl := range headerLines[1:] {
 				hl = strings.TrimSpace(hl)
@@ -3524,17 +3528,20 @@ func (a *App) DiscoverContent(targetURL string) error {
 // ========== MCP SERVER TOGGLE ==========
 
 // McpServerRunning returns whether the MCP server is active.
+// NOTE: MCP server integration is not yet implemented in the GUI.
+// The CLI already supports MCP via `pry mcp` command.
 func (a *App) McpServerRunning() bool {
 	return false
 }
 
 // McpServerStart starts the MCP server as a goroutine using OS pipes.
 func (a *App) McpServerStart() error {
-	return fmt.Errorf("MCP server is coming soon")
+	return fmt.Errorf("MCP server is not yet available in the GUI; use the CLI command 'pry mcp' instead")
 }
 
 // McpServerStop stops the running MCP server.
 func (a *App) McpServerStop() {
+	// No-op: MCP server is not yet implemented in the GUI.
 }
 
 // ========== AUTO-INVESTIGATE ON FINDINGS ==========
@@ -3565,10 +3572,13 @@ func (a *App) SetAutoInvestigateSeverity(severity string) {
 	a.autoInvestigateMu.Unlock()
 
 	// Persist
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".pry")
-	data, _ := json.Marshal(map[string]string{"severity": severity})
-	_ = os.WriteFile(filepath.Join(dir, "auto_investigate.json"), data, 0644)
+	home, err := os.UserHomeDir()
+	if err == nil {
+		dir := filepath.Join(home, ".pry")
+		os.MkdirAll(dir, 0755)
+		data, _ := json.Marshal(map[string]string{"severity": severity})
+		os.WriteFile(filepath.Join(dir, "auto_investigate.json"), data, 0644)
+	}
 }
 
 // GetAutoInvestigateSeverity returns the current auto-investigate threshold.
@@ -3601,7 +3611,9 @@ func (a *App) maybeAutoInvestigate(f scanner.Finding) {
 		return
 	}
 	go func() {
-		_ = a.AiInvestigate(string(findingJSON), "", "")
+		if err := a.AiInvestigate(string(findingJSON), "", ""); err != nil {
+			runtime.EventsEmit(a.ctx, "ai:error", fmt.Sprintf("auto-investigate failed: %v", err))
+		}
 	}()
 }
 
