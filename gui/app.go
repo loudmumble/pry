@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/proto"
 	"github.com/loudmumble/pry/pkg/ai"
 	"github.com/loudmumble/pry/pkg/crawler"
 	"pry-gui/internal/turbo"
@@ -420,6 +421,10 @@ func (a *App) shutdown(ctx context.Context) {
 		a.historyDB.Close()
 	}
 
+	if a.tracker != nil {
+		a.tracker.Close()
+	}
+
 	// Cancel all running attacks
 	a.attacksMu.Lock()
 	for _, cancel := range a.attacks {
@@ -527,7 +532,10 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 			Timestamp:   entry.Timestamp,
 		})
 
-		if a.passiveScan {
+		a.mu.RLock()
+		passiveScan := a.passiveScan
+		a.mu.RUnlock()
+		if passiveScan {
 			go func(e *proxy.RequestEntry) {
 				reqHeaders := flattenHeaders(e.RequestHeaders)
 				respHeaders := flattenHeaders(e.ResponseHeaders)
@@ -2175,8 +2183,11 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 }
 
 func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) (*GUICrawlGraph, error) {
-	browser := rod.New().MustConnect()
-	defer browser.MustClose()
+	browser := rod.New()
+	if err := browser.Connect(); err != nil {
+		return nil, fmt.Errorf("failed to connect to browser: %w", err)
+	}
+	defer browser.Close()
 
 	visited := make(map[string]bool)
 	result := &GUICrawlGraph{}
@@ -2205,15 +2216,21 @@ func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scope
 				}
 			}
 
-			page := browser.MustPage(seedURL)
-			err := page.WaitLoad()
+			page, err := browser.Page(proto.TargetCreateTarget{URL: seedURL})
 			if err != nil {
-				page.MustClose()
+				continue
+			}
+			if err := page.WaitLoad(); err != nil {
+				page.Close()
 				continue
 			}
 
-			titleVal := page.MustEval(`() => document.title`)
-			title := titleVal.String()
+			titleVal, err := page.Eval(`() => document.title`)
+			if err != nil {
+				page.Close()
+				continue
+			}
+			title := titleVal.Value.Str()
 			statusCode := 200
 
 			links := []string{}
@@ -2270,7 +2287,7 @@ func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scope
 
 			runtime.EventsEmit(a.ctx, "crawler:page", crawlResult)
 
-			page.MustClose()
+			page.Close()
 		}
 		queue = nextQueue
 		depth++
@@ -2319,6 +2336,8 @@ func (a *App) MacroLoad(path string) (*macro.Macro, error) {
 }
 
 func (a *App) MacroGetSessionHandler() *macro.SessionHandler {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.macroHandler == nil {
 		a.macroHandler = macro.NewSessionHandler()
 	}
