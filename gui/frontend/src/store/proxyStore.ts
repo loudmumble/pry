@@ -241,15 +241,19 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
     set((state) => ({ history: [...(state.history || []), entry].slice(-5000) })),
   setHistory: (entries) => set({ history: entries || [] }),
   setInterceptQueue: (queue) => set({ interceptQueue: queue || [] }),
-  addToQueue: (item) =>
-    set((state) => ({ interceptQueue: [...state.interceptQueue, item] })),
+  addToQueue: (item) => {
+    if (item.entry) item.entry = normalizeEntry(item.entry)
+    set((state) => ({ interceptQueue: [...state.interceptQueue, item] }))
+  },
   removeFromQueue: (id) =>
     set((state) => ({
       interceptQueue: state.interceptQueue.filter((i) => i.id !== id),
     })),
   setResponseInterceptQueue: (queue) => set({ responseInterceptQueue: queue || [] }),
-  addToResponseQueue: (item) =>
-    set((state) => ({ responseInterceptQueue: [...state.responseInterceptQueue, item] })),
+  addToResponseQueue: (item) => {
+    if (item.entry) item.entry = normalizeEntry(item.entry)
+    set((state) => ({ responseInterceptQueue: [...state.responseInterceptQueue, item] }))
+  },
   removeFromResponseQueue: (id) =>
     set((state) => ({
       responseInterceptQueue: state.responseInterceptQueue.filter((i) => i.id !== id),
@@ -296,7 +300,11 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
     if (!isWailsReady()) return
     try {
       const queue = await GetInterceptQueue()
-      set({ interceptQueue: queue || [] })
+      const normalized = (queue || []).map((item) => {
+        if (item.entry) item.entry = normalizeEntry(item.entry)
+        return item
+      })
+      set({ interceptQueue: normalized })
     } catch (e) {
       set({ error: String(e) })
     }
@@ -306,7 +314,11 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
     if (!isWailsReady()) return
     try {
       const queue = await GetResponseInterceptQueue()
-      set({ responseInterceptQueue: queue || [] })
+      const normalized = (queue || []).map((item) => {
+        if (item.entry) item.entry = normalizeEntry(item.entry)
+        return item
+      })
+      set({ responseInterceptQueue: normalized })
     } catch (e) {
       set({ error: String(e) })
     }

@@ -168,6 +168,12 @@ export function App() {
         }
       }))
 
+      // ai:error — surface auto-investigate and other AI failures
+      unsubs.push(EventsOn('ai:error', (data: unknown) => {
+        const msg = typeof data === 'string' ? data : String(data)
+        addToast(msg, 'warn')
+      }))
+
       // intruder:result — Go emits to dynamic event "intruder:result:{attackId}"
       // We need to subscribe when an attack starts. Subscribe to a generic
       // event and also set up a watcher for attack ID changes.
