@@ -14,6 +14,9 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/appicon.png
+var icon []byte
+
 func main() {
 	// Fix WebKit2GTK GPU crash on Linux systems without DRI3/DRM access
 	// (common on Kali as root, VMs, and headless environments).
@@ -39,6 +42,7 @@ func main() {
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
 		Linux: &linux.Options{
+			Icon:             icon,
 			WebviewGpuPolicy: linux.WebviewGpuPolicyNever,
 		},
 		Bind: []interface{}{

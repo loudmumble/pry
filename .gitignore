@@ -1,5 +1,9 @@
 # Build output
 build/
+# But keep Wails source assets in gui/build/
+!gui/build/
+!gui/build/**
+gui/build/bin/
 dist/
 *.exe
 *.exe~
