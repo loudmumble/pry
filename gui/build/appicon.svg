@@ -1,133 +1,123 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#191240"/>
-      <stop offset="100%" style="stop-color:#0c0920"/>
+      <stop offset="0%" style="stop-color:#282b30"/>
+      <stop offset="100%" style="stop-color:#1e2127"/>
     </linearGradient>
     <linearGradient id="barGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" style="stop-color:#00e5ff"/>
-      <stop offset="50%" style="stop-color:#00b0e8"/>
-      <stop offset="100%" style="stop-color:#8b5cf6"/>
+      <stop offset="0%" style="stop-color:#c4440f"/>
+      <stop offset="40%" style="stop-color:#e8612c"/>
+      <stop offset="100%" style="stop-color:#ff7a42"/>
     </linearGradient>
-    <linearGradient id="barGrad2" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" style="stop-color:#00c8e8"/>
-      <stop offset="100%" style="stop-color:#6d28d9"/>
+    <linearGradient id="barHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#ffaa70"/>
+      <stop offset="100%" style="stop-color:#e8612c"/>
     </linearGradient>
     <filter id="glow">
-      <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur"/>
-      <feColorMatrix in="blur" type="matrix" values="0 0 0 0 0  0 0 0 0 0.7  0 0 0 0 1  0 0 0 0.6 0" result="colorBlur"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" values="0 0 0 0 0.91  0 0 0 0 0.38  0 0 0 0 0.17  0 0 0 0.5 0" result="colorBlur"/>
       <feMerge>
         <feMergeNode in="colorBlur"/>
         <feMergeNode in="SourceGraphic"/>
       </feMerge>
     </filter>
-    <filter id="bigGlow">
-      <feGaussianBlur stdDeviation="40"/>
+    <filter id="ambientGlow">
+      <feGaussianBlur stdDeviation="50"/>
+    </filter>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="4" stdDeviation="12" flood-color="#000000" flood-opacity="0.5"/>
     </filter>
   </defs>
 
   <!-- Background -->
-  <rect x="32" y="32" width="960" height="960" rx="215" ry="215" fill="url(#bgGrad)"/>
+  <rect x="32" y="32" width="960" height="960" rx="200" ry="200" fill="url(#bgGrad)"/>
 
-  <!-- Subtle border highlight -->
-  <rect x="32" y="32" width="960" height="960" rx="215" ry="215" fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.06"/>
+  <!-- Subtle border -->
+  <rect x="32" y="32" width="960" height="960" rx="200" ry="200" fill="none" stroke="#3d4148" stroke-width="2"/>
 
-  <!-- Ambient glow -->
-  <ellipse cx="512" cy="512" rx="250" ry="250" fill="#00b0e8" opacity="0.08" filter="url(#bigGlow)"/>
+  <!-- Ambient orange glow behind the bar -->
+  <ellipse cx="512" cy="512" rx="280" ry="280" fill="#e8612c" opacity="0.07" filter="url(#ambientGlow)"/>
 
-  <!-- === CROWBAR / PRY BAR === -->
-  <!-- Clean geometric design at ~45 degrees -->
-  <!-- Bold, thick, immediately recognizable -->
+  <!-- === PRY BAR — Bold, thick, iconic === -->
   <g filter="url(#glow)">
 
-    <!-- Main body: thick diagonal bar from lower-left to upper-right -->
+    <!-- Main shaft: thick diagonal bar -->
     <path d="
-      M 260 764
-      Q 248 752 252 736
-      L 596 392
-      L 668 392
-      L 324 736
-      Q 316 748 300 756
+      M 240 780
+      L 600 340
+      L 680 340
+      L 320 780
       Z
     " fill="url(#barGrad)"/>
 
-    <!-- Curved hook at bottom-left (chisel end) -->
+    <!-- Chisel/wedge end (bottom-left) — flat angled tip -->
     <path d="
-      M 260 764
-      L 300 756
-      L 324 736
-      L 316 760
-      Q 308 790 280 800
-      L 240 808
-      Q 214 812 204 792
-      Q 194 772 212 756
-      L 240 740
+      M 240 780
+      L 320 780
+      L 340 800
+      Q 330 830 300 840
+      L 250 850
+      Q 210 852 198 828
+      Q 186 804 208 786
       Z
     " fill="url(#barGrad)"/>
 
-    <!-- Forked claw at top-right -->
-    <!-- Upper prong - curves upward -->
+    <!-- Claw end (top-right) — bold forked hook -->
+    <!-- Upper prong curving up -->
     <path d="
-      M 596 392
-      L 668 392
-      L 720 340
-      Q 740 318 746 290
-      L 748 268
-      Q 750 244 734 236
-      Q 718 228 706 244
-      L 668 306
-      L 620 368
+      M 600 340
+      L 680 340
+      L 740 270
+      Q 760 240 764 200
+      L 764 170
+      Q 764 138 742 132
+      Q 720 126 710 148
+      L 676 224
+      L 628 310
       Z
     " fill="url(#barGrad)"/>
 
-    <!-- Lower prong - curves right -->
+    <!-- Lower prong curving right -->
     <path d="
-      M 640 392
-      L 668 392
-      L 740 420
-      Q 766 432 786 426
-      L 808 418
-      Q 830 408 832 388
-      Q 834 368 814 364
-      L 780 366
-      L 714 382
-      L 668 392
+      M 640 340
+      L 680 340
+      L 760 376
+      Q 796 392 826 386
+      L 858 374
+      Q 886 362 890 336
+      Q 894 310 868 304
+      L 822 308
+      L 746 332
+      L 680 340
       Z
     " fill="url(#barGrad)"/>
 
-    <!-- Bright highlight on shaft -->
+    <!-- Bright specular highlight along shaft -->
     <path d="
-      M 270 754
-      L 604 398
-      L 612 402
-      L 278 758
+      M 254 772
+      L 612 348
+      L 622 354
+      L 264 778
       Z
-    " fill="white" opacity="0.35"/>
+    " fill="white" opacity="0.4"/>
 
-    <!-- Subtle secondary highlight -->
+    <!-- Secondary highlight -->
     <path d="
-      M 286 750
-      L 620 406
-      L 624 410
-      L 290 754
+      M 278 774
+      L 636 354
+      L 642 360
+      L 284 780
       Z
-    " fill="white" opacity="0.15"/>
+    " fill="white" opacity="0.18"/>
+
+    <!-- Claw highlight -->
+    <path d="
+      M 612 346
+      L 680 340
+      L 682 344
+      L 614 350
+      Z
+    " fill="white" opacity="0.25"/>
 
   </g>
-
-  <!-- Data flow particles along the bar -->
-  <g fill="#00e5ff">
-    <circle cx="350" cy="680" r="4.5" opacity="0.7"/>
-    <circle cx="400" cy="630" r="3.5" opacity="0.55"/>
-    <circle cx="450" cy="580" r="3" opacity="0.45"/>
-    <circle cx="500" cy="530" r="2.5" opacity="0.35"/>
-    <circle cx="545" cy="480" r="2" opacity="0.25"/>
-  </g>
-
-  <!-- HTTP angle brackets -->
-  <g fill="none" stroke="#00e5ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.18">
-    <polyline points="188,280 156,310 188,340"/>
-    <polyline points="836,684 868,714 836,744"/>
-  </g>
-
 </svg>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Shield, Play, Square, Power, Puzzle, CheckCircle, XCircle, ChevronDown, Layers, ToggleLeft, ToggleRight } from 'lucide-react'
+import { Play, Square, Power, Puzzle, CheckCircle, XCircle, ChevronDown, Layers, ToggleLeft, ToggleRight } from 'lucide-react'
 import clsx from 'clsx'
 import { useProxyStore } from '../../store/proxyStore'
 import { useExtensionStore } from '../../store/extensionStore'
@@ -217,8 +217,21 @@ export function TitleBar() {
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* Logo */}
-      <div className="flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-        <Shield size={18} className="text-burp-accent" />
+      <div className="flex items-center gap-1.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <svg width="18" height="18" viewBox="32 32 960 960" className="shrink-0">
+          <defs>
+            <linearGradient id="titleBarGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" style={{ stopColor: '#c4440f' }} />
+              <stop offset="40%" style={{ stopColor: '#e8612c' }} />
+              <stop offset="100%" style={{ stopColor: '#ff7a42' }} />
+            </linearGradient>
+          </defs>
+          <path d="M240 780 L600 340 L680 340 L320 780Z" fill="url(#titleBarGrad)"/>
+          <path d="M240 780 L320 780 L340 800 Q330 830 300 840 L250 850 Q210 852 198 828 Q186 804 208 786Z" fill="url(#titleBarGrad)"/>
+          <path d="M600 340 L680 340 L740 270 Q760 240 764 200 L764 170 Q764 138 742 132 Q720 126 710 148 L676 224 L628 310Z" fill="url(#titleBarGrad)"/>
+          <path d="M640 340 L680 340 L760 376 Q796 392 826 386 L858 374 Q886 362 890 336 Q894 310 868 304 L822 308 L746 332 L680 340Z" fill="url(#titleBarGrad)"/>
+          <path d="M254 772 L612 348 L622 354 L264 778Z" fill="white" opacity="0.4"/>
+        </svg>
         <span className="text-burp-accent font-bold text-sm tracking-wider">pry</span>
       </div>
 
