@@ -812,9 +812,10 @@ func toolResult(data map[string]interface{}) map[string]interface{} {
 }
 
 func toolError(msg string) map[string]interface{} {
+	errJSON, _ := json.Marshal(map[string]string{"error": msg})
 	return map[string]interface{}{
 		"content": []map[string]interface{}{
-			{"type": "text", "text": fmt.Sprintf(`{"error": "%s"}`, msg)},
+			{"type": "text", "text": string(errJSON)},
 		},
 		"isError": true,
 	}

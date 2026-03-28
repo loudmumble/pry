@@ -88,6 +88,16 @@ CREATE TRIGGER IF NOT EXISTS requests_ai AFTER INSERT ON requests BEGIN
 	INSERT INTO requests_fts(rowid, host, path, content_type, flags)
 	VALUES (new.id, new.host, new.path, new.content_type, new.flags);
 END;
+CREATE TRIGGER IF NOT EXISTS requests_ad AFTER DELETE ON requests BEGIN
+	INSERT INTO requests_fts(requests_fts, rowid, host, path, content_type, flags)
+	VALUES ('delete', old.id, old.host, old.path, old.content_type, old.flags);
+END;
+CREATE TRIGGER IF NOT EXISTS requests_au AFTER UPDATE ON requests BEGIN
+	INSERT INTO requests_fts(requests_fts, rowid, host, path, content_type, flags)
+	VALUES ('delete', old.id, old.host, old.path, old.content_type, old.flags);
+	INSERT INTO requests_fts(rowid, host, path, content_type, flags)
+	VALUES (new.id, new.host, new.path, new.content_type, new.flags);
+END;
 `)
 	return err
 }
@@ -172,8 +182,8 @@ func (h *DB) Clear() error {
 	return err
 }
 
-// Export writes all records as newline-delimited JSON to dst.
-func (h *DB) Export(format string) ([]*Request, error) {
+// Export returns all stored requests.
+func (h *DB) Export() ([]*Request, error) {
 	return h.Search("", 100000)
 }
 

@@ -33,6 +33,86 @@ type Scanner struct {
 	OOBClient   *interactsh.Client
 	CVEDBPath   string // optional: path to local cvedb directory for PoC URL enrichment
 	client      *http.Client
+	oobRegistry *oobRegistry // populated per-scan for two-phase OOB collection
+}
+
+// oobExpectation records a payload injected by an OOB check and the finding
+// to emit if an interaction matching the token arrives.
+type oobExpectation struct {
+	token   string
+	finding Finding
+}
+
+// oobRegistry collects OOB expectations from inject-phase checks, then
+// resolves them against polled interactions after all checks complete.
+type oobRegistry struct {
+	mu           sync.Mutex
+	expectations []oobExpectation
+}
+
+func (r *oobRegistry) Register(token string, finding Finding) {
+	r.mu.Lock()
+	r.expectations = append(r.expectations, oobExpectation{token: token, finding: finding})
+	r.mu.Unlock()
+}
+
+func (r *oobRegistry) HasExpectations() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.expectations) > 0
+}
+
+func (r *oobRegistry) Resolve(interactions []interactsh.Interaction) []Finding {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var findings []Finding
+	matched := make(map[int]bool)
+	for _, ix := range interactions {
+		for i, exp := range r.expectations {
+			if matched[i] {
+				continue
+			}
+			if strings.Contains(ix.FullID, exp.token) || strings.Contains(ix.UniqueID, exp.token) {
+				f := exp.finding
+				f.Evidence = fmt.Sprintf("OOB interaction received: %s from %s", ix.Protocol, ix.RemoteAddress)
+				findings = append(findings, f)
+				matched[i] = true
+				break
+			}
+		}
+	}
+	return findings
+}
+
+// oobInject generates an OOB payload, registers a finding expectation for it,
+// and returns the payload URL/domain. Returns "" if OOB is unavailable.
+func (s *Scanner) oobInject(protocol string, finding Finding) string {
+	if s.OOBClient == nil || !s.OOBClient.Registered() || s.oobRegistry == nil {
+		return ""
+	}
+	payload := s.OOBClient.GeneratePayload(protocol)
+	if payload == "" {
+		return ""
+	}
+	token := extractOOBToken(payload)
+	if token == "" {
+		return ""
+	}
+	s.oobRegistry.Register(token, finding)
+	return payload
+}
+
+// extractOOBToken pulls the random subdomain token from an interactsh payload.
+func extractOOBToken(payload string) string {
+	s := payload
+	for _, prefix := range []string{"http://", "https://", "ldap://", "test@"} {
+		s = strings.TrimPrefix(s, prefix)
+	}
+	if idx := strings.Index(s, "."); idx > 0 {
+		return s[:idx]
+	}
+	return ""
 }
 
 // New creates a new scanner with all built-in checks.
@@ -72,6 +152,11 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 		nameSet[strings.ToLower(n)] = true
 	}
 
+	// Initialize OOB registry for two-phase blind check collection.
+	if s.OOBClient != nil && s.OOBClient.Registered() {
+		s.oobRegistry = &oobRegistry{}
+	}
+
 	var allFindings []Finding
 	var mu sync.Mutex
 	sem := make(chan struct{}, concurrency)
@@ -96,6 +181,16 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 	}
 
 	wg.Wait()
+
+	// Phase 2: Consolidated OOB collection — single sleep + poll after all checks.
+	if s.oobRegistry != nil && s.oobRegistry.HasExpectations() {
+		time.Sleep(5 * time.Second)
+		interactions, err := s.OOBClient.Poll()
+		if err == nil && len(interactions) > 0 {
+			allFindings = append(allFindings, s.oobRegistry.Resolve(interactions)...)
+		}
+	}
+	s.oobRegistry = nil
 
 	// Sort by severity
 	sort.Slice(allFindings, func(i, j int) bool {
@@ -365,19 +460,43 @@ func (s *Scanner) checkDOMXSS(target string, client *http.Client) []Finding {
 	if err != nil {
 		return nil
 	}
-	dangerousSinks := []string{"innerHTML", "document.write(", "eval(", "setTimeout(", "setInterval(", ".src=", "location.href="}
-	for _, sink := range dangerousSinks {
-		if strings.Contains(body, sink) {
-			return []Finding{{
-				CheckName:   "xss-dom-sinks",
-				Severity:    SeverityMedium,
-				URL:         target,
-				Evidence:    "Dangerous DOM sink found: " + sink,
-				Description: "Potential DOM XSS: response contains dangerous JavaScript sink that could process user input",
-			}}
+	// Only report when BOTH a user-controlled source AND a dangerous sink
+	// are present — this dramatically reduces false positives.
+	// These are detection signatures for the scanner, not executable code.
+	sources := []string{
+		"location.hash", "location.search", "location.href",
+		"document.URL", "document.referrer", "window.name", "postMessage",
+	}
+	sinks := []string{"innerHTML", ".src=", "location.href="}
+
+	var foundSource, foundSink string
+	for _, src := range sources {
+		if strings.Contains(body, src) {
+			foundSource = src
+			break
 		}
 	}
-	return nil
+	if foundSource == "" {
+		return nil
+	}
+	for _, sink := range sinks {
+		if strings.Contains(body, sink) {
+			foundSink = sink
+			break
+		}
+	}
+	if foundSink == "" {
+		return nil
+	}
+
+	return []Finding{{
+		CheckName:   "xss-dom-sinks",
+		Severity:    SeverityLow,
+		Confidence:  ConfidenceLow,
+		URL:         target,
+		Evidence:    fmt.Sprintf("DOM source '%s' and sink '%s' both present in response", foundSource, foundSink),
+		Description: "Potential DOM XSS: response contains both a user-controlled source and a dangerous JavaScript sink",
+	}}
 }
 
 func (s *Scanner) checkTagInjection(target string, client *http.Client) []Finding {
@@ -468,50 +587,78 @@ func (s *Scanner) checkErrorSQLi(target string, client *http.Client) []Finding {
 }
 
 func (s *Scanner) checkBooleanSQLi(target string, client *http.Client) []Finding {
-	trueURL := injectParam(target, "id", "1 OR 1=1")
-	falseURL := injectParam(target, "id", "1 OR 1=2")
-
-	trueBody, _, err1 := doGet(client, trueURL)
-	falseBody, _, err2 := doGet(client, falseURL)
-	if err1 == nil && err2 == nil {
-		diff := len(trueBody) - len(falseBody)
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff > 100 && len(trueBody) > 0 {
-			return []Finding{{
-				CheckName:   "sqli-boolean",
-				Severity:    SeverityHigh,
-				URL:         trueURL,
-				Parameter:   "id",
-				Payload:     "1 OR 1=1 vs 1 OR 1=2",
-				Evidence:    fmt.Sprintf("Response length difference: %d bytes", diff),
-				Description: "Boolean-based blind SQL injection: response varies based on injected boolean condition",
-			}}
+	// GET-based boolean blind SQLi with baseline comparison
+	baselineURL := injectParam(target, "id", "1")
+	baselineBody, _, errB := doGet(client, baselineURL)
+	if errB == nil && len(baselineBody) > 0 {
+		trueURL := injectParam(target, "id", "1 OR 1=1")
+		falseURL := injectParam(target, "id", "1 OR 1=2")
+		trueBody, _, err1 := doGet(client, trueURL)
+		falseBody, _, err2 := doGet(client, falseURL)
+		if err1 == nil && err2 == nil {
+			if f := booleanSQLiCheck(baselineBody, trueBody, falseBody, "sqli-boolean", trueURL, "id"); f != nil {
+				return []Finding{*f}
+			}
 		}
 	}
-	truePost := injectBodyParam(nil, "id", "1 OR 1=1")
-	falsePost := injectBodyParam(nil, "id", "1 OR 1=2")
-	trueBody, _, err1 = doPost(client, target, "application/x-www-form-urlencoded", truePost)
-	falseBody, _, err2 = doPost(client, target, "application/x-www-form-urlencoded", falsePost)
-	if err1 == nil && err2 == nil {
-		diff := len(trueBody) - len(falseBody)
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff > 100 && len(trueBody) > 0 {
-			return []Finding{{
-				CheckName:   "sqli-boolean",
-				Severity:    SeverityHigh,
-				URL:         target,
-				Parameter:   "id (POST body)",
-				Payload:     "1 OR 1=1 vs 1 OR 1=2",
-				Evidence:    fmt.Sprintf("Response length difference: %d bytes", diff),
-				Description: "Boolean-based blind SQL injection via POST: response varies based on injected boolean condition",
-			}}
+
+	// POST-based boolean blind SQLi with baseline comparison
+	baselinePost := injectBodyParam(nil, "id", "1")
+	baselineBody, _, errB = doPost(client, target, "application/x-www-form-urlencoded", baselinePost)
+	if errB == nil && len(baselineBody) > 0 {
+		truePost := injectBodyParam(nil, "id", "1 OR 1=1")
+		falsePost := injectBodyParam(nil, "id", "1 OR 1=2")
+		trueBody, _, err1 := doPost(client, target, "application/x-www-form-urlencoded", truePost)
+		falseBody, _, err2 := doPost(client, target, "application/x-www-form-urlencoded", falsePost)
+		if err1 == nil && err2 == nil {
+			if f := booleanSQLiCheck(baselineBody, trueBody, falseBody, "sqli-boolean", target, "id (POST body)"); f != nil {
+				return []Finding{*f}
+			}
 		}
 	}
 	return nil
+}
+
+// booleanSQLiCheck compares baseline, true-condition, and false-condition responses.
+// Returns a finding only when true/false responses differ significantly from each other
+// AND the true response is closer to the baseline than the false response.
+func booleanSQLiCheck(baseline, trueBody, falseBody string, checkName, url, param string) *Finding {
+	baseLen := len(baseline)
+	trueLen := len(trueBody)
+	falseLen := len(falseBody)
+	trueFalseDiff := trueLen - falseLen
+	if trueFalseDiff < 0 {
+		trueFalseDiff = -trueFalseDiff
+	}
+	// Require absolute difference > 100 bytes AND relative difference > 15% of baseline
+	if trueFalseDiff <= 100 || baseLen == 0 {
+		return nil
+	}
+	relDiff := float64(trueFalseDiff) / float64(baseLen)
+	if relDiff <= 0.15 {
+		return nil
+	}
+	// The true condition should produce a response closer to the baseline than the false condition
+	baseTrueDiff := baseLen - trueLen
+	if baseTrueDiff < 0 {
+		baseTrueDiff = -baseTrueDiff
+	}
+	baseFalseDiff := baseLen - falseLen
+	if baseFalseDiff < 0 {
+		baseFalseDiff = -baseFalseDiff
+	}
+	if baseTrueDiff >= baseFalseDiff {
+		return nil
+	}
+	return &Finding{
+		CheckName:   checkName,
+		Severity:    SeverityHigh,
+		URL:         url,
+		Parameter:   param,
+		Payload:     "1 OR 1=1 vs 1 OR 1=2",
+		Evidence:    fmt.Sprintf("Response length: baseline=%d, true=%d, false=%d (diff=%d, %.0f%%)", baseLen, trueLen, falseLen, trueFalseDiff, relDiff*100),
+		Description: "Boolean-based blind SQL injection: response varies based on injected boolean condition with baseline confirmation",
+	}
 }
 
 func (s *Scanner) checkTimeSQLi(target string, client *http.Client) []Finding {
@@ -806,30 +953,32 @@ func (s *Scanner) checkHeaderRedirect(target string, client *http.Client) []Find
 // --- SSTI Checks ---
 
 func (s *Scanner) checkJinjaSSTI(target string, client *http.Client) []Finding {
-	payload := "{{7*7}}"
+	// Use a large unique product to eliminate false positives from common page content
+	payload := "{{1337*1337}}"
+	expected := "1787569"
 	testURL := injectParam(target, "name", payload)
 	body, _, err := doGet(client, testURL)
-	if err == nil && strings.Contains(body, "49") {
+	if err == nil && strings.Contains(body, expected) {
 		return []Finding{{
 			CheckName:   "ssti-jinja",
 			Severity:    SeverityCritical,
 			URL:         testURL,
 			Parameter:   "name",
 			Payload:     payload,
-			Evidence:    "Expression {{7*7}} evaluated to 49",
+			Evidence:    "Expression {{1337*1337}} evaluated to " + expected,
 			Description: "Server-side template injection (Jinja2/Twig): template expression evaluated",
 		}}
 	}
 	postBody := injectBodyParam(nil, "name", payload)
 	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
-	if err == nil && strings.Contains(body, "49") {
+	if err == nil && strings.Contains(body, expected) {
 		return []Finding{{
 			CheckName:   "ssti-jinja",
 			Severity:    SeverityCritical,
 			URL:         target,
 			Parameter:   "name (POST body)",
 			Payload:     payload,
-			Evidence:    "Expression {{7*7}} evaluated to 49",
+			Evidence:    "Expression {{1337*1337}} evaluated to " + expected,
 			Description: "Server-side template injection via POST (Jinja2/Twig): template expression evaluated",
 		}}
 	}
@@ -837,30 +986,31 @@ func (s *Scanner) checkJinjaSSTI(target string, client *http.Client) []Finding {
 }
 
 func (s *Scanner) checkFreemarkerSSTI(target string, client *http.Client) []Finding {
-	payload := "${7*7}"
+	payload := "${1337*1337}"
+	expected := "1787569"
 	testURL := injectParam(target, "name", payload)
 	body, _, err := doGet(client, testURL)
-	if err == nil && strings.Contains(body, "49") {
+	if err == nil && strings.Contains(body, expected) {
 		return []Finding{{
 			CheckName:   "ssti-freemarker",
 			Severity:    SeverityCritical,
 			URL:         testURL,
 			Parameter:   "name",
 			Payload:     payload,
-			Evidence:    "Expression ${7*7} evaluated to 49",
+			Evidence:    "Expression ${1337*1337} evaluated to " + expected,
 			Description: "Server-side template injection (Freemarker/EL): template expression evaluated",
 		}}
 	}
 	postBody := injectBodyParam(nil, "name", payload)
 	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
-	if err == nil && strings.Contains(body, "49") {
+	if err == nil && strings.Contains(body, expected) {
 		return []Finding{{
 			CheckName:   "ssti-freemarker",
 			Severity:    SeverityCritical,
 			URL:         target,
 			Parameter:   "name (POST body)",
 			Payload:     payload,
-			Evidence:    "Expression ${7*7} evaluated to 49",
+			Evidence:    "Expression ${1337*1337} evaluated to " + expected,
 			Description: "Server-side template injection via POST (Freemarker/EL): template expression evaluated",
 		}}
 	}
@@ -1614,37 +1764,30 @@ func (s *Scanner) checkSecurityHeaders(target string, client *http.Client) []Fin
 // --- OOB Blind Checks ---
 
 func (s *Scanner) checkBlindSSRF(target string, client *http.Client) []Finding {
-	if s.OOBClient == nil || !s.OOBClient.Registered() {
-		return nil
-	}
 	params := []string{"url", "redirect", "callback"}
 	for _, param := range params {
-		oobURL := s.OOBClient.GeneratePayload("http")
+		oobURL := s.oobInject("http", Finding{
+			CheckName:   "blind-ssrf",
+			Severity:    SeverityCritical,
+			URL:         target,
+			Description: "Blind SSRF confirmed via out-of-band interaction: server made external request to attacker-controlled host",
+		})
 		if oobURL == "" {
 			return nil
 		}
 		testURL := injectParam(target, param, oobURL)
 		doGet(client, testURL)
 	}
-	time.Sleep(5 * time.Second)
-	interactions, err := s.OOBClient.Poll()
-	if err != nil || len(interactions) == 0 {
-		return nil
-	}
-	return []Finding{{
-		CheckName:   "blind-ssrf",
-		Severity:    SeverityCritical,
-		URL:         target,
-		Evidence:    fmt.Sprintf("OOB interaction received: %s from %s", interactions[0].Protocol, interactions[0].RemoteAddress),
-		Description: "Blind SSRF confirmed via out-of-band interaction: server made external request to attacker-controlled host",
-	}}
+	return nil // findings produced by post-scan OOB resolution
 }
 
 func (s *Scanner) checkBlindXSS(target string, client *http.Client) []Finding {
-	if s.OOBClient == nil || !s.OOBClient.Registered() {
-		return nil
-	}
-	oobURL := s.OOBClient.GeneratePayload("http")
+	oobURL := s.oobInject("http", Finding{
+		CheckName:   "blind-xss",
+		Severity:    SeverityCritical,
+		URL:         target,
+		Description: "Blind XSS confirmed via out-of-band interaction: injected script/image tag triggered callback",
+	})
 	if oobURL == "" {
 		return nil
 	}
@@ -1659,50 +1802,32 @@ func (s *Scanner) checkBlindXSS(target string, client *http.Client) []Finding {
 			doPost(client, target, "application/x-www-form-urlencoded", postBody)
 		}
 	}
-	time.Sleep(5 * time.Second)
-	interactions, err := s.OOBClient.Poll()
-	if err != nil || len(interactions) == 0 {
-		return nil
-	}
-	return []Finding{{
-		CheckName:   "blind-xss",
-		Severity:    SeverityCritical,
-		URL:         target,
-		Evidence:    fmt.Sprintf("OOB interaction received: %s from %s", interactions[0].Protocol, interactions[0].RemoteAddress),
-		Description: "Blind XSS confirmed via out-of-band interaction: injected script/image tag triggered callback",
-	}}
+	return nil
 }
 
 func (s *Scanner) checkBlindXXE(target string, client *http.Client) []Finding {
-	if s.OOBClient == nil || !s.OOBClient.Registered() {
-		return nil
-	}
-	oobDomain := s.OOBClient.GeneratePayload("dns")
+	oobDomain := s.oobInject("dns", Finding{
+		CheckName:   "blind-xxe",
+		Severity:    SeverityCritical,
+		URL:         target,
+		Payload:     "XXE with OOB DNS entity",
+		Description: "Blind XXE confirmed via out-of-band interaction: XML entity resolved causing DNS/HTTP callback",
+	})
 	if oobDomain == "" {
 		return nil
 	}
 	xxePayload := fmt.Sprintf(`<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "http://%s">]><root>&xxe;</root>`, oobDomain)
 	doPost(client, target, "application/xml", xxePayload)
-	time.Sleep(5 * time.Second)
-	interactions, err := s.OOBClient.Poll()
-	if err != nil || len(interactions) == 0 {
-		return nil
-	}
-	return []Finding{{
-		CheckName:   "blind-xxe",
-		Severity:    SeverityCritical,
-		URL:         target,
-		Payload:     truncate(xxePayload, 100),
-		Evidence:    fmt.Sprintf("OOB interaction received: %s from %s", interactions[0].Protocol, interactions[0].RemoteAddress),
-		Description: "Blind XXE confirmed via out-of-band interaction: XML entity resolved causing DNS/HTTP callback",
-	}}
+	return nil
 }
 
 func (s *Scanner) checkBlindCmdI(target string, client *http.Client) []Finding {
-	if s.OOBClient == nil || !s.OOBClient.Registered() {
-		return nil
-	}
-	oobDomain := s.OOBClient.GeneratePayload("dns")
+	oobDomain := s.oobInject("dns", Finding{
+		CheckName:   "blind-cmdi",
+		Severity:    SeverityCritical,
+		URL:         target,
+		Description: "Blind command injection confirmed via out-of-band interaction: DNS lookup triggered by injected command",
+	})
 	if oobDomain == "" {
 		return nil
 	}
@@ -1715,18 +1840,7 @@ func (s *Scanner) checkBlindCmdI(target string, client *http.Client) []Finding {
 		testURL := injectParam(target, "cmd", payload)
 		doGet(client, testURL)
 	}
-	time.Sleep(5 * time.Second)
-	interactions, err := s.OOBClient.Poll()
-	if err != nil || len(interactions) == 0 {
-		return nil
-	}
-	return []Finding{{
-		CheckName:   "blind-cmdi",
-		Severity:    SeverityCritical,
-		URL:         target,
-		Evidence:    fmt.Sprintf("OOB interaction received: %s from %s", interactions[0].Protocol, interactions[0].RemoteAddress),
-		Description: "Blind command injection confirmed via out-of-band interaction: DNS lookup triggered by injected command",
-	}}
+	return nil
 }
 
 // --- Timing-based Code Execution ---
@@ -2060,18 +2174,17 @@ func (s *Scanner) checkLog4Shell(target string, client *http.Client) []Finding {
 		}
 	}
 
-	if hasOOB {
-		time.Sleep(5 * time.Second)
-		interactions, pollErr := s.OOBClient.Poll()
-		if pollErr == nil && len(interactions) > 0 {
-			return []Finding{{
+	// Register OOB expectation for the already-injected domain (two-phase collection).
+	if hasOOB && oobDomain != "" && s.oobRegistry != nil {
+		token := extractOOBToken(oobDomain)
+		if token != "" {
+			s.oobRegistry.Register(token, Finding{
 				CheckName:   "log4shell",
 				Severity:    SeverityCritical,
 				URL:         target,
 				Payload:     jndiPayload,
-				Evidence:    fmt.Sprintf("OOB DNS interaction received from %s", interactions[0].RemoteAddress),
 				Description: "Log4Shell (CVE-2021-44228) confirmed via OOB: JNDI lookup triggered DNS callback",
-			}}
+			})
 		}
 	}
 	return nil

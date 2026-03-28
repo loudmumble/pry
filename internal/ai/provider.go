@@ -197,7 +197,7 @@ func (r *Registry) SaveConfig(dir string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "ai_config.json"), data, 0644)
+	return os.WriteFile(filepath.Join(dir, "ai_config.json"), data, 0600)
 }
 
 func (r *Registry) LoadConfig(dir string) error {

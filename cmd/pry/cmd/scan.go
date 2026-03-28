@@ -28,10 +28,10 @@ var scanCmd = &cobra.Command{
 path traversal, command injection, CORS misconfiguration, GraphQL, and more.
 
 Use --profile to select a predefined scan configuration:
-  quick   — fast, least intrusive (7 checks)
-  normal  — balanced coverage (15 checks)
-  deep    — comprehensive, all checks (36 checks)
-  api     — API-focused with GraphQL (12 checks)
+  quick   — fast, least intrusive (16 checks)
+  normal  — balanced coverage (49 checks)
+  deep    — comprehensive, all checks (111 checks)
+  api     — API-focused with GraphQL (35 checks)
 
 Run 'pry scan profiles' to see all available profiles.`,
 	Example: `  # Scan with all checks (default)

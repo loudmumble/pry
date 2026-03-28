@@ -286,6 +286,8 @@ func (e *Engine) fireConcurrent(
 ) {
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
+	// goja.Runtime is not goroutine-safe. Serialize all VM access.
+	var vmMu sync.Mutex
 
 	client := buildHTTPClient(engineMode)
 
@@ -306,6 +308,7 @@ func (e *Engine) fireConcurrent(
 			result := sendRawRequest(ctx, client, qr.rawRequest, qr.payload, id)
 
 			if isInterestingFn != nil && vm != nil {
+				vmMu.Lock()
 				v, err := isInterestingFn(
 					goja.Undefined(),
 					vm.ToValue(result.Status),
@@ -315,6 +318,7 @@ func (e *Engine) fireConcurrent(
 				if err == nil {
 					result.Interesting = v.ToBoolean()
 				}
+				vmMu.Unlock()
 			}
 
 			select {

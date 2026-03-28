@@ -89,6 +89,7 @@ type Crawler struct {
 	queue       chan queueItem
 	pageCount   int
 	pageCountMu sync.Mutex
+	ctx         context.Context
 	cancel      context.CancelFunc
 	robotsCache map[string]*robotsData
 	robotsMu    sync.Mutex
@@ -172,11 +173,16 @@ func (c *Crawler) Start(ctx context.Context) (*CrawlGraph, error) {
 // StartWithCallback runs the crawler, calling cb for each result as it arrives.
 func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (*CrawlGraph, error) {
 	ctx, cancel := context.WithCancel(ctx)
+	c.ctx = ctx
 	c.cancel = cancel
 	defer cancel()
 
 	// Buffered queue — large enough to avoid blocking in most cases
 	c.queue = make(chan queueItem, c.config.Concurrency*100)
+
+	// WaitGroup tracks in-flight work: Add(1) before enqueue, Done() after processing.
+	// This avoids the race where a worker receives an item but hasn't signalled yet.
+	var itemWg sync.WaitGroup
 
 	// Enqueue seeds
 	for _, seed := range c.config.Seeds {
@@ -185,18 +191,21 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 			continue
 		}
 		c.markVisited(norm)
+		itemWg.Add(1)
 		c.queue <- queueItem{url: norm, depth: 0}
 	}
 
-	var wg sync.WaitGroup
-	// Active item counter — when it reaches 0 with an empty queue we're done.
-	var active int64
-	var activeMu sync.Mutex
+	// Close the queue channel once all work is done so workers exit.
+	go func() {
+		itemWg.Wait()
+		close(c.queue)
+	}()
 
+	var workerWg sync.WaitGroup
 	for i := 0; i < c.config.Concurrency; i++ {
-		wg.Add(1)
+		workerWg.Add(1)
 		go func() {
-			defer wg.Done()
+			defer workerWg.Done()
 			for {
 				select {
 				case <-ctx.Done():
@@ -205,21 +214,12 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 					if !ok {
 						return
 					}
-					activeMu.Lock()
-					active++
-					activeMu.Unlock()
 
 					result := c.crawlPage(ctx, item)
 
 					// Skip pages that weren't actually fetched (e.g. max pages exceeded)
 					if result.Error == "max pages reached" {
-						activeMu.Lock()
-						active--
-						currentActive := active
-						activeMu.Unlock()
-						if currentActive == 0 && len(c.queue) == 0 {
-							cancel()
-						}
+						itemWg.Done()
 						continue
 					}
 
@@ -233,32 +233,24 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 					}
 
 					for _, link := range result.Links {
-						c.enqueueIfNew(link, item.depth+1)
+						c.enqueueIfNew(link, item.depth+1, &itemWg)
 					}
 					for _, s := range result.Scripts {
-						c.enqueueIfNew(s, item.depth+1)
+						c.enqueueIfNew(s, item.depth+1, &itemWg)
 					}
 					for _, f := range result.Forms {
 						if f.Action != "" {
-							c.enqueueIfNew(f.Action, item.depth+1)
+							c.enqueueIfNew(f.Action, item.depth+1, &itemWg)
 						}
 					}
 
-					activeMu.Lock()
-					active--
-					currentActive := active
-					activeMu.Unlock()
-
-					// If nothing active and queue empty, signal done
-					if currentActive == 0 && len(c.queue) == 0 {
-						cancel()
-					}
+					itemWg.Done()
 				}
 			}
 		}()
 	}
 
-	wg.Wait()
+	workerWg.Wait()
 	return c.graph, nil
 }
 
@@ -281,7 +273,8 @@ func (c *Crawler) markVisited(u string) bool {
 }
 
 // enqueueIfNew adds a URL to the queue if it hasn't been visited and is in scope.
-func (c *Crawler) enqueueIfNew(rawURL string, depth int) {
+// It calls wg.Add(1) before enqueuing so the WaitGroup tracks all pending work.
+func (c *Crawler) enqueueIfNew(rawURL string, depth int, wg *sync.WaitGroup) {
 	norm := normalizeURL(rawURL)
 	if norm == "" {
 		return
@@ -290,7 +283,15 @@ func (c *Crawler) enqueueIfNew(rawURL string, depth int) {
 	if c.config.MaxDepth > 0 && depth > c.config.MaxDepth {
 		return
 	}
-	// MaxPages check — reserve a slot atomically before enqueueing
+	// Scope check first — don't waste pageCount budget on out-of-scope URLs
+	if !c.inScope(norm) {
+		return
+	}
+	// Dedup
+	if c.markVisited(norm) {
+		return
+	}
+	// MaxPages check — only increment after scope and dedup pass
 	if c.config.MaxPages > 0 {
 		c.pageCountMu.Lock()
 		if c.pageCount >= c.config.MaxPages {
@@ -300,19 +301,15 @@ func (c *Crawler) enqueueIfNew(rawURL string, depth int) {
 		c.pageCount++
 		c.pageCountMu.Unlock()
 	}
-	// Scope check
-	if !c.inScope(norm) {
-		return
-	}
-	// Dedup
-	if c.markVisited(norm) {
-		return
-	}
 
-	// Non-blocking send — drop if queue is full (backpressure)
+	// Signal pending work before enqueuing to prevent premature completion.
+	// Use a select with context to prevent deadlock when the channel buffer is full
+	// and all workers are simultaneously trying to enqueue discovered links.
+	wg.Add(1)
 	select {
 	case c.queue <- queueItem{url: norm, depth: depth}:
-	default:
+	case <-c.ctx.Done():
+		wg.Done()
 	}
 }
 

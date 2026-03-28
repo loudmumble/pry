@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/dop251/goja"
 )
@@ -27,6 +28,7 @@ type Extension struct {
 	Path             string             `json:"path"`
 	ContextMenuItems []ContextMenuEntry `json:"context_menu_items"`
 
+	vmMu           sync.Mutex // protects all goja Runtime access (goja is not goroutine-safe)
 	runtime        *goja.Runtime
 	proxyListeners []goja.Value
 	scannerChecks  []goja.Value
@@ -48,131 +50,9 @@ func LoadExtension(path string, api *ExtensionAPI) (*Extension, error) {
 		api:     api,
 	}
 
-	vm := goja.New()
-	ext.runtime = vm
-
-	// Inject console object
-	console := vm.NewObject()
-	console.Set("log", func(call goja.FunctionCall) goja.Value {
-		args := make([]string, len(call.Arguments))
-		for i, arg := range call.Arguments {
-			args[i] = arg.String()
-		}
-		msg := ""
-		for i, a := range args {
-			if i > 0 {
-				msg += " "
-			}
-			msg += a
-		}
-		api.AddOutput(msg, "info")
-		return goja.Undefined()
-	})
-	console.Set("error", func(call goja.FunctionCall) goja.Value {
-		args := make([]string, len(call.Arguments))
-		for i, arg := range call.Arguments {
-			args[i] = arg.String()
-		}
-		msg := ""
-		for i, a := range args {
-			if i > 0 {
-				msg += " "
-			}
-			msg += a
-		}
-		api.AddOutput(msg, "error")
-		return goja.Undefined()
-	})
-	vm.Set("console", console)
-
-	// Inject helpers object
-	helpers := vm.NewObject()
-	helpers.Set("base64Encode", api.Base64Encode)
-	helpers.Set("base64Decode", api.Base64Decode)
-	helpers.Set("urlEncode", api.URLEncode)
-	helpers.Set("urlDecode", api.URLDecode)
-	helpers.Set("analyzeRequest", api.AnalyzeRequest)
-	helpers.Set("analyzeResponse", api.AnalyzeResponse)
-	vm.Set("helpers", helpers)
-
-	// Inject registerExtenderCallbacks
-	vm.Set("registerExtenderCallbacks", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) < 1 {
-			return goja.Undefined()
-		}
-		cbObj := call.Arguments[0].ToObject(vm)
-
-		// Extract extension metadata
-		if name := cbObj.Get("extensionName"); name != nil && !goja.IsUndefined(name) {
-			ext.Name = name.String()
-		}
-		if desc := cbObj.Get("extensionDescription"); desc != nil && !goja.IsUndefined(desc) {
-			ext.Description = desc.String()
-		}
-		if ver := cbObj.Get("extensionVersion"); ver != nil && !goja.IsUndefined(ver) {
-			ext.Version = ver.String()
-		}
-		if author := cbObj.Get("extensionAuthor"); author != nil && !goja.IsUndefined(author) {
-			ext.Author = author.String()
-		}
-
-		return goja.Undefined()
-	})
-
-	// Callbacks object for Burp-style registration
-	callbacks := vm.NewObject()
-	callbacks.Set("setExtensionName", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) >= 1 {
-			ext.Name = call.Arguments[0].String()
-		}
-		return goja.Undefined()
-	})
-	callbacks.Set("addProxyListener", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) >= 1 {
-			ext.proxyListeners = append(ext.proxyListeners, call.Arguments[0])
-		}
-		return goja.Undefined()
-	})
-	callbacks.Set("addScannerCheck", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) >= 1 {
-			ext.scannerChecks = append(ext.scannerChecks, call.Arguments[0])
-		}
-		return goja.Undefined()
-	})
-	callbacks.Set("addContextMenuItem", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) >= 2 {
-			label := call.Arguments[0].String()
-			action := call.Arguments[1].String()
-			if label != "" && action != "" {
-				ext.ContextMenuItems = append(ext.ContextMenuItems, ContextMenuEntry{Label: label, Action: action})
-			}
-		}
-		return goja.Undefined()
-	})
-	callbacks.Set("getHelpers", func(call goja.FunctionCall) goja.Value {
-		return vm.ToValue(helpers)
-	})
-	callbacks.Set("printOutput", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) >= 1 {
-			api.AddOutput(call.Arguments[0].String(), "info")
-		}
-		return goja.Undefined()
-	})
-	callbacks.Set("printError", func(call goja.FunctionCall) goja.Value {
-		if len(call.Arguments) >= 1 {
-			api.AddOutput(call.Arguments[0].String(), "error")
-		}
-		return goja.Undefined()
-	})
-	vm.Set("callbacks", callbacks)
-
-	// Run the extension script
-	_, err = vm.RunString(string(src))
-	if err != nil {
-		ext.HasErrors = true
-		return ext, fmt.Errorf("execute extension: %w", err)
+	if err := setupExtensionRuntime(ext, src, api); err != nil {
+		return ext, err
 	}
-
 	return ext, nil
 }
 
@@ -187,6 +67,16 @@ func LoadExtensionFromSource(id string, src []byte, api *ExtensionAPI) (*Extensi
 		api:     api,
 	}
 
+	if err := setupExtensionRuntime(ext, src, api); err != nil {
+		return ext, err
+	}
+	return ext, nil
+}
+
+// setupExtensionRuntime creates a goja VM, injects the standard API surface
+// (console, helpers, registerExtenderCallbacks, callbacks), and executes the
+// extension source code. Shared by LoadExtension and LoadExtensionFromSource.
+func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error {
 	vm := goja.New()
 	ext.runtime = vm
 
@@ -308,10 +198,9 @@ func LoadExtensionFromSource(id string, src []byte, api *ExtensionAPI) (*Extensi
 	_, err := vm.RunString(string(src))
 	if err != nil {
 		ext.HasErrors = true
-		return ext, fmt.Errorf("execute extension: %w", err)
+		return fmt.Errorf("execute extension: %w", err)
 	}
-
-	return ext, nil
+	return nil
 }
 
 // CallProxyListeners invokes all registered proxy listeners with request/response data.
@@ -319,6 +208,9 @@ func (ext *Extension) CallProxyListeners(req RequestInfo, resp ResponseInfo) []I
 	if !ext.Enabled || ext.runtime == nil {
 		return nil
 	}
+
+	ext.vmMu.Lock()
+	defer ext.vmMu.Unlock()
 
 	var issues []Issue
 	vm := ext.runtime
@@ -363,6 +255,9 @@ func (ext *Extension) CallScannerChecks(req RequestInfo, resp ResponseInfo) []Is
 	if !ext.Enabled || ext.runtime == nil {
 		return nil
 	}
+
+	ext.vmMu.Lock()
+	defer ext.vmMu.Unlock()
 
 	var issues []Issue
 	vm := ext.runtime

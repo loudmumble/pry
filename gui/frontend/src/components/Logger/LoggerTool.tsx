@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
 import {
   Search,
@@ -132,6 +133,83 @@ function ConfirmClearButton({ onConfirm }: { onConfirm: () => void }) {
   )
 }
 
+const LOGGER_ROW_HEIGHT = 28
+
+function LoggerTableVirtualized({
+  entries, selectedEntry, onSelectEntry, onRowContextMenu, rowClass, formatTimestamp, formatLength,
+}: {
+  entries: LogEntry[]
+  selectedEntry: LogEntry | null
+  onSelectEntry: (e: LogEntry) => void
+  onRowContextMenu: (ev: React.MouseEvent, entry: LogEntry) => void
+  rowClass: (status: number) => string
+  formatTimestamp: (ts: string) => string
+  formatLength: (n: number) => string
+}) {
+  const parentRef = useRef<HTMLDivElement>(null)
+
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => LOGGER_ROW_HEIGHT,
+    overscan: 20,
+  })
+
+  return (
+    <div ref={parentRef} className="h-full overflow-auto">
+      <table className="w-full text-xs border-collapse">
+        <thead className="sticky top-0 z-10 bg-burp-sidebar">
+          <tr>
+            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-12">#</th>
+            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-24">Time</th>
+            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-20">Tool</th>
+            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Method</th>
+            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">URL</th>
+            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Status</th>
+            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Length</th>
+          </tr>
+        </thead>
+        <tbody style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
+          {virtualizer.getVirtualItems().map((virtualRow) => {
+            const entry = entries[virtualRow.index]
+            return (
+              <tr
+                key={entry.id}
+                data-index={virtualRow.index}
+                ref={virtualizer.measureElement}
+                onClick={() => onSelectEntry(entry)}
+                onContextMenu={(e) => onRowContextMenu(e, entry)}
+                className={clsx(
+                  'border-b border-burp-border/30 cursor-pointer hover:bg-burp-selected/60',
+                  rowClass(entry.status),
+                  selectedEntry?.id === entry.id && 'bg-burp-selected border-l-2 border-l-burp-accent'
+                )}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  transform: `translateY(${virtualRow.start}px)`,
+                }}
+              >
+                <td className="px-3 py-1.5 text-burp-text-muted font-mono">{virtualRow.index + 1}</td>
+                <td className="px-3 py-1.5 text-burp-text-muted font-mono">{formatTimestamp(entry.timestamp)}</td>
+                <td className="px-3 py-1.5 text-burp-text capitalize">{entry.tool}</td>
+                <td className="px-3 py-1.5"><MethodBadge method={entry.method} /></td>
+                <td className="px-3 py-1.5 text-burp-text truncate max-w-0 font-mono" style={{ maxWidth: '1px' }}>
+                  <span className="truncate block" title={entry.url}>{entry.url}</span>
+                </td>
+                <td className="px-3 py-1.5"><StatusBadge status={entry.status} /></td>
+                <td className="px-3 py-1.5 text-burp-text-muted font-mono">{formatLength(entry.length)}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export function LoggerTool() {
   const { entries, filter, loading, fetchEntries, applyFilter, search, exportLog, clearLog, fetchCount, count } = useLoggerStore()
   const [searchQuery, setSearchQuery] = useState('')
@@ -205,45 +283,15 @@ export function LoggerTool() {
       {/* Split View */}
       <div className="flex-1 min-h-0">
         <SplitPane vertical defaultSizes={[55, 45]}>
-          <div className="h-full overflow-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead className="sticky top-0 z-10 bg-burp-sidebar">
-                <tr>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-12">#</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-24">Time</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-20">Tool</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Method</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">URL</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Status</th>
-                  <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Length</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((entry, i) => (
-                  <tr
-                    key={entry.id}
-                    onClick={() => setSelectedEntry(selectedEntry?.id === entry.id ? null : entry)}
-                    onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, entry }) }}
-                    className={clsx(
-                      'border-b border-burp-border/30 cursor-pointer hover:bg-burp-selected/60',
-                      rowClass(entry.status),
-                      selectedEntry?.id === entry.id && 'bg-burp-selected border-l-2 border-l-burp-accent'
-                    )}
-                  >
-                    <td className="px-3 py-1.5 text-burp-text-muted font-mono">{i + 1}</td>
-                    <td className="px-3 py-1.5 text-burp-text-muted font-mono">{formatTimestamp(entry.timestamp)}</td>
-                    <td className="px-3 py-1.5 text-burp-text capitalize">{entry.tool}</td>
-                    <td className="px-3 py-1.5"><MethodBadge method={entry.method} /></td>
-                    <td className="px-3 py-1.5 text-burp-text truncate max-w-0 font-mono" style={{ maxWidth: '1px' }}>
-                      <span className="truncate block" title={entry.url}>{entry.url}</span>
-                    </td>
-                    <td className="px-3 py-1.5"><StatusBadge status={entry.status} /></td>
-                    <td className="px-3 py-1.5 text-burp-text-muted font-mono">{formatLength(entry.length)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <LoggerTableVirtualized
+            entries={entries}
+            selectedEntry={selectedEntry}
+            onSelectEntry={(e) => setSelectedEntry(selectedEntry?.id === e.id ? null : e)}
+            onRowContextMenu={(ev, entry) => { ev.preventDefault(); setContextMenu({ x: ev.clientX, y: ev.clientY, entry }) }}
+            rowClass={rowClass}
+            formatTimestamp={formatTimestamp}
+            formatLength={formatLength}
+          />
 
           <div className="h-full flex flex-col border-t border-burp-border">
             {selectedEntry ? (

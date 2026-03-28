@@ -52,7 +52,7 @@ interface CrawlerGoApp {
     maxDepth: number,
     maxPages: number,
     scopePatterns: string[]
-  ) => Promise<CrawlGraph>
+  ) => Promise<void>
 }
 
 function getGoApp(): CrawlerGoApp {
@@ -162,8 +162,8 @@ export const useCrawlerStore = create<CrawlerStore>()(
             set({ error: 'CrawlerStartHeadless not available', loading: false })
             return
           }
-          const result = await app.CrawlerStartHeadless(seeds, maxDepth, maxPages, scopePatterns)
-          set({ crawlResult: result, loading: false })
+          await app.CrawlerStartHeadless(seeds, maxDepth, maxPages, scopePatterns)
+          // Results arrive via crawler:page events; loading cleared by crawler:headless:done
         } catch (e) {
           set({ error: String(e), loading: false })
         }
@@ -173,7 +173,7 @@ export const useCrawlerStore = create<CrawlerStore>()(
         const rt = getWailsRuntime()
         if (!rt) return () => {}
 
-        const handler = (data: unknown) => {
+        const pageHandler = (data: unknown) => {
           const page = data as CrawlResult
           const state = get()
           const current = state.crawlResult ?? { Pages: [], Links: [], FormCount: 0, TotalURLs: 0 }
@@ -187,8 +187,18 @@ export const useCrawlerStore = create<CrawlerStore>()(
           })
         }
 
-        rt.EventsOn('crawler:page', handler)
-        return () => { rt.EventsOff('crawler:page') }
+        const doneHandler = (data: unknown) => {
+          const graph = data as CrawlGraph
+          if (graph?.Pages) {
+            set({ crawlResult: graph, loading: false })
+          } else {
+            set({ loading: false })
+          }
+        }
+
+        rt.EventsOn('crawler:page', pageHandler)
+        rt.EventsOn('crawler:headless:done', doneHandler)
+        return () => { rt.EventsOff('crawler:page', 'crawler:headless:done') }
       },
     }),
     {

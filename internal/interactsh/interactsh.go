@@ -182,7 +182,9 @@ func (c *Client) Deregister() {
 		req, _ := http.NewRequest("POST", url, strings.NewReader(string(body)))
 		if req != nil {
 			req.Header.Set("Content-Type", "application/json")
-			c.httpClient.Do(req) //nolint:errcheck
+			if resp, err := c.httpClient.Do(req); err == nil && resp.Body != nil {
+				resp.Body.Close()
+			}
 		}
 	}
 

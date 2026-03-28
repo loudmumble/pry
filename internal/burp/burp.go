@@ -2,6 +2,7 @@
 package burp
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -308,13 +309,12 @@ func ExportFindingsJSON(findings []Finding) ([]byte, error) {
 // ExportFindingsCSV exports findings as CSV string.
 func ExportFindingsCSV(findings []Finding) string {
 	var buf strings.Builder
-	buf.WriteString("id,name,host,path,severity,confidence,description,source\n")
+	w := csv.NewWriter(&buf)
+	w.Write([]string{"id", "name", "host", "path", "severity", "confidence", "description", "source"})
 	for _, f := range findings {
-		buf.WriteString(fmt.Sprintf("%s,%s,%s,%s,%s,%s,%s,%s\n",
-			csvEscape(f.ID), csvEscape(f.Name), csvEscape(f.Host),
-			csvEscape(f.Path), csvEscape(f.Severity), csvEscape(f.Confidence),
-			csvEscape(f.Description), csvEscape(f.Source)))
+		w.Write([]string{f.ID, f.Name, f.Host, f.Path, f.Severity, f.Confidence, f.Description, f.Source})
 	}
+	w.Flush()
 	return buf.String()
 }
 
@@ -364,9 +364,3 @@ func normalizeSeverity(s string) string {
 	}
 }
 
-func csvEscape(s string) string {
-	if strings.ContainsAny(s, ",\"\n") {
-		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-	}
-	return s
-}

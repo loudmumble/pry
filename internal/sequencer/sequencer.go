@@ -318,10 +318,14 @@ func monobitTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
 		}
 	}
 
-	// Scale bounds proportionally if we have fewer than 20,000 bits
+	// FIPS 140-2: for 20,000 bits, ones count must be in [9725, 10275].
+	// For different bit counts, scale the expected value (n/2) linearly,
+	// and scale the half-range by sqrt(ratio) to match standard deviation growth.
 	ratio := float64(bitCount) / 20000.0
-	minBound := 9725.0 * ratio
-	maxBound := 10275.0 * ratio
+	expectedMid := 10000.0 * ratio
+	halfRange := 275.0 * math.Sqrt(ratio)
+	minBound := expectedMid - halfRange
+	maxBound := expectedMid + halfRange
 
 	passed := float64(ones) >= minBound && float64(ones) <= maxBound
 
@@ -376,18 +380,11 @@ func pokerTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
 	}
 	chi := (16.0/k)*sumSq - k
 
-	// Scale bounds proportionally: FIPS specifies 2.16-46.17 for 5000 segments
-	ratio := k / 5000.0
+	// FIPS 140-2 specifies bounds 2.16-46.17 for the chi-squared statistic
+	// with 15 degrees of freedom. These are fixed critical values that do not
+	// scale with sample size — the test statistic formula already incorporates k.
 	minBound := 2.16
 	maxBound := 46.17
-
-	// For significantly different sample sizes, the chi-square distribution shifts,
-	// but for FIPS compliance checking we keep the standard bounds when near 5000.
-	// For very different sizes, we relax proportionally.
-	if ratio < 0.5 || ratio > 2.0 {
-		minBound = 2.16 * ratio
-		maxBound = 46.17 * ratio
-	}
 
 	passed := chi >= minBound && chi <= maxBound
 
@@ -471,16 +468,28 @@ func runsTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
 		}
 	}
 
-	// Scale bounds proportionally
+	// FIPS 140-2 run count bounds are calibrated for exactly 20,000 bits.
+	// For fewer bits, we scale expected counts proportionally (expected counts
+	// DO scale linearly) but widen the bounds by sqrt(ratio) to account for
+	// increased variance at smaller sample sizes.
 	ratio := float64(bitCount) / 20000.0
+	widening := 1.0
+	if ratio < 1.0 && ratio > 0 {
+		widening = math.Sqrt(1.0 / ratio)
+	}
 
 	passed := true
 	var failDetails []string
 
 	for length := 1; length <= 6; length++ {
 		bounds := fipsBounds[length]
-		scaledMin := int(math.Floor(float64(bounds.Min) * ratio))
-		scaledMax := int(math.Ceil(float64(bounds.Max) * ratio))
+		mid := float64(bounds.Min+bounds.Max) / 2.0 * ratio
+		halfRange := float64(bounds.Max-bounds.Min) / 2.0 * ratio * widening
+		scaledMin := int(math.Floor(mid - halfRange))
+		scaledMax := int(math.Ceil(mid + halfRange))
+		if scaledMin < 0 {
+			scaledMin = 0
+		}
 
 		totalRuns := zeroRuns[length] + oneRuns[length]
 		if totalRuns < scaledMin || totalRuns > scaledMax {

@@ -2,50 +2,12 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { main, proxy } from '../../wailsjs/go/models'
 import { isWailsReady } from './wailsEnv'
-
-/**
- * Decode a body value that may be:
- *   - a base64 string (from Go Wails API: []byte → JSON → base64)
- *   - a plain string (from proxy:request real-time event: string([]byte))
- *   - a number[] (legacy Wails model type annotation)
- *
- * Always returns a UTF-8 string suitable for display.
- */
-export function decodeGoBody(body: unknown): string {
-  if (!body) return ''
-  if (Array.isArray(body)) {
-    if (body.length === 0) return ''
-    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(body as number[]))
-  }
-  if (typeof body === 'string') {
-    // Attempt base64 decode first — Wails always base64-encodes []byte via encoding/json.
-    // If the string is valid base64 AND decoding yields printable UTF-8, use decoded form.
-    // Fall back to the raw string (real-time event bodies are plain UTF-8 strings).
-    try {
-      const binaryStr = atob(body)
-      const bytes = new Uint8Array(binaryStr.length)
-      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
-      const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-      // Heuristic: if base64 decoding produces a longer or structurally different result
-      // that starts with a printable char, prefer decoded. Otherwise keep original.
-      // A plain-text string will also decode "successfully" but the result will be garbage
-      // unless it happens to be valid base64. We check: if the decoded length differs
-      // or the decoded string starts with a printable char (HTML, JSON, etc) use it.
-      if (decoded.length !== body.length || decoded !== body) {
-        return decoded
-      }
-    } catch {
-      // Not valid base64 — return as-is
-    }
-    return body
-  }
-  return ''
-}
+import { decodeBody } from '../utils/decodeBody'
 
 /** Normalize a RequestEntry from the Wails API so bodies are always decoded strings. */
 function normalizeEntry(entry: proxy.RequestEntry): proxy.RequestEntry {
-  entry.request_body = decodeGoBody(entry.request_body) as unknown as number[]
-  entry.response_body = decodeGoBody(entry.response_body) as unknown as number[]
+  entry.request_body = decodeBody(entry.request_body) as unknown as number[]
+  entry.response_body = decodeBody(entry.response_body) as unknown as number[]
   return entry
 }
 import {

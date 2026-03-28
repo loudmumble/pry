@@ -432,7 +432,31 @@ func (a *App) shutdown(ctx context.Context) {
 	}
 	a.attacksMu.Unlock()
 
-	a.SaveSettings(a.settings)
+	// Cancel TurboIntruder if running
+	a.turboMu.Lock()
+	if a.turboCancel != nil {
+		a.turboCancel()
+	}
+	a.turboMu.Unlock()
+
+	// Deregister collaborator (OOB) client
+	a.collaboratorMu.Lock()
+	if a.collaborator != nil {
+		a.collaborator.Deregister()
+	}
+	a.collaboratorMu.Unlock()
+
+	// Close open project file
+	a.projectMu.Lock()
+	if a.projectFile != nil {
+		a.projectFile.Close()
+	}
+	a.projectMu.Unlock()
+
+	a.mu.RLock()
+	settings := a.settings
+	a.mu.RUnlock()
+	a.SaveSettings(settings)
 }
 
 // ========== PROXY CONTROL ==========
@@ -563,7 +587,11 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 				}
 
 				// Run BChecks against every proxied request
-				for _, check := range a.bchecks {
+				a.bcheckMu.RLock()
+				bcheckSnapshot := make([]*bcheck.BCheck, len(a.bchecks))
+				copy(bcheckSnapshot, a.bchecks)
+				a.bcheckMu.RUnlock()
+				for _, check := range bcheckSnapshot {
 					res := bcheck.RunCheck(check, e.URL, e.Method, string(e.RequestBody), reqHeaders)
 					for _, issue := range res.Issues {
 						f := scanner.Finding{
@@ -1214,46 +1242,6 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Fin
 		}
 	}
 
-	return findings, nil
-}
-
-func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
-	sc := scanner.New(4, 10*time.Second)
-	findings := sc.Scan(targetURL)
-
-	for _, f := range findings {
-		runtime.EventsEmit(a.ctx, "scanner:finding", f)
-		a.persistFinding(f, "active")
-		a.importFindingToTracker(f)
-		a.maybeAutoInvestigate(f)
-		a.maybeSidekickPush(f)
-	}
-
-	a.bcheckMu.RLock()
-	var enabledChecks2 []*bcheck.BCheck
-	for _, bc := range a.bchecks {
-		if a.bcheckEnabled[bc.Metadata.Name] {
-			enabledChecks2 = append(enabledChecks2, bc)
-		}
-	}
-	a.bcheckMu.RUnlock()
-
-	for _, bc := range enabledChecks2 {
-		result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
-		for _, issue := range result.Issues {
-			f := scanner.Finding{
-				CheckName:   "bcheck:" + bc.Metadata.Name,
-				Severity:    scanner.Severity(issue.Severity),
-				URL:         targetURL,
-				Description: issue.Detail,
-			}
-			findings = append(findings, f)
-			runtime.EventsEmit(a.ctx, "scanner:finding", f)
-			a.importFindingToTracker(f)
-			a.maybeAutoInvestigate(f)
-		}
-	}
-
 	a.logger.Log(logger.LogEntry{
 		Tool:   "scanner",
 		Method: "SCAN",
@@ -1263,6 +1251,10 @@ func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
 	})
 
 	return findings, nil
+}
+
+func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
+	return a.ScanURLWithConfig(targetURL, ScanConfig{Concurrency: 4, TimeoutSec: 10})
 }
 
 // RunExternalTools invokes all available external security tool bridges (sqlmap,
@@ -1920,38 +1912,48 @@ func (a *App) SequencerAnalyze(tokens []string) (*sequencer.AnalysisResult, erro
 }
 
 // SequencerCapture captures tokens from a URL by sending repeated requests.
-func (a *App) SequencerCapture(url string, location string, count int) ([]string, error) {
-	collector := sequencer.NewCollector()
+func (a *App) SequencerCapture(url string, location string, count int) error {
 	parts := strings.SplitN(location, ":", 2)
 	if len(parts) != 2 {
-		return nil, fmt.Errorf("location must be in format type:name (e.g., cookie:session)")
+		return fmt.Errorf("location must be in format type:name (e.g., cookie:session)")
 	}
 	locType, locName := parts[0], parts[1]
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	for i := 0; i < count; i++ {
-		resp, err := client.Get(url)
-		if err != nil {
-			continue
-		}
-		var token string
-		switch locType {
-		case "cookie":
-			for _, c := range resp.Cookies() {
-				if c.Name == locName {
-					token = c.Value
-					break
-				}
+	go func() {
+		collector := sequencer.NewCollector()
+		client := &http.Client{Timeout: 10 * time.Second}
+		for i := 0; i < count; i++ {
+			select {
+			case <-a.ctx.Done():
+				runtime.EventsEmit(a.ctx, "sequencer:capture:done", collector.Tokens())
+				return
+			default:
 			}
-		case "header":
-			token = resp.Header.Get(locName)
+			resp, err := client.Get(url)
+			if err != nil {
+				continue
+			}
+			var token string
+			switch locType {
+			case "cookie":
+				for _, c := range resp.Cookies() {
+					if c.Name == locName {
+						token = c.Value
+						break
+					}
+				}
+			case "header":
+				token = resp.Header.Get(locName)
+			}
+			resp.Body.Close()
+			if token != "" {
+				collector.Add(token)
+				runtime.EventsEmit(a.ctx, "sequencer:capture:token", token)
+			}
 		}
-		resp.Body.Close()
-		if token != "" {
-			collector.Add(token)
-		}
-	}
-	return collector.Tokens(), nil
+		runtime.EventsEmit(a.ctx, "sequencer:capture:done", collector.Tokens())
+	}()
+	return nil
 }
 
 // ========== LOGGER ==========
@@ -2182,120 +2184,130 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 	return result, nil
 }
 
-func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) (*GUICrawlGraph, error) {
-	browser := rod.New()
-	if err := browser.Connect(); err != nil {
-		return nil, fmt.Errorf("failed to connect to browser: %w", err)
-	}
-	defer browser.Close()
-
-	visited := make(map[string]bool)
-	result := &GUICrawlGraph{}
-	queue := seeds
-	depth := 0
-	formCount := 0
-
-	for depth <= maxDepth && len(result.Pages) < maxPages && len(queue) > 0 {
-		nextQueue := []string{}
-		for _, seedURL := range queue {
-			if visited[seedURL] || len(result.Pages) >= maxPages {
-				continue
-			}
-			visited[seedURL] = true
-
-			if len(scopePatterns) > 0 {
-				inScope := false
-				for _, pattern := range scopePatterns {
-					if matched, _ := regexp.MatchString(pattern, seedURL); matched {
-						inScope = true
-						break
-					}
-				}
-				if !inScope {
-					continue
-				}
-			}
-
-			page, err := browser.Page(proto.TargetCreateTarget{URL: seedURL})
-			if err != nil {
-				continue
-			}
-			if err := page.WaitLoad(); err != nil {
-				page.Close()
-				continue
-			}
-
-			titleVal, err := page.Eval(`() => document.title`)
-			if err != nil {
-				page.Close()
-				continue
-			}
-			title := titleVal.Value.Str()
-			statusCode := 200
-
-			links := []string{}
-			externalLinks := []string{}
-			elements, _ := page.Elements("a[href]")
-			baseURL, _ := url.Parse(seedURL)
-			for _, el := range elements {
-				href, _ := el.Attribute("href")
-				if href == nil {
-					continue
-				}
-				resolved := resolveHref(*href, baseURL)
-				if resolved == "" {
-					continue
-				}
-				parsedResolved, _ := url.Parse(resolved)
-				if parsedResolved != nil && parsedResolved.Host != baseURL.Host {
-					externalLinks = append(externalLinks, resolved)
-				} else {
-					links = append(links, resolved)
-					if !visited[resolved] {
-						nextQueue = append(nextQueue, resolved)
-					}
-				}
-			}
-
-			forms := []crawler.FormInfo{}
-			formEls, _ := page.Elements("form")
-			for _, formEl := range formEls {
-				action, _ := formEl.Attribute("action")
-				method, _ := formEl.Attribute("method")
-				fi := crawler.FormInfo{
-					Action: safeStr(action),
-					Method: strings.ToUpper(safeStr(method)),
-				}
-				inputs, _ := formEl.Elements("input, select, textarea")
-				for _, inp := range inputs {
-					name, _ := inp.Attribute("name")
-					typ, _ := inp.Attribute("type")
-					val, _ := inp.Attribute("value")
-					fi.Fields = append(fi.Fields, crawler.FormField{
-						Name: safeStr(name), Type: safeStr(typ), Value: safeStr(val),
-					})
-				}
-				forms = append(forms, fi)
-				formCount++
-			}
-
-			crawlResult := GUICrawlResult{
-				URL: seedURL, StatusCode: statusCode, Title: title,
-				Depth: depth, Forms: forms, Links: links, ExternalLinks: externalLinks,
-			}
-			result.Pages = append(result.Pages, crawlResult)
-
-			runtime.EventsEmit(a.ctx, "crawler:page", crawlResult)
-
-			page.Close()
+func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) error {
+	go func() {
+		browser := rod.New()
+		if err := browser.Connect(); err != nil {
+			runtime.EventsEmit(a.ctx, "crawler:headless:done", &GUICrawlGraph{})
+			return
 		}
-		queue = nextQueue
-		depth++
-	}
+		defer browser.Close()
 
-	result.TotalURLs = len(result.Pages)
-	result.FormCount = formCount
-	return result, nil
+		visited := make(map[string]bool)
+		result := &GUICrawlGraph{}
+		queue := seeds
+		depth := 0
+		formCount := 0
+
+		for depth <= maxDepth && len(result.Pages) < maxPages && len(queue) > 0 {
+			select {
+			case <-a.ctx.Done():
+				break
+			default:
+			}
+
+			nextQueue := []string{}
+			for _, seedURL := range queue {
+				if visited[seedURL] || len(result.Pages) >= maxPages {
+					continue
+				}
+				visited[seedURL] = true
+
+				if len(scopePatterns) > 0 {
+					inScope := false
+					for _, pattern := range scopePatterns {
+						if matched, _ := regexp.MatchString(pattern, seedURL); matched {
+							inScope = true
+							break
+						}
+					}
+					if !inScope {
+						continue
+					}
+				}
+
+				page, err := browser.Page(proto.TargetCreateTarget{URL: seedURL})
+				if err != nil {
+					continue
+				}
+				if err := page.WaitLoad(); err != nil {
+					page.Close()
+					continue
+				}
+
+				titleVal, err := page.Eval(`() => document.title`)
+				if err != nil {
+					page.Close()
+					continue
+				}
+				title := titleVal.Value.Str()
+				statusCode := 200
+
+				links := []string{}
+				externalLinks := []string{}
+				elements, _ := page.Elements("a[href]")
+				baseURL, _ := url.Parse(seedURL)
+				for _, el := range elements {
+					href, _ := el.Attribute("href")
+					if href == nil {
+						continue
+					}
+					resolved := resolveHref(*href, baseURL)
+					if resolved == "" {
+						continue
+					}
+					parsedResolved, _ := url.Parse(resolved)
+					if parsedResolved != nil && parsedResolved.Host != baseURL.Host {
+						externalLinks = append(externalLinks, resolved)
+					} else {
+						links = append(links, resolved)
+						if !visited[resolved] {
+							nextQueue = append(nextQueue, resolved)
+						}
+					}
+				}
+
+				forms := []crawler.FormInfo{}
+				formEls, _ := page.Elements("form")
+				for _, formEl := range formEls {
+					action, _ := formEl.Attribute("action")
+					method, _ := formEl.Attribute("method")
+					fi := crawler.FormInfo{
+						Action: safeStr(action),
+						Method: strings.ToUpper(safeStr(method)),
+					}
+					inputs, _ := formEl.Elements("input, select, textarea")
+					for _, inp := range inputs {
+						name, _ := inp.Attribute("name")
+						typ, _ := inp.Attribute("type")
+						val, _ := inp.Attribute("value")
+						fi.Fields = append(fi.Fields, crawler.FormField{
+							Name: safeStr(name), Type: safeStr(typ), Value: safeStr(val),
+						})
+					}
+					forms = append(forms, fi)
+					formCount++
+				}
+
+				crawlResult := GUICrawlResult{
+					URL: seedURL, StatusCode: statusCode, Title: title,
+					Depth: depth, Forms: forms, Links: links, ExternalLinks: externalLinks,
+				}
+				result.Pages = append(result.Pages, crawlResult)
+
+				runtime.EventsEmit(a.ctx, "crawler:page", crawlResult)
+
+				page.Close()
+			}
+			queue = nextQueue
+			depth++
+		}
+
+		result.TotalURLs = len(result.Pages)
+		result.FormCount = formCount
+		runtime.EventsEmit(a.ctx, "crawler:headless:done", result)
+	}()
+	return nil
 }
 
 func resolveHref(href string, base *url.URL) string {
@@ -2755,8 +2767,8 @@ type BCheckInfo struct {
 }
 
 func (a *App) GetBChecks() []BCheckInfo {
-	a.bcheckMu.Lock()
-	defer a.bcheckMu.Unlock()
+	a.bcheckMu.RLock()
+	defer a.bcheckMu.RUnlock()
 
 	result := make([]BCheckInfo, 0, len(a.bchecks))
 	for _, bc := range a.bchecks {
@@ -3665,7 +3677,7 @@ func (a *App) SetSysReptorConfig(cfg SysReptorConfig) error {
 	if err != nil {
 		return fmt.Errorf("marshal sysreptor config: %w", err)
 	}
-	return os.WriteFile(filepath.Join(dir, "sysreptor.json"), data, 0644)
+	return os.WriteFile(filepath.Join(dir, "sysreptor.json"), data, 0600)
 }
 
 // PushFindingToSysReptor sends a finding with AI analysis to a SysReptor project.

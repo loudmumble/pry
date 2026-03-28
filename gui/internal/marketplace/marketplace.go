@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -39,6 +40,7 @@ type Manifest struct {
 
 // Client is the marketplace catalog client.
 type Client struct {
+	mu          sync.Mutex
 	remoteURL   string
 	httpClient  *http.Client
 	cachedItems []MarketplaceItem
@@ -69,6 +71,9 @@ func (c *Client) GetItems() ([]MarketplaceItem, error) {
 	if c.remoteURL == "" {
 		return c.getEmbeddedItems()
 	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	// Remote URL configured — fetch with caching
 	if len(c.cachedItems) > 0 && time.Since(c.lastFetch) < 5*time.Minute {

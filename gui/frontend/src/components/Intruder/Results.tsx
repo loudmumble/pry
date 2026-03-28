@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -7,6 +7,7 @@ import {
   ColumnDef,
   SortingState,
 } from '@tanstack/react-table'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
 import { Square, ArrowUpDown } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
@@ -20,6 +21,95 @@ import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu,
 } from '../../utils/contextMenuItems'
+
+const INTRUDER_ROW_HEIGHT = 28
+
+function IntruderTableVirtualized({
+  table, columns, filteredResults, isRunning, selectedResult, onSelectResult, onRowContextMenu,
+}: {
+  table: ReturnType<typeof useReactTable<IntruderResult>>
+  columns: ColumnDef<IntruderResult, unknown>[]
+  filteredResults: IntruderResult[]
+  isRunning: boolean
+  selectedResult: IntruderResult | null
+  onSelectResult: (r: IntruderResult) => void
+  onRowContextMenu: (e: React.MouseEvent, r: IntruderResult) => void
+}) {
+  const parentRef = useRef<HTMLDivElement>(null)
+  const { rows } = table.getRowModel()
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => INTRUDER_ROW_HEIGHT,
+    overscan: 20,
+  })
+
+  return (
+    <div ref={parentRef} className="h-full overflow-auto">
+      <table className="w-full text-xs border-collapse">
+        <thead className="sticky top-0 z-10 bg-burp-sidebar">
+          {table.getHeaderGroups().map((hg) => (
+            <tr key={hg.id}>
+              {hg.headers.map((header) => (
+                <th
+                  key={header.id}
+                  className="text-left px-2 py-1.5 text-burp-text-muted font-medium border-b border-burp-border whitespace-nowrap cursor-pointer hover:text-burp-text select-none"
+                  style={{ width: header.getSize() }}
+                  onClick={header.column.getToggleSortingHandler()}
+                >
+                  <div className="flex items-center gap-1">
+                    {flexRender(header.column.columnDef.header, header.getContext())}
+                    {header.column.getCanSort() && <ArrowUpDown size={10} className="opacity-40" />}
+                  </div>
+                </th>
+              ))}
+            </tr>
+          ))}
+        </thead>
+        <tbody style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
+          {rows.length === 0 && !isRunning ? (
+            <tr>
+              <td colSpan={columns.length} className="text-center py-8 text-burp-text-muted text-xs">
+                Start an attack to see results here
+              </td>
+            </tr>
+          ) : (
+            virtualizer.getVirtualItems().map((virtualRow) => {
+              const row = rows[virtualRow.index]
+              return (
+                <tr
+                  key={row.id}
+                  data-index={virtualRow.index}
+                  ref={virtualizer.measureElement}
+                  className={clsx(
+                    'border-b border-burp-border/30 cursor-pointer transition-colors hover:bg-burp-selected/60',
+                    selectedResult?.index === row.original.index && 'bg-burp-selected border-l-2 border-l-burp-accent'
+                  )}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                  onClick={() => onSelectResult(row.original)}
+                  onContextMenu={(e) => onRowContextMenu(e, row.original)}
+                >
+                  {row.getVisibleCells().map((cell) => (
+                    <td key={cell.id} className="px-2 py-1 truncate max-w-0">
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </td>
+                  ))}
+                </tr>
+              )
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 export function Results() {
   const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId, scheme } =
@@ -241,56 +331,16 @@ export function Results() {
       {/* Results split pane */}
       <div className="flex-1 min-h-0">
         <SplitPane vertical defaultSizes={[60, 40]}>
-          {/* Table */}
-          <div className="h-full overflow-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead className="sticky top-0 z-10 bg-burp-sidebar">
-                {table.getHeaderGroups().map((hg) => (
-                  <tr key={hg.id}>
-                    {hg.headers.map((header) => (
-                      <th
-                        key={header.id}
-                        className="text-left px-2 py-1.5 text-burp-text-muted font-medium border-b border-burp-border whitespace-nowrap cursor-pointer hover:text-burp-text select-none"
-                        style={{ width: header.getSize() }}
-                        onClick={header.column.getToggleSortingHandler()}
-                      >
-                        <div className="flex items-center gap-1">
-                          {flexRender(header.column.columnDef.header, header.getContext())}
-                          {header.column.getCanSort() && <ArrowUpDown size={10} className="opacity-40" />}
-                        </div>
-                      </th>
-                    ))}
-                  </tr>
-                ))}
-              </thead>
-              <tbody>
-                {table.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className={clsx(
-                      'border-b border-burp-border/30 cursor-pointer transition-colors hover:bg-burp-selected/60',
-                      selectedResult?.index === row.original.index && 'bg-burp-selected border-l-2 border-l-burp-accent'
-                    )}
-                    onClick={() => setSelectedResult(row.original)}
-                    onContextMenu={(e) => handleRowContextMenu(e, row.original)}
-                  >
-                    {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="px-2 py-1 truncate max-w-0">
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-                {filteredResults.length === 0 && !isRunning && (
-                  <tr>
-                    <td colSpan={columns.length} className="text-center py-8 text-burp-text-muted text-xs">
-                      Start an attack to see results here
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          {/* Table (virtualized) */}
+          <IntruderTableVirtualized
+            table={table}
+            columns={columns}
+            filteredResults={filteredResults}
+            isRunning={isRunning}
+            selectedResult={selectedResult}
+            onSelectResult={setSelectedResult}
+            onRowContextMenu={handleRowContextMenu}
+          />
 
           {/* Detail */}
           <div className="h-full flex flex-col">

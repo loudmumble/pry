@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -107,12 +108,18 @@ func (b *SQLMapBridge) Run(ctx context.Context, target string, client *http.Clie
 			"pip install sqlmap  OR  sudo apt install sqlmap  OR  brew install sqlmap", target)}
 	}
 
+	tmpDir, err := os.MkdirTemp("", "pry-sqlmap-*")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(tmpDir)
+
 	out, _ := runCommand(ctx, defaultTimeout,
 		"sqlmap", "-u", target,
 		"--batch",          // non-interactive
 		"--level=2",        // standard coverage
 		"--risk=1",         // safe risk
-		"--output-dir=/tmp/pry-sqlmap",
+		"--output-dir="+tmpDir,
 		"--forms",          // detect form parameters
 		"--crawl=2",        // light crawl for params
 		"--random-agent",
@@ -260,12 +267,18 @@ func (b *CommixBridge) Run(ctx context.Context, target string, client *http.Clie
 			"pip install commix  OR  sudo apt install commix  OR  git clone https://github.com/commixproject/commix", target)}
 	}
 
+	tmpDir, err := os.MkdirTemp("", "pry-commix-*")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(tmpDir)
+
 	out, _ := runCommand(ctx, defaultTimeout,
 		"commix",
 		"--url="+target,
 		"--batch",
 		"--all",         // test all injection techniques
-		"--output-dir=/tmp/pry-commix",
+		"--output-dir="+tmpDir,
 	)
 
 	return parseCommixOutput(out, target)
@@ -431,10 +444,16 @@ func (b *ArjunBridge) Run(ctx context.Context, target string, client *http.Clien
 			"pip install arjun  OR  pip3 install arjun", target)}
 	}
 
+	tmpDir, err := os.MkdirTemp("", "pry-arjun-*")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(tmpDir)
+
 	out, _ := runCommand(ctx, defaultTimeout,
 		"arjun",
 		"-u", target,
-		"-oJ", "/tmp/pry-arjun-output.json",
+		"-oJ", tmpDir+"/output.json",
 		"-t", "10",    // 10 threads
 		"-d", "2",     // delay 2s between requests
 	)

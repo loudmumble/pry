@@ -113,6 +113,9 @@ type Proxy struct {
 	wsInterceptHandler WSInterceptHandler
 	wsFrames           []*WSFrame
 	wsFramesMu         sync.RWMutex
+
+	cachedTransport *http.Transport
+	transportOnce   sync.Once
 }
 
 // New creates a new proxy instance.
@@ -1012,6 +1015,9 @@ func (p *Proxy) MatchesScope(targetURL string) bool {
 func (p *Proxy) addHistory(entry *RequestEntry) {
 	p.historyMu.Lock()
 	p.history = append(p.history, entry)
+	if len(p.history) > 10000 {
+		p.history = p.history[len(p.history)-10000:]
+	}
 	p.historyMu.Unlock()
 
 	// Notify frontend if a handler is attached (independent of DB availability)
@@ -1246,24 +1252,30 @@ func (p *Proxy) addWSFrame(frame *WSFrame) {
 }
 
 func (p *Proxy) getTransport() *http.Transport {
-	tlsCfg := &tls.Config{InsecureSkipVerify: true}
-	if p.upstreamCAs != nil {
-		tlsCfg = &tls.Config{RootCAs: p.upstreamCAs}
-	}
-	t := &http.Transport{
-		TLSClientConfig: tlsCfg,
-	}
-	if p.upstreamProxy != "" {
-		proxyURL, err := url.Parse(p.upstreamProxy)
-		if err == nil {
-			t.Proxy = http.ProxyURL(proxyURL)
+	p.transportOnce.Do(func() {
+		tlsCfg := &tls.Config{InsecureSkipVerify: true}
+		if p.upstreamCAs != nil {
+			tlsCfg = &tls.Config{RootCAs: p.upstreamCAs}
 		}
-	}
-	// Enable HTTP/2 for upstream connections
-	if err := http2.ConfigureTransport(t); err != nil {
-		p.logger.Printf("HTTP/2 configuration warning: %v", err)
-	}
-	return t
+		t := &http.Transport{
+			TLSClientConfig:     tlsCfg,
+			MaxIdleConns:        100,
+			MaxIdleConnsPerHost: 10,
+			IdleConnTimeout:     90 * time.Second,
+		}
+		if p.upstreamProxy != "" {
+			proxyURL, err := url.Parse(p.upstreamProxy)
+			if err == nil {
+				t.Proxy = http.ProxyURL(proxyURL)
+			}
+		}
+		// Enable HTTP/2 for upstream connections
+		if err := http2.ConfigureTransport(t); err != nil {
+			p.logger.Printf("HTTP/2 configuration warning: %v", err)
+		}
+		p.cachedTransport = t
+	})
+	return p.cachedTransport
 }
 
 func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {

@@ -238,15 +238,16 @@ func TestNormalizeSeverity(t *testing.T) {
 	}
 }
 
-func TestCSVEscape(t *testing.T) {
-	if csvEscape("simple") != "simple" {
-		t.Error("simple string should not be escaped")
+func TestExportFindingsCSVSpecialCharsEncoding(t *testing.T) {
+	findings := []Finding{
+		{ID: "1", Name: `has"quote`, Host: "has,comma", Path: "/", Severity: "high", Confidence: "certain", Description: "line\rone\r\ntwo", Source: "test"},
 	}
-	if csvEscape("has,comma") != `"has,comma"` {
-		t.Error("string with comma should be quoted")
+	csv := ExportFindingsCSV(findings)
+	if !strings.Contains(csv, `"has""quote"`) {
+		t.Error("quotes should be doubled inside quoted field")
 	}
-	if csvEscape(`has"quote`) != `"has""quote"` {
-		t.Error("string with quote should be double-quoted")
+	if !strings.Contains(csv, `"has,comma"`) {
+		t.Error("commas should trigger quoting")
 	}
 }
 

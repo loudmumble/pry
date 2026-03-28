@@ -400,7 +400,8 @@ func TestMonobitTest_Balanced(t *testing.T) {
 }
 
 func TestMonobitTest_ScaledBounds(t *testing.T) {
-	// With 10000 bits, bounds should scale by 0.5
+	// With 10000 bits (ratio=0.5), expected mid = 5000,
+	// half-range = 275 * sqrt(0.5) ≈ 194.45
 	bits := make([]byte, 10000)
 	for i := 0; i < 5000; i++ {
 		bits[i] = 1
@@ -409,9 +410,12 @@ func TestMonobitTest_ScaledBounds(t *testing.T) {
 	if !result.Passed {
 		t.Errorf("scaled monobit should pass for balanced data: %s", result.Details)
 	}
-	// Check scaled bounds
-	if result.Min != 9725.0*0.5 || result.Max != 10275.0*0.5 {
-		t.Errorf("bounds not scaled correctly: min=%.0f, max=%.0f", result.Min, result.Max)
+	// Bounds use sqrt-scaled half-range for proper variance correction
+	expectedMin := 10000.0*0.5 - 275.0*math.Sqrt(0.5)
+	expectedMax := 10000.0*0.5 + 275.0*math.Sqrt(0.5)
+	if math.Abs(result.Min-expectedMin) > 0.01 || math.Abs(result.Max-expectedMax) > 0.01 {
+		t.Errorf("bounds not scaled correctly: min=%.2f (expected %.2f), max=%.2f (expected %.2f)",
+			result.Min, expectedMin, result.Max, expectedMax)
 	}
 }
 

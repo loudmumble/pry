@@ -134,7 +134,7 @@ func (t *TraceLogger) EndSession(status string, summary string) error {
 	t.current.Summary = summary
 
 	// Persist the session
-	if err := os.MkdirAll(t.dir, 0755); err != nil {
+	if err := os.MkdirAll(t.dir, 0700); err != nil {
 		return fmt.Errorf("create trace dir: %w", err)
 	}
 
@@ -144,13 +144,13 @@ func (t *TraceLogger) EndSession(status string, summary string) error {
 	if err != nil {
 		return fmt.Errorf("marshal session: %w", err)
 	}
-	if err := os.WriteFile(sessionPath, sessionData, 0644); err != nil {
+	if err := os.WriteFile(sessionPath, sessionData, 0600); err != nil {
 		return fmt.Errorf("write session: %w", err)
 	}
 
 	// Append SFT examples to the training JSONL file
 	sftPath := filepath.Join(t.dir, "sft_training_data.jsonl")
-	f, err := os.OpenFile(sftPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(sftPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("open sft file: %w", err)
 	}

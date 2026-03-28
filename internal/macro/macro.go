@@ -89,10 +89,11 @@ type ValidationResult struct {
 // SessionHandler manages a collection of macros and session rules, providing
 // automatic macro execution based on request scope and response conditions.
 type SessionHandler struct {
-	Macros    []*Macro
-	CookieJar http.CookieJar
-	Rules     []SessionRule
-	mu        sync.Mutex
+	Macros      []*Macro
+	CookieJar   http.CookieJar
+	Rules       []SessionRule
+	mu          sync.Mutex
+	regexCache  map[string]*regexp.Regexp
 }
 
 // SessionRule maps a URL scope pattern to a macro that should be executed
@@ -487,7 +488,7 @@ func SaveMacro(m *Macro, path string) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal macro: %w", err)
 	}
-	if err := os.WriteFile(path, data, 0644); err != nil {
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		return fmt.Errorf("failed to write macro file: %w", err)
 	}
 	return nil
@@ -562,9 +563,17 @@ func (sh *SessionHandler) matchesScope(pattern, urlStr string) bool {
 	if pattern == "" {
 		return true
 	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return false
+	if sh.regexCache == nil {
+		sh.regexCache = make(map[string]*regexp.Regexp)
+	}
+	re, ok := sh.regexCache[pattern]
+	if !ok {
+		var err error
+		re, err = regexp.Compile(pattern)
+		if err != nil {
+			return false
+		}
+		sh.regexCache[pattern] = re
 	}
 	return re.MatchString(urlStr)
 }

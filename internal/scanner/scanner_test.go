@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/loudmumble/pry/internal/interactsh"
 )
 
 func TestNew(t *testing.T) {
@@ -1012,8 +1014,8 @@ func TestCheckJinjaSSTIPostBody(t *testing.T) {
 		if r.Method == "POST" {
 			r.ParseForm()
 			name := r.PostFormValue("name")
-			if name == "{{7*7}}" {
-				fmt.Fprint(w, "Hello 49!")
+			if name == "{{1337*1337}}" {
+				fmt.Fprint(w, "Hello 1787569!")
 				return
 			}
 		}
@@ -1686,5 +1688,62 @@ func TestCheckPaddingOracleNoMatch(t *testing.T) {
 	findings := s.Scan(ts.URL)
 	if len(findings) != 0 {
 		t.Errorf("expected no findings for server without cookies, got %d", len(findings))
+	}
+}
+
+func TestExtractOOBToken(t *testing.T) {
+	tests := []struct {
+		payload  string
+		expected string
+	}{
+		{"http://abcd1234.corrID.oast.fun", "abcd1234"},
+		{"https://toktoken.corrID.oast.fun", "toktoken"},
+		{"abcd1234.corrID.oast.fun", "abcd1234"},       // DNS bare domain
+		{"ldap://abcd1234.corrID.oast.fun", "abcd1234"}, // LDAP
+		{"test@abcd1234.corrID.oast.fun", "abcd1234"},   // SMTP
+		{"", ""},
+		{"nodotshere", ""},
+	}
+	for _, tt := range tests {
+		got := extractOOBToken(tt.payload)
+		if got != tt.expected {
+			t.Errorf("extractOOBToken(%q) = %q, want %q", tt.payload, got, tt.expected)
+		}
+	}
+}
+
+func TestOOBRegistryResolve(t *testing.T) {
+	reg := &oobRegistry{}
+
+	reg.Register("tok1", Finding{CheckName: "blind-ssrf", Severity: SeverityCritical, URL: "http://target"})
+	reg.Register("tok2", Finding{CheckName: "blind-xxe", Severity: SeverityCritical, URL: "http://target"})
+
+	interactions := []interactsh.Interaction{
+		{FullID: "tok2.corrID.oast.fun", Protocol: "dns", RemoteAddress: "1.2.3.4"},
+	}
+
+	findings := reg.Resolve(interactions)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(findings))
+	}
+	if findings[0].CheckName != "blind-xxe" {
+		t.Errorf("expected blind-xxe, got %s", findings[0].CheckName)
+	}
+	if !strings.Contains(findings[0].Evidence, "dns") {
+		t.Errorf("evidence should contain protocol, got: %s", findings[0].Evidence)
+	}
+}
+
+func TestOOBRegistryNoMatch(t *testing.T) {
+	reg := &oobRegistry{}
+	reg.Register("tok1", Finding{CheckName: "blind-ssrf"})
+
+	interactions := []interactsh.Interaction{
+		{FullID: "unrelated.corrID.oast.fun", Protocol: "http", RemoteAddress: "5.6.7.8"},
+	}
+
+	findings := reg.Resolve(interactions)
+	if len(findings) != 0 {
+		t.Errorf("expected 0 findings for unrelated interaction, got %d", len(findings))
 	}
 }
