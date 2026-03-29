@@ -17,6 +17,9 @@ interface GroupedWordlists {
   [category: string]: WordlistInfo[]
 }
 
+// Module-level cache so wordlists survive component remounts
+let cachedWordlists: WordlistInfo[] | null = null
+
 function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void }) {
   const [wordlists, setWordlists] = useState<WordlistInfo[]>([])
   const [isOpen, setIsOpen] = useState(false)
@@ -27,16 +30,35 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
   const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number } | null>(null)
 
   useEffect(() => {
-    if (!isWailsReady()) return
-    GetWordlists().then((raw) => {
-      const mapped = (raw || []).map((w: Record<string, unknown>) => ({
-        name: (w.name || w.Name || '') as string,
-        category: (w.category || w.Category || 'Other') as string,
-        count: (w.count || w.Count || 0) as number,
-        description: (w.description || w.Description || '') as string,
-      }))
-      setWordlists(mapped)
-    }).catch(() => {})
+    // Use cached data immediately if available (survives remounts)
+    if (cachedWordlists && cachedWordlists.length > 0) {
+      setWordlists(cachedWordlists)
+      return
+    }
+    let cancelled = false
+    let retries = 0
+    function load() {
+      if (!isWailsReady()) {
+        if (retries++ < 20) setTimeout(load, 250)
+        return
+      }
+      GetWordlists().then((raw) => {
+        if (cancelled) return
+        const arr = Array.isArray(raw) ? raw : []
+        const mapped = arr.map((w: Record<string, unknown>) => ({
+          name: String(w.name ?? w.Name ?? ''),
+          category: String(w.category ?? w.Category ?? 'Other'),
+          count: Number(w.count ?? w.Count ?? 0),
+          description: String(w.description ?? w.Description ?? ''),
+        })).filter(w => w.name !== '')
+        cachedWordlists = mapped
+        setWordlists(mapped)
+      }).catch((err) => {
+        console.error('[pry] GetWordlists failed:', err)
+      })
+    }
+    load()
+    return () => { cancelled = true }
   }, [])
 
   useEffect(() => {
@@ -52,19 +74,25 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
   }, [isOpen])
 
   const handleSelect = useCallback(async (name: string) => {
-    if (!isWailsReady()) return
+    if (!isWailsReady() || !name) return
     setLoading(name)
     try {
       const content = await GetWordlistContent(name)
+      if (typeof content !== 'string' || !content) {
+        console.error('[pry] GetWordlistContent returned non-string or empty for', name, content)
+        return
+      }
       const lines = content
         .split('\n')
         .map((l: string) => l.trim())
         .filter((l: string) => l && !l.startsWith('#'))
         .join('\n')
-      onSelect(lines)
+      if (lines) {
+        onSelect(lines)
+      }
       setIsOpen(false)
-    } catch {
-      // silently fail
+    } catch (err) {
+      console.error('[pry] GetWordlistContent failed for', name, err)
     } finally {
       setLoading(null)
     }
