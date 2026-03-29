@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"os"
@@ -119,11 +120,26 @@ func (p *PayloadProcessor) Process(payload string) (string, bool) {
 		case "suffix":
 			result = result + rule.Value
 		case "match_replace":
-			parts := strings.SplitN(rule.Value, "/", 2)
-			if len(parts) == 2 {
-				re, err := regexp.Compile(parts[0])
+			// GUI sends JSON {"match":"...","replace":"..."}, CLI sends "pattern/replacement"
+			var matchStr, replaceStr string
+			var mr struct {
+				Match   string `json:"match"`
+				Replace string `json:"replace"`
+			}
+			if json.Unmarshal([]byte(rule.Value), &mr) == nil && mr.Match != "" {
+				matchStr = mr.Match
+				replaceStr = mr.Replace
+			} else {
+				parts := strings.SplitN(rule.Value, "/", 2)
+				if len(parts) == 2 {
+					matchStr = parts[0]
+					replaceStr = parts[1]
+				}
+			}
+			if matchStr != "" {
+				re, err := regexp.Compile(matchStr)
 				if err == nil {
-					result = re.ReplaceAllString(result, parts[1])
+					result = re.ReplaceAllString(result, replaceStr)
 				}
 			}
 		case "encode":
