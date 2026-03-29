@@ -739,7 +739,6 @@ function FindingsTree({ findings, selectedFinding, onSelect }: {
 }
 
 function FindingDetail({ finding }: { finding: scanner.Finding }) {
-  const [httpTab, setHttpTab] = useState<'request' | 'response'>('request')
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
 
@@ -973,40 +972,30 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
         </button>
       </div>
 
-      {/* Request/Response */}
-      <DetailSection title="Request / Response" defaultOpen={false}>
-        <div>
-          <div className="flex gap-0.5 mb-2">
-            <button
-              onClick={() => setHttpTab('request')}
-              className={clsx(
-                'px-3 py-1 text-[10px] rounded-t font-medium transition-colors',
-                httpTab === 'request'
-                  ? 'bg-burp-accent text-white'
-                  : 'bg-burp-selected text-burp-text-muted hover:text-burp-text'
-              )}
-            >
-              Request
-            </button>
-            <button
-              onClick={() => setHttpTab('response')}
-              className={clsx(
-                'px-3 py-1 text-[10px] rounded-t font-medium transition-colors',
-                httpTab === 'response'
-                  ? 'bg-burp-accent text-white'
-                  : 'bg-burp-selected text-burp-text-muted hover:text-burp-text'
-              )}
-            >
-              Response
-            </button>
-          </div>
-          <pre className="text-xs font-mono text-burp-text bg-burp-bg border border-burp-border rounded p-3 whitespace-pre-wrap break-all max-h-64 overflow-auto">
-            {httpTab === 'request'
-              ? rawRequest
-              : finding.evidence || 'No response data captured for this finding.'}
-          </pre>
+      {/* Request / Response — always visible side-by-side framed panels */}
+      <div className="border border-burp-border rounded overflow-hidden">
+        <div className="px-3 py-1.5 bg-burp-sidebar text-xs font-semibold text-burp-text-bright border-b border-burp-border">
+          Request / Response
         </div>
-      </DetailSection>
+        <div className="grid grid-cols-2 gap-0 min-h-[160px]">
+          <div className="border-r border-burp-border flex flex-col">
+            <div className="px-2 py-1 text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider bg-burp-bg border-b border-burp-border">
+              Request
+            </div>
+            <pre className="text-xs font-mono text-burp-text p-2 whitespace-pre-wrap break-all flex-1 overflow-auto max-h-64">
+              {rawRequest}
+            </pre>
+          </div>
+          <div className="flex flex-col">
+            <div className="px-2 py-1 text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider bg-burp-bg border-b border-burp-border">
+              Response
+            </div>
+            <pre className="text-xs font-mono text-burp-text p-2 whitespace-pre-wrap break-all flex-1 overflow-auto max-h-64">
+              {finding.evidence || 'No response data captured for this finding.'}
+            </pre>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

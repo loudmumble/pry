@@ -34,6 +34,8 @@ function SubMenu({ item, parentRight, parentTop }: { item: ContextMenuItem; pare
     if (top + rect.height > window.innerHeight) {
       top = window.innerHeight - rect.height - 8
     }
+    // Prevent clipping at top of viewport
+    if (top < 0) top = 0
     setPos({ left, top })
   }, [parentRight, parentTop])
 
@@ -99,7 +101,9 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   })
 
   const adjustedX = Math.min(x, window.innerWidth - 220)
-  const adjustedY = Math.min(y, window.innerHeight - items.length * 32 - 16)
+  // Allow menu to extend upward if needed — clamp so top edge is at least 0
+  const estimatedHeight = items.length * 32 + 16
+  const adjustedY = Math.max(0, Math.min(y, window.innerHeight - estimatedHeight))
 
   const setButtonRef = useCallback((el: HTMLButtonElement | null, index: number) => {
     if (el) {

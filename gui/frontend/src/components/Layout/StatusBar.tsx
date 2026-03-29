@@ -1,9 +1,23 @@
+import { useMemo } from 'react'
 import { useScannerStore } from '../../store/scannerStore'
 import { useProxyStore } from '../../store/proxyStore'
+import { useNavigationStore } from '../../store/navigationStore'
 
 export function StatusBar() {
   const { status } = useProxyStore()
-  const { passiveScanEnabled, togglePassiveScan, autoFuzzEnabled, toggleAutoFuzz } = useScannerStore()
+  const { findings, passiveScanEnabled, togglePassiveScan, autoFuzzEnabled, toggleAutoFuzz } = useScannerStore()
+  const navigateTo = useNavigationStore((s) => s.navigateTo)
+
+  const findingCounts = useMemo(() => {
+    const c = { critical: 0, high: 0, medium: 0, low: 0, info: 0 }
+    for (const f of findings) {
+      const sev = f.severity.toLowerCase() as keyof typeof c
+      if (sev in c) c[sev]++
+    }
+    return c
+  }, [findings])
+
+  const totalFindings = findings.length
 
   return (
     <div className="flex items-center h-6 bg-burp-sidebar border-t border-burp-border px-3 gap-4 text-xs text-burp-text-muted shrink-0">
@@ -18,6 +32,29 @@ export function StatusBar() {
         Requests:{' '}
         <span className="text-burp-text font-mono">{status?.request_count?.toLocaleString() ?? '0'}</span>
       </span>
+
+      <div className="w-px h-3 bg-burp-border" />
+
+      <button
+        onClick={() => navigateTo('scanner')}
+        className="flex items-center gap-1.5 hover:text-burp-text transition-colors cursor-pointer"
+        title="Click to open Scanner findings"
+      >
+        Findings:
+        {findingCounts.critical > 0 && (
+          <span className="text-red-400 font-semibold font-mono">{findingCounts.critical} Crit</span>
+        )}
+        {findingCounts.high > 0 && (
+          <span className="text-orange-400 font-semibold font-mono">{findingCounts.high} High</span>
+        )}
+        {findingCounts.medium > 0 && (
+          <span className="text-yellow-400 font-semibold font-mono">{findingCounts.medium} Med</span>
+        )}
+        {findingCounts.low > 0 && (
+          <span className="text-blue-400 font-mono">{findingCounts.low} Low</span>
+        )}
+        {totalFindings === 0 && <span className="text-burp-text-muted font-mono">0</span>}
+      </button>
 
       <div className="w-px h-3 bg-burp-border" />
 

@@ -7,6 +7,7 @@ import { ToastContainer } from '../Common/ToastContainer'
 import { InspectorPanel } from '../Common/InspectorPanel'
 import { CommandPalette } from '../Common/CommandPalette'
 import { useInspectorStore } from '../../store/inspectorStore'
+import { useNavigationStore } from '../../store/navigationStore'
 import { ProxyTool } from '../Proxy/ProxyTool'
 import { SiteMap } from '../Target/SiteMap'
 import { RepeaterTool } from '../Repeater/RepeaterTool'
@@ -59,10 +60,20 @@ export function AppShell() {
   const [activeTool, setActiveTool] = useState<ToolId>('dashboard')
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const inspectorOpen = useInspectorStore((s) => s.panelOpen)
+  const pendingNavigation = useNavigationStore((s) => s.pendingNavigation)
+  const clearNavigation = useNavigationStore((s) => s.clearNavigation)
 
   const handleSetActiveTool = useCallback((tool: ToolId) => {
     setActiveTool(tool)
   }, [])
+
+  // Consume imperative navigation requests from status bar / context menus
+  useEffect(() => {
+    if (pendingNavigation) {
+      setActiveTool(pendingNavigation as ToolId)
+      clearNavigation()
+    }
+  }, [pendingNavigation, clearNavigation])
 
   // Global keyboard shortcuts
   useEffect(() => {

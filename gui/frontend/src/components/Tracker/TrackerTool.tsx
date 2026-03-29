@@ -251,6 +251,42 @@ function IssueDetail({ issue }: { issue: Issue }) {
           </div>
         ))}
 
+        {/* Request / Response — always visible side-by-side framed panels */}
+        <div className="border border-burp-border rounded overflow-hidden">
+          <div className="px-3 py-1.5 bg-burp-sidebar text-[10px] font-semibold text-burp-text-bright uppercase tracking-wider border-b border-burp-border">
+            Request / Response
+          </div>
+          <div className="grid grid-cols-2 gap-0 min-h-[120px]">
+            <div className="border-r border-burp-border flex flex-col">
+              <div className="px-2 py-1 text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider bg-burp-bg border-b border-burp-border">
+                Request
+              </div>
+              <pre className="text-xs font-mono text-burp-text p-2 whitespace-pre-wrap break-all flex-1 overflow-auto max-h-48">
+                {(() => {
+                  let pathname = '/'
+                  let host = ''
+                  try { const u = new URL(issue.url); pathname = u.pathname + u.search; host = u.host } catch { /* defaults */ }
+                  let req = `GET ${pathname} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: pry/1.0\r\nAccept: */*\r\n`
+                  if (issue.parameter && issue.payload) {
+                    req += `\r\n${issue.parameter}=${issue.payload}`
+                  } else {
+                    req += '\r\n'
+                  }
+                  return req
+                })()}
+              </pre>
+            </div>
+            <div className="flex flex-col">
+              <div className="px-2 py-1 text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider bg-burp-bg border-b border-burp-border">
+                Response
+              </div>
+              <pre className="text-xs font-mono text-burp-text p-2 whitespace-pre-wrap break-all flex-1 overflow-auto max-h-48">
+                {issue.evidence || 'No response data captured for this issue.'}
+              </pre>
+            </div>
+          </div>
+        </div>
+
         <div>
           <div className="flex items-center gap-1.5 text-[10px] text-burp-text-muted uppercase tracking-wider font-semibold mb-2">
             <MessageSquare size={11} />
