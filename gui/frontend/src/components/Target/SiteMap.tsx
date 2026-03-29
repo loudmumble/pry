@@ -18,10 +18,16 @@ import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detec
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 import { decodeBody } from '../../utils/decodeBody'
 
+function protoVersion(entry: proxy.RequestEntry): string {
+  const p = (entry.protocol || '').toLowerCase()
+  if (p === 'h2') return 'HTTP/2'
+  return 'HTTP/1.1'
+}
+
 function getEntryRawRequest(entry: proxy.RequestEntry): string {
   const headers = entry.request_headers || {}
   const body = decodeBody(entry.request_body)
-  const firstLine = `${entry.method} ${entry.path} HTTP/1.1`
+  const firstLine = `${entry.method} ${entry.path} ${protoVersion(entry)}`
   const headerLines = Object.entries(headers)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
     .join('\r\n')
@@ -31,7 +37,7 @@ function getEntryRawRequest(entry: proxy.RequestEntry): string {
 function getEntryRawResponse(entry: proxy.RequestEntry): string {
   const headers = entry.response_headers || {}
   const body = decodeBody(entry.response_body)
-  const statusLine = `HTTP/1.1 ${entry.response_status}`
+  const statusLine = `${protoVersion(entry)} ${entry.response_status}`
   const headerLines = Object.entries(headers)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
     .join('\r\n')

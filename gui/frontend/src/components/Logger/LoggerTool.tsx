@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
 import {
@@ -155,57 +155,56 @@ function LoggerTableVirtualized({
     overscan: 20,
   })
 
+  const COL_WIDTHS = { num: 48, time: 96, tool: 80, method: 64, status: 64, length: 64 }
+
   return (
     <div ref={parentRef} className="h-full overflow-auto">
-      <table className="w-full text-xs border-collapse">
-        <thead className="sticky top-0 z-10 bg-burp-sidebar">
-          <tr>
-            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-12">#</th>
-            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-24">Time</th>
-            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-20">Tool</th>
-            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Method</th>
-            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border">URL</th>
-            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Status</th>
-            <th className="text-left px-3 py-1.5 text-burp-text-muted font-medium border-b border-burp-border w-16">Length</th>
-          </tr>
-        </thead>
-        <tbody style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
-          {virtualizer.getVirtualItems().map((virtualRow) => {
-            const entry = entries[virtualRow.index]
-            return (
-              <tr
-                key={entry.id}
-                data-index={virtualRow.index}
-                ref={virtualizer.measureElement}
-                onClick={() => onSelectEntry(entry)}
-                onContextMenu={(e) => onRowContextMenu(e, entry)}
-                className={clsx(
-                  'border-b border-burp-border/30 cursor-pointer hover:bg-burp-selected/60',
-                  rowClass(entry.status),
-                  selectedEntry?.id === entry.id && 'bg-burp-selected border-l-2 border-l-burp-accent'
-                )}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  transform: `translateY(${virtualRow.start}px)`,
-                }}
-              >
-                <td className="px-3 py-1.5 text-burp-text-muted font-mono">{virtualRow.index + 1}</td>
-                <td className="px-3 py-1.5 text-burp-text-muted font-mono">{formatTimestamp(entry.timestamp)}</td>
-                <td className="px-3 py-1.5 text-burp-text capitalize">{entry.tool}</td>
-                <td className="px-3 py-1.5"><MethodBadge method={entry.method} /></td>
-                <td className="px-3 py-1.5 text-burp-text truncate max-w-0 font-mono" style={{ maxWidth: '1px' }}>
-                  <span className="truncate block" title={entry.url}>{entry.url}</span>
-                </td>
-                <td className="px-3 py-1.5"><StatusBadge status={entry.status} /></td>
-                <td className="px-3 py-1.5 text-burp-text-muted font-mono">{formatLength(entry.length)}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+      {/* Header */}
+      <div className="sticky top-0 z-10 bg-burp-sidebar flex border-b border-burp-border text-xs" role="row">
+        <div className="px-3 py-1.5 text-burp-text-muted font-medium shrink-0" style={{ width: COL_WIDTHS.num }}>#</div>
+        <div className="px-3 py-1.5 text-burp-text-muted font-medium shrink-0" style={{ width: COL_WIDTHS.time }}>Time</div>
+        <div className="px-3 py-1.5 text-burp-text-muted font-medium shrink-0" style={{ width: COL_WIDTHS.tool }}>Tool</div>
+        <div className="px-3 py-1.5 text-burp-text-muted font-medium shrink-0" style={{ width: COL_WIDTHS.method }}>Method</div>
+        <div className="px-3 py-1.5 text-burp-text-muted font-medium flex-1 min-w-0">URL</div>
+        <div className="px-3 py-1.5 text-burp-text-muted font-medium shrink-0" style={{ width: COL_WIDTHS.status }}>Status</div>
+        <div className="px-3 py-1.5 text-burp-text-muted font-medium shrink-0" style={{ width: COL_WIDTHS.length }}>Length</div>
+      </div>
+      {/* Rows */}
+      <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }} role="rowgroup">
+        {virtualizer.getVirtualItems().map((virtualRow) => {
+          const entry = entries[virtualRow.index]
+          return (
+            <div
+              key={entry.id}
+              data-index={virtualRow.index}
+              ref={virtualizer.measureElement}
+              role="row"
+              onClick={() => onSelectEntry(entry)}
+              onContextMenu={(e) => onRowContextMenu(e, entry)}
+              className={clsx(
+                'flex border-b border-burp-border/30 cursor-pointer hover:bg-burp-selected/60 text-xs',
+                rowClass(entry.status),
+                selectedEntry?.id === entry.id && 'bg-burp-selected border-l-2 border-l-burp-accent'
+              )}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${virtualRow.start}px)`,
+              }}
+            >
+              <div className="px-3 py-1.5 text-burp-text-muted font-mono shrink-0" style={{ width: COL_WIDTHS.num }}>{virtualRow.index + 1}</div>
+              <div className="px-3 py-1.5 text-burp-text-muted font-mono shrink-0" style={{ width: COL_WIDTHS.time }}>{formatTimestamp(entry.timestamp)}</div>
+              <div className="px-3 py-1.5 text-burp-text capitalize shrink-0" style={{ width: COL_WIDTHS.tool }}>{entry.tool}</div>
+              <div className="px-3 py-1.5 shrink-0" style={{ width: COL_WIDTHS.method }}><MethodBadge method={entry.method} /></div>
+              <div className="px-3 py-1.5 text-burp-text font-mono flex-1 min-w-0 truncate" title={entry.url}>{entry.url}</div>
+              <div className="px-3 py-1.5 shrink-0" style={{ width: COL_WIDTHS.status }}><StatusBadge status={entry.status} /></div>
+              <div className="px-3 py-1.5 text-burp-text-muted font-mono shrink-0" style={{ width: COL_WIDTHS.length }}>{formatLength(entry.length)}</div>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

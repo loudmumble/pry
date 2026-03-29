@@ -69,8 +69,10 @@ export function Intercept() {
 
     const headers = entry.request_headers || {}
     const body = decodeBody(entry.request_body)
+    const proto = (entry.protocol || '').toLowerCase()
+    const version = proto === 'h2' ? 'HTTP/2' : 'HTTP/1.1'
 
-    const firstLine = `${entry.method} ${entry.path} HTTP/1.1`
+    const firstLine = `${entry.method} ${entry.path} ${version}`
     const headerLines = Object.entries(headers)
       .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
       .join('\r\n')
@@ -121,8 +123,10 @@ export function Intercept() {
     const respStatus = entry.response_status || 200
     const headers = entry.response_headers || {}
     const body = decodeResponseBody(entry.response_body)
+    const proto = (entry.protocol || '').toLowerCase()
+    const version = proto === 'h2' ? 'HTTP/2' : 'HTTP/1.1'
 
-    const statusLine = `HTTP/1.1 ${respStatus} OK`
+    const statusLine = `${version} ${respStatus} OK`
     const headerLines = Object.entries(headers)
       .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
       .join('\r\n')

@@ -112,10 +112,9 @@ interface ContextMenuState {
 const ROW_HEIGHT = 28
 
 function TableVirtualized({
-  table, columns, annotations, highlightColors, getRowClass, selectedEntry, onSelectEntry, onRowContextMenu,
+  table, annotations, highlightColors, getRowClass, selectedEntry, onSelectEntry, onRowContextMenu,
 }: {
   table: ReturnType<typeof useReactTable<proxy.RequestEntry>>
-  columns: ColumnDef<proxy.RequestEntry, unknown>[]
   annotations: Record<string, { highlight?: string }>
   highlightColors: Record<string, string>
   getRowClass: (status: number) => string
@@ -133,74 +132,81 @@ function TableVirtualized({
     overscan: 20,
   })
 
+  const headerGroups = table.getHeaderGroups()
+
   return (
     <div ref={parentRef} className="h-full overflow-auto">
-      <table className="w-full text-xs border-collapse">
-        <thead className="sticky top-0 z-10 bg-burp-sidebar">
-          {table.getHeaderGroups().map((hg) => (
-            <tr key={hg.id}>
-              {hg.headers.map((header) => (
-                <th
-                  key={header.id}
-                  className="text-left px-2 py-1.5 text-burp-text-muted font-medium border-b border-burp-border whitespace-nowrap cursor-pointer hover:text-burp-text select-none"
-                  style={{ width: header.getSize() }}
-                  onClick={header.column.getToggleSortingHandler()}
-                >
-                  <div className="flex items-center gap-1">
-                    {flexRender(header.column.columnDef.header, header.getContext())}
-                    {header.column.getCanSort() && (
-                      <ArrowUpDown size={10} className="opacity-40" />
-                    )}
+      {/* Header row */}
+      <div className="sticky top-0 z-10 bg-burp-sidebar flex border-b border-burp-border" role="row">
+        {headerGroups[0]?.headers.map((header) => (
+          <div
+            key={header.id}
+            role="columnheader"
+            className="text-left px-2 py-1.5 text-burp-text-muted font-medium text-xs whitespace-nowrap cursor-pointer hover:text-burp-text select-none shrink-0"
+            style={{ width: header.getSize(), minWidth: header.getSize() }}
+            onClick={header.column.getToggleSortingHandler()}
+          >
+            <div className="flex items-center gap-1">
+              {flexRender(header.column.columnDef.header, header.getContext())}
+              {header.column.getCanSort() && (
+                <ArrowUpDown size={10} className="opacity-40" />
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Body rows (virtualized) */}
+      <div
+        style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}
+        role="rowgroup"
+      >
+        {rows.length === 0 ? (
+          <div className="text-center py-8 text-burp-text-muted text-xs">
+            No requests captured yet. Start the proxy and browse some pages.
+          </div>
+        ) : (
+          virtualizer.getVirtualItems().map((virtualRow) => {
+            const row = rows[virtualRow.index]
+            const hl = annotations[row.original.id]?.highlight
+            return (
+              <div
+                key={row.id}
+                data-index={virtualRow.index}
+                ref={virtualizer.measureElement}
+                role="row"
+                className={clsx(
+                  'flex border-b border-burp-border/30 cursor-pointer transition-colors text-xs',
+                  hl && highlightColors[hl] ? highlightColors[hl] : getRowClass(row.original.response_status),
+                  selectedEntry?.id === row.original.id
+                    ? 'bg-burp-selected border-l-2 border-l-burp-accent'
+                    : 'hover:bg-burp-selected/60'
+                )}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  transform: `translateY(${virtualRow.start}px)`,
+                }}
+                onClick={() => onSelectEntry(row.original)}
+                onContextMenu={(e) => onRowContextMenu(e, row.original)}
+              >
+                {row.getVisibleCells().map((cell) => (
+                  <div
+                    key={cell.id}
+                    role="cell"
+                    className="px-2 py-1 truncate shrink-0"
+                    style={{ width: cell.column.getSize(), minWidth: cell.column.getSize() }}
+                  >
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </div>
-                </th>
-              ))}
-            </tr>
-          ))}
-        </thead>
-        <tbody style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
-          {rows.length === 0 ? (
-            <tr>
-              <td colSpan={columns.length} className="text-center py-8 text-burp-text-muted text-xs">
-                No requests captured yet. Start the proxy and browse some pages.
-              </td>
-            </tr>
-          ) : (
-            virtualizer.getVirtualItems().map((virtualRow) => {
-              const row = rows[virtualRow.index]
-              const hl = annotations[row.original.id]?.highlight
-              return (
-                <tr
-                  key={row.id}
-                  data-index={virtualRow.index}
-                  ref={virtualizer.measureElement}
-                  className={clsx(
-                    'border-b border-burp-border/30 cursor-pointer transition-colors',
-                    hl && highlightColors[hl] ? highlightColors[hl] : getRowClass(row.original.response_status),
-                    selectedEntry?.id === row.original.id
-                      ? 'bg-burp-selected border-l-2 border-l-burp-accent'
-                      : 'hover:bg-burp-selected/60'
-                  )}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: '100%',
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                  onClick={() => onSelectEntry(row.original)}
-                  onContextMenu={(e) => onRowContextMenu(e, row.original)}
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="px-2 py-1 truncate max-w-0">
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
-                  ))}
-                </tr>
-              )
-            })
-          )}
-        </tbody>
-      </table>
+                ))}
+              </div>
+            )
+          })
+        )}
+      </div>
     </div>
   )
 }
@@ -516,7 +522,6 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
           {/* Table (virtualized) */}
           <TableVirtualized
             table={table}
-            columns={columns}
             annotations={annotations}
             highlightColors={highlightColors}
             getRowClass={getRowClass}
