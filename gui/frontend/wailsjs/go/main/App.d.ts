@@ -247,6 +247,8 @@ export function PushFindingToSysReptor(arg1:string,arg2:string):Promise<void>;
 
 export function ReportGenerate(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
 
+export function ReportGenerateEx(arg1:string,arg2:string):Promise<string>;
+
 export function RunExtensionScansOnURL(arg1:string):Promise<Array<main.ExtensionFinding>>;
 
 export function RunExternalTools(arg1:string):Promise<Array<scanner.Finding>>;
@@ -304,6 +306,8 @@ export function StartProxy(arg1:string,arg2:number,arg3:string):Promise<void>;
 export function StopIntruderAttack(arg1:string):Promise<void>;
 
 export function StopProxy():Promise<void>;
+
+export function SysReptorHealthCheck():Promise<Record<string, any>>;
 
 export function TLSAssess(arg1:string):Promise<Record<string, any>>;
 

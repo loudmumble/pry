@@ -466,6 +466,10 @@ export function ReportGenerate(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ReportGenerate'](arg1, arg2, arg3, arg4);
 }
 
+export function ReportGenerateEx(arg1, arg2) {
+  return window['go']['main']['App']['ReportGenerateEx'](arg1, arg2);
+}
+
 export function RunExtensionScansOnURL(arg1) {
   return window['go']['main']['App']['RunExtensionScansOnURL'](arg1);
 }
@@ -580,6 +584,10 @@ export function StopIntruderAttack(arg1) {
 
 export function StopProxy() {
   return window['go']['main']['App']['StopProxy']();
+}
+
+export function SysReptorHealthCheck() {
+  return window['go']['main']['App']['SysReptorHealthCheck']();
 }
 
 export function TLSAssess(arg1) {
