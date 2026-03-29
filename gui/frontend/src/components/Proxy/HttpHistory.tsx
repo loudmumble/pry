@@ -41,10 +41,22 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)}MB`
 }
 
+function protoVersion(entry: proxy.RequestEntry): string {
+  const p = (entry.protocol || '').toLowerCase()
+  if (p === 'h2') return 'HTTP/2'
+  return 'HTTP/1.1'
+}
+
+function entryScheme(entry: proxy.RequestEntry): 'http' | 'https' {
+  const p = (entry.protocol || '').toLowerCase()
+  if (p === 'http') return 'http'
+  return 'https'
+}
+
 function getEntryRawRequest(entry: proxy.RequestEntry): string {
   const headers = entry.request_headers || {}
   const body = decodeBody(entry.request_body)
-  const firstLine = `${entry.method} ${entry.path} HTTP/1.1`
+  const firstLine = `${entry.method} ${entry.path || '/'} ${protoVersion(entry)}`
   const headerLines = Object.entries(headers)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
     .join('\r\n')
@@ -54,7 +66,7 @@ function getEntryRawRequest(entry: proxy.RequestEntry): string {
 function getEntryRawResponse(entry: proxy.RequestEntry): string {
   const headers = entry.response_headers || {}
   const body = decodeBody(entry.response_body)
-  const statusLine = `HTTP/1.1 ${entry.response_status}`
+  const statusLine = `${protoVersion(entry)} ${entry.response_status}`
   const headerLines = Object.entries(headers)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
     .join('\r\n')
@@ -350,7 +362,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
   }, [selectedEntry])
 
   const buildUrl = (e: proxy.RequestEntry): string =>
-    `${e.protocol === 'HTTPS' ? 'https' : 'http'}://${e.host}${e.path}`
+    `${entryScheme(e)}://${e.host}${e.path}`
 
   const buildHeadersObj = (entry: proxy.RequestEntry) =>
     Object.entries(entry.request_headers || {})
@@ -523,7 +535,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                       onClick={() => {
                         addTab({
                           rawRequest: getEntryRawRequest(selectedEntry),
-                          url: `${selectedEntry.protocol === 'HTTPS' ? 'https' : 'http'}://${selectedEntry.host}${selectedEntry.path}`,
+                          url: `${entryScheme(selectedEntry)}://${selectedEntry.host}${selectedEntry.path}`,
                           method: selectedEntry.method,
                         })
                         useNavigationStore.getState().highlightTool('repeater')
@@ -536,7 +548,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                       onClick={() => {
                         setTemplateFromRequest(
                           getEntryRawRequest(selectedEntry),
-                          selectedEntry.protocol === 'HTTPS' ? 'https' : 'http',
+                          entryScheme(selectedEntry),
                         )
                         useNavigationStore.getState().highlightTool('intruder')
                       }}
@@ -610,8 +622,8 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                         ) : (
                           <InspectorView
                             method={selectedEntry.method}
-                            url={`${selectedEntry.protocol === 'HTTPS' ? 'https' : 'http'}://${selectedEntry.host}${selectedEntry.path}`}
-                            protocol="HTTP/1.1"
+                            url={`${entryScheme(selectedEntry)}://${selectedEntry.host}${selectedEntry.path}`}
+                            protocol={protoVersion(selectedEntry)}
                             headers={selectedEntry.request_headers || {}}
                             body={decodeBody(selectedEntry.request_body)}
                           />
@@ -648,7 +660,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                           <InspectorView
                             method=""
                             url=""
-                            protocol={`HTTP/1.1 ${selectedEntry.response_status}`}
+                            protocol={`${protoVersion(selectedEntry)} ${selectedEntry.response_status}`}
                             headers={selectedEntry.response_headers || {}}
                             body={decodeBody(selectedEntry.response_body)}
                             isResponse

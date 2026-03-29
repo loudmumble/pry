@@ -543,8 +543,8 @@ export function RepeaterTool() {
                       <>
                         {responseView === 'raw' && (
                           <MonacoEditor
-                            value={`HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`}
-                            language={detectRawResponseLanguage(`HTTP/1.1 ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`)}
+                            value={`${activeTab.response.protocol || 'HTTP/1.1'} ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`}
+                            language={detectRawResponseLanguage(`${activeTab.response.protocol || 'HTTP/1.1'} ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`)}
                             readOnly
                             height="100%"
                           />
@@ -577,7 +577,7 @@ export function RepeaterTool() {
                           <InspectorView
                             method=""
                             url=""
-                            protocol={`HTTP/1.1 ${activeTab.response.status}`}
+                            protocol={`${activeTab.response.protocol || 'HTTP/1.1'} ${activeTab.response.status}`}
                             headers={activeTab.response.headers || {}}
                             body={activeTab.response.body || ''}
                             isResponse
