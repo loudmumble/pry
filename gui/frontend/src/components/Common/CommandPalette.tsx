@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   Search,
-  Shield,
   RotateCcw,
   Crosshair,
   ScanSearch,
@@ -28,6 +27,7 @@ import {
   Puzzle,
   Radio,
 } from 'lucide-react'
+import { PrybarIcon } from './PrybarIcon'
 import clsx from 'clsx'
 import type { ToolId } from '../Layout/ToolSidebar'
 import { useProxyStore } from '../../store/proxyStore'
@@ -79,7 +79,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
     // ── Navigation ──
     { id: 'nav-dashboard', label: 'Go to Dashboard', category: 'Navigation', icon: <LayoutDashboard size={14} />, action: () => onNavigate('dashboard') },
     { id: 'nav-alerts', label: 'Go to Alerts', category: 'Navigation', icon: <Bell size={14} />, action: () => onNavigate('alerts') },
-    { id: 'nav-proxy', label: 'Go to Proxy', category: 'Navigation', icon: <Shield size={14} />, shortcut: 'Ctrl+Shift+P', action: () => onNavigate('proxy') },
+    { id: 'nav-proxy', label: 'Go to Proxy', category: 'Navigation', icon: <PrybarIcon size={14} />, shortcut: 'Ctrl+Shift+P', action: () => onNavigate('proxy') },
     { id: 'nav-repeater', label: 'Go to Repeater', category: 'Navigation', icon: <RotateCcw size={14} />, shortcut: 'Ctrl+Shift+R', action: () => onNavigate('repeater') },
     { id: 'nav-intruder', label: 'Go to Intruder', category: 'Navigation', icon: <Crosshair size={14} />, shortcut: 'Ctrl+Shift+I', action: () => onNavigate('intruder') },
     { id: 'nav-scanner', label: 'Go to Scanner', category: 'Navigation', icon: <ScanSearch size={14} />, shortcut: 'Ctrl+Shift+S', action: () => onNavigate('scanner') },

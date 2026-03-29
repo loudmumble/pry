@@ -8,11 +8,11 @@ import { ProxyOptions } from './ProxyOptions'
 type SubTab = 'intercept' | 'history' | 'websocket' | 'options'
 
 export function ProxyTool() {
-  const [activeTab, setActiveTab] = useState<SubTab>('intercept')
+  const [activeTab, setActiveTab] = useState<SubTab>('history')
 
   const tabs: { id: SubTab; label: string }[] = [
-    { id: 'intercept', label: 'Intercept' },
     { id: 'history', label: 'HTTP History' },
+    { id: 'intercept', label: 'Intercept' },
     { id: 'websocket', label: 'WebSockets History' },
     { id: 'options', label: 'Options' },
   ]

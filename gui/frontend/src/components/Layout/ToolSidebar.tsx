@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react'
 import clsx from 'clsx'
 import {
   LayoutDashboard,
-  Shield,
   Globe,
   RotateCcw,
   Crosshair,
@@ -21,6 +20,7 @@ import {
   Radio,
   Brain,
 } from 'lucide-react'
+import { PrybarIcon } from '../Common/PrybarIcon'
 import { useAlertStore } from '../../store/alertStore'
 import { useNavigationStore } from '../../store/navigationStore'
 
@@ -56,7 +56,7 @@ interface Tool {
 
 const tools: Tool[] = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
-  { id: 'proxy', label: 'Proxy', icon: <Shield size={18} /> },
+  { id: 'proxy', label: 'Proxy', icon: <PrybarIcon size={18} /> },
   { id: 'target', label: 'Target', icon: <Globe size={18} /> },
   { id: 'crawler', label: 'Crawler', icon: <Network size={18} /> },
   { id: 'repeater', label: 'Repeater', icon: <RotateCcw size={18} /> },
