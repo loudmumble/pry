@@ -462,6 +462,10 @@ export function PushFindingToSysReptor(arg1, arg2) {
   return window['go']['main']['App']['PushFindingToSysReptor'](arg1, arg2);
 }
 
+export function ReadPayloadFile(arg1) {
+  return window['go']['main']['App']['ReadPayloadFile'](arg1);
+}
+
 export function ReportGenerate(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ReportGenerate'](arg1, arg2, arg3, arg4);
 }

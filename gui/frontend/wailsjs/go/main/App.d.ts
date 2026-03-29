@@ -245,6 +245,8 @@ export function ProjectSaveMetadata(arg1:string,arg2:string):Promise<void>;
 
 export function PushFindingToSysReptor(arg1:string,arg2:string):Promise<void>;
 
+export function ReadPayloadFile(arg1:string):Promise<string>;
+
 export function ReportGenerate(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
 
 export function ReportGenerateEx(arg1:string,arg2:string):Promise<string>;

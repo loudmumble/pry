@@ -1344,6 +1344,30 @@ func (a *App) GetPayloadFileInfo(path string) (*PayloadFileInfo, error) {
 	return info, sc.Err()
 }
 
+// ReadPayloadFile reads a text file from disk and returns its lines as a single
+// newline-separated string (comments and blanks stripped). Max 10MB.
+func (a *App) ReadPayloadFile(path string) (string, error) {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("stat: %w", err)
+	}
+	if stat.Size() > 10*1024*1024 {
+		return "", fmt.Errorf("file too large (%d MB) — use Runtime File mode for large wordlists", stat.Size()/1024/1024)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read: %w", err)
+	}
+	var lines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			lines = append(lines, trimmed)
+		}
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
 func (a *App) SetPassiveScanEnabled(enabled bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

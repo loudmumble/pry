@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import { BookOpen, Plus, X } from 'lucide-react'
 import { useIntruderStore, type ProcessingRuleConfig, type GrepExtractConfig, type IteratorPosition } from '../../store/intruderStore'
-import { GetWordlists, GetWordlistContent } from '../../../wailsjs/go/main/App'
+import { GetWordlists, GetWordlistContent, ReadPayloadFile } from '../../../wailsjs/go/main/App'
 import { isWailsReady } from '../../store/wailsEnv'
 
 interface WordlistInfo {
@@ -189,6 +189,24 @@ function PayloadListSection({
         <div className="flex gap-1 mb-1.5 flex-wrap">
           <button onClick={async () => {
             try {
+              const w = window as unknown as { go: { main: { App: { SelectPayloadFile: () => Promise<{ path: string; line_count: number; size_bytes: number; preview: string[] }> } } } }
+              const info = await w.go.main.App.SelectPayloadFile()
+              if (!info?.path) return
+              // Large files (>10MB): switch to runtime_file mode so Go streams it line-by-line
+              if (info.size_bytes > 10 * 1024 * 1024) {
+                updateActive({ type: 'runtime_file', payloadFile: info })
+                return
+              }
+              // Read the full file content via Go backend (strips comments/blanks)
+              const content = await ReadPayloadFile(info.path)
+              if (content) {
+                updateActive({ payloads: content })
+                setLoadedName(info.path.split('/').pop()?.replace(/\.[^.]+$/, '') || 'custom file')
+              }
+            } catch (err) { console.error('[pry] Load file failed:', err) }
+          }} className="burp-btn text-[10px] py-0.5">Load File</button>
+          <button onClick={async () => {
+            try {
               const text = await navigator.clipboard.readText()
               if (text.trim()) {
                 const existing = activeSet.payloads.trim()
@@ -205,7 +223,7 @@ function PayloadListSection({
           <button onClick={() => { updateActive({ payloads: '' }); setLoadedName(null) }} className="burp-btn text-[10px] py-0.5 text-red-400 hover:text-red-300">Clear</button>
         </div>
 
-        {/* Add + Search */}
+        {/* Add single + Search */}
         <div className="flex gap-1.5 mb-1.5">
           <input
             value={manualPayload}
@@ -227,6 +245,15 @@ function PayloadListSection({
             className="burp-input w-32 text-xs"
           />
         </div>
+
+        {/* Editable textarea for bulk entry/editing */}
+        <textarea
+          value={activeSet.payloads}
+          onChange={(e) => updateActive({ payloads: e.target.value })}
+          placeholder="Paste or type payloads here, one per line..."
+          className="burp-input w-full text-xs font-mono h-24 resize-y mb-1.5"
+          spellCheck={false}
+        />
 
         {/* Payload table */}
         <div className="border border-burp-border rounded flex-1 min-h-0 flex flex-col overflow-hidden">
