@@ -38,6 +38,12 @@
   <!-- Ambient orange glow behind the bar -->
   <ellipse cx="512" cy="512" rx="280" ry="280" fill="#e8612c" opacity="0.07" filter="url(#ambientGlow)"/>
 
+  <!-- < > HTML angle brackets framing the prybar — rendered behind the bar -->
+  <g opacity="0.65">
+    <text x="80" y="640" font-family="'Courier New', Courier, monospace" font-size="380" font-weight="bold" fill="#5c6370" letter-spacing="-10">&lt;</text>
+    <text x="720" y="640" font-family="'Courier New', Courier, monospace" font-size="380" font-weight="bold" fill="#5c6370" letter-spacing="-10">&gt;</text>
+  </g>
+
   <!-- === PRY BAR — Bold, thick, iconic === -->
   <g filter="url(#glow)">
 
@@ -120,4 +126,5 @@
     " fill="white" opacity="0.25"/>
 
   </g>
+
 </svg>

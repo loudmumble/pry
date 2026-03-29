@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { AppShell } from './components/Layout/AppShell'
-import { useProxyStore } from './store/proxyStore'
+import { useProxyStore, normalizeEntry } from './store/proxyStore'
 import { decodeBody } from './utils/decodeBody'
 import { useScannerStore } from './store/scannerStore'
 import { useExtensionStore } from './store/extensionStore'
@@ -59,13 +59,9 @@ export function App() {
       const EventsOn = rt.EventsOn.bind(rt)
 
       unsubs.push(EventsOn('proxy:request', (data: unknown) => {
-        console.log('[pry] proxy:request event:', JSON.stringify(data)?.substring(0, 500))
         const d = data as { entry?: proxy.RequestEntry } | null
         if (d?.entry) {
-          // Normalize bodies — real-time events send plain strings; decode if needed.
-          d.entry.request_body = decodeBody(d.entry.request_body) as unknown as number[]
-          d.entry.response_body = decodeBody(d.entry.response_body) as unknown as number[]
-          addHistoryEntry(d.entry)
+          addHistoryEntry(normalizeEntry(d.entry))
           const cur = useProxyStore.getState().status
           setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })
 
@@ -79,12 +75,12 @@ export function App() {
                 url: d.entry.url,
                 method: d.entry.method,
                 headers: d.entry.request_headers ?? {},
-                body: String(d.entry.request_body ?? ''),
+                body: decodeBody(d.entry.request_body),
               }
               const resp = {
                 status: d.entry.response_status ?? 0,
                 headers: d.entry.response_headers ?? {},
-                body: String(d.entry.response_body ?? ''),
+                body: decodeBody(d.entry.response_body),
               }
               for (const bambda of active) {
                 try {

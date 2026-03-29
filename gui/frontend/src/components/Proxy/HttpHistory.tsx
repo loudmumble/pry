@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
-import { Search, Trash2, Send, ArrowUpDown, X as XIcon, ArrowLeftRight, Rows3, Columns3, ExternalLink, Download } from 'lucide-react'
+import { Search, Trash2, Send, ArrowUpDown, X as XIcon, ArrowLeftRight, Rows3, Columns3, ExternalLink, Download, WrapText } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
@@ -203,6 +203,7 @@ export function HttpHistory() {
 const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
   const [activeReqTab, setActiveReqTab] = useState<'raw' | 'inspector'>('raw')
   const [activeRespTab, setActiveRespTab] = useState<'raw' | 'inspector'>('raw')
+  const [wordWrap, setWordWrap] = useState(true)
   const [mimeFilter, setMimeFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
   const [bodySearch, setBodySearch] = useState('')
@@ -547,6 +548,16 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                   <div className="flex-1" />
                   <div className="flex items-center gap-0.5 pr-2">
                     <button
+                      onClick={() => setWordWrap(!wordWrap)}
+                      className={clsx(
+                        'p-1 rounded transition-colors',
+                        wordWrap ? 'text-burp-accent bg-burp-selected' : 'text-burp-text-muted hover:text-burp-text'
+                      )}
+                      title={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
+                    >
+                      <WrapText size={14} />
+                    </button>
+                    <button
                       onClick={() => setDetailLayout('vertical')}
                       className={clsx(
                         'p-1 rounded transition-colors',
@@ -594,6 +605,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                             language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
                             readOnly
                             height="100%"
+                            wordWrap={wordWrap}
                           />
                         ) : (
                           <InspectorView
@@ -630,6 +642,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                             language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
                             readOnly
                             height="100%"
+                            wordWrap={wordWrap}
                           />
                         ) : (
                           <InspectorView

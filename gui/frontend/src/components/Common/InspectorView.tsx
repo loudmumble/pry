@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Search, Copy, ChevronDown, ChevronRight, Eye, EyeOff } from 'lucide-react'
+import { Search, Copy, ChevronDown, ChevronRight, Eye, EyeOff, Filter, X as XIcon } from 'lucide-react'
 import clsx from 'clsx'
 import { useToastStore } from '../../store/toastStore'
 
@@ -158,9 +158,19 @@ function HeaderValueCell({ value }: { value: string }) {
   )
 }
 
+const DEFAULT_HIDDEN_HEADERS = [
+  'accept', 'accept-encoding', 'accept-language', 'connection', 'cache-control',
+  'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'sec-fetch-dest',
+  'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'upgrade-insecure-requests',
+]
+
 export function InspectorView({ method, url, protocol, headers, body, isResponse }: InspectorViewProps) {
   const [showBody, setShowBody] = useState(false)
   const [showNonPrintable, setShowNonPrintable] = useState(false)
+  const [hideHeaders, setHideHeaders] = useState(false)
+  const [hiddenHeaders, setHiddenHeaders] = useState<Set<string>>(new Set(DEFAULT_HIDDEN_HEADERS))
+  const [showHiddenConfig, setShowHiddenConfig] = useState(false)
+  const [newHiddenHeader, setNewHiddenHeader] = useState('')
 
   let parsedHost = ''
   let parsedPath = ''
@@ -174,12 +184,16 @@ export function InspectorView({ method, url, protocol, headers, body, isResponse
     }
   }
 
-  const headerEntries: Array<{ name: string; value: string }> = []
+  const allHeaderEntries: Array<{ name: string; value: string }> = []
   for (const [name, values] of Object.entries(headers)) {
     for (const v of (values || [])) {
-      headerEntries.push({ name, value: v })
+      allHeaderEntries.push({ name, value: v })
     }
   }
+  const headerEntries = hideHeaders
+    ? allHeaderEntries.filter(h => !hiddenHeaders.has(h.name.toLowerCase()))
+    : allHeaderEntries
+  const hiddenCount = allHeaderEntries.length - headerEntries.length
 
   return (
     <div className="h-full overflow-y-auto p-3 space-y-3">
@@ -224,9 +238,72 @@ export function InspectorView({ method, url, protocol, headers, body, isResponse
       )}
 
       <div>
-        <div className="text-[10px] text-burp-text-muted uppercase tracking-wider font-semibold mb-2 border-b border-burp-border pb-1">
-          Headers ({headerEntries.length})
+        <div className="flex items-center gap-2 mb-2 border-b border-burp-border pb-1">
+          <span className="text-[10px] text-burp-text-muted uppercase tracking-wider font-semibold flex-1">
+            Headers ({headerEntries.length}{hiddenCount > 0 ? `, ${hiddenCount} hidden` : ''})
+          </span>
+          <button
+            onClick={() => setHideHeaders(!hideHeaders)}
+            className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded transition-colors ${hideHeaders ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted hover:text-burp-text'}`}
+            title={hideHeaders ? 'Show all headers' : 'Hide specified headers'}
+          >
+            <Filter size={10} />
+            <span>Hide</span>
+          </button>
+          {hideHeaders && (
+            <button
+              onClick={() => setShowHiddenConfig(!showHiddenConfig)}
+              className="text-[10px] text-burp-text-muted hover:text-burp-text px-1 py-0.5 rounded transition-colors"
+              title="Configure hidden headers"
+            >
+              ⚙
+            </button>
+          )}
         </div>
+        {showHiddenConfig && hideHeaders && (
+          <div className="mb-2 p-2 bg-burp-bg border border-burp-border rounded text-xs">
+            <div className="flex items-center gap-1 mb-1.5">
+              <input
+                value={newHiddenHeader}
+                onChange={(e) => setNewHiddenHeader(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newHiddenHeader.trim()) {
+                    setHiddenHeaders(new Set([...hiddenHeaders, newHiddenHeader.trim().toLowerCase()]))
+                    setNewHiddenHeader('')
+                  }
+                }}
+                placeholder="Header name to hide..."
+                className="bg-burp-panel border border-burp-border rounded px-1.5 py-0.5 text-xs text-burp-text outline-none flex-1"
+              />
+              <button
+                onClick={() => {
+                  if (newHiddenHeader.trim()) {
+                    setHiddenHeaders(new Set([...hiddenHeaders, newHiddenHeader.trim().toLowerCase()]))
+                    setNewHiddenHeader('')
+                  }
+                }}
+                className="text-burp-accent hover:text-burp-text-bright px-1"
+              >+</button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {[...hiddenHeaders].sort().map(h => (
+                <span key={h} className="inline-flex items-center gap-0.5 bg-burp-panel border border-burp-border/50 rounded px-1.5 py-0.5 text-[10px] text-burp-text-muted">
+                  {h}
+                  <button
+                    onClick={() => {
+                      const next = new Set(hiddenHeaders)
+                      next.delete(h)
+                      setHiddenHeaders(next)
+                    }}
+                    className="text-burp-method-delete hover:text-red-400 ml-0.5"
+                  >
+                    <XIcon size={8} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
         {headerEntries.length === 0 ? (
           <div className="text-xs text-burp-text-muted py-2">No headers</div>
         ) : (

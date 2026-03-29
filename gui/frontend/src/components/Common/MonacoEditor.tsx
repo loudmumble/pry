@@ -16,6 +16,7 @@ interface Props {
   height?: string
   lineNumbers?: boolean
   minimap?: boolean
+  wordWrap?: boolean
 }
 
 export function MonacoEditor({
@@ -27,6 +28,7 @@ export function MonacoEditor({
   height = '100%',
   lineNumbers = true,
   minimap = false,
+  wordWrap = true,
   onContextMenu,
 }: Props) {
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
@@ -129,7 +131,7 @@ export function MonacoEditor({
         lineNumbers: lineNumbers ? 'on' : 'off',
         minimap: { enabled: minimap },
         scrollBeyondLastLine: false,
-        wordWrap: 'on',
+        wordWrap: wordWrap ? 'on' : 'off',
         automaticLayout: true,
         padding: { top: 8, bottom: 8 },
         renderLineHighlight: 'line',

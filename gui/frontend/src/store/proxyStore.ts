@@ -5,7 +5,7 @@ import { isWailsReady } from './wailsEnv'
 import { decodeBody } from '../utils/decodeBody'
 
 /** Normalize a RequestEntry from the Wails API so bodies are always decoded strings. */
-function normalizeEntry(entry: proxy.RequestEntry): proxy.RequestEntry {
+export function normalizeEntry(entry: proxy.RequestEntry): proxy.RequestEntry {
   entry.request_body = decodeBody(entry.request_body) as unknown as number[]
   entry.response_body = decodeBody(entry.response_body) as unknown as number[]
   return entry
@@ -171,7 +171,7 @@ interface ProxyStore {
 // Pre-fetch fallback; overwritten by fetchStatus() which reads backend-defined defaults
 const defaultStatus = new main.ProxyStatus({
   running: false,
-  port: 8080,
+  port: 8888,
   addr: '127.0.0.1',
   intercept_enabled: false,
   request_count: 0,

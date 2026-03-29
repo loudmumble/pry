@@ -14,6 +14,7 @@ import {
   TestScope,
   GetCACertPEM,
   GetCAFingerprint,
+  ExportCACert,
 } from '../../../wailsjs/go/main/App'
 import { proxy } from '../../../wailsjs/go/models'
 import { Modal } from '../Common/Modal'
@@ -508,14 +509,15 @@ export function ProxyOptions() {
               <Eye size={12} /> View CA Certificate
             </button>
             <button
-              onClick={() => {
-                const blob = new Blob([caPEM], { type: 'text/plain' })
-                const url = URL.createObjectURL(blob)
-                const a = document.createElement('a')
-                a.href = url
-                a.download = 'pry-ca.pem'
-                a.click()
-                URL.revokeObjectURL(url)
+              onClick={async () => {
+                try {
+                  const path = await ExportCACert()
+                  if (path) {
+                    useToastStore.getState().addToast(`CA certificate exported to ${path}`, 'success')
+                  }
+                } catch (e) {
+                  useToastStore.getState().addToast(`Export failed: ${e}`, 'error')
+                }
               }}
               className="burp-btn flex items-center gap-1.5 text-xs py-1"
             >
