@@ -2,7 +2,6 @@ package wordlists
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -68,7 +67,7 @@ func ListWordlists() []WordlistInfo {
 			meta.Description = name
 		}
 
-		data, err := listsFS.ReadFile(filepath.Join("lists", entry.Name()))
+		data, err := listsFS.ReadFile("lists/" + entry.Name())
 		if err != nil {
 			continue
 		}
@@ -87,7 +86,7 @@ func ListWordlists() []WordlistInfo {
 // GetWordlist returns the raw content of a wordlist by name.
 func GetWordlist(name string) (string, error) {
 	filename := name + ".txt"
-	data, err := listsFS.ReadFile(filepath.Join("lists", filename))
+	data, err := listsFS.ReadFile("lists/" + filename)
 	if err != nil {
 		return "", fmt.Errorf("wordlist %q not found", name)
 	}

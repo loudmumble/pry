@@ -184,7 +184,7 @@ interface IntruderStore {
 }
 
 const defaultPayloadSet = (): PayloadSet => ({
-  payloads: 'admin\nroot\ntest\npassword\n123456\nguest',
+  payloads: '',
   type: 'list',
   payloadFile: null,
   numberFrom: 1,
