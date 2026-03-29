@@ -56,6 +56,16 @@ type PayloadCombination struct {
 	Label  string
 }
 
+// RecursiveGrepConfig configures recursive grep payload generation.
+// Each request's response is grepped with the pattern, and the extracted
+// value becomes the payload for the next request. Execution is sequential.
+type RecursiveGrepConfig struct {
+	Pattern      string `json:"pattern"`       // regex with capture group
+	InitialValue string `json:"initial_value"` // seed value for first request (empty string if omitted)
+	MaxRequests  int    `json:"max_requests"`  // maximum number of requests (0 = 100)
+	Group        int    `json:"group"`         // capture group to use (0 = whole match, 1 = first group)
+}
+
 // IntruderConfig configures an intruder attack.
 type IntruderConfig struct {
 	Template     string              `json:"template"`
@@ -71,6 +81,9 @@ type IntruderConfig struct {
 	GrepMatches  []GrepMatch         `json:"grep_matches,omitempty"`
 	GrepExtracts []GrepExtract       `json:"grep_extracts,omitempty"`
 	RequestGroup []string            `json:"request_group,omitempty"`
+
+	// Recursive grep: extract payload from previous response
+	RecursiveGrep *RecursiveGrepConfig `json:"recursive_grep,omitempty"`
 
 	// Resource pool settings
 	RequestDelay    int  `json:"request_delay"`     // milliseconds between requests
@@ -1248,7 +1261,148 @@ func streamFilePayloads(path string) ([]string, error) {
 	return lines, sc.Err()
 }
 
+// runRecursiveGrep executes a sequential intruder attack where each payload
+// is extracted from the previous response using a regex pattern. This mirrors
+// Burp Suite's Recursive Grep payload type.
+func runRecursiveGrep(ctx context.Context, cfg IntruderConfig, resultCh chan<- IntruderResult) error {
+	positions := ExtractPositions(cfg.Template)
+	if len(positions) == 0 {
+		close(resultCh)
+		return fmt.Errorf("no §marker§ positions found in template")
+	}
+
+	rgCfg := cfg.RecursiveGrep
+	re, err := regexp.Compile(rgCfg.Pattern)
+	if err != nil {
+		close(resultCh)
+		return fmt.Errorf("invalid recursive grep pattern: %w", err)
+	}
+
+	maxReqs := rgCfg.MaxRequests
+	if maxReqs <= 0 {
+		maxReqs = 100
+	}
+
+	requestTimeout := 15
+	if cfg.Timeout > 0 {
+		requestTimeout = cfg.Timeout / 1000
+		if requestTimeout < 1 {
+			requestTimeout = 1
+		}
+	}
+
+	currentPayload := rgCfg.InitialValue
+	group := rgCfg.Group
+	if group < 0 {
+		group = 0
+	}
+
+	for i := 0; i < maxReqs; i++ {
+		select {
+		case <-ctx.Done():
+			close(resultCh)
+			return ctx.Err()
+		default:
+		}
+
+		if cfg.RequestDelay > 0 && i > 0 {
+			delay := time.Duration(cfg.RequestDelay) * time.Millisecond
+			if cfg.RandomJitter {
+				jitter := rand.Int63n(int64(cfg.RequestDelay))
+				delay += time.Duration(jitter) * time.Millisecond
+			}
+			time.Sleep(delay)
+		}
+
+		processedPayload := currentPayload
+		if cfg.Processor != nil {
+			processed, ok := cfg.Processor.Process(currentPayload)
+			if !ok {
+				break
+			}
+			processedPayload = processed
+		}
+
+		values := make([]string, len(positions))
+		for j := range values {
+			values[j] = processedPayload
+		}
+
+		filled := FillTemplate(cfg.Template, positions, values)
+		method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
+
+		for k, v := range cfg.CustomHeaders {
+			headers[k] = v
+		}
+
+		start := time.Now()
+		resp, err := Repeat(RepeatRequest{
+			Method:          method,
+			URL:             urlStr,
+			Headers:         headers,
+			Body:            body,
+			Timeout:         requestTimeout,
+			FollowRedirects: cfg.FollowRedirects,
+			MaxRedirects:    cfg.MaxRedirects,
+		})
+		duration := time.Since(start).Milliseconds()
+
+		result := IntruderResult{
+			ID:       i + 1,
+			Payload:  currentPayload,
+			Duration: duration,
+			Request:  filled,
+		}
+
+		if err != nil {
+			result.Error = err.Error()
+			select {
+			case resultCh <- result:
+			case <-ctx.Done():
+			}
+			break
+		}
+
+		result.Status = resp.Status
+		result.Length = resp.Size
+		result.Response = resp.Body
+
+		if len(cfg.GrepMatches) > 0 {
+			result.GrepMatchResults = applyGrepMatches(resp.Body, cfg.GrepMatches)
+		}
+		if len(cfg.GrepExtracts) > 0 {
+			result.Extracts = applyGrepExtracts(resp.Body, cfg.GrepExtracts)
+		}
+
+		select {
+		case resultCh <- result:
+		case <-ctx.Done():
+			close(resultCh)
+			return ctx.Err()
+		}
+
+		matches := re.FindStringSubmatch(resp.Body)
+		if group >= len(matches) {
+			break
+		}
+		nextPayload := matches[group]
+		if nextPayload == "" || nextPayload == currentPayload {
+			break
+		}
+		currentPayload = nextPayload
+	}
+
+	close(resultCh)
+	return nil
+}
+
 func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- IntruderResult) error {
+	// Recursive grep mode: sequential requests where each payload comes from
+	// the previous response. Dispatch before normal combination-based logic.
+	if cfg.RecursiveGrep != nil && cfg.RecursiveGrep.Pattern != "" {
+		return runRecursiveGrep(ctx, cfg, resultCh)
+	}
+
 	positions := ExtractPositions(cfg.Template)
 	if len(positions) == 0 {
 		return fmt.Errorf("no §marker§ positions found in template")

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -631,5 +632,140 @@ func TestApplyGrepExtractsGroupOutOfRange(t *testing.T) {
 	results := applyGrepExtracts("num 42", extracts)
 	if results["oob"] != "" {
 		t.Errorf("expected empty for out-of-range group, got %q", results["oob"])
+	}
+}
+
+// --- Recursive Grep Tests ---
+
+func TestRecursiveGrepConfigStruct(t *testing.T) {
+	cfg := RecursiveGrepConfig{
+		Pattern:      `token=([a-f0-9]+)`,
+		InitialValue: "seed",
+		MaxRequests:  50,
+		Group:        1,
+	}
+	if cfg.Pattern != `token=([a-f0-9]+)` {
+		t.Errorf("unexpected pattern: %s", cfg.Pattern)
+	}
+	if cfg.InitialValue != "seed" {
+		t.Errorf("unexpected initial value: %s", cfg.InitialValue)
+	}
+	if cfg.MaxRequests != 50 {
+		t.Errorf("unexpected max requests: %d", cfg.MaxRequests)
+	}
+	if cfg.Group != 1 {
+		t.Errorf("unexpected group: %d", cfg.Group)
+	}
+}
+
+func TestRecursiveGrepInIntruderConfig(t *testing.T) {
+	cfg := IntruderConfig{
+		Template:   "GET /page?token=§tok§ HTTP/1.1\nHost: example.com",
+		AttackType: AttackSniper,
+		RecursiveGrep: &RecursiveGrepConfig{
+			Pattern:      `next=([a-z]+)`,
+			InitialValue: "start",
+			MaxRequests:  10,
+			Group:        1,
+		},
+	}
+	if cfg.RecursiveGrep == nil {
+		t.Fatal("RecursiveGrep should not be nil")
+	}
+	if cfg.RecursiveGrep.Pattern != `next=([a-z]+)` {
+		t.Errorf("unexpected pattern: %s", cfg.RecursiveGrep.Pattern)
+	}
+}
+
+func TestRecursiveGrepInvalidPattern(t *testing.T) {
+	cfg := IntruderConfig{
+		Template:   "GET /page?token=§tok§ HTTP/1.1\nHost: example.com",
+		AttackType: AttackSniper,
+		RecursiveGrep: &RecursiveGrepConfig{
+			Pattern:     "[invalid",
+			MaxRequests: 5,
+			Group:       1,
+		},
+	}
+	resultCh := make(chan IntruderResult, 10)
+	err := RunIntruder(context.Background(), cfg, resultCh)
+	if err == nil {
+		t.Error("expected error for invalid regex")
+	}
+}
+
+func TestRecursiveGrepNoPositions(t *testing.T) {
+	cfg := IntruderConfig{
+		Template:   "GET /page HTTP/1.1\nHost: example.com",
+		AttackType: AttackSniper,
+		RecursiveGrep: &RecursiveGrepConfig{
+			Pattern:     `token=(\w+)`,
+			MaxRequests: 5,
+			Group:       1,
+		},
+	}
+	resultCh := make(chan IntruderResult, 10)
+	err := RunIntruder(context.Background(), cfg, resultCh)
+	if err == nil {
+		t.Error("expected error for no positions")
+	}
+}
+
+func TestRecursiveGrepDefaultMaxRequests(t *testing.T) {
+	cfg := RecursiveGrepConfig{
+		Pattern: `(\w+)`,
+		Group:   1,
+	}
+	if cfg.MaxRequests != 0 {
+		t.Errorf("expected 0 (will default to 100 at runtime), got %d", cfg.MaxRequests)
+	}
+}
+
+func TestRecursiveGrepSkipOnNilConfig(t *testing.T) {
+	// Verify RunIntruder falls through to normal path when RecursiveGrep is nil
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := IntruderConfig{
+		Template:   "GET /path?q=§test§ HTTP/1.1\nHost: localhost:1",
+		Payloads:   []string{"a"},
+		AttackType: AttackSniper,
+		Timeout:    1000,
+	}
+	resultCh := make(chan IntruderResult, 10)
+	// This will fail to connect but proves the normal path runs (not recursive grep)
+	_ = RunIntruder(ctx, cfg, resultCh)
+	// Just verify we got a result (with an error from connection failure)
+	select {
+	case r := <-resultCh:
+		if r.Payload != "a" {
+			t.Errorf("expected payload 'a', got %q", r.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("timed out waiting for result")
+	}
+}
+
+func TestRecursiveGrepEmptyPatternFallsThrough(t *testing.T) {
+	// An empty pattern should NOT trigger recursive grep mode
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := IntruderConfig{
+		Template:   "GET /path?q=§test§ HTTP/1.1\nHost: localhost:1",
+		Payloads:   []string{"b"},
+		AttackType: AttackSniper,
+		Timeout:    1000,
+		RecursiveGrep: &RecursiveGrepConfig{
+			Pattern: "", // empty = should fall through
+		},
+	}
+	resultCh := make(chan IntruderResult, 10)
+	_ = RunIntruder(ctx, cfg, resultCh)
+	select {
+	case r := <-resultCh:
+		if r.Payload != "b" {
+			t.Errorf("expected payload 'b', got %q", r.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("timed out waiting for result")
 	}
 }

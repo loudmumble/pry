@@ -812,8 +812,21 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       Object.assign(cfg, { scheme: state.scheme })
     }
 
+    // Wire recursive grep: pass pattern to backend for sequential extraction
+    const rgSet = state.payloadSets.find(ps => ps.type === 'recursive_grep')
+    if (rgSet && rgSet.recursiveGrepPattern.trim()) {
+      Object.assign(cfg, {
+        recursive_grep: {
+          pattern: rgSet.recursiveGrepPattern.trim(),
+          initial_value: '',
+          max_requests: 100,
+          group: 1,
+        },
+      })
+    }
+
     try {
-      set({ isRunning: true, results: [], progress: 0, total: totalPayloads, error: null, activeTab: 'results' })
+      set({ isRunning: true, results: [], progress: 0, total: totalPayloads || 100, error: null, activeTab: 'results' })
       const attackId = await StartIntruderAttack(cfg)
       set({ attackId })
     } catch (e) {

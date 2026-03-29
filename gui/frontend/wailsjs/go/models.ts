@@ -392,6 +392,24 @@ export namespace proxy {
 	        this.is_regex = source["is_regex"];
 	    }
 	}
+	export class RecursiveGrepConfig {
+	    pattern: string;
+	    initial_value: string;
+	    max_requests: number;
+	    group: number;
+
+	    static createFrom(source: any = {}) {
+	        return new RecursiveGrepConfig(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pattern = source["pattern"];
+	        this.initial_value = source["initial_value"];
+	        this.max_requests = source["max_requests"];
+	        this.group = source["group"];
+	    }
+	}
 	export class IntruderConfig {
 	    template: string;
 	    payloads: string[];
@@ -405,6 +423,7 @@ export namespace proxy {
 	    grep_matches?: GrepMatch[];
 	    grep_extracts?: any[];
 	    request_group?: string[];
+	    recursive_grep?: RecursiveGrepConfig;
 	    request_delay?: number;
 	    delay_increment?: number;
 	    random_jitter?: boolean;
@@ -430,6 +449,7 @@ export namespace proxy {
 	        this.grep_matches = source["grep_matches"];
 	        this.grep_extracts = source["grep_extracts"];
 	        this.request_group = source["request_group"];
+	        this.recursive_grep = source["recursive_grep"];
 	        this.request_delay = source["request_delay"];
 	        this.delay_increment = source["delay_increment"];
 	        this.random_jitter = source["random_jitter"];
