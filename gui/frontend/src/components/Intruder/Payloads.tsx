@@ -1,7 +1,6 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { createPortal } from 'react-dom'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
-import { ChevronDown, BookOpen, Loader2, Plus, X } from 'lucide-react'
+import { BookOpen, Plus, X } from 'lucide-react'
 import { useIntruderStore, type ProcessingRuleConfig, type GrepExtractConfig, type IteratorPosition } from '../../store/intruderStore'
 import { GetWordlists, GetWordlistContent } from '../../../wailsjs/go/main/App'
 import { isWailsReady } from '../../store/wailsEnv'
@@ -20,17 +19,28 @@ interface GroupedWordlists {
 // Module-level cache so wordlists survive component remounts
 let cachedWordlists: WordlistInfo[] | null = null
 
-function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void }) {
-  const [wordlists, setWordlists] = useState<WordlistInfo[]>([])
-  const [isOpen, setIsOpen] = useState(false)
-  const [loading, setLoading] = useState<string | null>(null)
-  const [hoveredItem, setHoveredItem] = useState<WordlistInfo | null>(null)
-  const dropdownRef = useRef<HTMLDivElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number } | null>(null)
+// ─── Payload List Section (Simple List type) ────────────────────────────
+// Two-panel layout: predefined wordlists on the left, loaded payloads on the right.
 
+function PayloadListSection({
+  activeSet, updateActive, manualPayload, setManualPayload,
+  listSearch, setListSearch, selectedPayloadIndices, setSelectedPayloadIndices,
+}: {
+  activeSet: ReturnType<typeof useIntruderStore.getState>['payloadSets'][0]
+  updateActive: (u: Partial<typeof activeSet>) => void
+  manualPayload: string
+  setManualPayload: (v: string) => void
+  listSearch: string
+  setListSearch: (v: string) => void
+  selectedPayloadIndices: Set<number>
+  setSelectedPayloadIndices: (v: Set<number>) => void
+}) {
+  const [wordlists, setWordlists] = useState<WordlistInfo[]>([])
+  const [loadedName, setLoadedName] = useState<string | null>(null)
+  const [loadingName, setLoadingName] = useState<string | null>(null)
+
+  // Load available wordlists once
   useEffect(() => {
-    // Use cached data immediately if available (survives remounts)
     if (cachedWordlists && cachedWordlists.length > 0) {
       setWordlists(cachedWordlists)
       return
@@ -53,132 +63,238 @@ function WordlistDropdown({ onSelect }: { onSelect: (content: string) => void })
         })).filter(w => w.name !== '')
         cachedWordlists = mapped
         setWordlists(mapped)
-      }).catch((err) => {
-        console.error('[pry] GetWordlists failed:', err)
-      })
+      }).catch((err) => console.error('[pry] GetWordlists failed:', err))
     }
     load()
     return () => { cancelled = true }
   }, [])
 
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setIsOpen(false)
-      }
-    }
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside)
-      return () => document.removeEventListener('mousedown', handleClickOutside)
-    }
-  }, [isOpen])
-
-  const handleSelect = useCallback(async (name: string) => {
+  const handleLoadWordlist = useCallback(async (name: string) => {
     if (!isWailsReady() || !name) return
-    setLoading(name)
+    setLoadingName(name)
     try {
       const content = await GetWordlistContent(name)
-      if (typeof content !== 'string' || !content) {
-        console.error('[pry] GetWordlistContent returned non-string or empty for', name, content)
-        return
-      }
-      const lines = content
-        .split('\n')
-        .map((l: string) => l.trim())
-        .filter((l: string) => l && !l.startsWith('#'))
-        .join('\n')
+      if (typeof content !== 'string' || !content) return
+      const lines = content.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).join('\n')
       if (lines) {
-        onSelect(lines)
+        updateActive({ payloads: lines })
+        setLoadedName(name)
       }
-      setIsOpen(false)
     } catch (err) {
-      console.error('[pry] GetWordlistContent failed for', name, err)
+      console.error('[pry] GetWordlistContent failed:', name, err)
     } finally {
-      setLoading(null)
+      setLoadingName(null)
     }
-  }, [onSelect])
+  }, [updateActive])
+
+  const handleAppendWordlist = useCallback(async (name: string) => {
+    if (!isWailsReady() || !name) return
+    setLoadingName(name)
+    try {
+      const content = await GetWordlistContent(name)
+      if (typeof content !== 'string' || !content) return
+      const lines = content.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).join('\n')
+      if (lines) {
+        const existing = activeSet.payloads.trim()
+        updateActive({ payloads: existing ? existing + '\n' + lines : lines })
+        setLoadedName(name)
+      }
+    } catch (err) {
+      console.error('[pry] GetWordlistContent failed:', name, err)
+    } finally {
+      setLoadingName(null)
+    }
+  }, [activeSet.payloads, updateActive])
+
+  const allLines = activeSet.payloads.split('\n').filter(Boolean)
+  const filtered = listSearch ? allLines.filter(p => p.toLowerCase().includes(listSearch.toLowerCase())) : allLines
 
   const grouped: GroupedWordlists = {}
   for (const wl of wordlists) {
     if (!grouped[wl.category]) grouped[wl.category] = []
     grouped[wl.category].push(wl)
   }
-
   const categoryOrder = ['Injection', 'Discovery', 'Credentials', 'AI Security', 'Other']
 
   return (
-    <div ref={dropdownRef}>
-      <button
-        ref={buttonRef}
-        onClick={() => {
-          if (!isOpen && buttonRef.current) {
-            const r = buttonRef.current.getBoundingClientRect()
-            setDropdownPos({ top: r.bottom + 4, left: r.left })
-          }
-          setIsOpen(!isOpen)
-        }}
-        className="burp-btn text-xs py-1 flex items-center gap-1.5"
-        disabled={wordlists.length === 0}
-      >
-        <BookOpen size={12} />
-        Load Wordlist
-        <ChevronDown size={11} className={clsx('transition-transform', isOpen && 'rotate-180')} />
-      </button>
-
-      {isOpen && wordlists.length > 0 && dropdownPos && createPortal(
-        <div
-          style={{ position: 'fixed', top: dropdownPos.top, left: dropdownPos.left, zIndex: 9999 }}
-          className="w-80 max-h-96 overflow-y-auto bg-burp-panel border border-burp-border rounded-md shadow-xl"
-          ref={(el) => {
-            if (el) {
-              const handleOutside = (e: MouseEvent) => {
-                if (!el.contains(e.target as Node) && !buttonRef.current?.contains(e.target as Node)) {
-                  setIsOpen(false)
-                }
-              }
-              document.addEventListener('mousedown', handleOutside, { once: true })
-            }
-          }}
-        >
-          {categoryOrder
-            .filter((cat) => grouped[cat])
-            .map((category) => (
+    <div className="flex gap-3" style={{ minHeight: 360 }}>
+      {/* ─── Left Panel: Predefined Wordlists ─── */}
+      <div className="w-64 shrink-0 flex flex-col border border-burp-border rounded overflow-hidden">
+        <div className="bg-burp-sidebar px-2 py-1.5 text-xs font-semibold text-burp-text-bright border-b border-burp-border flex items-center gap-1.5">
+          <BookOpen size={12} />
+          Predefined Wordlists
+          <span className="text-burp-text-muted font-normal ml-auto">{wordlists.length}</span>
+        </div>
+        <div className="flex-1 overflow-y-auto bg-burp-bg">
+          {wordlists.length === 0 ? (
+            <div className="px-3 py-6 text-xs text-burp-text-muted text-center">Loading wordlists...</div>
+          ) : (
+            categoryOrder.filter(cat => grouped[cat]).map(category => (
               <div key={category}>
-                <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-burp-accent bg-burp-bg/50 border-b border-burp-border sticky top-0">
+                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-burp-accent bg-burp-sidebar/80 border-b border-burp-border/50 sticky top-0">
                   {category}
                 </div>
-                {grouped[category].map((wl) => (
-                  <button
+                {grouped[category].map(wl => (
+                  <div
                     key={wl.name}
-                    onClick={() => handleSelect(wl.name)}
-                    onMouseEnter={() => setHoveredItem(wl)}
-                    onMouseLeave={() => setHoveredItem(null)}
-                    disabled={loading !== null}
                     className={clsx(
-                      'w-full text-left px-3 py-2 text-xs border-b border-burp-border/30 transition-colors',
-                      'hover:bg-burp-selected/70',
-                      loading === wl.name && 'opacity-60'
+                      'px-2 py-1.5 border-b border-burp-border/20 hover:bg-burp-selected/50 cursor-pointer group',
+                      loadedName === wl.name && 'bg-burp-accent/10 border-l-2 border-l-burp-accent'
                     )}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-burp-text-bright font-medium">{wl.name}</span>
-                      <span className="flex items-center gap-1.5">
-                        {loading === wl.name && <Loader2 size={10} className="animate-spin" />}
-                        <span className="text-burp-text-muted text-[10px]">{wl.count} entries</span>
-                      </span>
+                      <span className="text-xs text-burp-text-bright font-medium truncate">{wl.name}</span>
+                      <span className="text-[10px] text-burp-text-muted shrink-0 ml-1">{wl.count}</span>
                     </div>
-                    {hoveredItem?.name === wl.name && (
-                      <div className="text-[10px] text-burp-text-muted mt-0.5 leading-tight">
-                        {wl.description}
-                      </div>
-                    )}
-                  </button>
+                    <div className="text-[10px] text-burp-text-muted truncate">{wl.description}</div>
+                    <div className="flex gap-1 mt-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button
+                        onClick={() => handleLoadWordlist(wl.name)}
+                        disabled={loadingName !== null}
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-burp-accent/20 text-burp-accent hover:bg-burp-accent/30"
+                      >
+                        {loadingName === wl.name ? 'Loading...' : 'Load'}
+                      </button>
+                      <button
+                        onClick={() => handleAppendWordlist(wl.name)}
+                        disabled={loadingName !== null}
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-burp-border/50 text-burp-text-muted hover:text-burp-text hover:bg-burp-border"
+                      >
+                        Append
+                      </button>
+                    </div>
+                  </div>
                 ))}
               </div>
-            ))}
-        </div>,
-        document.body
-      )}
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* ─── Right Panel: Current Payload List ─── */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-burp-text-bright">Payload List</h3>
+            {loadedName && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-burp-accent/15 text-burp-accent font-mono">
+                {loadedName}
+              </span>
+            )}
+          </div>
+          <span className="text-xs text-burp-text-muted">{allLines.length} items{listSearch ? ` (${filtered.length} shown)` : ''}</span>
+        </div>
+
+        {/* Action bar */}
+        <div className="flex gap-1 mb-1.5 flex-wrap">
+          <button onClick={async () => {
+            try {
+              const text = await navigator.clipboard.readText()
+              if (text.trim()) {
+                const existing = activeSet.payloads.trim()
+                updateActive({ payloads: existing ? existing + '\n' + text.trim() : text.trim() })
+              }
+            } catch { /* noop */ }
+          }} className="burp-btn text-[10px] py-0.5">Paste</button>
+          <button onClick={() => {
+            const unique = [...new Set(allLines)]
+            updateActive({ payloads: unique.join('\n') })
+          }} className="burp-btn text-[10px] py-0.5">Dedupe ({allLines.length - new Set(allLines).size})</button>
+          <button onClick={() => updateActive({ payloads: [...allLines].sort().join('\n') })} className="burp-btn text-[10px] py-0.5">Sort A-Z</button>
+          <button onClick={() => updateActive({ payloads: [...allLines].sort(() => Math.random() - 0.5).join('\n') })} className="burp-btn text-[10px] py-0.5">Shuffle</button>
+          <button onClick={() => { updateActive({ payloads: '' }); setLoadedName(null) }} className="burp-btn text-[10px] py-0.5 text-red-400 hover:text-red-300">Clear</button>
+        </div>
+
+        {/* Add + Search */}
+        <div className="flex gap-1.5 mb-1.5">
+          <input
+            value={manualPayload}
+            onChange={(e) => setManualPayload(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && manualPayload.trim()) {
+                const existing = activeSet.payloads.trim()
+                updateActive({ payloads: existing ? existing + '\n' + manualPayload.trim() : manualPayload.trim() })
+                setManualPayload('')
+              }
+            }}
+            placeholder="Add payload (Enter to add)..."
+            className="burp-input flex-1 text-xs font-mono"
+          />
+          <input
+            value={listSearch}
+            onChange={(e) => setListSearch(e.target.value)}
+            placeholder="Search..."
+            className="burp-input w-32 text-xs"
+          />
+        </div>
+
+        {/* Payload table */}
+        <div className="border border-burp-border rounded flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="bg-burp-sidebar px-2 py-0.5 text-[9px] text-burp-text-muted flex items-center gap-3 shrink-0">
+            <span>{allLines.length} total</span>
+            <span>{new Set(allLines).size} unique</span>
+            {selectedPayloadIndices.size > 0 && (
+              <>
+                <span className="text-burp-accent">{selectedPayloadIndices.size} selected</span>
+                <button onClick={() => {
+                  const remaining = allLines.filter((_, i) => !selectedPayloadIndices.has(i))
+                  updateActive({ payloads: remaining.join('\n') })
+                  setSelectedPayloadIndices(new Set())
+                }} className="text-red-400 hover:text-red-300">Delete selected</button>
+                <button onClick={() => setSelectedPayloadIndices(new Set())} className="text-burp-text-muted hover:text-burp-text">Deselect</button>
+              </>
+            )}
+            <button onClick={() => setSelectedPayloadIndices(new Set(allLines.map((_, i) => i)))} className="ml-auto text-burp-text-muted hover:text-burp-text">Select all</button>
+          </div>
+          <div className="flex-1 overflow-y-auto bg-burp-bg">
+            {filtered.length === 0 ? (
+              <div className="px-3 py-8 text-xs text-burp-text-muted text-center">
+                {allLines.length === 0 ? 'Select a wordlist from the left panel, paste from clipboard, or type below to add payloads.' : 'No matches for search.'}
+              </div>
+            ) : (
+              <table className="w-full text-[11px] border-collapse">
+                <tbody>
+                  {filtered.map((p, fi) => {
+                    const realIdx = listSearch ? allLines.indexOf(p) : fi
+                    const isSelected = selectedPayloadIndices.has(realIdx)
+                    return (
+                      <tr key={fi} className={clsx('border-b border-burp-border/10 hover:bg-burp-selected/40 group', isSelected && 'bg-burp-accent/10')}>
+                        <td className="w-7 px-1 py-px text-center">
+                          <input type="checkbox" checked={isSelected} onChange={() => {
+                            const next = new Set(selectedPayloadIndices)
+                            isSelected ? next.delete(realIdx) : next.add(realIdx)
+                            setSelectedPayloadIndices(next)
+                          }} className="accent-burp-accent w-3 h-3" />
+                        </td>
+                        <td className="px-1 py-px text-burp-text-muted font-mono w-10 text-right text-[10px]">{realIdx + 1}</td>
+                        <td className="px-2 py-px font-mono text-burp-text">{p}</td>
+                        <td className="w-12 px-1 py-px text-right opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button onClick={() => {
+                            if (realIdx > 0) {
+                              const arr = [...allLines]; [arr[realIdx - 1], arr[realIdx]] = [arr[realIdx], arr[realIdx - 1]]
+                              updateActive({ payloads: arr.join('\n') })
+                            }
+                          }} className="text-burp-text-muted hover:text-burp-text text-[9px] px-0.5" title="Move up">▲</button>
+                          <button onClick={() => {
+                            if (realIdx < allLines.length - 1) {
+                              const arr = [...allLines]; [arr[realIdx], arr[realIdx + 1]] = [arr[realIdx + 1], arr[realIdx]]
+                              updateActive({ payloads: arr.join('\n') })
+                            }
+                          }} className="text-burp-text-muted hover:text-burp-text text-[9px] px-0.5" title="Move down">▼</button>
+                          <button onClick={() => {
+                            const arr = [...allLines]; arr.splice(realIdx, 1)
+                            updateActive({ payloads: arr.join('\n') })
+                          }} className="text-burp-text-muted hover:text-red-400 text-[9px] px-0.5" title="Remove">×</button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -471,144 +587,16 @@ export function Payloads() {
       </section>
 
       <section>
-        {activeSet.type === 'list' && (() => {
-          const allLines = activeSet.payloads.split('\n').filter(Boolean)
-          const filtered = listSearch ? allLines.filter(p => p.toLowerCase().includes(listSearch.toLowerCase())) : allLines
-          return (
-          <div className="flex flex-col h-full min-h-0">
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="text-sm font-semibold text-burp-text-bright">Payload List</h3>
-              <span className="text-xs text-burp-text-muted">{allLines.length} items{listSearch ? ` (${filtered.length} shown)` : ''}</span>
-            </div>
-            <div className="flex gap-1 mb-1.5 flex-wrap">
-              <WordlistDropdown onSelect={(content) => {
-                const existing = activeSet.payloads.trim()
-                updateActive({ payloads: existing ? existing + '\n' + content : content })
-              }} />
-              <button onClick={async () => {
-                try {
-                  const w = window as unknown as { go: { main: { App: { SelectPayloadFile: () => Promise<{ path: string; line_count: number; size_bytes: number; preview: string[] }> } } } }
-                  const info = await w.go.main.App.SelectPayloadFile()
-                  if (info?.path) updateActive({ type: 'runtime_file', payloadFile: info })
-                } catch { /* noop */ }
-              }} className="burp-btn text-[10px] py-0.5">Stream File</button>
-              <button onClick={async () => {
-                try {
-                  const text = await navigator.clipboard.readText()
-                  if (text.trim()) {
-                    const existing = activeSet.payloads.trim()
-                    updateActive({ payloads: existing ? existing + '\n' + text.trim() : text.trim() })
-                  }
-                } catch { /* noop */ }
-              }} className="burp-btn text-[10px] py-0.5">Paste</button>
-              <button onClick={() => {
-                const unique = [...new Set(allLines)]
-                updateActive({ payloads: unique.join('\n') })
-              }} className="burp-btn text-[10px] py-0.5">Dedupe ({allLines.length - new Set(allLines).size})</button>
-              <button onClick={() => {
-                const sorted = [...allLines].sort()
-                updateActive({ payloads: sorted.join('\n') })
-              }} className="burp-btn text-[10px] py-0.5">Sort A→Z</button>
-              <button onClick={() => {
-                const shuffled = [...allLines].sort(() => Math.random() - 0.5)
-                updateActive({ payloads: shuffled.join('\n') })
-              }} className="burp-btn text-[10px] py-0.5">Shuffle</button>
-              <button onClick={() => updateActive({ payloads: '' })} className="burp-btn text-[10px] py-0.5 text-red-400 hover:text-red-300">Clear</button>
-            </div>
-            <div className="flex gap-1.5 mb-1.5">
-              <input
-                value={manualPayload}
-                onChange={(e) => setManualPayload(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && manualPayload.trim()) {
-                    const existing = activeSet.payloads.trim()
-                    updateActive({ payloads: existing ? existing + '\n' + manualPayload.trim() : manualPayload.trim() })
-                    setManualPayload('')
-                  }
-                }}
-                placeholder="Add payload (Enter to add)..."
-                className="burp-input flex-1 text-xs font-mono"
-              />
-              <input
-                value={listSearch}
-                onChange={(e) => setListSearch(e.target.value)}
-                placeholder="🔍 Search list..."
-                className="burp-input w-36 text-xs"
-              />
-            </div>
-            <div className="border border-burp-border rounded flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="bg-burp-sidebar px-2 py-0.5 text-[9px] text-burp-text-muted flex items-center gap-3 shrink-0">
-                <span>{allLines.length} total</span>
-                <span>{new Set(allLines).size} unique</span>
-                {selectedPayloadIndices.size > 0 && (
-                  <>
-                    <span className="text-burp-accent">{selectedPayloadIndices.size} selected</span>
-                    <button onClick={() => {
-                      const remaining = allLines.filter((_, i) => !selectedPayloadIndices.has(i))
-                      updateActive({ payloads: remaining.join('\n') })
-                      setSelectedPayloadIndices(new Set())
-                    }} className="text-red-400 hover:text-red-300">Delete selected</button>
-                    <button onClick={() => setSelectedPayloadIndices(new Set())} className="text-burp-text-muted hover:text-burp-text">Deselect</button>
-                  </>
-                )}
-                <button onClick={() => setSelectedPayloadIndices(new Set(allLines.map((_, i) => i)))} className="ml-auto text-burp-text-muted hover:text-burp-text">Select all</button>
-              </div>
-              <div className="flex-1 overflow-y-auto bg-burp-bg">
-                {filtered.length === 0 ? (
-                  <div className="px-3 py-8 text-xs text-burp-text-muted text-center">
-                    {allLines.length === 0 ? 'Empty. Add payloads, load a wordlist, or paste from clipboard.' : 'No matches for search.'}
-                  </div>
-                ) : (
-                  <table className="w-full text-[11px] border-collapse">
-                    <tbody>
-                      {filtered.map((p, fi) => {
-                        const realIdx = listSearch ? allLines.indexOf(p) : fi
-                        const isSelected = selectedPayloadIndices.has(realIdx)
-                        return (
-                          <tr key={fi} className={clsx('border-b border-burp-border/10 hover:bg-burp-selected/40 group', isSelected && 'bg-burp-accent/10')}>
-                            <td className="w-7 px-1 py-px text-center">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => {
-                                  const next = new Set(selectedPayloadIndices)
-                                  isSelected ? next.delete(realIdx) : next.add(realIdx)
-                                  setSelectedPayloadIndices(next)
-                                }}
-                                className="accent-burp-accent w-3 h-3"
-                              />
-                            </td>
-                            <td className="px-1 py-px text-burp-text-muted font-mono w-10 text-right text-[10px]">{realIdx + 1}</td>
-                            <td className="px-2 py-px font-mono text-burp-text">{p}</td>
-                            <td className="w-12 px-1 py-px text-right opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button onClick={() => {
-                                if (realIdx > 0) {
-                                  const arr = [...allLines]; [arr[realIdx - 1], arr[realIdx]] = [arr[realIdx], arr[realIdx - 1]]
-                                  updateActive({ payloads: arr.join('\n') })
-                                }
-                              }} className="text-burp-text-muted hover:text-burp-text text-[9px] px-0.5" title="Move up">▲</button>
-                              <button onClick={() => {
-                                if (realIdx < allLines.length - 1) {
-                                  const arr = [...allLines]; [arr[realIdx], arr[realIdx + 1]] = [arr[realIdx + 1], arr[realIdx]]
-                                  updateActive({ payloads: arr.join('\n') })
-                                }
-                              }} className="text-burp-text-muted hover:text-burp-text text-[9px] px-0.5" title="Move down">▼</button>
-                              <button onClick={() => {
-                                const arr = [...allLines]; arr.splice(realIdx, 1)
-                                updateActive({ payloads: arr.join('\n') })
-                              }} className="text-burp-text-muted hover:text-red-400 text-[9px] px-0.5" title="Remove">×</button>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-          </div>
-          )
-        })()}
+        {activeSet.type === 'list' && <PayloadListSection
+          activeSet={activeSet}
+          updateActive={updateActive}
+          manualPayload={manualPayload}
+          setManualPayload={setManualPayload}
+          listSearch={listSearch}
+          setListSearch={setListSearch}
+          selectedPayloadIndices={selectedPayloadIndices}
+          setSelectedPayloadIndices={setSelectedPayloadIndices}
+        />}
 
         {activeSet.type === 'numbers' && (
           <div>
