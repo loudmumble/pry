@@ -506,6 +506,17 @@ func (p *Proxy) Status() map[string]interface{} {
 	}
 }
 
+// headersWithHost returns a copy of the header map with the Host header injected.
+// Go's http.ReadRequest moves Host from the header map to req.Host, but consumers
+// (e.g. the frontend raw request display / intruder template) need it in the map.
+func headersWithHost(h http.Header, host string) map[string][]string {
+	out := h.Clone()
+	if host != "" && len(out["Host"]) == 0 {
+		out.Set("Host", host)
+	}
+	return out
+}
+
 func (p *Proxy) serve() {
 	for {
 		conn, err := p.listener.Accept()
@@ -743,7 +754,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			Host:           hostOnly,
 			Path:           req.URL.Path,
 			Protocol:       "https",
-			RequestHeaders: req.Header,
+			RequestHeaders: headersWithHost(req.Header, hostOnly),
 			RequestBody:    reqBody,
 			Timestamp:      time.Now(),
 		}
@@ -892,7 +903,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		Host:           req.Host,
 		Path:           req.URL.Path,
 		Protocol:       "http",
-		RequestHeaders: req.Header,
+		RequestHeaders: headersWithHost(req.Header, req.Host),
 		RequestBody:    reqBody,
 		Timestamp:      time.Now(),
 	}
@@ -1121,7 +1132,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				Host:           host,
 				Path:           req.URL.Path,
 				Protocol:       "h2",
-				RequestHeaders: req.Header,
+				RequestHeaders: headersWithHost(req.Header, host),
 				RequestBody:    reqBody,
 				Timestamp:      time.Now(),
 			}
