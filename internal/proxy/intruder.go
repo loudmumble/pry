@@ -1352,6 +1352,14 @@ func runRecursiveGrep(ctx context.Context, cfg IntruderConfig, resultCh chan<- I
 		filled := FillTemplate(cfg.Template, positions, values)
 		method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
 
+		// Target host override (same as main attack path)
+		if cfg.TargetHost != "" {
+			if u, err := url.Parse(urlStr); err == nil {
+				u.Host = cfg.TargetHost
+				urlStr = u.String()
+			}
+		}
+
 		for k, v := range cfg.CustomHeaders {
 			headers[k] = v
 		}

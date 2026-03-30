@@ -337,8 +337,8 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
 
   // Filter to extensions that have registered context menu capabilities
   const withContextMenus = enabled.filter((ext) => {
-    const menuItems = (ext as unknown as { context_menu_items?: Array<{ label: string; action: string }> }).context_menu_items
-    return menuItems && menuItems.length > 0
+    const items = ext.context_menu_items
+    return items && Array.isArray(items) && items.length > 0
   })
 
   if (withContextMenus.length === 0) {
@@ -370,8 +370,8 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
 
   // Per-extension submenus — only those with registered context menu items
   for (const ext of withContextMenus) {
-    const menuItems = (ext as unknown as { context_menu_items?: Array<{ label: string; action: string }> }).context_menu_items!
-    const extChildren: ContextMenuItem[] = menuItems.map((item) => ({
+    const menuItems = ext.context_menu_items || []
+    const extChildren: ContextMenuItem[] = menuItems.map((item: { label: string; action: string }) => ({
       label: item.label,
       icon: <Zap size={12} />,
       action: () => { void runSingle(ext.id, ext.name, item.label) },
