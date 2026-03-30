@@ -1804,17 +1804,43 @@ func (a *App) RunSingleExtensionOnURL(extID, targetURL string) []ExtensionFindin
 	if ext == nil || !ext.Enabled {
 		return nil
 	}
-	req := extensions.RequestInfo{
+
+	// Make a real HTTP request so extensions have actual data to analyze
+	parsedURL, urlErr := url.Parse(targetURL)
+	reqInfo := extensions.RequestInfo{
 		Method: "GET",
 		URL:    targetURL,
 		Host:   targetURL,
 		Path:   "/",
 	}
-	resp := extensions.ResponseInfo{
-		Status: 200,
-		Body:   "",
+	respInfo := extensions.ResponseInfo{Status: 200, Body: ""}
+	if urlErr == nil {
+		reqInfo.Host = parsedURL.Host
+		reqInfo.Path = parsedURL.Path
+		if reqInfo.Path == "" {
+			reqInfo.Path = "/"
+		}
 	}
-	issues := ext.CallScannerChecks(req, resp)
+	// Fetch the actual page
+	httpResp, fetchErr := proxy.Repeat(proxy.RepeatRequest{
+		Method:          "GET",
+		URL:             targetURL,
+		Timeout:         10,
+		FollowRedirects: true,
+		MaxRedirects:    5,
+	})
+	if fetchErr == nil && httpResp != nil {
+		respInfo.Status = httpResp.Status
+		respInfo.Body = httpResp.Body
+		hdrs := make(map[string]string)
+		for k, vals := range httpResp.Headers {
+			if len(vals) > 0 {
+				hdrs[k] = vals[0]
+			}
+		}
+		respInfo.Headers = hdrs
+	}
+	issues := ext.CallScannerChecks(reqInfo, respInfo)
 
 	results := make([]ExtensionFinding, 0, len(issues))
 	for _, iss := range issues {

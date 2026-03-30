@@ -1623,7 +1623,17 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					httpResp.Body.Close()
 					result.Status = httpResp.StatusCode
 					result.Length = len(respBody)
-					result.Response = string(respBody)
+					// Build full response with status line + headers + body
+					var respBuf strings.Builder
+					respBuf.WriteString(httpResp.Proto + " " + httpResp.Status + "\r\n")
+					for hk, hvals := range httpResp.Header {
+						for _, hv := range hvals {
+							respBuf.WriteString(hk + ": " + hv + "\r\n")
+						}
+					}
+					respBuf.WriteString("\r\n")
+					respBuf.Write(respBody)
+					result.Response = respBuf.String()
 
 					if len(cfg.GrepMatches) > 0 {
 						result.GrepMatchResults = applyGrepMatches(result.Response, cfg.GrepMatches)

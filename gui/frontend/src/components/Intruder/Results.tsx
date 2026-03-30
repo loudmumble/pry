@@ -9,11 +9,12 @@ import {
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
-import { Square, ArrowUpDown } from 'lucide-react'
+import { Square, ArrowUpDown, Filter, X } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
 import { MonacoEditor } from '../Common/MonacoEditor'
+import { InspectorView } from '../Common/InspectorView'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, extractContentType, detectRawRequestLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
@@ -117,6 +118,8 @@ export function Results() {
     useIntruderStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
+  const [showFilters, setShowFilters] = useState(false)
+  const [detailTab, setDetailTab] = useState<'raw' | 'inspector'>('raw')
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
   const [filterMaxStatus, setFilterMaxStatus] = useState('')
@@ -312,22 +315,39 @@ export function Results() {
         )}
       </div>
 
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-burp-sidebar border-b border-burp-border flex-wrap">
-        <input value={filterPayload} onChange={e => setFilterPayload(e.target.value)} placeholder="Filter payload..." className="burp-input text-xs py-1 w-32" />
-        <input type="number" value={filterMinStatus} onChange={e => setFilterMinStatus(e.target.value)} placeholder="Min status" className="burp-input text-xs py-1 w-20" />
-        <input type="number" value={filterMaxStatus} onChange={e => setFilterMaxStatus(e.target.value)} placeholder="Max status" className="burp-input text-xs py-1 w-20" />
-        <input type="number" value={filterMinLength} onChange={e => setFilterMinLength(e.target.value)} placeholder="Min length" className="burp-input text-xs py-1 w-20" />
-        <input type="number" value={filterMaxLength} onChange={e => setFilterMaxLength(e.target.value)} placeholder="Max length" className="burp-input text-xs py-1 w-20" />
-        <label className="flex items-center gap-1 text-xs text-burp-text">
-          <input type="checkbox" checked={filterGrepOnly} onChange={e => setFilterGrepOnly(e.target.checked)} className="accent-burp-accent" />
-          Grep match only
-        </label>
-        <label className="flex items-center gap-1 text-xs text-burp-text">
-          <input type="checkbox" checked={filterErrorOnly} onChange={e => setFilterErrorOnly(e.target.checked)} className="accent-burp-accent" />
-          Errors only
-        </label>
+      {/* Filter toggle bar */}
+      <div className="flex items-center gap-2 px-3 py-1 bg-burp-sidebar border-b border-burp-border shrink-0">
+        <button onClick={() => setShowFilters(!showFilters)} className={clsx('flex items-center gap-1 text-xs py-0.5 px-2 rounded', showFilters ? 'bg-burp-accent text-white' : 'text-burp-text-muted hover:text-burp-text')}>
+          <Filter size={11} /> Filters
+        </button>
+        {(filterPayload || filterMinStatus || filterMaxStatus || filterMinLength || filterMaxLength || filterGrepOnly || filterErrorOnly) && (
+          <button onClick={() => { setFilterPayload(''); setFilterMinStatus(''); setFilterMaxStatus(''); setFilterMinLength(''); setFilterMaxLength(''); setFilterGrepOnly(false); setFilterErrorOnly(false) }} className="text-[10px] text-red-400 hover:text-red-300">
+            <X size={10} className="inline" /> Clear filters
+          </button>
+        )}
         <span className="ml-auto text-[10px] text-burp-text-muted">{filteredResults.length} / {results.length} results</span>
       </div>
+      {showFilters && (
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-burp-bg border-b border-burp-border flex-wrap shrink-0">
+          <input value={filterPayload} onChange={e => setFilterPayload(e.target.value)} placeholder="Payload contains..." className="burp-input text-xs py-1 w-36" />
+          <span className="text-[10px] text-burp-text-muted">Status:</span>
+          <input type="number" value={filterMinStatus} onChange={e => setFilterMinStatus(e.target.value)} placeholder="Min" className="burp-input text-xs py-1 w-16" />
+          <span className="text-[10px] text-burp-text-muted">–</span>
+          <input type="number" value={filterMaxStatus} onChange={e => setFilterMaxStatus(e.target.value)} placeholder="Max" className="burp-input text-xs py-1 w-16" />
+          <span className="text-[10px] text-burp-text-muted">Length:</span>
+          <input type="number" value={filterMinLength} onChange={e => setFilterMinLength(e.target.value)} placeholder="Min" className="burp-input text-xs py-1 w-16" />
+          <span className="text-[10px] text-burp-text-muted">–</span>
+          <input type="number" value={filterMaxLength} onChange={e => setFilterMaxLength(e.target.value)} placeholder="Max" className="burp-input text-xs py-1 w-16" />
+          <label className="flex items-center gap-1 text-xs text-burp-text">
+            <input type="checkbox" checked={filterGrepOnly} onChange={e => setFilterGrepOnly(e.target.checked)} className="accent-burp-accent" />
+            Grep match
+          </label>
+          <label className="flex items-center gap-1 text-xs text-burp-text">
+            <input type="checkbox" checked={filterErrorOnly} onChange={e => setFilterErrorOnly(e.target.checked)} className="accent-burp-accent" />
+            Errors
+          </label>
+        </div>
+      )}
 
       {/* Results split pane */}
       <div className="flex-1 min-h-0">
@@ -341,43 +361,108 @@ export function Results() {
             onRowContextMenu={handleRowContextMenu}
           />
 
-          {/* Detail */}
+          {/* Detail pane with Raw / Inspector tabs */}
           <div className="h-full flex flex-col">
             {selectedResult ? (
-              <div className="flex h-full">
-                <div className="flex-1 flex flex-col border-r border-burp-border">
-                  <div className="section-header">Request</div>
-                  <div className="flex-1 min-h-0">
-                    <MonacoEditor
-                      value={selectedResult.request || 'Request data not available'}
-                      language={detectRawRequestLanguage(selectedResult.request || '')}
-                      readOnly
-                      height="100%"
-                    />
-                  </div>
+              <>
+                <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+                  <button onClick={() => setDetailTab('raw')} className={clsx('tool-tab text-xs', detailTab === 'raw' && 'active')}>Raw</button>
+                  <button onClick={() => setDetailTab('inspector')} className={clsx('tool-tab text-xs', detailTab === 'inspector' && 'active')}>Inspector</button>
                 </div>
-                <div className="flex-1 flex flex-col">
-                  <div className="section-header">
-                    Response
-                    {selectedResult.status > 0 && (
-                      <span className="ml-2 font-normal">
-                        <StatusBadge status={selectedResult.status} />
-                      </span>
-                    )}
+                {detailTab === 'raw' ? (
+                  <div className="flex h-full flex-1 min-h-0">
+                    <div className="flex-1 flex flex-col border-r border-burp-border">
+                      <div className="section-header">Request</div>
+                      <div className="flex-1 min-h-0">
+                        <MonacoEditor
+                          value={selectedResult.request || 'Request data not available'}
+                          language={detectRawRequestLanguage(selectedResult.request || '')}
+                          readOnly
+                          height="100%"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex-1 flex flex-col">
+                      <div className="section-header">
+                        Response
+                        {selectedResult.status > 0 && (
+                          <span className="ml-2 font-normal">
+                            <StatusBadge status={selectedResult.status} />
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex-1 min-h-0">
+                        <MonacoEditor
+                          value={selectedResult.response || 'Response data not available'}
+                          language={detectBodyLanguage(
+                            extractContentType(selectedResult.response || ''),
+                            selectedResult.response
+                          )}
+                          readOnly
+                          height="100%"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex-1 min-h-0">
-                    <MonacoEditor
-                      value={selectedResult.response || 'Response data not available'}
-                      language={detectBodyLanguage(
-                        extractContentType(selectedResult.response || ''),
-                        selectedResult.response
-                      )}
-                      readOnly
-                      height="100%"
-                    />
+                ) : (
+                  <div className="flex-1 min-h-0 flex">
+                    {/* Request Inspector */}
+                    <div className="flex-1 border-r border-burp-border overflow-auto">
+                      <div className="section-header">Request Inspector</div>
+                      {(() => {
+                        const raw = selectedResult.request || ''
+                        const lines = raw.split(/\r?\n/)
+                        const firstLine = lines[0] || ''
+                        const parts = firstLine.split(/\s+/)
+                        const method = parts[0] || 'GET'
+                        const path = parts[1] || '/'
+                        const proto = parts[2] || 'HTTP/1.1'
+                        const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                        const hdrs: Record<string, string[]> = {}
+                        for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
+                          const ci = hl.indexOf(':')
+                          if (ci > 0) {
+                            const k = hl.slice(0, ci).trim()
+                            const v = hl.slice(ci + 1).trim()
+                            if (!hdrs[k]) hdrs[k] = []
+                            hdrs[k].push(v)
+                          }
+                        }
+                        const host = hdrs['Host']?.[0] || ''
+                        const reqUrl = host ? `${scheme}://${host}${path}` : path
+                        const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
+                        const body = lines.slice(bodyStart).join('\n')
+                        return <InspectorView method={method} url={reqUrl} protocol={proto} headers={hdrs} body={body} />
+                      })()}
+                    </div>
+                    {/* Response Inspector */}
+                    <div className="flex-1 overflow-auto">
+                      <div className="section-header">Response Inspector</div>
+                      {(() => {
+                        const raw = selectedResult.response || ''
+                        const lines = raw.split(/\r?\n/)
+                        const statusLine = lines[0] || ''
+                        const parts = statusLine.split(/\s+/)
+                        const proto = parts[0] || 'HTTP/1.1'
+                        const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                        const hdrs: Record<string, string[]> = {}
+                        for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
+                          const ci = hl.indexOf(':')
+                          if (ci > 0) {
+                            const k = hl.slice(0, ci).trim()
+                            const v = hl.slice(ci + 1).trim()
+                            if (!hdrs[k]) hdrs[k] = []
+                            hdrs[k].push(v)
+                          }
+                        }
+                        const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
+                        const body = lines.slice(bodyStart).join('\n')
+                        return <InspectorView method="" url={statusLine} protocol={proto} headers={hdrs} body={body} isResponse />
+                      })()}
+                    </div>
                   </div>
-                </div>
-              </div>
+                )}
+              </>
             ) : (
               <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
                 Select a result to view request/response

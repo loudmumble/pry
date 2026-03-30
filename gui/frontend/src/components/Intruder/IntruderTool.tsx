@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import clsx from 'clsx'
-import { Plus, Trash2, Save, FolderOpen, ChevronDown, X, Clock, Repeat2, ToggleLeft, ToggleRight, Hash } from 'lucide-react'
+import { Plus, Trash2, Save, FolderOpen, ChevronDown, X, Clock, Repeat2, ToggleLeft, ToggleRight, Hash, Square, Zap } from 'lucide-react'
 import { useIntruderStore, GrepMatchConfig, GrepExtractConfig, CustomHeader } from '../../store/intruderStore'
 import { Positions } from './Positions'
 import { Payloads } from './Payloads'
@@ -92,7 +92,7 @@ function TargetBar() {
         spellCheck={false}
       />
 
-      {/* Stats */}
+      {/* Stats + Start/Stop Attack */}
       <div className="flex items-center gap-3 text-[11px] text-burp-text-muted shrink-0">
         <span className="flex items-center gap-1">
           <Hash size={11} />
@@ -113,6 +113,22 @@ function TargetBar() {
           <span className="text-burp-text-bright font-medium">{results.length} result{results.length !== 1 ? 's' : ''}</span>
         )}
       </div>
+      {isRunning ? (
+        <button
+          onClick={() => useIntruderStore.getState().stopAttack()}
+          className="burp-btn flex items-center gap-1.5 text-xs py-1 text-burp-method-delete border-burp-method-delete/30 shrink-0"
+        >
+          <Square size={12} /> Stop
+        </button>
+      ) : (
+        <button
+          onClick={() => useIntruderStore.getState().startAttack()}
+          disabled={positions === 0}
+          className="burp-btn-accent flex items-center gap-1.5 text-xs py-1 shrink-0 disabled:opacity-50"
+        >
+          <Zap size={12} /> Start Attack
+        </button>
+      )}
     </div>
   )
 }
