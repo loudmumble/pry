@@ -114,6 +114,8 @@ export interface PayloadSet {
 interface IntruderStore {
   template: string
   scheme: 'http' | 'https'
+  targetHost: string  // TCP connection target — independent of Host header in template
+  targetPort: number
   payloadSets: PayloadSet[]
   activePayloadSetIndex: number
   attackType: 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
@@ -144,6 +146,8 @@ interface IntruderStore {
 
   setTemplate: (template: string) => void
   setScheme: (scheme: 'http' | 'https') => void
+  setTargetHost: (host: string) => void
+  setTargetPort: (port: number) => void
   /** Set template from an external request (e.g., "Send to Intruder") and auto-detect positions. */
   setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => void
   setAttackType: (type: IntruderStore['attackType']) => void
@@ -617,6 +621,8 @@ const DEFAULT_TEMPLATE = [
 export const useIntruderStore = create<IntruderStore>((set, get) => ({
   template: DEFAULT_TEMPLATE,
   scheme: 'https',
+  targetHost: 'example.com',
+  targetPort: 443,
   payloadSets: [defaultPayloadSet()],
   activePayloadSetIndex: 0,
   attackType: 'sniper',
@@ -646,9 +652,9 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
 
   setTemplate: (template) => set({ template }),
   setScheme: (scheme) => set({ scheme }),
+  setTargetHost: (host) => set({ targetHost: host }),
+  setTargetPort: (port) => set({ targetPort: port }),
   setTemplateFromRequest: (rawRequest, scheme) => {
-    // Mark injectable parameters automatically using heuristics:
-    // query params, POST body params, cookie values, common header values.
     const marked = autoMarkPositions(rawRequest)
     const count = (marked.match(/§/g) || []).length / 2
     const state = get()
@@ -657,6 +663,19 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     while (sets.length < needed) sets.push(defaultPayloadSet())
     const update: Partial<IntruderStore> = { template: marked, payloadSets: sets.slice(0, needed), activePayloadSetIndex: 0 }
     if (scheme) update.scheme = scheme
+    // Extract target host from Host header for the TCP target (user can change independently later)
+    const hostMatch = rawRequest.match(/Host:\s*([^\r\n]+)/i)
+    if (hostMatch) {
+      const hostVal = hostMatch[1].trim()
+      const colonIdx = hostVal.lastIndexOf(':')
+      if (colonIdx > 0 && /^\d+$/.test(hostVal.slice(colonIdx + 1))) {
+        update.targetHost = hostVal.slice(0, colonIdx)
+        update.targetPort = parseInt(hostVal.slice(colonIdx + 1))
+      } else {
+        update.targetHost = hostVal
+        update.targetPort = scheme === 'https' ? 443 : 80
+      }
+    }
     set(update as IntruderStore)
   },
   setAttackType: (type) => set({ attackType: type }),
@@ -810,6 +829,12 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     }
     if (state.scheme) {
       Object.assign(cfg, { scheme: state.scheme })
+    }
+    // Target host override: routes TCP to this host, independent of Host header
+    if (state.targetHost) {
+      const portSuffix = state.targetPort && state.targetPort !== (state.scheme === 'https' ? 443 : 80)
+        ? `:${state.targetPort}` : ''
+      Object.assign(cfg, { target_host: state.targetHost + portSuffix })
     }
 
     // Wire recursive grep: pass pattern to backend for sequential extraction

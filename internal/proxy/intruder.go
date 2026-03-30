@@ -10,6 +10,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -79,6 +80,7 @@ type IntruderConfig struct {
 	AttackType   AttackType          `json:"attack_type"`
 	Concurrency  int                 `json:"concurrency"`
 	Scheme       string              `json:"scheme,omitempty"`
+	TargetHost   string              `json:"target_host,omitempty"` // override: TCP connection target (independent of Host header)
 	Processor    *PayloadProcessor   `json:"processor,omitempty"`
 	Processors   []*PayloadProcessor `json:"processors,omitempty"`
 	Generator    PayloadGenerator    `json:"-"`
@@ -1571,6 +1573,14 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 				}
 				filled := FillTemplate(tmpl, tmplPositions, c.Values)
 				method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
+
+				// Target host override: route TCP to cfg.TargetHost instead of Host header
+				if cfg.TargetHost != "" {
+					if u, err := url.Parse(urlStr); err == nil {
+						u.Host = cfg.TargetHost
+						urlStr = u.String()
+					}
+				}
 
 				for k, v := range cfg.CustomHeaders {
 					headers[k] = v

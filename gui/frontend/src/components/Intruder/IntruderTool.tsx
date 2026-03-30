@@ -10,18 +10,13 @@ import { TurboIntruder } from './TurboIntruder'
 // ─── TargetBar ───────────────────────────────────────────────────────────────
 
 function TargetBar() {
-  const { template, scheme, setScheme, setTemplate, attackType, isRunning, results, total } = useIntruderStore()
+  const { template, scheme, setScheme, targetHost, targetPort, setTargetHost, setTargetPort, attackType, isRunning, results, total } = useIntruderStore()
 
-  const hostMatch = template.match(/Host:\s*([^\r\n:]+)(?::(\d+))?/i)
   const methodMatch = template.match(/^(\S+)\s+(\S+)/m)
-  const host = hostMatch?.[1]?.trim() || ''
-  const portFromHost = hostMatch?.[2] ? parseInt(hostMatch[2]) : null
   const method = methodMatch?.[1] || 'GET'
   const path = methodMatch?.[2] || '/'
   const positions = (template.match(/§/g) || []).length / 2
-
   const isHttps = scheme === 'https'
-  const port = portFromHost ?? (isHttps ? 443 : 80)
 
   const methodColors: Record<string, string> = {
     GET: 'text-burp-method-get', POST: 'text-burp-method-post',
@@ -30,69 +25,38 @@ function TargetBar() {
   }
   const methodColor = methodColors[method] ?? 'text-burp-text'
 
-  const updateHost = (newHost: string) => {
-    const hostLine = template.match(/^(Host:\s*)([^\r\n]+)/im)
-    if (hostLine) {
-      const portSuffix = portFromHost ? `:${portFromHost}` : ''
-      setTemplate(template.replace(hostLine[0], `${hostLine[1]}${newHost}${portSuffix}`))
-    } else {
-      const firstLine = template.match(/^[^\r\n]+\r?\n/m)
-      if (firstLine) {
-        setTemplate(template.replace(firstLine[0], `${firstLine[0]}Host: ${newHost}\r\n`))
-      }
-    }
-  }
+  const defaultPort = isHttps ? 443 : 80
+  const displayUrl = `${scheme}://${targetHost}${targetPort !== defaultPort ? `:${targetPort}` : ''}${path}`
 
-  const updatePort = (newPort: string) => {
-    const portNum = parseInt(newPort)
-    if (isNaN(portNum) || portNum < 1 || portNum > 65535) return
-    const hostLine = template.match(/^(Host:\s*)([^\r\n:]+)(?::(\d+))?/im)
-    if (hostLine) {
-      setTemplate(template.replace(hostLine[0], `${hostLine[1]}${hostLine[2].trim()}:${portNum}`))
-    }
-  }
-
-  const targetUrl = `${scheme}://${host}${port !== (isHttps ? 443 : 80) ? `:${port}` : ''}${path}`
-
-  const setTargetUrl = (raw: string) => {
+  const handleUrlChange = (raw: string) => {
     try {
       const u = new URL(raw)
       if (u.protocol === 'https:' || u.protocol === 'http:') {
         setScheme(u.protocol.replace(':', '') as 'http' | 'https')
-        const newHost = u.hostname
-        const newPort = u.port ? parseInt(u.port) : null
-        updateHost(newHost)
-        if (newPort) updatePort(String(newPort))
-        // Update request line path
-        const requestLine = template.match(/^(\S+)\s+(\S+)\s*(.*)/m)
-        if (requestLine) {
-          const newPath = (u.pathname + u.search + u.hash) || '/'
-          setTemplate(template.replace(requestLine[0], `${requestLine[1]} ${newPath} ${requestLine[3] || ''}`.trimEnd()))
-        }
+        setTargetHost(u.hostname)
+        setTargetPort(u.port ? parseInt(u.port) : (u.protocol === 'https:' ? 443 : 80))
       }
     } catch {
-      // Allow partial typing — update host directly for non-URL input
-      updateHost(raw)
+      setTargetHost(raw)
     }
   }
 
   return (
     <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
-      {/* Method (read-only, derived from template) */}
       <span className={clsx('burp-input text-xs py-1 px-2 font-mono font-bold text-center w-20 shrink-0', methodColor)}>
         {method}
       </span>
 
-      {/* Target URL — editable */}
+      {/* Target URL — where the TCP connection goes (independent of Host header) */}
       <input
-        value={targetUrl}
-        onChange={(e) => setTargetUrl(e.target.value)}
+        value={displayUrl}
+        onChange={(e) => handleUrlChange(e.target.value)}
         placeholder="https://target.example.com/path"
         className="burp-input flex-1 text-xs py-1 font-mono"
+        title="Target URL — where requests are sent (Host header in template can differ for vhost testing)"
         spellCheck={false}
       />
 
-      {/* Stats + Start/Stop Attack */}
       <div className="flex items-center gap-3 text-[11px] text-burp-text-muted shrink-0">
         <span className="flex items-center gap-1">
           <Hash size={11} />
