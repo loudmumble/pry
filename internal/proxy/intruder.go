@@ -3,10 +3,13 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -1471,6 +1474,29 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 		}
 	}
 
+	// Shared transport + client: reuses TCP/TLS connections across all requests
+	sharedTransport := &http.Transport{
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		MaxIdleConns:        concurrency * 2,
+		MaxIdleConnsPerHost: concurrency,
+		IdleConnTimeout:     90 * time.Second,
+		DisableKeepAlives:   false,
+	}
+	sharedClient := &http.Client{
+		Timeout:   time.Duration(requestTimeout) * time.Second,
+		Transport: sharedTransport,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if !cfg.FollowRedirects {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= cfg.MaxRedirects {
+				return fmt.Errorf("stopped after %d redirects", cfg.MaxRedirects)
+			}
+			return nil
+		},
+	}
+	defer sharedTransport.CloseIdleConnections()
+
 	// Consecutive error counter for delay increment
 	var consecutiveErrors int64
 
@@ -1551,17 +1577,35 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 				}
 
 				start := time.Now()
-				rr := RepeatRequest{
-					Method:          method,
-					URL:             urlStr,
-					Headers:         headers,
-					Body:            body,
-					Timeout:         requestTimeout,
-					FollowRedirects: cfg.FollowRedirects,
-					MaxRedirects:    cfg.MaxRedirects,
+
+				// Build HTTP request using shared client (connection pooling)
+				var reqBody io.Reader
+				if body != "" {
+					reqBody = strings.NewReader(body)
+				}
+				httpReq, reqErr := http.NewRequestWithContext(ctx, method, urlStr, reqBody)
+				if reqErr != nil {
+					result := IntruderResult{ID: id, Payload: c.Label, Duration: time.Since(start).Milliseconds(), Error: reqErr.Error(), Request: filled}
+					select {
+					case resultCh <- result:
+					case <-ctx.Done():
+						return
+					}
+					continue
+				}
+				for k, v := range headers {
+					lk := strings.ToLower(k)
+					if lk == "host" {
+						httpReq.Host = v
+						continue
+					}
+					if lk == "content-length" {
+						continue
+					}
+					httpReq.Header.Set(k, v)
 				}
 
-				resp, err := Repeat(rr)
+				httpResp, err := sharedClient.Do(httpReq)
 				duration := time.Since(start).Milliseconds()
 
 				result := IntruderResult{
@@ -1575,15 +1619,17 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					atomic.AddInt64(&consecutiveErrors, 1)
 				} else {
 					atomic.StoreInt64(&consecutiveErrors, 0)
-					result.Status = resp.Status
-					result.Length = resp.Size
-					result.Response = resp.Body
+					respBody, _ := io.ReadAll(httpResp.Body)
+					httpResp.Body.Close()
+					result.Status = httpResp.StatusCode
+					result.Length = len(respBody)
+					result.Response = string(respBody)
 
 					if len(cfg.GrepMatches) > 0 {
-						result.GrepMatchResults = applyGrepMatches(resp.Body, cfg.GrepMatches)
+						result.GrepMatchResults = applyGrepMatches(result.Response, cfg.GrepMatches)
 					}
 					if len(cfg.GrepExtracts) > 0 {
-						result.Extracts = applyGrepExtracts(resp.Body, cfg.GrepExtracts)
+						result.Extracts = applyGrepExtracts(result.Response, cfg.GrepExtracts)
 					}
 				}
 
