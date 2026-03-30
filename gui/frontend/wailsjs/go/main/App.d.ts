@@ -63,6 +63,8 @@ export function BurrowListSessions():Promise<Array<Record<string, any>>>;
 
 export function BurrowStatus():Promise<Record<string, any>>;
 
+export function ClearFindings():Promise<void>;
+
 export function ClearHistory():Promise<void>;
 
 export function CollaboratorDeregister():Promise<void>;
@@ -334,6 +336,8 @@ export function TrackerListIssues(arg1:tracker.IssueFilter,arg2:number,arg3:numb
 export function TrackerMarkFalsePositive(arg1:string,arg2:string):Promise<void>;
 
 export function TrackerOpen(arg1:string):Promise<void>;
+
+export function TrackerClear():Promise<void>;
 
 export function TrackerSearch(arg1:string):Promise<Array<tracker.Issue>>;
 

@@ -2471,6 +2471,21 @@ func (a *App) TrackerSearch(query string) ([]tracker.Issue, error) {
 	return a.tracker.Search(query)
 }
 
+func (a *App) TrackerClear() error {
+	a.trackerMu.Lock()
+	defer a.trackerMu.Unlock()
+	if a.tracker == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return a.tracker.Clear()
+}
+
+func (a *App) ClearFindings() {
+	if a.historyDB != nil {
+		a.historyDB.ClearFindings()
+	}
+}
+
 // ========== REPORT ==========
 
 func (a *App) ReportGenerate(title, author, target string, format string) (string, error) {

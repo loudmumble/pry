@@ -3,6 +3,7 @@ import { scanner } from '../../wailsjs/go/models'
 import { isWailsReady } from './wailsEnv'
 import {
   GetFindings,
+  ClearFindings as ClearFindingsAPI,
   ScanURL,
   GetPassiveScanEnabled,
   SetPassiveScanEnabled,
@@ -69,6 +70,7 @@ interface ScannerStore {
   updateScanTask: (id: string, updates: Partial<ScanTask>) => void
   removeScanTask: (id: string) => void
   clearCompletedScans: () => void
+  clearFindings: () => Promise<void>
   queueScan: (url: string, profile?: string) => Promise<void>
 
   fetchFindings: () => Promise<void>
@@ -128,6 +130,16 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
         (t) => t.status !== 'complete' && t.status !== 'failed'
       ),
     })),
+
+  clearFindings: async () => {
+    if (!isWailsReady()) return
+    try {
+      await ClearFindingsAPI()
+      set({ findings: [], selectedFinding: null })
+    } catch (e) {
+      console.error('[pry] ClearFindings failed:', e)
+    }
+  },
 
   queueScan: async (url, profile) => {
     if (!isWailsReady()) return

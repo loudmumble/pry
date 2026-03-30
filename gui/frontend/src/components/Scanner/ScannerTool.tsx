@@ -1062,6 +1062,7 @@ export function ScannerTool() {
     scanQueue,
     removeScanTask,
     queueScan,
+    clearFindings,
   } = useScannerStore()
 
   const [scanUrlInput, setScanUrlInput] = useState('')
@@ -1244,6 +1245,9 @@ export function ScannerTool() {
           <span>Active Scans: <span className="text-burp-text font-mono">{activeScanCount}</span></span>
           <span className="text-burp-border">│</span>
           <span>Findings: <span className="text-burp-text font-mono">{findings.length}</span></span>
+          {findings.length > 0 && (
+            <button onClick={clearFindings} className="text-red-400 hover:text-red-300 text-[10px]">Clear</button>
+          )}
         </div>
 
         {/* Severity filter chips */}

@@ -28,6 +28,7 @@ export function Bambdas() {
   const [editCode, setEditCode] = useState('')
   const [showGenerate, setShowGenerate] = useState(false)
   const importRef = useRef<HTMLInputElement>(null)
+  const importDirRef = useRef<HTMLInputElement>(null)
 
   const selected = bambdas.find((b) => b.id === selectedId) || null
 
@@ -176,9 +177,13 @@ export function Bambdas() {
             <Download size={12} /> Export
           </button>
           <button onClick={() => importRef.current?.click()} className="burp-btn text-xs py-1 flex items-center gap-1">
-            <Upload size={12} /> Import
+            <Upload size={12} /> Import Files
+          </button>
+          <button onClick={() => importDirRef.current?.click()} className="burp-btn text-xs py-1 flex items-center gap-1">
+            <Upload size={12} /> Import Dir
           </button>
           <input ref={importRef} type="file" accept=".json,.js,.bambda" multiple className="hidden" onChange={handleImport} />
+          <input ref={importDirRef} type="file" multiple className="hidden" onChange={handleImport} {...{ webkitdirectory: '', directory: '' } as Record<string, string>} />
           <span className="ml-auto text-xs text-burp-text-muted">{bambdas.length}</span>
         </div>
 

@@ -207,6 +207,12 @@ func (h *HistoryDB) Clear() error {
 	return err
 }
 
+// ClearFindings removes all findings from the database.
+func (h *HistoryDB) ClearFindings() error {
+	_, err := h.db.Exec("DELETE FROM findings")
+	return err
+}
+
 // HistoryFilter defines search/filter criteria for history queries.
 type HistoryFilter struct {
 	Query      string // free-text search in URL/host/path

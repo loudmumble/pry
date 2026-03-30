@@ -44,6 +44,7 @@ interface TrackerGoApp {
   TrackerCountByStatus?: () => Promise<Record<string, number>>
   TrackerCountBySeverity?: () => Promise<Record<string, number>>
   TrackerSearch?: (query: string) => Promise<Issue[]>
+  TrackerClear?: () => Promise<void>
 }
 
 function getGoApp(): TrackerGoApp {
@@ -82,6 +83,7 @@ interface TrackerStore {
   refreshCounts: () => Promise<void>
   bulkUpdateStatus: (ids: string[], status: IssueStatus) => Promise<void>
   bulkDelete: (ids: string[]) => Promise<void>
+  clearAll: () => Promise<void>
 }
 
 const defaultFilter: IssueFilter = {
@@ -285,6 +287,20 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
       }
       await get().listIssues()
       await get().refreshCounts()
+    } catch (e) {
+      set({ error: String(e) })
+    }
+  },
+
+  clearAll: async () => {
+    if (!isWailsReady()) return
+    try {
+      set({ error: null })
+      const app = getGoApp()
+      if (app.TrackerClear) {
+        await app.TrackerClear()
+      }
+      set({ issues: [], selectedIssue: null, countByStatus: {}, countBySeverity: {}, offset: 0, hasMore: false })
     } catch (e) {
       set({ error: String(e) })
     }

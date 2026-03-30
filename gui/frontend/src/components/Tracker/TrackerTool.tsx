@@ -522,7 +522,7 @@ export function TrackerTool() {
     filter, setFilter, countByStatus, countBySeverity,
     dbOpen, dbPath, loading, error, hasMore,
     openDB, closeDB, listIssues, loadMore, search, setDbPath,
-    bulkUpdateStatus, bulkDelete,
+    bulkUpdateStatus, bulkDelete, clearAll,
   } = useTrackerStore()
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -622,6 +622,15 @@ export function TrackerTool() {
             className="burp-btn text-xs py-1 flex items-center gap-1.5"
           >
             Close DB
+          </button>
+        )}
+
+        {dbOpen && issues.length > 0 && (
+          <button
+            onClick={() => { if (confirm('Clear all tracker issues? This cannot be undone.')) clearAll() }}
+            className="burp-btn text-xs py-1 flex items-center gap-1.5 text-red-400 hover:text-red-300"
+          >
+            <Trash2 size={12} /> Clear All
           </button>
         )}
 

@@ -98,6 +98,10 @@ export function BurrowStatus() {
   return window['go']['main']['App']['BurrowStatus']();
 }
 
+export function ClearFindings() {
+  return window['go']['main']['App']['ClearFindings']();
+}
+
 export function ClearHistory() {
   return window['go']['main']['App']['ClearHistory']();
 }
@@ -640,6 +644,10 @@ export function TrackerMarkFalsePositive(arg1, arg2) {
 
 export function TrackerOpen(arg1) {
   return window['go']['main']['App']['TrackerOpen'](arg1);
+}
+
+export function TrackerClear() {
+  return window['go']['main']['App']['TrackerClear']();
 }
 
 export function TrackerSearch(arg1) {

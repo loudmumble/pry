@@ -592,6 +592,17 @@ func (t *Tracker) Search(query string) ([]Issue, error) {
 	return t.scanIssueRows(rows)
 }
 
+// Clear removes all issues and tags from the tracker database.
+func (t *Tracker) Clear() error {
+	if _, err := t.db.Exec("DELETE FROM issue_tags"); err != nil {
+		return fmt.Errorf("clear tags: %w", err)
+	}
+	if _, err := t.db.Exec("DELETE FROM issues"); err != nil {
+		return fmt.Errorf("clear issues: %w", err)
+	}
+	return nil
+}
+
 // --- internal helpers ---
 
 func (t *Tracker) getTags(issueID string) ([]string, error) {
