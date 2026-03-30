@@ -230,10 +230,13 @@ function PayloadListSection({
               const w = window as unknown as { go: { main: { App: { SelectPayloadFile: () => Promise<{ path: string; line_count: number; size_bytes: number; preview: string[] }> } } } }
               const info = await w.go.main.App.SelectPayloadFile()
               if (!info?.path) return
-              if (info.size_bytes > 10 * 1024 * 1024) {
+              // Files over 1MB or 50K lines: stream from disk via runtime_file (never load into browser)
+              if (info.size_bytes > 1024 * 1024 || info.line_count > 50000) {
                 updateActive({ type: 'runtime_file', payloadFile: info })
+                setLoadedName(info.path.split('/').pop()?.replace(/\.[^.]+$/, '') || 'file')
                 return
               }
+              // Small files: load into the list directly
               const content = await ReadPayloadFile(info.path)
               if (content) {
                 updateActive({ payloads: content })

@@ -1345,14 +1345,15 @@ func (a *App) GetPayloadFileInfo(path string) (*PayloadFileInfo, error) {
 }
 
 // ReadPayloadFile reads a text file from disk and returns its lines as a single
-// newline-separated string (comments and blanks stripped). Max 10MB.
+// newline-separated string (comments and blanks stripped). Max 1MB — larger files
+// should use Runtime File mode which streams from disk in the Go backend.
 func (a *App) ReadPayloadFile(path string) (string, error) {
 	stat, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("stat: %w", err)
 	}
-	if stat.Size() > 10*1024*1024 {
-		return "", fmt.Errorf("file too large (%d MB) — use Runtime File mode for large wordlists", stat.Size()/1024/1024)
+	if stat.Size() > 1024*1024 {
+		return "", fmt.Errorf("file too large (%d KB) — use Runtime File mode for large wordlists", stat.Size()/1024)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
