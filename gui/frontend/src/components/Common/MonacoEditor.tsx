@@ -143,6 +143,13 @@ export function MonacoEditor({
           horizontalScrollbarSize: 6,
         },
         bracketPairColorization: { enabled: false },
+        unicodeHighlight: {
+          ambiguousCharacters: false,
+          invisibleCharacters: false,
+          nonBasicASCII: false,
+          includeComments: false,
+          includeStrings: false,
+        },
         renderWhitespace: 'none',
         fixedOverflowWidgets: true,
       }}
