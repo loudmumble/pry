@@ -117,6 +117,9 @@ var (
 	NewIllegalUnicodeGenerator   = internal.NewIllegalUnicodeGenerator
 	GenerateCombinations         = internal.GenerateCombinations
 	RunTurboIntruder             = internal.RunTurboIntruder
+	SendToRepeater               = internal.SendToRepeater
+	SendToIntruder               = internal.SendToIntruder
+	SendToScanURL                = internal.SendToScanURL
 )
 
 const (

@@ -30,12 +30,15 @@ type LogEntry struct {
 
 // LogFilter defines criteria for filtering log entries.
 type LogFilter struct {
-	Tool         string `json:"tool,omitempty"`          // exact tool name, empty = all
-	InScopeOnly  bool   `json:"in_scope_only,omitempty"` // reserved for scope integration
-	MinStatus    int    `json:"min_status,omitempty"`    // 0 = no minimum
-	MaxStatus    int    `json:"max_status,omitempty"`    // 0 = no maximum
-	MethodFilter string `json:"method_filter,omitempty"` // exact HTTP method, empty = all
-	URLPattern   string `json:"url_pattern,omitempty"`   // substring match on URL
+	Tool            string `json:"tool,omitempty"`             // exact tool name, empty = all
+	InScopeOnly     bool   `json:"in_scope_only,omitempty"`   // reserved for scope integration
+	MinStatus       int    `json:"min_status,omitempty"`      // 0 = no minimum
+	MaxStatus       int    `json:"max_status,omitempty"`      // 0 = no maximum
+	MethodFilter    string `json:"method_filter,omitempty"`   // exact HTTP method, empty = all
+	URLPattern      string `json:"url_pattern,omitempty"`     // substring match on URL
+	MimeType        string `json:"mime_type,omitempty"`       // substring match on Content-Type (e.g. "text/html", "json")
+	FileExtension   string `json:"file_extension,omitempty"`  // URL file extension filter (e.g. "js", "css", "html")
+	ShowOnlyErrors  bool   `json:"show_only_errors,omitempty"` // show only 4xx/5xx responses
 }
 
 // Logger is a thread-safe, ring-buffer-backed traffic logger.
@@ -223,7 +226,8 @@ func (l *Logger) filteredSnapshot() []LogEntry {
 
 func isEmptyFilter(f LogFilter) bool {
 	return f.Tool == "" && f.MinStatus == 0 && f.MaxStatus == 0 &&
-		f.MethodFilter == "" && f.URLPattern == "" && !f.InScopeOnly
+		f.MethodFilter == "" && f.URLPattern == "" && !f.InScopeOnly &&
+		f.MimeType == "" && f.FileExtension == "" && !f.ShowOnlyErrors
 }
 
 func matchesFilter(e LogEntry, f LogFilter) bool {
@@ -242,7 +246,53 @@ func matchesFilter(e LogEntry, f LogFilter) bool {
 	if f.URLPattern != "" && !strings.Contains(strings.ToLower(e.URL), strings.ToLower(f.URLPattern)) {
 		return false
 	}
+	if f.MimeType != "" {
+		ct := getContentType(e)
+		if !strings.Contains(strings.ToLower(ct), strings.ToLower(f.MimeType)) {
+			return false
+		}
+	}
+	if f.FileExtension != "" {
+		ext := urlExtension(e.URL)
+		if !strings.EqualFold(ext, f.FileExtension) {
+			return false
+		}
+	}
+	if f.ShowOnlyErrors && e.Status < 400 {
+		return false
+	}
 	return true
+}
+
+// getContentType extracts Content-Type from response headers.
+func getContentType(e LogEntry) string {
+	for k, vals := range e.RespHeaders {
+		if strings.EqualFold(k, "Content-Type") && len(vals) > 0 {
+			return vals[0]
+		}
+	}
+	return ""
+}
+
+// urlExtension extracts the file extension from a URL path (e.g. "js" from "/app.js").
+func urlExtension(rawURL string) string {
+	// Strip query string and fragment.
+	path := rawURL
+	if idx := strings.IndexByte(path, '?'); idx >= 0 {
+		path = path[:idx]
+	}
+	if idx := strings.IndexByte(path, '#'); idx >= 0 {
+		path = path[:idx]
+	}
+	// Find last path segment.
+	if idx := strings.LastIndexByte(path, '/'); idx >= 0 {
+		path = path[idx+1:]
+	}
+	// Extract extension.
+	if idx := strings.LastIndexByte(path, '.'); idx >= 0 && idx < len(path)-1 {
+		return path[idx+1:]
+	}
+	return ""
 }
 
 func matchesSearch(e LogEntry, query string) bool {

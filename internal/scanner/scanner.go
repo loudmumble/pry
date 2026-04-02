@@ -35,6 +35,53 @@ type Scanner struct {
 	CVEDBPath   string // optional: path to local cvedb directory for PoC URL enrichment
 	client      *http.Client
 	oobRegistry *oobRegistry // populated per-scan for two-phase OOB collection
+
+	// Pause/resume support.
+	pauseMu sync.Mutex
+	pauseCh chan struct{} // closed when NOT paused; created (blocking) when paused
+	paused  bool
+}
+
+// Pause pauses a running scan. Checks that are already in-flight will complete,
+// but no new checks will be launched until Resume is called.
+func (s *Scanner) Pause() {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	if s.paused {
+		return
+	}
+	s.paused = true
+	s.pauseCh = make(chan struct{})
+}
+
+// Resume resumes a paused scan.
+func (s *Scanner) Resume() {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	if !s.paused {
+		return
+	}
+	s.paused = false
+	close(s.pauseCh) // unblock all waiters
+}
+
+// IsPaused returns whether the scan is currently paused.
+func (s *Scanner) IsPaused() bool {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	return s.paused
+}
+
+// waitIfPaused blocks until the scanner is unpaused. Returns immediately if not paused.
+func (s *Scanner) waitIfPaused() {
+	s.pauseMu.Lock()
+	if !s.paused {
+		s.pauseMu.Unlock()
+		return
+	}
+	ch := s.pauseCh
+	s.pauseMu.Unlock()
+	<-ch // block until Resume closes the channel
 }
 
 // oobExpectation records a payload injected by an OOB check and the finding
@@ -175,6 +222,7 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 		if !nameSet[strings.ToLower(check.Name)] {
 			continue
 		}
+		s.waitIfPaused()
 		if rateLimiter != nil {
 			<-rateLimiter
 		}

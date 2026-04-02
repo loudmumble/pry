@@ -218,6 +218,9 @@ type App struct {
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
 
+	activeScanner *scanner.Scanner
+	scannerMu     sync.Mutex
+
 	// MCP server (coming soon — fields reserved for future implementation)
 	mcpMu      sync.Mutex
 	mcpCancel  context.CancelFunc
@@ -1103,6 +1106,68 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 	}, nil
 }
 
+// ========== SEND-TO (cross-tool workflow) ==========
+
+// SendHistoryToRepeater converts a proxy history entry to a RepeatRequest.
+func (a *App) SendHistoryToRepeater(entryID string) (RepeatRequest, error) {
+	entry := a.proxyInst.HistoryByID(entryID)
+	if entry == nil {
+		return RepeatRequest{}, fmt.Errorf("entry %q not found in proxy history", entryID)
+	}
+	rr := proxy.SendToRepeater(entry)
+	return RepeatRequest{
+		Method:  rr.Method,
+		URL:     rr.URL,
+		Headers: rr.Headers,
+		Body:    rr.Body,
+		Timeout: rr.Timeout,
+	}, nil
+}
+
+// SendHistoryToIntruder converts a proxy history entry to an IntruderConfig.
+func (a *App) SendHistoryToIntruder(entryID string) (proxy.IntruderConfig, error) {
+	entry := a.proxyInst.HistoryByID(entryID)
+	if entry == nil {
+		return proxy.IntruderConfig{}, fmt.Errorf("entry %q not found in proxy history", entryID)
+	}
+	return proxy.SendToIntruder(entry), nil
+}
+
+// SendURLToScanner sends a URL from any tool to the scanner.
+func (a *App) SendURLToScanner(targetURL string) ([]scanner.Finding, error) {
+	return a.ScanURL(targetURL)
+}
+
+// ========== SCANNER PAUSE/RESUME ==========
+
+// PauseScan pauses the current active scan.
+func (a *App) PauseScan() {
+	a.scannerMu.Lock()
+	if a.activeScanner != nil {
+		a.activeScanner.Pause()
+	}
+	a.scannerMu.Unlock()
+}
+
+// ResumeScan resumes a paused scan.
+func (a *App) ResumeScan() {
+	a.scannerMu.Lock()
+	if a.activeScanner != nil {
+		a.activeScanner.Resume()
+	}
+	a.scannerMu.Unlock()
+}
+
+// IsScanPaused returns whether the current scan is paused.
+func (a *App) IsScanPaused() bool {
+	a.scannerMu.Lock()
+	defer a.scannerMu.Unlock()
+	if a.activeScanner != nil {
+		return a.activeScanner.IsPaused()
+	}
+	return false
+}
+
 // ========== INTRUDER ==========
 
 // StartIntruderAttack starts an async intruder attack and returns the attack ID.
@@ -1217,7 +1282,14 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Fin
 		timeout = 10 * time.Second
 	}
 	sc := scanner.New(concurrency, timeout)
+	// Store active scanner for pause/resume support.
+	a.scannerMu.Lock()
+	a.activeScanner = sc
+	a.scannerMu.Unlock()
 	findings := sc.Scan(targetURL)
+	a.scannerMu.Lock()
+	a.activeScanner = nil
+	a.scannerMu.Unlock()
 
 	for _, f := range findings {
 		runtime.EventsEmit(a.ctx, "scanner:finding", f)
