@@ -75,7 +75,7 @@ func (s *Scanner) IsPaused() bool {
 // waitIfPaused blocks until the scanner is unpaused. Returns immediately if not paused.
 func (s *Scanner) waitIfPaused() {
 	s.pauseMu.Lock()
-	if !s.paused {
+	if !s.paused || s.pauseCh == nil {
 		s.pauseMu.Unlock()
 		return
 	}

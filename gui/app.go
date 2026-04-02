@@ -1110,6 +1110,9 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 
 // SendHistoryToRepeater converts a proxy history entry to a RepeatRequest.
 func (a *App) SendHistoryToRepeater(entryID string) (RepeatRequest, error) {
+	if a.proxyInst == nil {
+		return RepeatRequest{}, fmt.Errorf("proxy not initialized")
+	}
 	entry := a.proxyInst.HistoryByID(entryID)
 	if entry == nil {
 		return RepeatRequest{}, fmt.Errorf("entry %q not found in proxy history", entryID)
@@ -1126,6 +1129,9 @@ func (a *App) SendHistoryToRepeater(entryID string) (RepeatRequest, error) {
 
 // SendHistoryToIntruder converts a proxy history entry to an IntruderConfig.
 func (a *App) SendHistoryToIntruder(entryID string) (proxy.IntruderConfig, error) {
+	if a.proxyInst == nil {
+		return proxy.IntruderConfig{}, fmt.Errorf("proxy not initialized")
+	}
 	entry := a.proxyInst.HistoryByID(entryID)
 	if entry == nil {
 		return proxy.IntruderConfig{}, fmt.Errorf("entry %q not found in proxy history", entryID)
