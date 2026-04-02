@@ -1911,13 +1911,14 @@ func turboConnect(cfg TurboIntruderConfig) (net.Conn, error) {
 
 func buildRawRequest(template, payload string) []byte {
 	raw := strings.ReplaceAll(template, "§", payload)
-	// Ensure proper HTTP line endings.
-	if !strings.HasSuffix(raw, "\r\n\r\n") {
-		if strings.HasSuffix(raw, "\n\n") {
-			raw = strings.TrimSuffix(raw, "\n\n") + "\r\n\r\n"
-		} else {
-			raw += "\r\n\r\n"
-		}
+	// Normalize line endings to CRLF for HTTP.
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\n", "\r\n")
+	// Only append blank line terminator if the template has no body
+	// (i.e., ends right after headers). If a body is present, the template
+	// already has the blank line between headers and body.
+	if !strings.Contains(raw, "\r\n\r\n") {
+		raw += "\r\n\r\n"
 	}
 	return []byte(raw)
 }

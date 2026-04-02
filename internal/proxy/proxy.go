@@ -27,6 +27,15 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+// Pre-compiled regexes for response modifications (avoid hot-path compilation).
+var (
+	reMaxLength    = regexp.MustCompile(`(?i)\s*maxlength=["']?\d+["']?`)
+	reOnSubmit     = regexp.MustCompile(`(?i)\s*onsubmit=["'][^"']*["']`)
+	reScriptTag    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
+	reObjectTag    = regexp.MustCompile(`(?is)<(object|embed|applet)[^>]*>.*?</(object|embed|applet)>`)
+	reDisabledAttr = regexp.MustCompile(`(?i)\s+disabled(?:="[^"]*")?`)
+)
+
 // RequestEntry stores a captured HTTP request/response pair.
 type RequestEntry struct {
 	ID              string              `json:"id"`
@@ -488,14 +497,20 @@ func (p *Proxy) applyDomRules(entry *RequestEntry) {
 
 // stripHeaders removes configured headers from request or response entries.
 func (p *Proxy) stripHeaders(entry *RequestEntry) {
-	for _, h := range p.stripRequestHeaders {
+	// Copy slices under lock to avoid data race with Set* methods.
+	p.mu.RLock()
+	reqHeaders := p.stripRequestHeaders
+	respHeaders := p.stripResponseHeaders
+	p.mu.RUnlock()
+
+	for _, h := range reqHeaders {
 		for k := range entry.RequestHeaders {
 			if strings.EqualFold(k, h) {
 				delete(entry.RequestHeaders, k)
 			}
 		}
 	}
-	for _, h := range p.stripResponseHeaders {
+	for _, h := range respHeaders {
 		for k := range entry.ResponseHeaders {
 			if strings.EqualFold(k, h) {
 				delete(entry.ResponseHeaders, k)
@@ -506,7 +521,11 @@ func (p *Proxy) stripHeaders(entry *RequestEntry) {
 
 // applyResponseMods applies automatic HTML response transformations (Burp-style response modifications).
 func (p *Proxy) applyResponseMods(entry *RequestEntry) {
+	// Copy config under lock to avoid data race with SetResponseModifications.
+	p.mu.RLock()
 	mods := p.responseMods
+	p.mu.RUnlock()
+
 	if !mods.UnhideHiddenFields && !mods.EnableDisabledFields && !mods.RemoveMaxLength &&
 		!mods.RemoveFormValidation && !mods.RemoveAllJavascript && !mods.RemoveObjectTags &&
 		!mods.ConvertHTTPSToHTTP && !mods.RemoveSecureCookie {
@@ -515,12 +534,15 @@ func (p *Proxy) applyResponseMods(entry *RequestEntry) {
 
 	// Response modifications on Set-Cookie headers (no Content-Type check needed).
 	if mods.RemoveSecureCookie {
-		if vals, ok := entry.ResponseHeaders["Set-Cookie"]; ok {
+		for k, vals := range entry.ResponseHeaders {
+			if !strings.EqualFold(k, "Set-Cookie") {
+				continue
+			}
 			for i, v := range vals {
 				vals[i] = strings.Replace(v, "; Secure", "", 1)
 				vals[i] = strings.Replace(vals[i], ";Secure", "", 1)
 			}
-			entry.ResponseHeaders["Set-Cookie"] = vals
+			entry.ResponseHeaders[k] = vals
 			entry.WasModified = true
 		}
 	}
@@ -549,41 +571,35 @@ func (p *Proxy) applyResponseMods(entry *RequestEntry) {
 		}
 	}
 	if mods.EnableDisabledFields {
-		newBody := strings.ReplaceAll(body, ` disabled`, ``)
-		newBody = strings.ReplaceAll(newBody, ` disabled="disabled"`, ``)
-		newBody = strings.ReplaceAll(newBody, ` disabled="true"`, ``)
+		newBody := reDisabledAttr.ReplaceAllString(body, "")
 		if newBody != body {
 			body = newBody
 			changed = true
 		}
 	}
 	if mods.RemoveMaxLength {
-		re := regexp.MustCompile(`\s*maxlength=["']?\d+["']?`)
-		newBody := re.ReplaceAllString(body, "")
+		newBody := reMaxLength.ReplaceAllString(body, "")
 		if newBody != body {
 			body = newBody
 			changed = true
 		}
 	}
 	if mods.RemoveFormValidation {
-		re := regexp.MustCompile(`\s*onsubmit=["'][^"']*["']`)
-		newBody := re.ReplaceAllString(body, "")
+		newBody := reOnSubmit.ReplaceAllString(body, "")
 		if newBody != body {
 			body = newBody
 			changed = true
 		}
 	}
 	if mods.RemoveAllJavascript {
-		re := regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
-		newBody := re.ReplaceAllString(body, "")
+		newBody := reScriptTag.ReplaceAllString(body, "")
 		if newBody != body {
 			body = newBody
 			changed = true
 		}
 	}
 	if mods.RemoveObjectTags {
-		re := regexp.MustCompile(`(?is)<(object|embed|applet)[^>]*>.*?</(object|embed|applet)>`)
-		newBody := re.ReplaceAllString(body, "")
+		newBody := reObjectTag.ReplaceAllString(body, "")
 		if newBody != body {
 			body = newBody
 			changed = true
@@ -861,11 +877,18 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 
 // shouldPassthrough returns true if the host matches any TLS pass-through pattern.
 func (p *Proxy) shouldPassthrough(targetHost string) bool {
+	p.mu.RLock()
+	patterns := p.tlsPassthrough
+	p.mu.RUnlock()
+
+	if len(patterns) == 0 {
+		return false
+	}
 	hostOnly := targetHost
 	if h, _, err := net.SplitHostPort(targetHost); err == nil {
 		hostOnly = h
 	}
-	for _, re := range p.tlsPassthrough {
+	for _, re := range patterns {
 		if re.MatchString(hostOnly) || re.MatchString(targetHost) {
 			return true
 		}
@@ -1261,6 +1284,8 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		}
 	}
 
+	p.stripHeaders(entry)
+	p.applyResponseMods(entry)
 	p.applyDomRules(entry)
 	p.applyResponseIntercept(entry)
 
@@ -1479,6 +1504,8 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				}
 			}
 
+			p.stripHeaders(entry)
+			p.applyResponseMods(entry)
 			p.applyDomRules(entry)
 			p.applyResponseIntercept(entry)
 
@@ -1598,13 +1625,16 @@ func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {
 		case "socks5", "socks5h":
 			proxyType = "socks5"
 		case "socks4", "socks4a":
-			proxyType = "socks4"
+			proxyType = "socks4" // will be rejected below with clear error
 		default:
 			proxyType = "http"
 		}
 	}
 
-	if proxyType == "socks5" || proxyType == "socks4" {
+	if proxyType == "socks4" || proxyType == "socks4a" {
+		return nil, fmt.Errorf("SOCKS4 is not supported; use SOCKS5 (socks5://) instead")
+	}
+	if proxyType == "socks5" {
 		var auth *proxy.Auth
 		if proxyURL.User != nil {
 			pw, _ := proxyURL.User.Password()
@@ -1621,7 +1651,7 @@ func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {
 			Timeout: p.getDialTimeout(),
 		})
 		if err != nil {
-			return nil, fmt.Errorf("socks proxy setup: %w", err)
+			return nil, fmt.Errorf("socks5 proxy setup: %w", err)
 		}
 		return dialer.Dial("tcp", target)
 	}
@@ -1639,7 +1669,8 @@ func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {
 	// Include Proxy-Authorization if credentials are in the URL.
 	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
 	if proxyURL.User != nil {
-		creds := proxyURL.User.String()
+		pw, _ := proxyURL.User.Password()
+		creds := proxyURL.User.Username() + ":" + pw
 		encoded := base64Encode(creds)
 		connectReq += fmt.Sprintf("Proxy-Authorization: Basic %s\r\n", encoded)
 	}
