@@ -335,13 +335,17 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
     } catch (e) { toast(`${extName} failed: ${e}`, 'error') }
   }
 
-  // Filter to extensions that have registered context menu capabilities
-  const withContextMenus = enabled.filter((ext) => {
+  // Filter to extensions that have actionable capabilities:
+  // - registered context menu items, OR
+  // - registered scanner checks (auto-generate "Run Scanner Check" action)
+  const actionable = enabled.filter((ext: any) => {
     const items = ext.context_menu_items
-    return items && Array.isArray(items) && items.length > 0
+    const hasMenus = items && Array.isArray(items) && items.length > 0
+    const hasScanner = ext.has_scanner_checks === true
+    return hasMenus || hasScanner
   })
 
-  if (withContextMenus.length === 0) {
+  if (actionable.length === 0) {
     return {
       label: 'Extensions',
       icon: <Puzzle size={12} />,
@@ -349,7 +353,7 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
       children: [
         {
           label: enabled.length > 0
-            ? `${enabled.length} extension(s) active — none provide context menu actions`
+            ? `${enabled.length} extension(s) active — none provide actionable checks`
             : 'No extensions enabled',
           action: () => {},
           disabled: true,
@@ -358,24 +362,33 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
     }
   }
 
-  // Top-level: Run All + separator + one submenu per extension with context menu items
+  // Top-level: Run All + separator + one submenu per extension
   const children: ContextMenuItem[] = [
     {
-      label: `Run All (${withContextMenus.length} extension${withContextMenus.length !== 1 ? 's' : ''})`,
+      label: `Run All (${actionable.length} extension${actionable.length !== 1 ? 's' : ''})`,
       icon: <Zap size={12} />,
       action: () => { void runAll() },
     },
     sep(),
   ]
 
-  // Per-extension submenus — only those with registered context menu items
-  for (const ext of withContextMenus) {
-    const menuItems = ext.context_menu_items || []
+  // Per-extension submenus
+  for (const ext of actionable) {
+    const menuItems = (ext as any).context_menu_items || []
     const extChildren: ContextMenuItem[] = menuItems.map((item: { label: string; action: string }) => ({
       label: item.label,
       icon: <Zap size={12} />,
       action: () => { void runSingle(ext.id, ext.name, item.label) },
     }))
+
+    // Auto-add "Run Scanner Check" if extension has scanner capability but no explicit menu items
+    if ((ext as any).has_scanner_checks && extChildren.length === 0) {
+      extChildren.push({
+        label: 'Run Scanner Check',
+        icon: <Zap size={12} />,
+        action: () => { void runSingle(ext.id, ext.name, 'scanner') },
+      })
+    }
 
     if (rawRequest) {
       extChildren.push(sep())
@@ -395,7 +408,7 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
   }
 
   return {
-    label: `Extensions (${withContextMenus.length})`,
+    label: `Extensions (${actionable.length})`,
     icon: <Puzzle size={12} />,
     action: () => {},
     children,

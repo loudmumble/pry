@@ -123,16 +123,18 @@ type ExtensionContextMenuItem struct {
 
 // ExtensionInfo holds metadata about a loaded extension.
 type ExtensionInfo struct {
-	ID               string                     `json:"id"`
-	Name             string                     `json:"name"`
-	Description      string                     `json:"description"`
-	Version          string                     `json:"version"`
-	Author           string                     `json:"author"`
-	Enabled          bool                       `json:"enabled"`
-	HasErrors        bool                       `json:"has_errors"`
-	Builtin          bool                       `json:"builtin"`
-	Path             string                     `json:"path"`
-	ContextMenuItems []ExtensionContextMenuItem `json:"context_menu_items"`
+	ID                string                     `json:"id"`
+	Name              string                     `json:"name"`
+	Description       string                     `json:"description"`
+	Version           string                     `json:"version"`
+	Author            string                     `json:"author"`
+	Enabled           bool                       `json:"enabled"`
+	HasErrors         bool                       `json:"has_errors"`
+	Builtin           bool                       `json:"builtin"`
+	Path              string                     `json:"path"`
+	ContextMenuItems  []ExtensionContextMenuItem `json:"context_menu_items"`
+	HasScannerChecks  bool                       `json:"has_scanner_checks"`
+	HasProxyListeners bool                       `json:"has_proxy_listeners"`
 }
 
 // AppSettings holds user-configurable settings persisted to ~/.pry/settings.json.
@@ -302,6 +304,14 @@ func (a *App) startup(ctx context.Context) {
 	extDir := filepath.Join(pryDir, "extensions")
 	if err := a.extRegistry.LoadFromDir(extDir); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load user extensions: %v", err)
+	}
+	// Emit any buffered extension output from startup loading.
+	for _, entry := range a.extRegistry.DrainOutputs() {
+		runtime.EventsEmit(ctx, "extension:output", map[string]interface{}{
+			"id":      "startup",
+			"message": entry.Message,
+			"level":   entry.Level,
+		})
 	}
 
 	// Restore extension enablement state across restarts
@@ -1783,16 +1793,18 @@ func (a *App) GetExtensions() []ExtensionInfo {
 			items[j] = ExtensionContextMenuItem{Label: entry.Label, Action: entry.Action}
 		}
 		infos[i] = ExtensionInfo{
-			ID:               ext.ID,
-			Name:             ext.Name,
-			Description:      ext.Description,
-			Version:          ext.Version,
-			Author:           ext.Author,
-			Enabled:          ext.Enabled,
-			HasErrors:        ext.HasErrors,
-			Builtin:          ext.Builtin,
-			Path:             ext.Path,
-			ContextMenuItems: items,
+			ID:                ext.ID,
+			Name:              ext.Name,
+			Description:       ext.Description,
+			Version:           ext.Version,
+			Author:            ext.Author,
+			Enabled:           ext.Enabled,
+			HasErrors:         ext.HasErrors,
+			Builtin:           ext.Builtin,
+			Path:              ext.Path,
+			ContextMenuItems:  items,
+			HasScannerChecks:  ext.HasScannerChecks(),
+			HasProxyListeners: ext.HasProxyListeners(),
 		}
 	}
 	return infos
@@ -1859,6 +1871,12 @@ func (a *App) RunSingleExtensionOnURL(extID, targetURL string) []ExtensionFindin
 		})
 	}
 	return results
+}
+
+// GetExtensionOutput drains buffered extension output messages.
+// The frontend should call this to retrieve startup errors, console.log output, etc.
+func (a *App) GetExtensionOutput() []extensions.OutputEntry {
+	return a.extRegistry.DrainOutputs()
 }
 
 func (a *App) LoadExtensionDialog() (string, error) {
@@ -3516,17 +3534,49 @@ type ExtensionFinding struct {
 // RunExtensionScansOnURL fires all enabled extension scanner checks against a URL
 // using a minimal synthetic request/response. Results surface in the Scanner view.
 func (a *App) RunExtensionScansOnURL(targetURL string) []ExtensionFinding {
-	req := extensions.RequestInfo{
+	// Build proper RequestInfo from parsed URL.
+	parsedURL, urlErr := url.Parse(targetURL)
+	reqInfo := extensions.RequestInfo{
 		Method: "GET",
 		URL:    targetURL,
 		Host:   targetURL,
 		Path:   "/",
 	}
-	resp := extensions.ResponseInfo{
-		Status: 200,
-		Body:   "",
+	if urlErr == nil {
+		reqInfo.Host = parsedURL.Host
+		reqInfo.Path = parsedURL.Path
+		if reqInfo.Path == "" {
+			reqInfo.Path = "/"
+		}
 	}
-	issues := a.extRegistry.RunPassiveScanChecks(req, resp)
+
+	// Actually fetch the URL so extensions have real response data to analyze.
+	respInfo := extensions.ResponseInfo{Status: 0, Body: ""}
+	httpResp, fetchErr := proxy.Repeat(proxy.RepeatRequest{
+		Method:          "GET",
+		URL:             targetURL,
+		Timeout:         10,
+		FollowRedirects: true,
+		MaxRedirects:    5,
+	})
+	if fetchErr == nil && httpResp != nil {
+		respInfo.Status = httpResp.Status
+		respInfo.Body = httpResp.Body
+		hdrs := make(map[string]string)
+		for k, vals := range httpResp.Headers {
+			if len(vals) > 0 {
+				hdrs[k] = vals[0]
+			}
+		}
+		respInfo.Headers = hdrs
+		// Also populate request headers from the response (Go client doesn't expose sent headers)
+		reqInfo.Headers = map[string]string{
+			"Host":       reqInfo.Host,
+			"User-Agent": "Go-http-client/1.1",
+		}
+	}
+
+	issues := a.extRegistry.RunPassiveScanChecks(reqInfo, respInfo)
 
 	results := make([]ExtensionFinding, 0, len(issues))
 	for _, iss := range issues {

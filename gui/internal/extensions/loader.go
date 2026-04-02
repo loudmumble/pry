@@ -325,3 +325,13 @@ func getString(m map[string]interface{}, key string) string {
 	}
 	return ""
 }
+
+// HasScannerChecks returns true if the extension registered any scanner check callbacks.
+func (ext *Extension) HasScannerChecks() bool {
+	return len(ext.scannerChecks) > 0
+}
+
+// HasProxyListeners returns true if the extension registered any proxy listener callbacks.
+func (ext *Extension) HasProxyListeners() bool {
+	return len(ext.proxyListeners) > 0
+}
