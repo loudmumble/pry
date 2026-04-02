@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -1673,4 +1675,258 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 	wg.Wait()
 	close(resultCh)
 	return nil
+}
+
+// ============================================================
+//  TurboIntruder — high-speed attack engines
+// ============================================================
+
+// TurboEngine selects which TurboIntruder engine to use.
+type TurboEngine string
+
+const (
+	TurboEnginePipeline     TurboEngine = "pipeline"
+	TurboEngineRace         TurboEngine = "race"
+	TurboEngineSinglePacket TurboEngine = "single_packet"
+)
+
+// TurboIntruderConfig configures a TurboIntruder attack.
+type TurboIntruderConfig struct {
+	Engine          TurboEngine
+	RequestTemplate string   // HTTP request with § payload markers
+	Payloads        []string
+	TargetHost      string // host:port
+	TLS             bool
+	Concurrency     int // pipeline mode: number of pipelined requests per connection
+}
+
+// TurboResult holds the result of a single TurboIntruder request.
+type TurboResult struct {
+	Payload    string            `json:"payload"`
+	StatusCode int               `json:"status_code"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	BodyLen    int               `json:"body_len"`
+	Duration   time.Duration     `json:"duration"`
+	Error      string            `json:"error,omitempty"`
+}
+
+// RunTurboIntruder executes a TurboIntruder attack with the specified engine.
+func RunTurboIntruder(ctx context.Context, cfg TurboIntruderConfig) ([]TurboResult, error) {
+	if len(cfg.Payloads) == 0 {
+		return nil, fmt.Errorf("no payloads provided")
+	}
+	if cfg.TargetHost == "" {
+		return nil, fmt.Errorf("target host required")
+	}
+	if cfg.Concurrency < 1 {
+		cfg.Concurrency = 50
+	}
+
+	switch cfg.Engine {
+	case TurboEnginePipeline:
+		return turboPipeline(ctx, cfg)
+	case TurboEngineRace:
+		return turboRace(ctx, cfg)
+	case TurboEngineSinglePacket:
+		return turboSinglePacket(ctx, cfg)
+	default:
+		return nil, fmt.Errorf("unknown turbo engine: %s", cfg.Engine)
+	}
+}
+
+// turboPipeline sends requests without waiting for responses (HTTP pipelining).
+func turboPipeline(ctx context.Context, cfg TurboIntruderConfig) ([]TurboResult, error) {
+	conn, err := turboConnect(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	// Build and write all requests.
+	start := time.Now()
+	for _, payload := range cfg.Payloads {
+		raw := buildRawRequest(cfg.RequestTemplate, payload)
+		if _, err := conn.Write(raw); err != nil {
+			break
+		}
+	}
+
+	// Read all responses.
+	results := make([]TurboResult, 0, len(cfg.Payloads))
+	br := bufio.NewReader(conn)
+	for i, payload := range cfg.Payloads {
+		if ctx.Err() != nil {
+			break
+		}
+		resp, err := http.ReadResponse(br, nil)
+		r := TurboResult{
+			Payload:  payload,
+			Duration: time.Since(start) - time.Duration(i)*time.Microsecond, // approximate per-request
+		}
+		if err != nil {
+			r.Error = err.Error()
+		} else {
+			r.StatusCode = resp.StatusCode
+			r.Headers = turboFlattenHeaders(resp.Header)
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			r.BodyLen = len(body)
+		}
+		results = append(results, r)
+	}
+	return results, nil
+}
+
+// turboRace sends all requests simultaneously using parallel connections.
+func turboRace(ctx context.Context, cfg TurboIntruderConfig) ([]TurboResult, error) {
+	results := make([]TurboResult, len(cfg.Payloads))
+	conns := make([]net.Conn, len(cfg.Payloads))
+	requests := make([][]byte, len(cfg.Payloads))
+
+	// Open all connections and prepare requests.
+	for i, payload := range cfg.Payloads {
+		conn, err := turboConnect(cfg)
+		if err != nil {
+			results[i] = TurboResult{Payload: payload, Error: err.Error()}
+			continue
+		}
+		conns[i] = conn
+		requests[i] = buildRawRequest(cfg.RequestTemplate, payload)
+	}
+
+	// Synchronization gate: release all writes at once.
+	gate := make(chan struct{})
+	var wg sync.WaitGroup
+
+	for i := range cfg.Payloads {
+		if conns[i] == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			defer conns[idx].Close()
+
+			<-gate // wait for release
+			start := time.Now()
+
+			if _, err := conns[idx].Write(requests[idx]); err != nil {
+				results[idx] = TurboResult{Payload: cfg.Payloads[idx], Error: err.Error()}
+				return
+			}
+
+			br := bufio.NewReader(conns[idx])
+			resp, err := http.ReadResponse(br, nil)
+			r := TurboResult{
+				Payload:  cfg.Payloads[idx],
+				Duration: time.Since(start),
+			}
+			if err != nil {
+				r.Error = err.Error()
+			} else {
+				r.StatusCode = resp.StatusCode
+				r.Headers = turboFlattenHeaders(resp.Header)
+				body, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				r.BodyLen = len(body)
+			}
+			results[idx] = r
+		}(i)
+	}
+
+	// Release all goroutines simultaneously.
+	close(gate)
+	wg.Wait()
+	return results, nil
+}
+
+// turboSinglePacket packs all requests into a single TCP write.
+func turboSinglePacket(ctx context.Context, cfg TurboIntruderConfig) ([]TurboResult, error) {
+	conn, err := turboConnect(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	// Build one buffer containing all requests.
+	var buf bytes.Buffer
+	for _, payload := range cfg.Payloads {
+		buf.Write(buildRawRequest(cfg.RequestTemplate, payload))
+	}
+
+	// Single write — all requests in one TCP packet.
+	start := time.Now()
+	if _, err := conn.Write(buf.Bytes()); err != nil {
+		return nil, fmt.Errorf("single-packet write: %w", err)
+	}
+
+	// Read all responses.
+	results := make([]TurboResult, 0, len(cfg.Payloads))
+	br := bufio.NewReader(conn)
+	for _, payload := range cfg.Payloads {
+		if ctx.Err() != nil {
+			break
+		}
+		resp, err := http.ReadResponse(br, nil)
+		r := TurboResult{
+			Payload:  payload,
+			Duration: time.Since(start),
+		}
+		if err != nil {
+			r.Error = err.Error()
+		} else {
+			r.StatusCode = resp.StatusCode
+			r.Headers = turboFlattenHeaders(resp.Header)
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			r.BodyLen = len(body)
+		}
+		results = append(results, r)
+	}
+	return results, nil
+}
+
+func turboConnect(cfg TurboIntruderConfig) (net.Conn, error) {
+	conn, err := net.DialTimeout("tcp", cfg.TargetHost, 10*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("turbo dial: %w", err)
+	}
+	if cfg.TLS {
+		host := cfg.TargetHost
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		tlsConn := tls.Client(conn, &tls.Config{
+			ServerName:         host,
+			InsecureSkipVerify: true,
+		})
+		if err := tlsConn.Handshake(); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("turbo TLS: %w", err)
+		}
+		return tlsConn, nil
+	}
+	return conn, nil
+}
+
+func buildRawRequest(template, payload string) []byte {
+	raw := strings.ReplaceAll(template, "§", payload)
+	// Ensure proper HTTP line endings.
+	if !strings.HasSuffix(raw, "\r\n\r\n") {
+		if strings.HasSuffix(raw, "\n\n") {
+			raw = strings.TrimSuffix(raw, "\n\n") + "\r\n\r\n"
+		} else {
+			raw += "\r\n\r\n"
+		}
+	}
+	return []byte(raw)
+}
+
+// turboFlattenHeaders converts multi-value headers to single strings for TurboResult.
+func turboFlattenHeaders(h http.Header) map[string]string {
+	flat := make(map[string]string, len(h))
+	for k, v := range h {
+		flat[k] = strings.Join(v, ", ")
+	}
+	return flat
 }

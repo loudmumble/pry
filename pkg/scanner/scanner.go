@@ -18,7 +18,10 @@ type (
 )
 
 var (
-	New         = internal.New
-	GetProfiles = internal.GetProfiles
-	GetProfile  = internal.GetProfile
+	New                  = internal.New
+	GetProfiles          = internal.GetProfiles
+	GetProfile           = internal.GetProfile
+	GroupFindings        = internal.GroupFindings
+	DeduplicateFindings  = internal.DeduplicateFindings
+	GenerateCSRFPoC      = internal.GenerateCSRFPoC
 )

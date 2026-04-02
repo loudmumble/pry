@@ -30,6 +30,7 @@ type Scanner struct {
 	Checks      []Check
 	Concurrency int
 	Timeout     time.Duration
+	RateLimit   int // max check launches per second; 0 = unlimited
 	OOBClient   *interactsh.Client
 	CVEDBPath   string // optional: path to local cvedb directory for PoC URL enrichment
 	client      *http.Client
@@ -162,9 +163,20 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 
+	// Rate limiting: if configured, gate check launches per second.
+	var rateLimiter <-chan time.Time
+	if s.RateLimit > 0 {
+		ticker := time.NewTicker(time.Second / time.Duration(s.RateLimit))
+		defer ticker.Stop()
+		rateLimiter = ticker.C
+	}
+
 	for _, check := range s.Checks {
 		if !nameSet[strings.ToLower(check.Name)] {
 			continue
+		}
+		if rateLimiter != nil {
+			<-rateLimiter
 		}
 		wg.Add(1)
 		sem <- struct{}{}
@@ -1476,12 +1488,16 @@ func (s *Scanner) checkCSRFTokenMissing(target string, client *http.Client) []Fi
 		}
 	}
 
+	poc := GenerateCSRFPoC(target, "POST", map[string]string{"param": "value"})
 	return []Finding{{
 		CheckName:   "csrf-missing",
 		Severity:    SeverityMedium,
 		URL:         target,
 		Evidence:    "HTML form found without CSRF token",
 		Description: "Missing CSRF token: form lacks anti-CSRF token making it vulnerable to cross-site request forgery",
+		PoC:         poc,
+		Remediation: "Add a unique, unpredictable CSRF token to every state-changing form. " +
+			"Validate the token server-side on submission. Use SameSite=Strict or Lax on session cookies.",
 	}}
 }
 
@@ -2839,4 +2855,53 @@ func (s *Scanner) checkPaddingOracle(target string, client *http.Client) []Findi
 		}
 	}
 	return nil
+}
+
+// GroupFindings groups findings by CheckName.
+func GroupFindings(findings []Finding) map[string][]Finding {
+	groups := make(map[string][]Finding)
+	for _, f := range findings {
+		groups[f.CheckName] = append(groups[f.CheckName], f)
+	}
+	return groups
+}
+
+// DeduplicateFindings removes duplicate findings (same CheckName + URL + Parameter).
+func DeduplicateFindings(findings []Finding) []Finding {
+	seen := make(map[string]bool)
+	var deduped []Finding
+	for _, f := range findings {
+		key := f.CheckName + "|" + f.URL + "|" + f.Parameter
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		deduped = append(deduped, f)
+	}
+	return deduped
+}
+
+// GenerateCSRFPoC generates an HTML proof-of-concept form for a CSRF vulnerability.
+func GenerateCSRFPoC(targetURL, method string, params map[string]string) string {
+	var fields strings.Builder
+	for name, value := range params {
+		fields.WriteString(fmt.Sprintf("  <input type=\"hidden\" name=\"%s\" value=\"%s\" />\n",
+			strings.ReplaceAll(name, `"`, "&quot;"),
+			strings.ReplaceAll(value, `"`, "&quot;")))
+	}
+	if method == "" {
+		method = "POST"
+	}
+	return fmt.Sprintf(`<html>
+<body>
+<h1>CSRF Proof of Concept</h1>
+<form action="%s" method="%s">
+%s  <input type="submit" value="Submit" />
+</form>
+<script>document.forms[0].submit();</script>
+</body>
+</html>`,
+		strings.ReplaceAll(targetURL, `"`, "&quot;"),
+		strings.ReplaceAll(method, `"`, "&quot;"),
+		fields.String())
 }

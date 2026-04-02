@@ -9,13 +9,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/loudmumble/pry/internal/config"
 	"github.com/loudmumble/pry/internal/scanner"
 	"golang.org/x/net/http2"
+	"golang.org/x/net/proxy"
 )
 
 // RequestEntry stores a captured HTTP request/response pair.
@@ -91,18 +93,38 @@ type Proxy struct {
 	interceptHandler InterceptHandler
 	historyHandler   HistoryHandler
 	findingsHandler  FindingsHandler
-	upstreamProxy    string
-	tlsConfig        *tls.Config
-	logger           *log.Logger
-	ca               *CA
-	scope            *Scope
-	interceptor      *Interceptor
-	historyDB        *HistoryDB
-	matchReplace     *MatchReplaceEngine
-	passiveScan      bool
-	autoFuzz         bool
-	upstreamCAs      *x509.CertPool
-	http2Enabled     bool
+	upstreamProxy     string
+	upstreamProxyType string // "http", "socks4", "socks5" — default "http"
+	tlsConfig         *tls.Config
+	logger            *log.Logger
+	ca                *CA
+	scope             *Scope
+	interceptor       *Interceptor
+	historyDB         *HistoryDB
+	matchReplace      *MatchReplaceEngine
+	passiveScan       bool
+	autoFuzz          bool
+	upstreamCAs       *x509.CertPool
+	http2Enabled      bool
+
+	// TLS pass-through: hosts matching these patterns skip MITM (blind tunnel instead).
+	tlsPassthrough []*regexp.Regexp
+
+	// Configurable timeouts and connection pool settings.
+	dialTimeout         time.Duration
+	maxIdleConns        int
+	maxIdleConnsPerHost int
+	idleConnTimeout     time.Duration
+
+	// Header stripping: remove specified headers from proxied requests/responses.
+	stripRequestHeaders  []string
+	stripResponseHeaders []string
+
+	// Client certificate for mTLS to upstream targets.
+	clientCert *tls.Certificate
+
+	// Response modifications applied automatically to HTML responses.
+	responseMods ResponseModifications
 
 	domRulesHandler DomRulesHandler
 
@@ -116,6 +138,18 @@ type Proxy struct {
 
 	cachedTransport *http.Transport
 	transportOnce   sync.Once
+}
+
+// ResponseModifications controls automatic HTML response transformations.
+type ResponseModifications struct {
+	UnhideHiddenFields   bool `json:"unhide_hidden_fields"`
+	EnableDisabledFields bool `json:"enable_disabled_fields"`
+	RemoveMaxLength      bool `json:"remove_maxlength"`
+	RemoveFormValidation bool `json:"remove_form_validation"`
+	RemoveAllJavascript  bool `json:"remove_all_javascript"`
+	RemoveObjectTags     bool `json:"remove_object_tags"`
+	ConvertHTTPSToHTTP   bool `json:"convert_https_to_http"`
+	RemoveSecureCookie   bool `json:"remove_secure_cookie_flag"`
 }
 
 // New creates a new proxy instance.
@@ -203,6 +237,64 @@ func WithDomRules(h DomRulesHandler) Option {
 // WithHTTP2 enables or disables HTTP/2 ALPN negotiation in MITM mode.
 func WithHTTP2(enabled bool) Option {
 	return func(p *Proxy) { p.http2Enabled = enabled }
+}
+
+// WithUpstreamProxyType sets the upstream proxy type: "http" (default), "socks4", or "socks5".
+func WithUpstreamProxyType(proxyType string) Option {
+	return func(p *Proxy) { p.upstreamProxyType = strings.ToLower(proxyType) }
+}
+
+// WithTLSPassthrough adds host patterns that bypass MITM interception (blind tunnel).
+// Patterns are compiled as regular expressions. Non-compiling patterns are skipped.
+func WithTLSPassthrough(patterns []string) Option {
+	return func(p *Proxy) {
+		for _, pat := range patterns {
+			re, err := regexp.Compile(pat)
+			if err == nil {
+				p.tlsPassthrough = append(p.tlsPassthrough, re)
+			}
+		}
+	}
+}
+
+// WithDialTimeout sets the timeout for dialing upstream connections (default: 10s).
+func WithDialTimeout(d time.Duration) Option {
+	return func(p *Proxy) { p.dialTimeout = d }
+}
+
+// WithMaxIdleConns sets the maximum idle connections for the transport pool.
+func WithMaxIdleConns(n int) Option {
+	return func(p *Proxy) { p.maxIdleConns = n }
+}
+
+// WithMaxIdleConnsPerHost sets the per-host idle connection limit.
+func WithMaxIdleConnsPerHost(n int) Option {
+	return func(p *Proxy) { p.maxIdleConnsPerHost = n }
+}
+
+// WithIdleConnTimeout sets how long idle connections stay in the pool.
+func WithIdleConnTimeout(d time.Duration) Option {
+	return func(p *Proxy) { p.idleConnTimeout = d }
+}
+
+// WithStripRequestHeaders sets headers to remove from outgoing requests.
+func WithStripRequestHeaders(headers []string) Option {
+	return func(p *Proxy) { p.stripRequestHeaders = headers }
+}
+
+// WithStripResponseHeaders sets headers to remove from incoming responses.
+func WithStripResponseHeaders(headers []string) Option {
+	return func(p *Proxy) { p.stripResponseHeaders = headers }
+}
+
+// WithClientCert sets a client certificate for mTLS connections to upstream targets.
+func WithClientCert(cert *tls.Certificate) Option {
+	return func(p *Proxy) { p.clientCert = cert }
+}
+
+// WithResponseModifications sets automatic HTML response transformations.
+func WithResponseModifications(mods ResponseModifications) Option {
+	return func(p *Proxy) { p.responseMods = mods }
 }
 
 // Start begins listening for proxy connections.
@@ -394,6 +486,157 @@ func (p *Proxy) applyDomRules(entry *RequestEntry) {
 	}
 }
 
+// stripHeaders removes configured headers from request or response entries.
+func (p *Proxy) stripHeaders(entry *RequestEntry) {
+	for _, h := range p.stripRequestHeaders {
+		for k := range entry.RequestHeaders {
+			if strings.EqualFold(k, h) {
+				delete(entry.RequestHeaders, k)
+			}
+		}
+	}
+	for _, h := range p.stripResponseHeaders {
+		for k := range entry.ResponseHeaders {
+			if strings.EqualFold(k, h) {
+				delete(entry.ResponseHeaders, k)
+			}
+		}
+	}
+}
+
+// applyResponseMods applies automatic HTML response transformations (Burp-style response modifications).
+func (p *Proxy) applyResponseMods(entry *RequestEntry) {
+	mods := p.responseMods
+	if !mods.UnhideHiddenFields && !mods.EnableDisabledFields && !mods.RemoveMaxLength &&
+		!mods.RemoveFormValidation && !mods.RemoveAllJavascript && !mods.RemoveObjectTags &&
+		!mods.ConvertHTTPSToHTTP && !mods.RemoveSecureCookie {
+		return
+	}
+
+	// Response modifications on Set-Cookie headers (no Content-Type check needed).
+	if mods.RemoveSecureCookie {
+		if vals, ok := entry.ResponseHeaders["Set-Cookie"]; ok {
+			for i, v := range vals {
+				vals[i] = strings.Replace(v, "; Secure", "", 1)
+				vals[i] = strings.Replace(vals[i], ";Secure", "", 1)
+			}
+			entry.ResponseHeaders["Set-Cookie"] = vals
+			entry.WasModified = true
+		}
+	}
+
+	// HTML-only transformations.
+	ct := ""
+	for k, vals := range entry.ResponseHeaders {
+		if strings.EqualFold(k, "Content-Type") && len(vals) > 0 {
+			ct = vals[0]
+			break
+		}
+	}
+	if !strings.Contains(ct, "text/html") {
+		return
+	}
+
+	body := string(entry.ResponseBody)
+	changed := false
+
+	if mods.UnhideHiddenFields {
+		newBody := strings.ReplaceAll(body, `type="hidden"`, `type="text"`)
+		newBody = strings.ReplaceAll(newBody, `type='hidden'`, `type='text'`)
+		if newBody != body {
+			body = newBody
+			changed = true
+		}
+	}
+	if mods.EnableDisabledFields {
+		newBody := strings.ReplaceAll(body, ` disabled`, ``)
+		newBody = strings.ReplaceAll(newBody, ` disabled="disabled"`, ``)
+		newBody = strings.ReplaceAll(newBody, ` disabled="true"`, ``)
+		if newBody != body {
+			body = newBody
+			changed = true
+		}
+	}
+	if mods.RemoveMaxLength {
+		re := regexp.MustCompile(`\s*maxlength=["']?\d+["']?`)
+		newBody := re.ReplaceAllString(body, "")
+		if newBody != body {
+			body = newBody
+			changed = true
+		}
+	}
+	if mods.RemoveFormValidation {
+		re := regexp.MustCompile(`\s*onsubmit=["'][^"']*["']`)
+		newBody := re.ReplaceAllString(body, "")
+		if newBody != body {
+			body = newBody
+			changed = true
+		}
+	}
+	if mods.RemoveAllJavascript {
+		re := regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
+		newBody := re.ReplaceAllString(body, "")
+		if newBody != body {
+			body = newBody
+			changed = true
+		}
+	}
+	if mods.RemoveObjectTags {
+		re := regexp.MustCompile(`(?is)<(object|embed|applet)[^>]*>.*?</(object|embed|applet)>`)
+		newBody := re.ReplaceAllString(body, "")
+		if newBody != body {
+			body = newBody
+			changed = true
+		}
+	}
+	if mods.ConvertHTTPSToHTTP {
+		newBody := strings.ReplaceAll(body, "https://", "http://")
+		if newBody != body {
+			body = newBody
+			changed = true
+		}
+	}
+
+	if changed {
+		entry.ResponseBody = []byte(body)
+		entry.WasModified = true
+	}
+}
+
+// SetTLSPassthrough sets or replaces TLS pass-through host patterns.
+func (p *Proxy) SetTLSPassthrough(patterns []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tlsPassthrough = nil
+	for _, pat := range patterns {
+		re, err := regexp.Compile(pat)
+		if err == nil {
+			p.tlsPassthrough = append(p.tlsPassthrough, re)
+		}
+	}
+}
+
+// SetResponseModifications updates response modification settings at runtime.
+func (p *Proxy) SetResponseModifications(mods ResponseModifications) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.responseMods = mods
+}
+
+// SetStripRequestHeaders updates request header stripping at runtime.
+func (p *Proxy) SetStripRequestHeaders(headers []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stripRequestHeaders = headers
+}
+
+// SetStripResponseHeaders updates response header stripping at runtime.
+func (p *Proxy) SetStripResponseHeaders(headers []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stripResponseHeaders = headers
+}
+
 // SetFindingsHandler sets the handler called when passive scan produces findings.
 func (p *Proxy) SetFindingsHandler(h FindingsHandler) {
 	p.mu.Lock()
@@ -578,6 +821,12 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 		targetHost += ":443"
 	}
 
+	// Check TLS pass-through: if the host matches any pass-through pattern, bypass MITM.
+	if p.shouldPassthrough(targetHost) {
+		p.blindTunnel(clientConn, targetHost)
+		return
+	}
+
 	// If CA is configured, perform MITM TLS interception
 	if p.ca != nil {
 		p.handleMITM(clientConn, targetHost)
@@ -589,7 +838,7 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 	if p.upstreamProxy != "" {
 		targetConn, err = p.dialViaUpstream(targetHost)
 	} else {
-		targetConn, err = net.DialTimeout("tcp", targetHost, 10*time.Second)
+		targetConn, err = net.DialTimeout("tcp", targetHost, p.getDialTimeout())
 	}
 	if err != nil {
 		p.logger.Printf("connect dial error to %s: %v", targetHost, err)
@@ -608,6 +857,28 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 		done <- struct{}{}
 	}()
 	<-done
+}
+
+// shouldPassthrough returns true if the host matches any TLS pass-through pattern.
+func (p *Proxy) shouldPassthrough(targetHost string) bool {
+	hostOnly := targetHost
+	if h, _, err := net.SplitHostPort(targetHost); err == nil {
+		hostOnly = h
+	}
+	for _, re := range p.tlsPassthrough {
+		if re.MatchString(hostOnly) || re.MatchString(targetHost) {
+			return true
+		}
+	}
+	return false
+}
+
+// getDialTimeout returns the configured dial timeout or the default (10s).
+func (p *Proxy) getDialTimeout() time.Duration {
+	if p.dialTimeout > 0 {
+		return p.dialTimeout
+	}
+	return 10 * time.Second
 }
 
 // handleMITM performs TLS MITM interception on a CONNECT tunnel.
@@ -679,7 +950,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	if p.upstreamProxy != "" {
 		rawTarget, err = p.dialViaUpstream(targetHost)
 	} else {
-		rawTarget, err = net.DialTimeout("tcp", targetHost, 10*time.Second)
+		rawTarget, err = net.DialTimeout("tcp", targetHost, p.getDialTimeout())
 	}
 	if err != nil {
 		p.logger.Printf("MITM target dial error to %s: %v", targetHost, err)
@@ -690,6 +961,10 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	serverTLSCfg := &tls.Config{
 		ServerName:         hostOnly,
 		InsecureSkipVerify: true,
+	}
+	// mTLS: present client certificate to upstream if configured.
+	if p.clientCert != nil {
+		serverTLSCfg.Certificates = []tls.Certificate{*p.clientCert}
 	}
 	if p.http2Enabled {
 		serverTLSCfg.NextProtos = []string{"h2", "http/1.1"}
@@ -835,6 +1110,8 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			}
 		}
 
+		p.stripHeaders(entry)
+		p.applyResponseMods(entry)
 		p.applyDomRules(entry)
 		p.applyResponseIntercept(entry)
 
@@ -855,7 +1132,7 @@ func (p *Proxy) blindTunnel(clientConn net.Conn, targetHost string) {
 	if p.upstreamProxy != "" {
 		targetConn, err = p.dialViaUpstream(targetHost)
 	} else {
-		targetConn, err = net.DialTimeout("tcp", targetHost, 10*time.Second)
+		targetConn, err = net.DialTimeout("tcp", targetHost, p.getDialTimeout())
 	}
 	if err != nil {
 		p.logger.Printf("blind tunnel dial error to %s: %v", targetHost, err)
@@ -1268,11 +1545,29 @@ func (p *Proxy) getTransport() *http.Transport {
 		if p.upstreamCAs != nil {
 			tlsCfg = &tls.Config{RootCAs: p.upstreamCAs}
 		}
+		// mTLS: present client certificate to upstream targets.
+		if p.clientCert != nil {
+			tlsCfg.Certificates = []tls.Certificate{*p.clientCert}
+		}
+
+		maxIdle := 100
+		if p.maxIdleConns > 0 {
+			maxIdle = p.maxIdleConns
+		}
+		maxIdlePerHost := 10
+		if p.maxIdleConnsPerHost > 0 {
+			maxIdlePerHost = p.maxIdleConnsPerHost
+		}
+		idleTimeout := 90 * time.Second
+		if p.idleConnTimeout > 0 {
+			idleTimeout = p.idleConnTimeout
+		}
+
 		t := &http.Transport{
 			TLSClientConfig:     tlsCfg,
-			MaxIdleConns:        100,
-			MaxIdleConnsPerHost: 10,
-			IdleConnTimeout:     90 * time.Second,
+			MaxIdleConns:        maxIdle,
+			MaxIdleConnsPerHost: maxIdlePerHost,
+			IdleConnTimeout:     idleTimeout,
 		}
 		if p.upstreamProxy != "" {
 			proxyURL, err := url.Parse(p.upstreamProxy)
@@ -1294,15 +1589,62 @@ func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// SOCKS4/SOCKS5 upstream proxy support.
+	proxyType := p.upstreamProxyType
+	if proxyType == "" {
+		// Auto-detect from URL scheme.
+		switch proxyURL.Scheme {
+		case "socks5", "socks5h":
+			proxyType = "socks5"
+		case "socks4", "socks4a":
+			proxyType = "socks4"
+		default:
+			proxyType = "http"
+		}
+	}
+
+	if proxyType == "socks5" || proxyType == "socks4" {
+		var auth *proxy.Auth
+		if proxyURL.User != nil {
+			pw, _ := proxyURL.User.Password()
+			auth = &proxy.Auth{
+				User:     proxyURL.User.Username(),
+				Password: pw,
+			}
+		}
+		proxyAddr := proxyURL.Host
+		if !strings.Contains(proxyAddr, ":") {
+			proxyAddr += ":1080"
+		}
+		dialer, err := proxy.SOCKS5("tcp", proxyAddr, auth, &net.Dialer{
+			Timeout: p.getDialTimeout(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("socks proxy setup: %w", err)
+		}
+		return dialer.Dial("tcp", target)
+	}
+
+	// HTTP CONNECT proxy (default).
 	proxyAddr := proxyURL.Host
 	if !strings.Contains(proxyAddr, ":") {
 		proxyAddr += ":8080"
 	}
-	conn, err := net.DialTimeout("tcp", proxyAddr, 10*time.Second)
+	conn, err := net.DialTimeout("tcp", proxyAddr, p.getDialTimeout())
 	if err != nil {
 		return nil, err
 	}
-	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+
+	// Include Proxy-Authorization if credentials are in the URL.
+	connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
+	if proxyURL.User != nil {
+		creds := proxyURL.User.String()
+		encoded := base64Encode(creds)
+		connectReq += fmt.Sprintf("Proxy-Authorization: Basic %s\r\n", encoded)
+	}
+	connectReq += "\r\n"
+
 	_, err = conn.Write([]byte(connectReq))
 	if err != nil {
 		conn.Close()
@@ -1320,4 +1662,9 @@ func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {
 		return nil, fmt.Errorf("upstream proxy CONNECT returned %d", resp.StatusCode)
 	}
 	return conn, nil
+}
+
+// base64Encode is a minimal base64 encoder for proxy auth.
+func base64Encode(s string) string {
+	return base64.StdEncoding.EncodeToString([]byte(s))
 }

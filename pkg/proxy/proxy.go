@@ -67,6 +67,11 @@ type (
 	ResponseInterceptDecision = internal.ResponseInterceptDecision
 	ResponseInterceptHandler  = internal.ResponseInterceptHandler
 	DomRulesHandler           = internal.DomRulesHandler
+	ResponseModifications     = internal.ResponseModifications
+	EngagementFinding         = internal.EngagementFinding
+	TurboEngine               = internal.TurboEngine
+	TurboIntruderConfig       = internal.TurboIntruderConfig
+	TurboResult               = internal.TurboResult
 )
 
 const (
@@ -111,18 +116,51 @@ var (
 	NewCopyOtherPayloadGenerator = internal.NewCopyOtherPayloadGenerator
 	NewIllegalUnicodeGenerator   = internal.NewIllegalUnicodeGenerator
 	GenerateCombinations         = internal.GenerateCombinations
+	RunTurboIntruder             = internal.RunTurboIntruder
+)
+
+const (
+	TurboEnginePipeline     = internal.TurboEnginePipeline
+	TurboEngineRace         = internal.TurboEngineRace
+	TurboEngineSinglePacket = internal.TurboEngineSinglePacket
+)
+
+// Engagement tools
+var (
+	FindHTMLComments  = internal.FindHTMLComments
+	FindInlineScripts = internal.FindInlineScripts
+	FindEmailAddresses = internal.FindEmailAddresses
+	FindHiddenFields  = internal.FindHiddenFields
+	FindPasswordFields = internal.FindPasswordFields
+	FindExternalLinks = internal.FindExternalLinks
+	FindServerErrors  = internal.FindServerErrors
+	FindAllEngagement = internal.FindAllEngagement
 )
 
 // Option constructors
 var (
-	WithAddr         = internal.WithAddr
-	WithPort         = internal.WithPort
-	WithCA           = internal.WithCA
-	WithScope        = internal.WithScope
-	WithMatchReplace = internal.WithMatchReplace
-	WithHistoryDB    = internal.WithHistoryDB
-	WithPassiveScan  = internal.WithPassiveScan
-	WithAutoFuzz     = internal.WithAutoFuzz
-	WithHTTP2        = internal.WithHTTP2
-	WithDomRules     = internal.WithDomRules
+	WithAddr                  = internal.WithAddr
+	WithPort                  = internal.WithPort
+	WithCA                    = internal.WithCA
+	WithScope                 = internal.WithScope
+	WithMatchReplace          = internal.WithMatchReplace
+	WithHistoryDB             = internal.WithHistoryDB
+	WithPassiveScan           = internal.WithPassiveScan
+	WithAutoFuzz              = internal.WithAutoFuzz
+	WithHTTP2                 = internal.WithHTTP2
+	WithDomRules              = internal.WithDomRules
+	WithUpstreamProxy         = internal.WithUpstreamProxy
+	WithUpstreamProxyType     = internal.WithUpstreamProxyType
+	WithTLSPassthrough        = internal.WithTLSPassthrough
+	WithDialTimeout           = internal.WithDialTimeout
+	WithMaxIdleConns          = internal.WithMaxIdleConns
+	WithMaxIdleConnsPerHost   = internal.WithMaxIdleConnsPerHost
+	WithIdleConnTimeout       = internal.WithIdleConnTimeout
+	WithStripRequestHeaders   = internal.WithStripRequestHeaders
+	WithStripResponseHeaders  = internal.WithStripResponseHeaders
+	WithClientCert            = internal.WithClientCert
+	WithResponseModifications = internal.WithResponseModifications
+	WithLogger                = internal.WithLogger
+	WithUpstreamCAs           = internal.WithUpstreamCAs
+	WithInterceptor           = internal.WithInterceptor
 )
