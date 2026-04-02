@@ -1747,3 +1747,74 @@ func TestOOBRegistryNoMatch(t *testing.T) {
 		t.Errorf("expected 0 findings for unrelated interaction, got %d", len(findings))
 	}
 }
+
+func TestGroupFindings(t *testing.T) {
+	findings := []Finding{
+		{CheckName: "xss", URL: "http://a.com"},
+		{CheckName: "sqli", URL: "http://b.com"},
+		{CheckName: "xss", URL: "http://c.com"},
+	}
+	groups := GroupFindings(findings)
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 groups, got %d", len(groups))
+	}
+	if len(groups["xss"]) != 2 {
+		t.Errorf("expected 2 xss findings, got %d", len(groups["xss"]))
+	}
+	if len(groups["sqli"]) != 1 {
+		t.Errorf("expected 1 sqli finding, got %d", len(groups["sqli"]))
+	}
+}
+
+func TestDeduplicateFindings(t *testing.T) {
+	findings := []Finding{
+		{CheckName: "xss", URL: "http://a.com", Parameter: "q"},
+		{CheckName: "xss", URL: "http://a.com", Parameter: "q"}, // duplicate
+		{CheckName: "xss", URL: "http://a.com", Parameter: "p"}, // different param
+		{CheckName: "sqli", URL: "http://a.com", Parameter: "q"}, // different check
+	}
+	deduped := DeduplicateFindings(findings)
+	if len(deduped) != 3 {
+		t.Fatalf("expected 3 unique findings, got %d", len(deduped))
+	}
+}
+
+func TestDeduplicateFindingsEmpty(t *testing.T) {
+	deduped := DeduplicateFindings(nil)
+	if len(deduped) != 0 {
+		t.Errorf("expected 0 for nil input, got %d", len(deduped))
+	}
+}
+
+func TestGenerateCSRFPoC(t *testing.T) {
+	poc := GenerateCSRFPoC("http://example.com/change", "POST", map[string]string{
+		"email": "attacker@evil.com",
+	})
+	if poc == "" {
+		t.Fatal("expected non-empty PoC")
+	}
+	if !containsStr(poc, `action="http://example.com/change"`) {
+		t.Error("expected action URL in PoC")
+	}
+	if !containsStr(poc, `method="POST"`) {
+		t.Error("expected POST method in PoC")
+	}
+	if !containsStr(poc, `name="email"`) {
+		t.Error("expected email param in PoC")
+	}
+	if !containsStr(poc, `document.forms[0].submit()`) {
+		t.Error("expected auto-submit script in PoC")
+	}
+}
+
+func containsStr(s, sub string) bool {
+	return len(s) >= len(sub) && (s == sub || findStr(s, sub))
+}
+func findStr(s, sub string) bool {
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

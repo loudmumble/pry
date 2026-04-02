@@ -404,3 +404,81 @@ func TestAutoTimestamp(t *testing.T) {
 		t.Errorf("auto timestamp %v not between %v and %v", entries[0].Timestamp, before, after)
 	}
 }
+
+func TestFilterByMimeType(t *testing.T) {
+	l := New(100)
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/page", RespHeaders: map[string][]string{"Content-Type": {"text/html; charset=utf-8"}}})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/api", RespHeaders: map[string][]string{"Content-Type": {"application/json"}}})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/img", RespHeaders: map[string][]string{"Content-Type": {"image/png"}}})
+
+	l.SetFilter(LogFilter{MimeType: "json"})
+	entries := l.GetEntries(0, 0)
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 json entry, got %d", len(entries))
+	}
+	if entries[0].URL != "http://a.com/api" {
+		t.Errorf("expected api URL, got %s", entries[0].URL)
+	}
+}
+
+func TestFilterByFileExtension(t *testing.T) {
+	l := New(100)
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/app.js"})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/style.css"})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/page.html"})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/api/data?format=json"})
+
+	l.SetFilter(LogFilter{FileExtension: "js"})
+	entries := l.GetEntries(0, 0)
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 js entry, got %d", len(entries))
+	}
+}
+
+func TestFilterShowOnlyErrors(t *testing.T) {
+	l := New(100)
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/ok", Status: 200})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/redir", Status: 302})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/notfound", Status: 404})
+	l.Log(LogEntry{Tool: "proxy", URL: "http://a.com/error", Status: 500})
+
+	l.SetFilter(LogFilter{ShowOnlyErrors: true})
+	entries := l.GetEntries(0, 0)
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 error entries (404 + 500), got %d", len(entries))
+	}
+}
+
+func TestURLExtension(t *testing.T) {
+	tests := []struct {
+		url  string
+		want string
+	}{
+		{"http://a.com/app.js", "js"},
+		{"http://a.com/style.css?v=2", "css"},
+		{"http://a.com/page.html#section", "html"},
+		{"http://a.com/api/data", ""},
+		{"http://a.com/", ""},
+		{"http://a.com/file.tar.gz", "gz"},
+	}
+	for _, tt := range tests {
+		got := urlExtension(tt.url)
+		if got != tt.want {
+			t.Errorf("urlExtension(%q) = %q, want %q", tt.url, got, tt.want)
+		}
+	}
+}
+
+func TestGetContentType(t *testing.T) {
+	e := LogEntry{RespHeaders: map[string][]string{"content-type": {"text/html"}}}
+	ct := getContentType(e)
+	if ct != "text/html" {
+		t.Errorf("expected 'text/html', got %q", ct)
+	}
+
+	e2 := LogEntry{RespHeaders: map[string][]string{"X-Custom": {"value"}}}
+	ct2 := getContentType(e2)
+	if ct2 != "" {
+		t.Errorf("expected empty, got %q", ct2)
+	}
+}
