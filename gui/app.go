@@ -506,6 +506,21 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 		opts = append(opts, proxy.WithAutoFuzz(true))
 	}
 
+	// Apply persisted settings to proxy options.
+	if a.settings.UpstreamProxy != "" && a.settings.UpstreamType != "none" {
+		opts = append(opts, proxy.WithUpstreamProxy(a.settings.UpstreamProxy))
+		if a.settings.UpstreamType != "" {
+			opts = append(opts, proxy.WithUpstreamProxyType(a.settings.UpstreamType))
+		}
+	}
+	if a.settings.RequestTimeout > 0 {
+		opts = append(opts, proxy.WithDialTimeout(time.Duration(a.settings.RequestTimeout)*time.Second))
+	}
+	if a.settings.MaxConnections > 0 {
+		opts = append(opts, proxy.WithMaxIdleConns(a.settings.MaxConnections))
+		opts = append(opts, proxy.WithMaxIdleConnsPerHost(a.settings.MaxConnections/10+1))
+	}
+
 	p := proxy.New(opts...)
 
 	p.SetDomRulesHandler(func(requestURL string, body []byte) []byte {
@@ -1142,6 +1157,44 @@ func (a *App) SendHistoryToIntruder(entryID string) (proxy.IntruderConfig, error
 // SendURLToScanner sends a URL from any tool to the scanner.
 func (a *App) SendURLToScanner(targetURL string) ([]scanner.Finding, error) {
 	return a.ScanURL(targetURL)
+}
+
+// ========== ENGAGEMENT TOOLS ==========
+
+// RunEngagementAnalysis searches proxy history for interesting content
+// (comments, scripts, emails, hidden fields, password fields, external links, server errors).
+func (a *App) RunEngagementAnalysis() []proxy.EngagementFinding {
+	if a.proxyInst == nil {
+		return nil
+	}
+	entries := a.proxyInst.History(0, 0) // all entries
+	return proxy.FindAllEngagement(entries)
+}
+
+// RunEngagementByType runs a specific engagement tool on proxy history.
+func (a *App) RunEngagementByType(toolType string) []proxy.EngagementFinding {
+	if a.proxyInst == nil {
+		return nil
+	}
+	entries := a.proxyInst.History(0, 0)
+	switch toolType {
+	case "comments":
+		return proxy.FindHTMLComments(entries)
+	case "scripts":
+		return proxy.FindInlineScripts(entries)
+	case "emails":
+		return proxy.FindEmailAddresses(entries)
+	case "hidden_fields":
+		return proxy.FindHiddenFields(entries)
+	case "password_fields":
+		return proxy.FindPasswordFields(entries)
+	case "external_links":
+		return proxy.FindExternalLinks(entries)
+	case "server_errors":
+		return proxy.FindServerErrors(entries)
+	default:
+		return proxy.FindAllEngagement(entries)
+	}
 }
 
 // ========== SCANNER PAUSE/RESUME ==========
