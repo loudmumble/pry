@@ -57,7 +57,7 @@ function PayloadListSection({
       GetWordlists().then((raw) => {
         if (cancelled) return
         const arr = Array.isArray(raw) ? raw : []
-        const mapped = arr.map((w: Record<string, unknown>) => ({
+        const mapped = arr.map((w: any) => ({
           name: String(w.name ?? w.Name ?? ''),
           category: String(w.category ?? w.Category ?? 'Other'),
           count: Number(w.count ?? w.Count ?? 0),

@@ -121,7 +121,7 @@ export function ComparerTool() {
     try {
       if (diffMode === 'bytes' && typeof CompareBytes === 'function') {
         const result = await CompareBytes(textA, textB)
-        setByteDiffResult(result)
+        setByteDiffResult(result as any)
         setChunks([])
       } else {
         const result = await CompareText(textA, textB)

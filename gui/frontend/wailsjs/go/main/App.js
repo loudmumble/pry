@@ -226,6 +226,10 @@ export function ForwardResponse(arg1) {
   return window['go']['main']['App']['ForwardResponse'](arg1);
 }
 
+export function GetAutoFuzzEnabled() {
+  return window['go']['main']['App']['GetAutoFuzzEnabled']();
+}
+
 export function GetAutoInvestigateSeverity() {
   return window['go']['main']['App']['GetAutoInvestigateSeverity']();
 }
@@ -244,6 +248,10 @@ export function GetCAFingerprint() {
 
 export function GetEntry(arg1) {
   return window['go']['main']['App']['GetEntry'](arg1);
+}
+
+export function GetExtensionOutput() {
+  return window['go']['main']['App']['GetExtensionOutput']();
 }
 
 export function GetExtensionProfiles() {
@@ -276,10 +284,6 @@ export function GetMarketplace() {
 
 export function GetMatchReplaceRules() {
   return window['go']['main']['App']['GetMatchReplaceRules']();
-}
-
-export function GetAutoFuzzEnabled() {
-  return window['go']['main']['App']['GetAutoFuzzEnabled']();
 }
 
 export function GetPassiveScanEnabled() {
@@ -340,6 +344,10 @@ export function ImportBCheckFiles() {
 
 export function InstallFromMarketplace(arg1) {
   return window['go']['main']['App']['InstallFromMarketplace'](arg1);
+}
+
+export function IsScanPaused() {
+  return window['go']['main']['App']['IsScanPaused']();
 }
 
 export function JediRunProbe(arg1, arg2) {
@@ -430,6 +438,10 @@ export function ModifyAndForwardResponse(arg1, arg2) {
   return window['go']['main']['App']['ModifyAndForwardResponse'](arg1, arg2);
 }
 
+export function PauseScan() {
+  return window['go']['main']['App']['PauseScan']();
+}
+
 export function ProjectClose() {
   return window['go']['main']['App']['ProjectClose']();
 }
@@ -478,6 +490,18 @@ export function ReportGenerateEx(arg1, arg2) {
   return window['go']['main']['App']['ReportGenerateEx'](arg1, arg2);
 }
 
+export function ResumeScan() {
+  return window['go']['main']['App']['ResumeScan']();
+}
+
+export function RunEngagementAnalysis() {
+  return window['go']['main']['App']['RunEngagementAnalysis']();
+}
+
+export function RunEngagementByType(arg1) {
+  return window['go']['main']['App']['RunEngagementByType'](arg1);
+}
+
 export function RunExtensionScansOnURL(arg1) {
   return window['go']['main']['App']['RunExtensionScansOnURL'](arg1);
 }
@@ -518,8 +542,20 @@ export function SelectPayloadFile() {
   return window['go']['main']['App']['SelectPayloadFile']();
 }
 
+export function SendHistoryToIntruder(arg1) {
+  return window['go']['main']['App']['SendHistoryToIntruder'](arg1);
+}
+
+export function SendHistoryToRepeater(arg1) {
+  return window['go']['main']['App']['SendHistoryToRepeater'](arg1);
+}
+
 export function SendRepeat(arg1) {
   return window['go']['main']['App']['SendRepeat'](arg1);
+}
+
+export function SendURLToScanner(arg1) {
+  return window['go']['main']['App']['SendURLToScanner'](arg1);
 }
 
 export function SequencerAnalyze(arg1) {
@@ -530,16 +566,16 @@ export function SequencerCapture(arg1, arg2, arg3) {
   return window['go']['main']['App']['SequencerCapture'](arg1, arg2, arg3);
 }
 
+export function SetAutoFuzzEnabled(arg1) {
+  return window['go']['main']['App']['SetAutoFuzzEnabled'](arg1);
+}
+
 export function SetAutoInvestigateSeverity(arg1) {
   return window['go']['main']['App']['SetAutoInvestigateSeverity'](arg1);
 }
 
 export function SetInterceptEnabled(arg1) {
   return window['go']['main']['App']['SetInterceptEnabled'](arg1);
-}
-
-export function SetAutoFuzzEnabled(arg1) {
-  return window['go']['main']['App']['SetAutoFuzzEnabled'](arg1);
 }
 
 export function SetPassiveScanEnabled(arg1) {
@@ -622,6 +658,10 @@ export function ToggleMatchReplaceRule(arg1, arg2) {
   return window['go']['main']['App']['ToggleMatchReplaceRule'](arg1, arg2);
 }
 
+export function TrackerClear() {
+  return window['go']['main']['App']['TrackerClear']();
+}
+
 export function TrackerClose() {
   return window['go']['main']['App']['TrackerClose']();
 }
@@ -644,10 +684,6 @@ export function TrackerMarkFalsePositive(arg1, arg2) {
 
 export function TrackerOpen(arg1) {
   return window['go']['main']['App']['TrackerOpen'](arg1);
-}
-
-export function TrackerClear() {
-  return window['go']['main']['App']['TrackerClear']();
 }
 
 export function TrackerSearch(arg1) {

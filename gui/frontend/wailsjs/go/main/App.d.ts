@@ -85,7 +85,7 @@ export function CompareText(arg1:string,arg2:string):Promise<Array<main.DiffChun
 
 export function CrawlerStart(arg1:Array<string>,arg2:number,arg3:number,arg4:number,arg5:Array<string>,arg6:Array<string>):Promise<main.GUICrawlGraph>;
 
-export function CrawlerStartHeadless(arg1:Array<string>,arg2:number,arg3:number,arg4:Array<string>):Promise<main.GUICrawlGraph>;
+export function CrawlerStartHeadless(arg1:Array<string>,arg2:number,arg3:number,arg4:Array<string>):Promise<void>;
 
 export function Decode(arg1:string,arg2:string):Promise<string>;
 
@@ -127,6 +127,8 @@ export function ForwardRequest(arg1:string):Promise<void>;
 
 export function ForwardResponse(arg1:string):Promise<void>;
 
+export function GetAutoFuzzEnabled():Promise<boolean>;
+
 export function GetAutoInvestigateSeverity():Promise<string>;
 
 export function GetBChecks():Promise<Array<main.BCheckInfo>>;
@@ -136,6 +138,8 @@ export function GetCACertPEM():Promise<string>;
 export function GetCAFingerprint():Promise<string>;
 
 export function GetEntry(arg1:string):Promise<proxy.RequestEntry>;
+
+export function GetExtensionOutput():Promise<Array<extensions.OutputEntry>>;
 
 export function GetExtensionProfiles():Promise<Array<extensions.ExtensionProfile>>;
 
@@ -152,8 +156,6 @@ export function GetIntruderPositions(arg1:string):Promise<Array<proxy.IntruderPo
 export function GetMarketplace():Promise<Array<marketplace.MarketplaceItem>>;
 
 export function GetMatchReplaceRules():Promise<Array<proxy.MatchReplaceRule>>;
-
-export function GetAutoFuzzEnabled():Promise<boolean>;
 
 export function GetPassiveScanEnabled():Promise<boolean>;
 
@@ -184,6 +186,8 @@ export function ImportBCheckDir():Promise<main.BCheckImportResult>;
 export function ImportBCheckFiles():Promise<main.BCheckImportResult>;
 
 export function InstallFromMarketplace(arg1:string):Promise<void>;
+
+export function IsScanPaused():Promise<boolean>;
 
 export function JediRunProbe(arg1:string,arg2:string):Promise<Record<string, any>>;
 
@@ -229,6 +233,8 @@ export function ModifyAndForward(arg1:string,arg2:string):Promise<void>;
 
 export function ModifyAndForwardResponse(arg1:string,arg2:string):Promise<void>;
 
+export function PauseScan():Promise<void>;
+
 export function ProjectClose():Promise<void>;
 
 export function ProjectCreate(arg1:string,arg2:string):Promise<void>;
@@ -253,6 +259,12 @@ export function ReportGenerate(arg1:string,arg2:string,arg3:string,arg4:string):
 
 export function ReportGenerateEx(arg1:string,arg2:string):Promise<string>;
 
+export function ResumeScan():Promise<void>;
+
+export function RunEngagementAnalysis():Promise<Array<proxy.EngagementFinding>>;
+
+export function RunEngagementByType(arg1:string):Promise<Array<proxy.EngagementFinding>>;
+
 export function RunExtensionScansOnURL(arg1:string):Promise<Array<main.ExtensionFinding>>;
 
 export function RunExternalTools(arg1:string):Promise<Array<scanner.Finding>>;
@@ -273,17 +285,23 @@ export function SearchHistory(arg1:main.HistorySearchFilter):Promise<Array<proxy
 
 export function SelectPayloadFile():Promise<main.PayloadFileInfo>;
 
+export function SendHistoryToIntruder(arg1:string):Promise<proxy.IntruderConfig>;
+
+export function SendHistoryToRepeater(arg1:string):Promise<main.RepeatRequest>;
+
 export function SendRepeat(arg1:main.RepeatRequest):Promise<main.RepeatResponse>;
+
+export function SendURLToScanner(arg1:string):Promise<Array<scanner.Finding>>;
 
 export function SequencerAnalyze(arg1:Array<string>):Promise<sequencer.AnalysisResult>;
 
-export function SequencerCapture(arg1:string,arg2:string,arg3:number):Promise<Array<string>>;
+export function SequencerCapture(arg1:string,arg2:string,arg3:number):Promise<void>;
+
+export function SetAutoFuzzEnabled(arg1:boolean):Promise<void>;
 
 export function SetAutoInvestigateSeverity(arg1:string):Promise<void>;
 
 export function SetInterceptEnabled(arg1:boolean):Promise<void>;
-
-export function SetAutoFuzzEnabled(arg1:boolean):Promise<void>;
 
 export function SetPassiveScanEnabled(arg1:boolean):Promise<void>;
 
@@ -325,6 +343,8 @@ export function ToggleExtension(arg1:string,arg2:boolean):Promise<void>;
 
 export function ToggleMatchReplaceRule(arg1:string,arg2:boolean):Promise<void>;
 
+export function TrackerClear():Promise<void>;
+
 export function TrackerClose():Promise<void>;
 
 export function TrackerCountBySeverity():Promise<Record<string, number>>;
@@ -336,8 +356,6 @@ export function TrackerListIssues(arg1:tracker.IssueFilter,arg2:number,arg3:numb
 export function TrackerMarkFalsePositive(arg1:string,arg2:string):Promise<void>;
 
 export function TrackerOpen(arg1:string):Promise<void>;
-
-export function TrackerClear():Promise<void>;
 
 export function TrackerSearch(arg1:string):Promise<Array<tracker.Issue>>;
 

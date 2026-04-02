@@ -153,7 +153,7 @@ export const useExtensionStore = create<ExtensionStore>((set, get) => ({
       await ToggleExtension(id, enabled)
       set((state) => ({
         extensions: (state.extensions || []).map((e) =>
-          e.id === id ? { ...e, enabled } : e
+          e.id === id ? Object.assign(e, { enabled }) : e
         ),
       }))
     } catch (e) {
