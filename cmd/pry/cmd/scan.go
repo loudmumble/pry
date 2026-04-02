@@ -77,7 +77,11 @@ Run 'pry scan profiles' to see all available profiles.`,
 			} else {
 				totalChecks = len(s.Checks)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Scanning %s with profile '%s' (%d checks, concurrency: %d, timeout: %v)\n\n",
+			statusOut := cmd.OutOrStdout()
+			if scanJSON {
+				statusOut = cmd.ErrOrStderr()
+			}
+			fmt.Fprintf(statusOut, "Scanning %s with profile '%s' (%d checks, concurrency: %d, timeout: %v)\n\n",
 				targetURL, profile.Name, totalChecks, profile.Concurrency, profile.Timeout)
 
 			done := make(chan struct{})
@@ -101,7 +105,11 @@ Run 'pry scan profiles' to see all available profiles.`,
 			}
 
 			totalChecks = len(s.Checks)
-			fmt.Fprintf(cmd.OutOrStdout(), "Scanning %s with %d checks (concurrency: %d, timeout: %ds)\n\n",
+			statusOut2 := cmd.OutOrStdout()
+			if scanJSON {
+				statusOut2 = cmd.ErrOrStderr()
+			}
+			fmt.Fprintf(statusOut2, "Scanning %s with %d checks (concurrency: %d, timeout: %ds)\n\n",
 				targetURL, totalChecks, scanConcurrency, scanTimeout)
 
 			done := make(chan struct{})
