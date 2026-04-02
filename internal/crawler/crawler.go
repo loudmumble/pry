@@ -91,6 +91,7 @@ type Crawler struct {
 	pageCountMu sync.Mutex
 	ctx         context.Context
 	cancel      context.CancelFunc
+	cancelMu    sync.Mutex
 	robotsCache map[string]*robotsData
 	robotsMu    sync.Mutex
 }
@@ -174,7 +175,9 @@ func (c *Crawler) Start(ctx context.Context) (*CrawlGraph, error) {
 func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (*CrawlGraph, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	c.ctx = ctx
+	c.cancelMu.Lock()
 	c.cancel = cancel
+	c.cancelMu.Unlock()
 	defer cancel()
 
 	// Buffered queue — large enough to avoid blocking in most cases
@@ -256,8 +259,11 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 
 // Stop gracefully stops the crawler.
 func (c *Crawler) Stop() {
-	if c.cancel != nil {
-		c.cancel()
+	c.cancelMu.Lock()
+	cancel := c.cancel
+	c.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 
