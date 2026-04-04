@@ -4,9 +4,12 @@ package extensions
 
 import (
 	"encoding/base64"
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Issue represents a security issue found by a scanner check extension.
@@ -36,11 +39,44 @@ type ResponseInfo struct {
 	Body    string            `json:"body"`
 }
 
+// HTTPResponse is the return type for makeHttpRequest exposed to JS extensions.
+type HTTPResponse struct {
+	Status  int               `json:"status"`
+	Body    string            `json:"body"`
+	Headers map[string]string `json:"headers"`
+}
+
+// RequestModifierFunc is a callback that receives request bytes and returns modified bytes.
+// Wiring to the proxy pipeline requires Sprint 9; callbacks are stored but not yet invoked.
+type RequestModifierFunc func([]byte) []byte
+
+// ProxyHistoryProvider returns recent proxy history entries.
+// Set by the App layer to bridge extension API to proxy data.
+type ProxyHistoryProvider func(limit int) []map[string]interface{}
+
+// ScanIssuesProvider returns current scanner findings.
+// Set by the App layer to bridge extension API to tracker data.
+type ScanIssuesProvider func() []map[string]interface{}
+
+// IssueCreator programmatically creates a tracker issue.
+// Set by the App layer to bridge extension API to the tracker.
+type IssueCreator func(title, severity, description, url string) error
+
 // ExtensionAPI implements helper functions exposed to JavaScript extensions.
 type ExtensionAPI struct {
 	mu                  sync.RWMutex
 	outputs             []OutputEntry
 	CollaboratorPayload func(protocol string) (string, error)
+	httpClient          *http.Client
+
+	// Request modifier callbacks registered by extensions (Sprint 9 wiring)
+	requestModifiersMu sync.RWMutex
+	requestModifiers   []RequestModifierFunc
+
+	// Providers set by the App layer for state access
+	GetProxyHistory ProxyHistoryProvider
+	GetScanIssues   ScanIssuesProvider
+	CreateIssue     IssueCreator
 }
 
 func (api *ExtensionAPI) GenerateCollaboratorPayload(protocol string) string {
@@ -62,7 +98,59 @@ type OutputEntry struct {
 
 // NewExtensionAPI creates a new API helper instance.
 func NewExtensionAPI() *ExtensionAPI {
-	return &ExtensionAPI{}
+	return &ExtensionAPI{
+		httpClient: &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+// MakeHTTPRequest performs an HTTP request and returns the response.
+// Exposed to JS extensions as helpers.makeHttpRequest(method, url, headers, body).
+func (api *ExtensionAPI) MakeHTTPRequest(method, reqURL string, headers map[string]string, body string) HTTPResponse {
+	var bodyReader io.Reader
+	if body != "" {
+		bodyReader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, reqURL, bodyReader)
+	if err != nil {
+		api.AddOutput("makeHttpRequest error: "+err.Error(), "error")
+		return HTTPResponse{}
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := api.httpClient.Do(req)
+	if err != nil {
+		api.AddOutput("makeHttpRequest error: "+err.Error(), "error")
+		return HTTPResponse{}
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1MB limit
+	respHeaders := make(map[string]string)
+	for k := range resp.Header {
+		respHeaders[k] = resp.Header.Get(k)
+	}
+	return HTTPResponse{
+		Status:  resp.StatusCode,
+		Body:    string(respBody),
+		Headers: respHeaders,
+	}
+}
+
+// RegisterRequestModifier stores a request modifier callback.
+// TODO(sprint-9): Wire these callbacks into the proxy request pipeline.
+func (api *ExtensionAPI) RegisterRequestModifier(fn RequestModifierFunc) {
+	api.requestModifiersMu.Lock()
+	defer api.requestModifiersMu.Unlock()
+	api.requestModifiers = append(api.requestModifiers, fn)
+}
+
+// RequestModifiers returns all registered request modifier callbacks.
+func (api *ExtensionAPI) RequestModifiers() []RequestModifierFunc {
+	api.requestModifiersMu.RLock()
+	defer api.requestModifiersMu.RUnlock()
+	result := make([]RequestModifierFunc, len(api.requestModifiers))
+	copy(result, api.requestModifiers)
+	return result
 }
 
 // Base64Encode encodes a string to base64.

@@ -2,11 +2,15 @@
 package dom
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
 	"strings"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // RuleType identifies the type of DOM manipulation.
@@ -129,6 +133,8 @@ func GetPresets() []Preset {
 }
 
 // ExecuteRule applies a single DOM rule to HTML content.
+// Deprecated: Uses regex-based manipulation. Prefer ExecuteRuleParsed for
+// InjectScript, ModifyForm, and ReplaceElement which use golang.org/x/net/html.
 func ExecuteRule(htmlContent string, rule Rule) (string, bool) {
 	modifiedHTML := htmlContent
 	modified := false
@@ -334,4 +340,270 @@ func LoadRules(path string) ([]Rule, error) {
 		return nil, err
 	}
 	return rules, nil
+}
+
+// ---------------------------------------------------------------------------
+// HTML-parser-based implementations (golang.org/x/net/html).
+// These replace the fragile regex patterns in ExecuteRule for key operations.
+// ---------------------------------------------------------------------------
+
+// renderNode serialises an html.Node tree back to a string.
+func renderNode(n *html.Node) string {
+	var buf bytes.Buffer
+	_ = html.Render(&buf, n)
+	return buf.String()
+}
+
+// findFirst walks the tree depth-first and returns the first node matching fn.
+func findFirst(n *html.Node, fn func(*html.Node) bool) *html.Node {
+	if fn(n) {
+		return n
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if found := findFirst(c, fn); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// InjectScriptParsed injects a <script> tag into parsed HTML at the given
+// position (head, start, body/append). Returns the modified HTML and whether
+// the injection succeeded.
+func InjectScriptParsed(htmlContent string, payload string, position Position) (string, bool) {
+	scriptTag := payload
+	if !strings.HasPrefix(scriptTag, "<script") {
+		if strings.HasPrefix(scriptTag, "http://") || strings.HasPrefix(scriptTag, "https://") {
+			scriptTag = fmt.Sprintf(`<script src="%s"></script>`, scriptTag)
+		} else {
+			scriptTag = fmt.Sprintf("<script>%s</script>", scriptTag)
+		}
+	}
+
+	doc, err := html.Parse(strings.NewReader(htmlContent))
+	if err != nil {
+		return htmlContent, false
+	}
+
+	// Parse the script tag fragment so we insert real nodes.
+	scriptNodes, err := html.ParseFragment(strings.NewReader(scriptTag), &html.Node{
+		Type:     html.ElementNode,
+		Data:     "body",
+		DataAtom: atom.Body,
+	})
+	if err != nil || len(scriptNodes) == 0 {
+		return htmlContent, false
+	}
+
+	inserted := false
+	switch position {
+	case PositionHead:
+		head := findFirst(doc, func(n *html.Node) bool {
+			return n.Type == html.ElementNode && n.DataAtom == atom.Head
+		})
+		if head != nil {
+			for _, sn := range scriptNodes {
+				head.AppendChild(sn)
+			}
+			inserted = true
+		}
+	case PositionStart:
+		body := findFirst(doc, func(n *html.Node) bool {
+			return n.Type == html.ElementNode && n.DataAtom == atom.Body
+		})
+		if body != nil {
+			ref := body.FirstChild
+			for _, sn := range scriptNodes {
+				body.InsertBefore(sn, ref)
+			}
+			inserted = true
+		}
+	default: // body / append
+		body := findFirst(doc, func(n *html.Node) bool {
+			return n.Type == html.ElementNode && n.DataAtom == atom.Body
+		})
+		if body != nil {
+			for _, sn := range scriptNodes {
+				body.AppendChild(sn)
+			}
+			inserted = true
+		}
+	}
+
+	if !inserted {
+		return htmlContent, false
+	}
+	return renderNode(doc), true
+}
+
+// nodeMatchesSelector returns true if n matches a simple CSS selector (#id, .class, or tag).
+func nodeMatchesSelector(n *html.Node, sel string) bool {
+	if n.Type != html.ElementNode {
+		return false
+	}
+	if strings.HasPrefix(sel, "#") {
+		target := sel[1:]
+		for _, a := range n.Attr {
+			if a.Key == "id" && a.Val == target {
+				return true
+			}
+		}
+		return false
+	}
+	if strings.HasPrefix(sel, ".") {
+		target := sel[1:]
+		for _, a := range n.Attr {
+			if a.Key == "class" {
+				for _, cls := range strings.Fields(a.Val) {
+					if cls == target {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	return n.Data == sel
+}
+
+// cloneNode does a deep copy of an html.Node tree.
+func cloneNode(n *html.Node) *html.Node {
+	clone := &html.Node{
+		Type:     n.Type,
+		DataAtom: n.DataAtom,
+		Data:     n.Data,
+	}
+	clone.Attr = make([]html.Attribute, len(n.Attr))
+	copy(clone.Attr, n.Attr)
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		child := cloneNode(c)
+		clone.AppendChild(child)
+	}
+	return clone
+}
+
+// ReplaceElementParsed replaces elements matching a simple CSS selector with
+// the given payload HTML. Supports #id, .class, and tag selectors.
+func ReplaceElementParsed(htmlContent string, selector string, payload string) (string, bool) {
+	doc, err := html.Parse(strings.NewReader(htmlContent))
+	if err != nil {
+		return htmlContent, false
+	}
+
+	replacementNodes, err := html.ParseFragment(strings.NewReader(payload), &html.Node{
+		Type:     html.ElementNode,
+		Data:     "body",
+		DataAtom: atom.Body,
+	})
+	if err != nil {
+		return htmlContent, false
+	}
+
+	replaced := false
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; {
+			next := c.NextSibling
+			if nodeMatchesSelector(c, selector) {
+				for _, rn := range replacementNodes {
+					n.InsertBefore(cloneNode(rn), c)
+				}
+				n.RemoveChild(c)
+				replaced = true
+			} else {
+				walk(c)
+			}
+			c = next
+		}
+	}
+	walk(doc)
+
+	if !replaced {
+		return htmlContent, false
+	}
+	return renderNode(doc), true
+}
+
+// ModifyFormActionParsed replaces the action attribute of all <form> elements
+// using the HTML parser instead of regex.
+func ModifyFormActionParsed(htmlContent string, newAction string) (string, bool) {
+	doc, err := html.Parse(strings.NewReader(htmlContent))
+	if err != nil {
+		return htmlContent, false
+	}
+
+	modified := false
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.DataAtom == atom.Form {
+			for i, a := range n.Attr {
+				if strings.EqualFold(a.Key, "action") {
+					n.Attr[i].Val = newAction
+					modified = true
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+
+	if !modified {
+		return htmlContent, false
+	}
+	return renderNode(doc), true
+}
+
+// RemoveElementsParsed removes all elements matching a simple CSS selector
+// (#id, .class, or tag name) from the HTML.
+func RemoveElementsParsed(htmlContent string, selector string) (string, bool) {
+	doc, err := html.Parse(strings.NewReader(htmlContent))
+	if err != nil {
+		return htmlContent, false
+	}
+
+	removed := false
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; {
+			next := c.NextSibling
+			if nodeMatchesSelector(c, selector) {
+				n.RemoveChild(c)
+				removed = true
+			} else {
+				walk(c)
+			}
+			c = next
+		}
+	}
+	walk(doc)
+
+	if !removed {
+		return htmlContent, false
+	}
+	return renderNode(doc), true
+}
+
+// ExecuteRuleParsed applies a DOM rule using the HTML parser for InjectScript,
+// ModifyForm, and ReplaceElement. Falls back to ExecuteRule for other types
+// (InjectCSS, StripHeader) which are simple string operations.
+func ExecuteRuleParsed(htmlContent string, rule Rule) (string, bool) {
+	switch rule.RuleType {
+	case RuleInjectScript:
+		return InjectScriptParsed(htmlContent, rule.Payload, rule.Position)
+	case RuleModifyForm:
+		if rule.Action == ActionReplaceAction {
+			return ModifyFormActionParsed(htmlContent, rule.Payload)
+		}
+		return htmlContent, false
+	case RuleReplaceElement:
+		if rule.Action == ActionRemove {
+			return RemoveElementsParsed(htmlContent, rule.CSSSelector)
+		}
+		return ReplaceElementParsed(htmlContent, rule.CSSSelector, rule.Payload)
+	default:
+		// InjectCSS and StripHeader are simple string operations; regex is fine.
+		return ExecuteRule(htmlContent, rule)
+	}
 }

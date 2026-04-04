@@ -119,26 +119,41 @@ func RunCheck(check *BCheck, targetURL string, method string, body string, heade
 	return result
 }
 
-// evaluateCondition checks a simple BCheck condition expression against response data.
+// evaluateCondition checks a BCheck condition expression against response data.
+// Supports " and " and " or " combinators. "and" binds tighter than "or":
+// "A or B and C" is evaluated as "A or (B and C)".
 func evaluateCondition(expr string, status int, body string, headers http.Header) bool {
 	expr = strings.TrimSpace(expr)
-	parts := strings.Split(expr, " and ")
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if !evaluateSingleCondition(part, status, body, headers) {
-			return false
+
+	// Split on " or " first (lower precedence).
+	orParts := strings.Split(expr, " or ")
+	for _, orPart := range orParts {
+		orPart = strings.TrimSpace(orPart)
+		// Each or-branch is a conjunction of " and " parts.
+		andParts := strings.Split(orPart, " and ")
+		allMatch := true
+		for _, andPart := range andParts {
+			andPart = strings.TrimSpace(andPart)
+			if !evaluateSingleCondition(andPart, status, body, headers) {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func evaluateSingleCondition(part string, status int, body string, headers http.Header) bool {
 	part = strings.TrimSpace(part)
 
-	// response.status == NNN
+	// response.status comparators: ==, !=, >=, <=, <, >
 	if strings.HasPrefix(part, "response.status") {
 		rest := strings.TrimPrefix(part, "response.status")
 		rest = strings.TrimSpace(rest)
+		// Check two-character operators first to avoid prefix conflicts.
 		if strings.HasPrefix(rest, "==") {
 			numStr := strings.TrimSpace(strings.TrimPrefix(rest, "=="))
 			num, err := strconv.Atoi(numStr)
@@ -160,6 +175,35 @@ func evaluateSingleCondition(part string, status int, body string, headers http.
 				return status >= num
 			}
 		}
+		if strings.HasPrefix(rest, "<=") {
+			numStr := strings.TrimSpace(strings.TrimPrefix(rest, "<="))
+			num, err := strconv.Atoi(numStr)
+			if err == nil {
+				return status <= num
+			}
+		}
+		if strings.HasPrefix(rest, ">") {
+			numStr := strings.TrimSpace(strings.TrimPrefix(rest, ">"))
+			num, err := strconv.Atoi(numStr)
+			if err == nil {
+				return status > num
+			}
+		}
+		if strings.HasPrefix(rest, "<") {
+			numStr := strings.TrimSpace(strings.TrimPrefix(rest, "<"))
+			num, err := strconv.Atoi(numStr)
+			if err == nil {
+				return status < num
+			}
+		}
+	}
+
+	// response.body "not contains" must be checked before "contains".
+	if strings.Contains(part, "response.body") && strings.Contains(part, "not contains") {
+		idx := strings.Index(part, "not contains")
+		searchStr := strings.TrimSpace(part[idx+12:])
+		searchStr = strings.Trim(searchStr, "\"'")
+		return !strings.Contains(body, searchStr)
 	}
 
 	// response.body contains "..."
@@ -168,6 +212,21 @@ func evaluateSingleCondition(part string, status int, body string, headers http.
 		searchStr := strings.TrimSpace(part[idx+8:])
 		searchStr = strings.Trim(searchStr, "\"'")
 		return strings.Contains(body, searchStr)
+	}
+
+	// response.headers "not contains"
+	if strings.Contains(part, "response.headers") && strings.Contains(part, "not contains") {
+		idx := strings.Index(part, "not contains")
+		searchStr := strings.TrimSpace(part[idx+12:])
+		searchStr = strings.Trim(searchStr, "\"'")
+		for _, vals := range headers {
+			for _, v := range vals {
+				if strings.Contains(v, searchStr) {
+					return false
+				}
+			}
+		}
+		return true
 	}
 
 	// response.headers contains "..."

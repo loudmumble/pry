@@ -74,6 +74,8 @@ func (r *ExtensionRegistry) LoadFromDir(dir string) error {
 		return fmt.Errorf("read extensions dir: %w", err)
 	}
 
+	// Track base names to warn on duplicates after switching to full-path IDs.
+	seenNames := make(map[string]string) // baseName -> first full ID
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".js" {
 			continue
@@ -88,6 +90,12 @@ func (r *ExtensionRegistry) LoadFromDir(dir string) error {
 				r.mu.Unlock()
 			}
 			continue
+		}
+		baseName := filepath.Base(path)
+		if prevID, dup := seenNames[baseName]; dup {
+			r.api.AddOutput(fmt.Sprintf("Warning: duplicate extension name %q (IDs: %s, %s)", baseName, prevID, ext.ID), "warn")
+		} else {
+			seenNames[baseName] = ext.ID
 		}
 		r.mu.Lock()
 		r.extensions[ext.ID] = ext

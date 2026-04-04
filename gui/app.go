@@ -1076,49 +1076,65 @@ func (a *App) SearchHistory(filter HistorySearchFilter) []*proxy.RequestEntry {
 		if err == nil {
 			return entries
 		}
+		runtime.LogWarningf(a.ctx, "SearchHistory: FilterEntries failed: %v, falling back to SearchEntries", err)
 	}
 	if a.historyDB != nil && filter.Query != "" {
 		entries, err := a.historyDB.SearchEntries(filter.Query, 100)
 		if err == nil {
 			return entries
 		}
+		runtime.LogWarningf(a.ctx, "SearchHistory: SearchEntries fallback also failed: %v", err)
 	}
 	return nil
 }
 
 // ========== REPEATER ==========
 
-// SendRepeat sends a repeated HTTP request.
-func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
-	rr := proxy.RepeatRequest{
-		Method:  req.Method,
-		URL:     req.URL,
-		Headers: req.Headers,
-		Body:    req.Body,
-		Timeout: req.Timeout,
-	}
+// SendRepeat sends a repeated HTTP request asynchronously to avoid blocking the
+// Wails UI thread. Returns an operation ID immediately. The result is emitted
+// via "repeater:complete" (with {op_id, response}) or "repeater:error" (with
+// {op_id, error}).
+func (a *App) SendRepeat(req RepeatRequest) string {
+	opID := fmt.Sprintf("rep-%d", time.Now().UnixMilli())
+	go func() {
+		rr := proxy.RepeatRequest{
+			Method:  req.Method,
+			URL:     req.URL,
+			Headers: req.Headers,
+			Body:    req.Body,
+			Timeout: req.Timeout,
+		}
 
-	resp, err := proxy.Repeat(rr)
-	if err != nil {
-		return RepeatResponse{}, err
-	}
+		resp, err := proxy.Repeat(rr)
+		if err != nil {
+			runtime.EventsEmit(a.ctx, "repeater:error", map[string]interface{}{
+				"op_id": opID,
+				"error": err.Error(),
+			})
+			return
+		}
 
-	a.logger.Log(logger.LogEntry{
-		Tool:     "repeater",
-		Method:   req.Method,
-		URL:      req.URL,
-		Status:   resp.Status,
-		Length:   resp.Size,
-		Duration: resp.DurationMs,
-	})
+		a.logger.Log(logger.LogEntry{
+			Tool:     "repeater",
+			Method:   req.Method,
+			URL:      req.URL,
+			Status:   resp.Status,
+			Length:   resp.Size,
+			Duration: resp.DurationMs,
+		})
 
-	return RepeatResponse{
-		Status:     resp.Status,
-		Headers:    resp.Headers,
-		Body:       resp.Body,
-		DurationMs: resp.DurationMs,
-		Size:       resp.Size,
-	}, nil
+		runtime.EventsEmit(a.ctx, "repeater:complete", map[string]interface{}{
+			"op_id": opID,
+			"response": RepeatResponse{
+				Status:     resp.Status,
+				Headers:    resp.Headers,
+				Body:       resp.Body,
+				DurationMs: resp.DurationMs,
+				Size:       resp.Size,
+			},
+		})
+	}()
+	return opID
 }
 
 // ========== SEND-TO (cross-tool workflow) ==========
@@ -1154,50 +1170,86 @@ func (a *App) SendHistoryToIntruder(entryID string) (proxy.IntruderConfig, error
 	return proxy.SendToIntruder(entry), nil
 }
 
-// SendURLToScanner sends a URL from any tool to the scanner.
-func (a *App) SendURLToScanner(targetURL string) ([]scanner.Finding, error) {
+// SendURLToScanner sends a URL from any tool to the scanner asynchronously.
+// Returns an operation ID; results arrive via "scanner:complete" event.
+func (a *App) SendURLToScanner(targetURL string) string {
 	return a.ScanURL(targetURL)
 }
 
 // ========== ENGAGEMENT TOOLS ==========
 
 // RunEngagementAnalysis searches proxy history for interesting content
-// (comments, scripts, emails, hidden fields, password fields, external links, server errors).
-func (a *App) RunEngagementAnalysis() []proxy.EngagementFinding {
-	if a.proxyInst == nil {
-		return nil
-	}
-	entries := a.proxyInst.History(0, 0) // all entries
-	return proxy.FindAllEngagement(entries)
+// (comments, scripts, emails, hidden fields, password fields, external links,
+// server errors) asynchronously to avoid blocking the Wails UI thread.
+// Returns an operation ID. Results are emitted via "engagement:complete"
+// (with {op_id, findings}).
+func (a *App) RunEngagementAnalysis() string {
+	opID := fmt.Sprintf("engage-%d", time.Now().UnixMilli())
+	go func() {
+		if a.proxyInst == nil {
+			runtime.EventsEmit(a.ctx, "engagement:complete", map[string]interface{}{
+				"op_id":    opID,
+				"findings": []proxy.EngagementFinding{},
+			})
+			return
+		}
+		entries := a.proxyInst.History(0, 0)
+		findings := proxy.FindAllEngagement(entries)
+		runtime.EventsEmit(a.ctx, "engagement:complete", map[string]interface{}{
+			"op_id":    opID,
+			"findings": findings,
+		})
+	}()
+	return opID
 }
 
-// RunEngagementByType runs a specific engagement tool on proxy history.
-func (a *App) RunEngagementByType(toolType string) []proxy.EngagementFinding {
-	if a.proxyInst == nil {
-		return nil
-	}
-	entries := a.proxyInst.History(0, 0)
-	switch toolType {
-	case "comments":
-		return proxy.FindHTMLComments(entries)
-	case "scripts":
-		return proxy.FindInlineScripts(entries)
-	case "emails":
-		return proxy.FindEmailAddresses(entries)
-	case "hidden_fields":
-		return proxy.FindHiddenFields(entries)
-	case "password_fields":
-		return proxy.FindPasswordFields(entries)
-	case "external_links":
-		return proxy.FindExternalLinks(entries)
-	case "server_errors":
-		return proxy.FindServerErrors(entries)
-	default:
-		return proxy.FindAllEngagement(entries)
-	}
+// RunEngagementByType runs a specific engagement tool on proxy history
+// asynchronously. Returns an operation ID. Results are emitted via
+// "engagement:complete" (with {op_id, findings, tool_type}).
+func (a *App) RunEngagementByType(toolType string) string {
+	opID := fmt.Sprintf("engage-%d", time.Now().UnixMilli())
+	go func() {
+		if a.proxyInst == nil {
+			runtime.EventsEmit(a.ctx, "engagement:complete", map[string]interface{}{
+				"op_id":     opID,
+				"tool_type": toolType,
+				"findings":  []proxy.EngagementFinding{},
+			})
+			return
+		}
+		entries := a.proxyInst.History(0, 0)
+		var findings []proxy.EngagementFinding
+		switch toolType {
+		case "comments":
+			findings = proxy.FindHTMLComments(entries)
+		case "scripts":
+			findings = proxy.FindInlineScripts(entries)
+		case "emails":
+			findings = proxy.FindEmailAddresses(entries)
+		case "hidden_fields":
+			findings = proxy.FindHiddenFields(entries)
+		case "password_fields":
+			findings = proxy.FindPasswordFields(entries)
+		case "external_links":
+			findings = proxy.FindExternalLinks(entries)
+		case "server_errors":
+			findings = proxy.FindServerErrors(entries)
+		default:
+			findings = proxy.FindAllEngagement(entries)
+		}
+		runtime.EventsEmit(a.ctx, "engagement:complete", map[string]interface{}{
+			"op_id":     opID,
+			"tool_type": toolType,
+			"findings":  findings,
+		})
+	}()
+	return opID
 }
 
 // ========== SCANNER PAUSE/RESUME ==========
+// Backend methods PauseScan, ResumeScan, and IsScanPaused are fully wired.
+// Frontend: the Scanner tab has disabled Pause/Resume buttons that need to be
+// enabled and connected to these Wails bindings (Sprint 8.5 frontend task).
 
 // PauseScan pauses the current active scan.
 func (a *App) PauseScan() {
@@ -1331,104 +1383,122 @@ type ScanConfig struct {
 	VerifyTLS      bool              `json:"verify_tls"`
 }
 
-func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) ([]scanner.Finding, error) {
-	concurrency := cfg.Concurrency
-	if concurrency < 1 {
-		concurrency = 4
-	}
-	timeout := time.Duration(cfg.TimeoutSec) * time.Second
-	if timeout < time.Second {
-		timeout = 10 * time.Second
-	}
-	sc := scanner.New(concurrency, timeout)
-	// Store active scanner for pause/resume support.
-	a.scannerMu.Lock()
-	a.activeScanner = sc
-	a.scannerMu.Unlock()
-	findings := sc.Scan(targetURL)
-	a.scannerMu.Lock()
-	a.activeScanner = nil
-	a.scannerMu.Unlock()
-
-	for _, f := range findings {
-		runtime.EventsEmit(a.ctx, "scanner:finding", f)
-		a.persistFinding(f, "active")
-		a.importFindingToTracker(f)
-		a.maybeAutoInvestigate(f)
-		a.maybeSidekickPush(f)
-	}
-
-	a.bcheckMu.RLock()
-	var enabledChecks []*bcheck.BCheck
-	for _, bc := range a.bchecks {
-		if a.bcheckEnabled[bc.Metadata.Name] {
-			enabledChecks = append(enabledChecks, bc)
+// ScanURLWithConfig runs a vulnerability scan asynchronously to avoid blocking
+// the Wails UI thread. Returns an operation ID immediately. Individual findings
+// are still emitted via "scanner:finding". The final result is emitted via
+// "scanner:complete" (with {op_id, findings}) or "scanner:error" (with {op_id, error}).
+func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
+	opID := fmt.Sprintf("scan-%d", time.Now().UnixMilli())
+	go func() {
+		concurrency := cfg.Concurrency
+		if concurrency < 1 {
+			concurrency = 4
 		}
-	}
-	a.bcheckMu.RUnlock()
+		timeout := time.Duration(cfg.TimeoutSec) * time.Second
+		if timeout < time.Second {
+			timeout = 10 * time.Second
+		}
+		sc := scanner.New(concurrency, timeout)
+		// Store active scanner for pause/resume support.
+		a.scannerMu.Lock()
+		a.activeScanner = sc
+		a.scannerMu.Unlock()
+		findings := sc.Scan(targetURL)
+		a.scannerMu.Lock()
+		a.activeScanner = nil
+		a.scannerMu.Unlock()
 
-	for _, bc := range enabledChecks {
-		result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
-		for _, issue := range result.Issues {
-			f := scanner.Finding{
-				CheckName:   "bcheck:" + bc.Metadata.Name,
-				Severity:    scanner.Severity(issue.Severity),
-				URL:         targetURL,
-				Description: issue.Detail,
-			}
-			findings = append(findings, f)
+		for _, f := range findings {
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
+			a.persistFinding(f, "active")
 			a.importFindingToTracker(f)
 			a.maybeAutoInvestigate(f)
+			a.maybeSidekickPush(f)
 		}
-	}
 
-	a.logger.Log(logger.LogEntry{
-		Tool:   "scanner",
-		Method: "SCAN",
-		URL:    targetURL,
-		Status: len(findings),
-		Length: len(findings),
-	})
+		a.bcheckMu.RLock()
+		var enabledChecks []*bcheck.BCheck
+		for _, bc := range a.bchecks {
+			if a.bcheckEnabled[bc.Metadata.Name] {
+				enabledChecks = append(enabledChecks, bc)
+			}
+		}
+		a.bcheckMu.RUnlock()
 
-	return findings, nil
+		for _, bc := range enabledChecks {
+			result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
+			for _, issue := range result.Issues {
+				f := scanner.Finding{
+					CheckName:   "bcheck:" + bc.Metadata.Name,
+					Severity:    scanner.Severity(issue.Severity),
+					URL:         targetURL,
+					Description: issue.Detail,
+				}
+				findings = append(findings, f)
+				runtime.EventsEmit(a.ctx, "scanner:finding", f)
+				a.importFindingToTracker(f)
+				a.maybeAutoInvestigate(f)
+			}
+		}
+
+		a.logger.Log(logger.LogEntry{
+			Tool:   "scanner",
+			Method: "SCAN",
+			URL:    targetURL,
+			Status: len(findings),
+			Length: len(findings),
+		})
+
+		runtime.EventsEmit(a.ctx, "scanner:complete", map[string]interface{}{
+			"op_id":    opID,
+			"findings": findings,
+		})
+	}()
+	return opID
 }
 
-func (a *App) ScanURL(targetURL string) ([]scanner.Finding, error) {
+// ScanURL runs a scan with default settings. Returns an operation ID; see
+// ScanURLWithConfig for event details.
+func (a *App) ScanURL(targetURL string) string {
 	return a.ScanURLWithConfig(targetURL, ScanConfig{Concurrency: 4, TimeoutSec: 10})
 }
 
 // RunExternalTools invokes all available external security tool bridges (sqlmap,
-// ghauri, commix, trufflehog, arjun) against the target. Bridges for tools
-// that are not installed return an informational finding with install guidance
-// instead of silently skipping.
-func (a *App) RunExternalTools(targetURL string) ([]scanner.Finding, error) {
-	bridges := toolbridge.All()
-	sc := scanner.New(1, 60*time.Second)
+// ghauri, commix, trufflehog, arjun) against the target asynchronously to avoid
+// blocking the Wails UI thread. Returns an operation ID immediately. Results
+// are emitted via "tools:complete" (with {op_id, findings}).
+func (a *App) RunExternalTools(targetURL string) string {
+	opID := fmt.Sprintf("tools-%d", time.Now().UnixMilli())
+	go func() {
+		bridges := toolbridge.All()
+		sc := scanner.New(1, 60*time.Second)
 
-	// Wrap each toolbridge.Bridge as scanner.ExternalBridge — they share the
-	// same method signature and Finding type so the conversion is direct.
-	ext := make([]scanner.ExternalBridge, len(bridges))
-	for i, b := range bridges {
-		ext[i] = b
-	}
+		ext := make([]scanner.ExternalBridge, len(bridges))
+		for i, b := range bridges {
+			ext[i] = b
+		}
 
-	findings := sc.RunExternalTools(context.Background(), targetURL, ext)
-	for _, f := range findings {
-		runtime.EventsEmit(a.ctx, "scanner:finding", f)
-		a.persistFinding(f, "external")
-		a.importFindingToTracker(f)
-	}
+		findings := sc.RunExternalTools(context.Background(), targetURL, ext)
+		for _, f := range findings {
+			runtime.EventsEmit(a.ctx, "scanner:finding", f)
+			a.persistFinding(f, "external")
+			a.importFindingToTracker(f)
+		}
 
-	a.logger.Log(logger.LogEntry{
-		Tool:   "external-tools",
-		Method: "SCAN",
-		URL:    targetURL,
-		Status: len(findings),
-		Length: len(findings),
-	})
+		a.logger.Log(logger.LogEntry{
+			Tool:   "external-tools",
+			Method: "SCAN",
+			URL:    targetURL,
+			Status: len(findings),
+			Length: len(findings),
+		})
 
-	return findings, nil
+		runtime.EventsEmit(a.ctx, "tools:complete", map[string]interface{}{
+			"op_id":    opID,
+			"findings": findings,
+		})
+	}()
+	return opID
 }
 
 // GetPassiveScanEnabled returns whether passive scanning is enabled.
@@ -2340,48 +2410,62 @@ type GUICrawlGraph struct {
 	TotalURLs int              `json:"TotalURLs"`
 }
 
-func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, scopePatterns, excludePatterns []string) (*GUICrawlGraph, error) {
-	config := crawler.CrawlConfig{
-		Seeds:           seeds,
-		MaxDepth:        maxDepth,
-		MaxPages:        maxPages,
-		Concurrency:     concurrency,
-		Timeout:         10 * time.Second,
-		ScopePatterns:   scopePatterns,
-		ExcludePatterns: excludePatterns,
-		FollowRedirects: true,
-		MaxRedirects:    5,
-	}
-	c := crawler.New(config)
-	graph, err := c.Start(context.Background())
-	if err != nil {
-		return nil, err
-	}
-
-	result := &GUICrawlGraph{
-		TotalURLs: len(graph.Nodes),
-	}
-	formCount := 0
-	for _, node := range graph.Nodes {
-		formCount += len(node.Forms)
-		result.Pages = append(result.Pages, GUICrawlResult{
-			URL:           node.URL,
-			StatusCode:    node.StatusCode,
-			ContentType:   node.ContentType,
-			Title:         node.Title,
-			Depth:         node.Depth,
-			Forms:         node.Forms,
-			Links:         node.Links,
-			ExternalLinks: node.ExternalLinks,
-		})
-	}
-	result.FormCount = formCount
-	for from, tos := range graph.Edges {
-		for _, to := range tos {
-			result.Links = append(result.Links, GUICrawlLink{From: from, To: to})
+// CrawlerStart launches a crawl asynchronously to avoid blocking the Wails UI
+// thread. Returns an operation ID immediately. Results are emitted via
+// "crawler:complete" (with {op_id, graph}) or "crawler:error" (with {op_id, error}).
+func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, scopePatterns, excludePatterns []string) string {
+	opID := fmt.Sprintf("crawl-%d", time.Now().UnixMilli())
+	go func() {
+		config := crawler.CrawlConfig{
+			Seeds:           seeds,
+			MaxDepth:        maxDepth,
+			MaxPages:        maxPages,
+			Concurrency:     concurrency,
+			Timeout:         10 * time.Second,
+			ScopePatterns:   scopePatterns,
+			ExcludePatterns: excludePatterns,
+			FollowRedirects: true,
+			MaxRedirects:    5,
 		}
-	}
-	return result, nil
+		c := crawler.New(config)
+		graph, err := c.Start(context.Background())
+		if err != nil {
+			runtime.EventsEmit(a.ctx, "crawler:error", map[string]interface{}{
+				"op_id": opID,
+				"error": err.Error(),
+			})
+			return
+		}
+
+		result := &GUICrawlGraph{
+			TotalURLs: len(graph.Nodes),
+		}
+		formCount := 0
+		for _, node := range graph.Nodes {
+			formCount += len(node.Forms)
+			result.Pages = append(result.Pages, GUICrawlResult{
+				URL:           node.URL,
+				StatusCode:    node.StatusCode,
+				ContentType:   node.ContentType,
+				Title:         node.Title,
+				Depth:         node.Depth,
+				Forms:         node.Forms,
+				Links:         node.Links,
+				ExternalLinks: node.ExternalLinks,
+			})
+		}
+		result.FormCount = formCount
+		for from, tos := range graph.Edges {
+			for _, to := range tos {
+				result.Links = append(result.Links, GUICrawlLink{From: from, To: to})
+			}
+		}
+		runtime.EventsEmit(a.ctx, "crawler:complete", map[string]interface{}{
+			"op_id": opID,
+			"graph": result,
+		})
+	}()
+	return opID
 }
 
 func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) error {
@@ -3497,17 +3581,10 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			}
 			return fmt.Sprintf("%d extensions:\n%s", len(lines), strings.Join(lines, "\n")), nil
 		},
-		RunExternalTools: func(targetURL string) (string, error) {
-			findings, err := a.RunExternalTools(targetURL)
-			if err != nil {
-				return "", err
-			}
-			if len(findings) == 0 {
-				return "External tools found no issues.", nil
-			}
-			data, _ := json.MarshalIndent(findings, "", "  ")
-			return string(data), nil
-		},
+			RunExternalTools: func(targetURL string) (string, error) {
+				opID := a.RunExternalTools(targetURL)
+				return fmt.Sprintf("External tools scan started (operation: %s). Results arrive via tools:complete event.", opID), nil
+			},
 		AthenaSearch: func(query string) (string, error) {
 			cfg := a.GetToolchainConfig()
 			return toolchain.AthenaSearch(cfg.Athena, query)
@@ -3806,31 +3883,42 @@ func (a *App) DiscoverContent(targetURL string) error {
 		return fmt.Errorf("target URL is required")
 	}
 	seeds := []string{targetURL}
-	graph, err := a.CrawlerStart(seeds, 2, 50, 5, []string{}, []string{})
-	if err != nil {
-		return fmt.Errorf("discover content: %w", err)
-	}
-	runtime.EventsEmit(a.ctx, "crawler:discover:complete", graph)
+	// CrawlerStart is now async (returns opID string); results arrive via
+	// "crawler:complete" event. No error is returned synchronously.
+	a.CrawlerStart(seeds, 2, 50, 5, []string{}, []string{})
 	return nil
 }
 
 // ========== MCP SERVER TOGGLE ==========
+// TODO: The MCP server (internal/mcp) is a stdio-based JSON-RPC server that
+// reads from io.Reader and writes to io.Writer. For full GUI integration it
+// needs a network transport (TCP/WebSocket listener) so external MCP clients
+// can connect. For now, McpServerRunning tracks state correctly but Start/Stop
+// are no-ops. The CLI `pry mcp` command remains the recommended way to use MCP.
 
 // McpServerRunning returns whether the MCP server is active.
-// NOTE: MCP server integration is not yet implemented in the GUI.
-// The CLI already supports MCP via `pry mcp` command.
 func (a *App) McpServerRunning() bool {
-	return false
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	return a.mcpRunning
 }
 
-// McpServerStart starts the MCP server as a goroutine using OS pipes.
+// McpServerStart is a placeholder. The MCP server currently only supports stdio
+// transport which requires an external process to drive it. A network transport
+// (TCP or WebSocket) is needed for GUI integration.
 func (a *App) McpServerStart() error {
-	return fmt.Errorf("MCP server is not yet available in the GUI; use the CLI command 'pry mcp' instead")
+	return fmt.Errorf("MCP server requires stdio transport; use the CLI command 'pry mcp' instead. Network transport for GUI is planned")
 }
 
-// McpServerStop stops the running MCP server.
+// McpServerStop cancels the MCP server context if running.
 func (a *App) McpServerStop() {
-	// No-op: MCP server is not yet implemented in the GUI.
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	if a.mcpCancel != nil {
+		a.mcpCancel()
+		a.mcpCancel = nil
+		a.mcpRunning = false
+	}
 }
 
 // ========== AUTO-INVESTIGATE ON FINDINGS ==========

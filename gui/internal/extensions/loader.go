@@ -28,14 +28,17 @@ type Extension struct {
 	Path             string             `json:"path"`
 	ContextMenuItems []ContextMenuEntry `json:"context_menu_items"`
 
-	vmMu           sync.Mutex // protects all goja Runtime access (goja is not goroutine-safe)
-	runtime        *goja.Runtime
-	proxyListeners []goja.Value
-	scannerChecks  []goja.Value
-	api            *ExtensionAPI
+	vmMu             sync.Mutex // protects all goja Runtime access (goja is not goroutine-safe)
+	runtime          *goja.Runtime
+	proxyListeners   []goja.Value
+	scannerChecks    []goja.Value
+	requestModifiers []goja.Value // JS functions registered via registerRequestModifier
+	api              *ExtensionAPI
 }
 
 // LoadExtension loads a JavaScript extension from a file path.
+// The extension ID uses the full path to avoid collisions between files
+// with the same base name in different directories.
 func LoadExtension(path string, api *ExtensionAPI) (*Extension, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -43,7 +46,7 @@ func LoadExtension(path string, api *ExtensionAPI) (*Extension, error) {
 	}
 
 	ext := &Extension{
-		ID:      filepath.Base(path),
+		ID:      path,
 		Name:    filepath.Base(path),
 		Enabled: true,
 		Path:    path,
@@ -122,6 +125,71 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 	helpers.Set("urlDecode", api.URLDecode)
 	helpers.Set("analyzeRequest", api.AnalyzeRequest)
 	helpers.Set("analyzeResponse", api.AnalyzeResponse)
+
+	// makeHttpRequest(method, url [, headers, body]) -> {status, body, headers}
+	helpers.Set("makeHttpRequest", func(call goja.FunctionCall) goja.Value {
+		method := call.Argument(0).String()
+		reqURL := call.Argument(1).String()
+		var hdrs map[string]string
+		if len(call.Arguments) > 2 && !goja.IsUndefined(call.Arguments[2]) && !goja.IsNull(call.Arguments[2]) {
+			hdrsObj := call.Arguments[2].ToObject(vm)
+			hdrs = make(map[string]string)
+			for _, k := range hdrsObj.Keys() {
+				hdrs[k] = hdrsObj.Get(k).String()
+			}
+		}
+		var body string
+		if len(call.Arguments) > 3 && !goja.IsUndefined(call.Arguments[3]) {
+			body = call.Arguments[3].String()
+		}
+		resp := api.MakeHTTPRequest(method, reqURL, hdrs, body)
+		return vm.ToValue(resp)
+	})
+
+	// getProxyHistory(limit) -> [{method, url, status, ...}]
+	helpers.Set("getProxyHistory", func(call goja.FunctionCall) goja.Value {
+		limit := 100
+		if len(call.Arguments) > 0 && !goja.IsUndefined(call.Arguments[0]) {
+			if v := call.Arguments[0].ToInteger(); v > 0 {
+				limit = int(v)
+			}
+		}
+		if api.GetProxyHistory != nil {
+			return vm.ToValue(api.GetProxyHistory(limit))
+		}
+		// TODO: Wire to App proxy history provider
+		return vm.ToValue([]map[string]interface{}{})
+	})
+
+	// getScanIssues() -> [{name, severity, url, ...}]
+	helpers.Set("getScanIssues", func(call goja.FunctionCall) goja.Value {
+		if api.GetScanIssues != nil {
+			return vm.ToValue(api.GetScanIssues())
+		}
+		// TODO: Wire to App scanner/tracker provider
+		return vm.ToValue([]map[string]interface{}{})
+	})
+
+	// createIssue(title, severity, description, url)
+	helpers.Set("createIssue", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 4 {
+			api.AddOutput("createIssue requires 4 arguments: title, severity, description, url", "error")
+			return goja.Undefined()
+		}
+		title := call.Arguments[0].String()
+		severity := call.Arguments[1].String()
+		description := call.Arguments[2].String()
+		issueURL := call.Arguments[3].String()
+		if api.CreateIssue != nil {
+			if err := api.CreateIssue(title, severity, description, issueURL); err != nil {
+				api.AddOutput(fmt.Sprintf("createIssue error: %v", err), "error")
+			}
+		} else {
+			api.AddOutput("createIssue: tracker not connected (TODO: wire App.tracker)", "warn")
+		}
+		return goja.Undefined()
+	})
+
 	vm.Set("helpers", helpers)
 
 	// Inject registerExtenderCallbacks
@@ -190,6 +258,36 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		if len(call.Arguments) >= 1 {
 			api.AddOutput(call.Arguments[0].String(), "error")
 		}
+		return goja.Undefined()
+	})
+	// registerRequestModifier(fn) stores a JS callback for request modification.
+	// ext.requestModifiers ([]goja.Value) stores the raw JS functions.
+	// api.RegisterRequestModifier wraps them as Go RequestModifierFunc callbacks.
+	// TODO(sprint-9): Wire stored callbacks into the proxy request pipeline.
+	callbacks.Set("registerRequestModifier", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			return goja.Undefined()
+		}
+		jsFn := call.Arguments[0]
+		if _, ok := goja.AssertFunction(jsFn); !ok {
+			api.AddOutput("registerRequestModifier: argument must be a function", "error")
+			return goja.Undefined()
+		}
+		ext.requestModifiers = append(ext.requestModifiers, jsFn)
+		api.RegisterRequestModifier(func(data []byte) []byte {
+			ext.vmMu.Lock()
+			defer ext.vmMu.Unlock()
+			fn, _ := goja.AssertFunction(jsFn)
+			result, err := fn(goja.Undefined(), vm.ToValue(string(data)))
+			if err != nil {
+				api.AddOutput(fmt.Sprintf("[%s] requestModifier error: %v", ext.Name, err), "error")
+				return data
+			}
+			if result == nil || goja.IsUndefined(result) {
+				return data
+			}
+			return []byte(result.String())
+		})
 		return goja.Undefined()
 	})
 	vm.Set("callbacks", callbacks)
