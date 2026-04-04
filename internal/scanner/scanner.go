@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,37 @@ import (
 
 	"github.com/loudmumble/pry/internal/interactsh"
 )
+
+// AuthConfig holds authentication credentials for authenticated scanning.
+type AuthConfig struct {
+	Headers map[string]string // Static headers (Authorization, Cookie, etc.)
+}
+
+// authTransport is a custom http.RoundTripper that injects auth headers
+// into every outgoing request.
+type authTransport struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	for k, v := range t.headers {
+		req.Header.Set(k, v)
+	}
+	return t.base.RoundTrip(req)
+}
+
+// ScanProgress reports the current state of a scan in progress.
+type ScanProgress struct {
+	ChecksTotal     int    `json:"checks_total"`
+	ChecksCompleted int    `json:"checks_completed"`
+	FindingsCount   int    `json:"findings_count"`
+	CurrentCheck    string `json:"current_check"`
+	ElapsedMs       int64  `json:"elapsed_ms"`
+}
+
+// ProgressCallback is called after each check completes with updated progress.
+type ProgressCallback func(progress ScanProgress)
 
 // Check is a single vulnerability check function.
 type Check struct {
@@ -29,15 +61,19 @@ type Check struct {
 
 // Scanner runs active vulnerability checks against a target URL.
 type Scanner struct {
-	Checks      []Check
-	Concurrency int
-	Timeout     time.Duration
-	RateLimit   int // max requests per second; 0 = unlimited
-	OOBClient   *interactsh.Client
-	CVEDBPath   string // optional: path to local cvedb directory for PoC URL enrichment
-	client      *http.Client
+	Checks        []Check
+	Concurrency   int
+	Timeout       time.Duration
+	RateLimit     int // max requests per second; 0 = unlimited
+	OOBClient     *interactsh.Client
+	CVEDBPath     string // optional: path to local cvedb directory for PoC URL enrichment
+	Auth          *AuthConfig
+	OnProgress    ProgressCallback // optional progress callback
+	ScopePatterns []string         // URL regex patterns; if set, only in-scope URLs are scanned
+	client        *http.Client
 	noFollowClient *http.Client // pre-built client that returns on first redirect
 	oobRegistry *oobRegistry // populated per-scan for two-phase OOB collection
+	scopeRegexps []*regexp.Regexp // compiled scope patterns
 
 	// rateTicker gates actual HTTP requests (set in applyRateLimit).
 	rateTicker *time.Ticker
@@ -50,6 +86,32 @@ type Scanner struct {
 	pauseMu sync.Mutex
 	pauseCh chan struct{} // closed when NOT paused; created (blocking) when paused
 	paused  bool
+}
+
+// scopeTransport wraps an http.RoundTripper and silently drops requests to
+// URLs outside the configured scope patterns, returning an empty response.
+// This is used by SetScopePatterns to enforce target scope across all scanner
+// HTTP helpers (doGet, doPost) without modifying each call site.
+type scopeTransport struct {
+	base     http.RoundTripper
+	patterns []*regexp.Regexp
+}
+
+func (st *scopeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	u := req.URL.String()
+	for _, re := range st.patterns {
+		if re.MatchString(u) {
+			return st.base.RoundTrip(req)
+		}
+	}
+	// Out of scope: return an empty 200 response so callers that
+	// read the body don't hit nil pointer issues.
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader("")),
+		Header:     make(http.Header),
+		Request:    req,
+	}, nil
 }
 
 // rateLimitedTransport wraps an http.RoundTripper to rate-limit every outgoing
@@ -84,6 +146,72 @@ func (s *Scanner) ApplyRateLimit() {
 		base = rlt.base
 	}
 	s.client.Transport = &rateLimitedTransport{base: base, ticker: s.rateTicker}
+}
+
+// SetAuth configures authentication on the scanner by wrapping the HTTP
+// transport with an authTransport that injects the configured headers into
+// every request. Safe to call before Scan(). If auth is nil this is a no-op.
+func (s *Scanner) SetAuth(auth *AuthConfig) {
+	if auth == nil || len(auth.Headers) == 0 {
+		return
+	}
+	s.Auth = auth
+	wrapWithAuth := func(c *http.Client) {
+		base := c.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		// Avoid double-wrapping: unwrap existing authTransport.
+		if at, ok := base.(*authTransport); ok {
+			base = at.base
+		}
+		c.Transport = &authTransport{base: base, headers: auth.Headers}
+	}
+	wrapWithAuth(s.client)
+	wrapWithAuth(s.noFollowClient)
+}
+
+// SetScopePatterns compiles and sets scope regex patterns. Requests to URLs
+// not matching any pattern will be skipped by the scopeTransport installed on
+// the scanner's HTTP clients. Pass nil or empty to disable scope enforcement.
+func (s *Scanner) SetScopePatterns(patterns []string) {
+	s.ScopePatterns = patterns
+	s.scopeRegexps = nil
+	for _, p := range patterns {
+		if re, err := regexp.Compile(p); err == nil {
+			s.scopeRegexps = append(s.scopeRegexps, re)
+		}
+	}
+	if len(s.scopeRegexps) == 0 {
+		return
+	}
+	wrapWithScope := func(c *http.Client) {
+		base := c.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		// Avoid double-wrapping: unwrap existing scopeTransport.
+		if st, ok := base.(*scopeTransport); ok {
+			base = st.base
+		}
+		c.Transport = &scopeTransport{base: base, patterns: s.scopeRegexps}
+	}
+	wrapWithScope(s.client)
+	wrapWithScope(s.noFollowClient)
+}
+
+// isInScope returns true if the URL matches at least one scope pattern,
+// or if no scope patterns are configured (everything is in scope).
+func (s *Scanner) isInScope(targetURL string) bool {
+	if len(s.scopeRegexps) == 0 {
+		return true
+	}
+	for _, re := range s.scopeRegexps {
+		if re.MatchString(targetURL) {
+			return true
+		}
+	}
+	return false
 }
 
 // Pause pauses a running scan. Checks that are already in-flight will complete,
@@ -257,6 +385,14 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 		nameSet[strings.ToLower(n)] = true
 	}
 
+	// Count total checks that will actually run.
+	checksTotal := 0
+	for _, c := range s.Checks {
+		if nameSet[strings.ToLower(c.Name)] {
+			checksTotal++
+		}
+	}
+
 	// Initialize OOB registry for two-phase blind check collection.
 	if s.OOBClient != nil && s.OOBClient.Registered() {
 		s.oobRegistry = &oobRegistry{}
@@ -266,6 +402,8 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 	var mu sync.Mutex
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
+	checksCompleted := 0
+	startTime := time.Now()
 
 	// Per-request rate limiting is handled in rateLimitedTransport.RoundTrip
 	// (installed by ApplyRateLimit), so no per-check-launch gating is needed.
@@ -281,11 +419,21 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 			defer wg.Done()
 			defer func() { <-sem }()
 			findings := c.Run(targetURL, client)
+			mu.Lock()
 			if len(findings) > 0 {
-				mu.Lock()
 				allFindings = append(allFindings, findings...)
-				mu.Unlock()
 			}
+			checksCompleted++
+			if s.OnProgress != nil {
+				s.OnProgress(ScanProgress{
+					ChecksTotal:     checksTotal,
+					ChecksCompleted: checksCompleted,
+					FindingsCount:   len(allFindings),
+					CurrentCheck:    c.Name,
+					ElapsedMs:       time.Since(startTime).Milliseconds(),
+				})
+			}
+			mu.Unlock()
 		}(check)
 	}
 
@@ -537,6 +685,13 @@ func (s *Scanner) registerChecks() {
 		{Name: "s3-bucket-open", Category: "info", Run: s.checkS3BucketOpen},
 		{Name: "open-redirect-protocol", Category: "redirect", Run: s.checkOpenRedirectProtocol},
 		{Name: "path-traversal-encoded", Category: "traversal", Run: s.checkPathTraversalEncoded},
+
+		// HTTP/2 Desync (Sprint 5)
+		{Name: "h2cl-smuggling", Category: "smuggling", Run: s.checkH2CLSmuggling},
+		{Name: "h2te-smuggling", Category: "smuggling", Run: s.checkH2TESmuggling},
+
+		// BFLA (Sprint 5)
+		{Name: "bfla", Category: "authz", Run: s.checkBFLA},
 	}
 }
 
@@ -555,60 +710,54 @@ func (s *Scanner) checkReflectedXSS(target string, client *http.Client) []Findin
 		{`<img src=x onerror=alert(1)>`, "img tag event handler"},
 	}
 
-	// Extract all parameters from the target URL's query string.
-	params := []string{"q"} // default fallback
-	if u, err := url.Parse(target); err == nil {
-		if parsed, err2 := url.ParseQuery(u.RawQuery); err2 == nil && len(parsed) > 0 {
-			params = make([]string, 0, len(parsed))
-			for k := range parsed {
-				params = append(params, k)
-			}
-		}
-	}
+	// Extract parameters from URL query string; fall back to discoverParams.
+	params := extractOrDiscoverParams(s, target, client)
 
 	var findings []Finding
 
-	// GET-based: test each parameter with each payload
+	// Test each parameter with each payload across all content types.
 	for _, param := range params {
 		for _, xp := range xssPayloads {
-			testURL := injectParam(target, param, xp.payload)
-			body, _, err := doGet(client, testURL)
-			if err == nil && strings.Contains(body, xp.payload) {
-				findings = append(findings, Finding{
-					CheckName:   "xss-reflected",
-					Severity:    SeverityMedium,
-					URL:         testURL,
-					Parameter:   param,
-					Payload:     xp.payload,
-					Evidence:    truncate(body, 200),
-					Description: fmt.Sprintf("Reflected XSS: %s reflected without encoding in response", xp.desc),
-				})
-				break // one finding per param is enough for GET
-			}
-		}
-	}
-
-	// POST-based: test each parameter with each payload
-	for _, param := range params {
-		for _, xp := range xssPayloads {
-			postBody := injectBodyParam(nil, param, xp.payload)
-			body, _, err := doPost(client, target, "application/x-www-form-urlencoded", postBody)
-			if err == nil && strings.Contains(body, xp.payload) {
-				findings = append(findings, Finding{
-					CheckName:   "xss-reflected",
-					Severity:    SeverityMedium,
-					URL:         target,
-					Parameter:   param + " (POST body)",
-					Payload:     xp.payload,
-					Evidence:    truncate(body, 200),
-					Description: fmt.Sprintf("Reflected XSS: %s reflected without encoding in POST response", xp.desc),
-				})
-				break // one finding per param is enough for POST
+			for _, ir := range injectPayload(target, param, xp.payload) {
+				body, _, err := doInjectedRequest(client, ir)
+				if err == nil && strings.Contains(body, xp.payload) {
+					findings = append(findings, Finding{
+						CheckName:   "xss-reflected",
+						Severity:    SeverityMedium,
+						URL:         ir.Request.URL.String(),
+						Parameter:   ir.Param,
+						Payload:     xp.payload,
+						Evidence:    truncate(body, 200),
+						Description: fmt.Sprintf("Reflected XSS via %s: %s reflected without encoding in response", ir.ContentType, xp.desc),
+					})
+					break // one finding per param per content-type is enough
+				}
 			}
 		}
 	}
 
 	return findings
+}
+
+// extractOrDiscoverParams extracts parameters from the URL query string. If
+// none are found, it falls back to discoverParams which fetches the page and
+// mines HTML form inputs and response body patterns.
+func extractOrDiscoverParams(s *Scanner, target string, client *http.Client) []string {
+	if u, err := url.Parse(target); err == nil {
+		if parsed, err2 := url.ParseQuery(u.RawQuery); err2 == nil && len(parsed) > 0 {
+			params := make([]string, 0, len(parsed))
+			for k := range parsed {
+				params = append(params, k)
+			}
+			return params
+		}
+	}
+	// Fallback: discover parameters from page content.
+	discovered := s.discoverParams(target, client)
+	if len(discovered) > 0 {
+		return discovered
+	}
+	return []string{"q", "id", "search", "name"} // last-resort common param names
 }
 
 func (s *Scanner) checkDOMXSS(target string, client *http.Client) []Finding {
@@ -701,40 +850,31 @@ func (s *Scanner) checkErrorSQLi(target string, client *http.Client) []Finding {
 		"syntax error at or near",
 	}
 
-	for _, payload := range payloads {
-		testURL := injectParam(target, "id", payload)
-		body, _, err := doGet(client, testURL)
-		if err == nil {
-			lower := strings.ToLower(body)
-			for _, errStr := range sqlErrors {
-				if strings.Contains(lower, strings.ToLower(errStr)) {
-					return []Finding{{
-						CheckName:   "sqli-error",
-						Severity:    SeverityCritical,
-						URL:         testURL,
-						Parameter:   "id",
-						Payload:     payload,
-						Evidence:    "SQL error: " + errStr,
-						Description: "Error-based SQL injection: database error message exposed in response",
-					}}
-				}
-			}
-		}
-		postBody := injectBodyParam(nil, "id", payload)
-		body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
-		if err == nil {
-			lower := strings.ToLower(body)
-			for _, errStr := range sqlErrors {
-				if strings.Contains(lower, strings.ToLower(errStr)) {
-					return []Finding{{
-						CheckName:   "sqli-error",
-						Severity:    SeverityCritical,
-						URL:         target,
-						Parameter:   "id (POST body)",
-						Payload:     payload,
-						Evidence:    "SQL error: " + errStr,
-						Description: "Error-based SQL injection via POST: database error message exposed in response",
-					}}
+	// Use discovered parameters; fall back to "id".
+	params := extractOrDiscoverParams(s, target, client)
+	if len(params) == 0 {
+		params = []string{"id"}
+	}
+
+	for _, param := range params {
+		for _, payload := range payloads {
+			for _, ir := range injectPayload(target, param, payload) {
+				body, _, err := doInjectedRequest(client, ir)
+				if err == nil {
+					lower := strings.ToLower(body)
+					for _, errStr := range sqlErrors {
+						if strings.Contains(lower, strings.ToLower(errStr)) {
+							return []Finding{{
+								CheckName:   "sqli-error",
+								Severity:    SeverityCritical,
+								URL:         ir.Request.URL.String(),
+								Parameter:   ir.Param,
+								Payload:     payload,
+								Evidence:    "SQL error: " + errStr,
+								Description: fmt.Sprintf("Error-based SQL injection via %s: database error message exposed in response", ir.ContentType),
+							}}
+						}
+					}
 				}
 			}
 		}
@@ -1500,6 +1640,119 @@ func doPost(client *http.Client, targetURL, contentType, body string) (string, *
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return string(respBody), resp, err
+}
+
+// injectedRequest is a request produced by injectPayload with metadata about
+// the injection vector.
+type injectedRequest struct {
+	Request     *http.Request
+	ContentType string // "query", "form", "json"
+	Param       string
+}
+
+// injectPayload creates multiple HTTP requests that inject payload into param
+// across different content types: query string (GET), form-encoded (POST), and
+// JSON (POST). Callers can iterate the returned slice to cover all vectors.
+func injectPayload(targetURL, param, payload string) []injectedRequest {
+	var reqs []injectedRequest
+
+	// 1. Query-string injection (GET)
+	qURL := injectParam(targetURL, param, payload)
+	if req, err := http.NewRequest("GET", qURL, nil); err == nil {
+		reqs = append(reqs, injectedRequest{Request: req, ContentType: "query", Param: param})
+	}
+
+	// 2. Form-encoded injection (POST)
+	formBody := injectBodyParam(nil, param, payload)
+	if req, err := http.NewRequest("POST", targetURL, strings.NewReader(formBody)); err == nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqs = append(reqs, injectedRequest{Request: req, ContentType: "form", Param: param + " (POST body)"})
+	}
+
+	// 3. JSON injection (POST)
+	jsonObj := map[string]string{param: payload}
+	if jsonBytes, err := json.Marshal(jsonObj); err == nil {
+		if req, err := http.NewRequest("POST", targetURL, bytes.NewReader(jsonBytes)); err == nil {
+			req.Header.Set("Content-Type", "application/json")
+			reqs = append(reqs, injectedRequest{Request: req, ContentType: "json", Param: param + " (JSON body)"})
+		}
+	}
+
+	return reqs
+}
+
+// doInjectedRequest executes an injectedRequest and returns the response body.
+func doInjectedRequest(client *http.Client, ir injectedRequest) (string, *http.Response, error) {
+	resp, err := client.Do(ir.Request)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return string(body), resp, err
+}
+
+// paramDiscoveryRe matches common API parameter names in response bodies
+// such as "param_name": or param_name= patterns.
+var paramDiscoveryRe = regexp.MustCompile(`(?:["'](\w{2,30})["']\s*:|[?&](\w{2,30})=)`)
+
+// inputNameRe matches <input ... name="paramName" ...> in HTML.
+var inputNameRe = regexp.MustCompile(`(?i)<input[^>]+name\s*=\s*["']([^"']+)["']`)
+
+// selectNameRe matches <select ... name="paramName" ...> in HTML.
+var selectNameRe = regexp.MustCompile(`(?i)<select[^>]+name\s*=\s*["']([^"']+)["']`)
+
+// textareaNameRe matches <textarea ... name="paramName" ...> in HTML.
+var textareaNameRe = regexp.MustCompile(`(?i)<textarea[^>]+name\s*=\s*["']([^"']+)["']`)
+
+// discoverParams fetches the target URL and extracts parameter names from
+// HTML form inputs, URL query strings, and common API-style patterns in the
+// response body. Returns a deduplicated list of parameter names.
+func (s *Scanner) discoverParams(targetURL string, client *http.Client) []string {
+	seen := make(map[string]bool)
+
+	// Extract from the URL query string itself.
+	if u, err := url.Parse(targetURL); err == nil {
+		for k := range u.Query() {
+			seen[k] = true
+		}
+	}
+
+	// Fetch the page and mine for parameters.
+	body, _, err := doGet(client, targetURL)
+	if err != nil || len(body) == 0 {
+		return mapKeys(seen)
+	}
+
+	// HTML form inputs: <input name="...">, <select name="...">, <textarea name="...">
+	for _, re := range []*regexp.Regexp{inputNameRe, selectNameRe, textareaNameRe} {
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			if len(m) > 1 && m[1] != "" {
+				seen[m[1]] = true
+			}
+		}
+	}
+
+	// API-style JSON keys and query parameters found in the body.
+	for _, m := range paramDiscoveryRe.FindAllStringSubmatch(body, 100) {
+		for _, g := range m[1:] {
+			if g != "" {
+				seen[g] = true
+			}
+		}
+	}
+
+	return mapKeys(seen)
+}
+
+// mapKeys returns the keys of a map as a sorted slice.
+func mapKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (s *Scanner) checkSSRF(target string, client *http.Client) []Finding {

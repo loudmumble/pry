@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 	"github.com/loudmumble/pry/internal/config"
 	"github.com/loudmumble/pry/internal/scanner"
 	"golang.org/x/net/http2"
@@ -1042,6 +1044,29 @@ func decompressBody(body []byte, encoding string) []byte {
 			return body
 		}
 		return decompressed
+	case "br":
+		// Sprint 5.2: Brotli decompression — many modern servers (Cloudflare, CDNs)
+		// send br-encoded responses. Without this, the proxy captures opaque compressed
+		// bytes, breaking body inspection, passive scanning, and response modification.
+		r := brotli.NewReader(bytes.NewReader(body))
+		decompressed, err := io.ReadAll(io.LimitReader(r, config.MaxBodyCaptureSize))
+		if err != nil {
+			return body
+		}
+		return decompressed
+	case "zstd":
+		// Sprint 5.2: Zstandard decompression — newer HTTP servers (e.g. Facebook,
+		// nginx with zstd module) use this encoding. Same rationale as brotli above.
+		decoder, err := zstd.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return body
+		}
+		defer decoder.Close()
+		decompressed, err := io.ReadAll(io.LimitReader(decoder, config.MaxBodyCaptureSize))
+		if err != nil {
+			return body
+		}
+		return decompressed
 	default:
 		return body
 	}
@@ -1220,6 +1245,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			continue
 		}
 		proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
+		proxyReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 
 		transport := p.getTransport()
 		resp, err := transport.RoundTrip(proxyReq)
@@ -1233,6 +1259,14 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		if readErr != nil {
 			p.logger.Printf("error reading response body: %v", readErr)
 		}
+		// TODO(sprint-5.4): Stream oversized response bodies to the client instead
+		// of discarding. Currently the body is fully read (up to MaxBodyCaptureSize)
+		// for processing (decompression, match/replace, DOM rules, response intercept),
+		// then the remainder is discarded. To stream, we would need to: write the
+		// processed captured portion first, then io.Copy the raw remainder from
+		// resp.Body to tlsClientConn — but that conflicts with resp.Write() which
+		// serialises headers+body atomically. A chunked-transfer approach with a
+		// custom writer is needed to split the write.
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 
@@ -1402,6 +1436,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		return
 	}
 	proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
+	proxyReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 
 	resp, err := transport.RoundTrip(proxyReq)
 	if err != nil {
@@ -1414,6 +1449,8 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	if readErr != nil {
 		p.logger.Printf("error reading response body: %v", readErr)
 	}
+	// TODO(sprint-5.4): Stream oversized response bodies to the client instead
+	// of discarding — see matching TODO in handleMITM for design notes.
 	io.Copy(io.Discard, resp.Body)
 
 	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
@@ -1640,6 +1677,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				return
 			}
 			outReq.Header = http.Header(entry.RequestHeaders).Clone()
+			outReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 
 			resp, err := h2Transport.RoundTrip(outReq)
 			if err != nil {
@@ -1653,6 +1691,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 			if readErr != nil {
 				p.logger.Printf("error reading response body: %v", readErr)
 			}
+			// TODO(sprint-5.4): Stream oversized response bodies — see handleMITM TODO.
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 

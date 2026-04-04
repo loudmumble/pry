@@ -3,6 +3,7 @@ package scanner
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,8 +40,8 @@ func TestCheckNamesNotEmpty(t *testing.T) {
 func TestCheckNamesCount(t *testing.T) {
 	s := New(1, 5*time.Second)
 	names := s.CheckNames()
-	if len(names) != 111 {
-		t.Errorf("CheckNames returned %d, want 111", len(names))
+	if len(names) != 114 {
+		t.Errorf("CheckNames returned %d, want 114", len(names))
 	}
 }
 
@@ -1817,4 +1818,697 @@ func findStr(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestInjectPayloadReturnsThreeVectors(t *testing.T) {
+	reqs := injectPayload("http://example.com/api", "user", "test")
+	if len(reqs) != 3 {
+		t.Fatalf("expected 3 injected requests (query, form, json), got %d", len(reqs))
+	}
+	types := map[string]bool{}
+	for _, ir := range reqs {
+		types[ir.ContentType] = true
+	}
+	for _, ct := range []string{"query", "form", "json"} {
+		if !types[ct] {
+			t.Errorf("missing content type %q in injected requests", ct)
+		}
+	}
+}
+
+func TestInjectPayloadQueryParam(t *testing.T) {
+	reqs := injectPayload("http://example.com/search?q=old", "q", "injected")
+	found := false
+	for _, ir := range reqs {
+		if ir.ContentType == "query" && strings.Contains(ir.Request.URL.RawQuery, "injected") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("query injection did not inject into URL query string")
+	}
+}
+
+func TestInjectPayloadJSONBody(t *testing.T) {
+	reqs := injectPayload("http://example.com/api", "name", "payload")
+	for _, ir := range reqs {
+		if ir.ContentType == "json" {
+			if ir.Request.Header.Get("Content-Type") != "application/json" {
+				t.Error("JSON injection request missing application/json Content-Type")
+			}
+			if ir.Param != "name (JSON body)" {
+				t.Errorf("JSON param = %q, want 'name (JSON body)'", ir.Param)
+			}
+		}
+	}
+}
+
+func TestXSSReflectedJSONInjection(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.Header.Get("Content-Type") == "application/json" {
+			body, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, string(body))
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"xss-reflected"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected XSS finding via JSON injection, got none")
+	}
+	foundJSON := false
+	for _, f := range findings {
+		if strings.Contains(f.Description, "json") {
+			foundJSON = true
+			break
+		}
+	}
+	if !foundJSON {
+		t.Error("expected at least one finding with JSON content type in description")
+	}
+}
+
+func TestSQLiErrorJSONInjection(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.Header.Get("Content-Type") == "application/json" {
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), "'") {
+				fmt.Fprint(w, "You have an error in your SQL syntax near")
+				return
+			}
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"sqli-error"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected SQLi error via JSON injection, got none")
+	}
+	if !strings.Contains(findings[0].Description, "json") {
+		t.Errorf("expected JSON content type in description, got %q", findings[0].Description)
+	}
+}
+
+func TestCheckH2CLSmugglingNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "safe response")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"h2cl-smuggling"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for safe server, got %d", len(findings))
+	}
+}
+
+func TestCheckH2CLSmugglingDetection(t *testing.T) {
+	// Simulate a vulnerable server: any POST response includes the smuggled
+	// path indicator, mimicking what happens when a desync causes the second
+	// request's path to leak into the first response.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			fmt.Fprint(w, "h2cl-probe detected in request queue")
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"h2cl-smuggling"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected H2CL smuggling finding, got none")
+	}
+	if findings[0].CheckName != "h2cl-smuggling" {
+		t.Errorf("check name = %q, want h2cl-smuggling", findings[0].CheckName)
+	}
+	if findings[0].Severity != SeverityMedium {
+		t.Errorf("severity = %q, want medium", findings[0].Severity)
+	}
+}
+
+func TestCheckH2TESmugglingNoMatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		fmt.Fprint(w, "method not allowed")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"h2te-smuggling"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings for non-200 server, got %d", len(findings))
+	}
+}
+
+func TestCheckBFLADetection(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		fmt.Fprintf(w, "ok: %s", r.Method)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"bfla"})
+	findings := s.Scan(ts.URL)
+	if len(findings) == 0 {
+		t.Fatal("expected BFLA findings, got none")
+	}
+	methods := map[string]bool{}
+	for _, f := range findings {
+		if f.CheckName != "bfla" {
+			t.Errorf("unexpected check name: %q", f.CheckName)
+		}
+		if f.Severity != SeverityInfo {
+			t.Errorf("severity = %q, want info", f.Severity)
+		}
+		for _, m := range []string{"PUT", "DELETE", "PATCH"} {
+			if strings.Contains(f.Payload, m) {
+				methods[m] = true
+			}
+		}
+	}
+	for _, m := range []string{"PUT", "DELETE", "PATCH"} {
+		if !methods[m] {
+			t.Errorf("expected BFLA finding for method %s", m)
+		}
+	}
+}
+
+func TestCheckBFLANoMatchWhenMethodsRejected(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			fmt.Fprint(w, "ok")
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		fmt.Fprint(w, "method not allowed")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"bfla"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no BFLA findings when methods are rejected, got %d", len(findings))
+	}
+}
+
+func TestCheckBFLANoMatchWhenGETFails(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, "not found")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"bfla"})
+	findings := s.Scan(ts.URL)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings when GET returns 404, got %d", len(findings))
+	}
+}
+
+func TestDiscoverParamsFromHTML(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><body>
+			<form action="/submit">
+				<input type="text" name="username" />
+				<input type="password" name="password" />
+				<select name="role"><option>admin</option></select>
+				<textarea name="bio"></textarea>
+			</form>
+		</body></html>`)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	params := s.discoverParams(ts.URL, s.client)
+	expected := map[string]bool{"username": true, "password": true, "role": true, "bio": true}
+	for name := range expected {
+		found := false
+		for _, p := range params {
+			if p == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected param %q not found in discovered params: %v", name, params)
+		}
+	}
+}
+
+func TestDiscoverParamsFromQueryString(t *testing.T) {
+	s := New(1, 5*time.Second)
+	params := s.discoverParams("http://example.com/search?q=test&page=1", s.client)
+	expected := map[string]bool{"q": true, "page": true}
+	for name := range expected {
+		found := false
+		for _, p := range params {
+			if p == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected param %q not found in discovered params: %v", name, params)
+		}
+	}
+}
+
+func TestDiscoverParamsFromJSONBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"user_id": 1, "email": "test@test.com", "status": "active"}`)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	params := s.discoverParams(ts.URL, s.client)
+	expected := map[string]bool{"user_id": true, "email": true, "status": true}
+	for name := range expected {
+		found := false
+		for _, p := range params {
+			if p == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected param %q not found in discovered params: %v", name, params)
+		}
+	}
+}
+
+func TestDiscoverParamsEmptyResponse(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	params := s.discoverParams(ts.URL, s.client)
+	if len(params) != 0 {
+		t.Errorf("expected no params from empty response, got %v", params)
+	}
+}
+
+func TestExtractOrDiscoverParamsFallback(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<form><input name="email" /><input name="token" /></form>`)
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	params := extractOrDiscoverParams(s, ts.URL, s.client)
+	found := false
+	for _, p := range params {
+		if p == "email" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected 'email' in fallback discovered params, got %v", params)
+	}
+}
+
+func TestExtractOrDiscoverParamsQueryPriority(t *testing.T) {
+	s := New(1, 5*time.Second)
+	params := extractOrDiscoverParams(s, "http://example.com?foo=bar&baz=qux", s.client)
+	if len(params) != 2 {
+		t.Fatalf("expected 2 params from query string, got %d: %v", len(params), params)
+	}
+}
+
+func TestSetAuthInjectsHeaders(t *testing.T) {
+	var gotAuth string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.SetAuth(&AuthConfig{
+		Headers: map[string]string{"Authorization": "Bearer test-token-123"},
+	})
+	s.Checks = []Check{{
+		Name: "auth-test", Category: "test",
+		Run: func(target string, client *http.Client) []Finding {
+			doGet(client, target)
+			return nil
+		},
+	}}
+	s.Scan(ts.URL)
+	if gotAuth != "Bearer test-token-123" {
+		t.Errorf("Authorization header = %q, want 'Bearer test-token-123'", gotAuth)
+	}
+}
+
+func TestSetAuthNilIsNoop(t *testing.T) {
+	s := New(1, 5*time.Second)
+	s.SetAuth(nil)
+	if s.Auth != nil {
+		t.Error("SetAuth(nil) should not set Auth field")
+	}
+}
+
+func TestSetAuthEmptyHeadersIsNoop(t *testing.T) {
+	s := New(1, 5*time.Second)
+	s.SetAuth(&AuthConfig{Headers: map[string]string{}})
+	if s.Auth != nil {
+		t.Error("SetAuth with empty headers should not set Auth field")
+	}
+}
+
+func TestSetAuthMultipleHeaders(t *testing.T) {
+	var gotCookie, gotCustom string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		gotCustom = r.Header.Get("X-Custom-Auth")
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.SetAuth(&AuthConfig{
+		Headers: map[string]string{
+			"Cookie":        "session=abc123",
+			"X-Custom-Auth": "token456",
+		},
+	})
+	s.Checks = []Check{{
+		Name: "multi-auth-test", Category: "test",
+		Run: func(target string, client *http.Client) []Finding {
+			doGet(client, target)
+			return nil
+		},
+	}}
+	s.Scan(ts.URL)
+	if gotCookie != "session=abc123" {
+		t.Errorf("Cookie = %q, want 'session=abc123'", gotCookie)
+	}
+	if gotCustom != "token456" {
+		t.Errorf("X-Custom-Auth = %q, want 'token456'", gotCustom)
+	}
+}
+
+func TestAuthTransportRoundTrip(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer secret" {
+			fmt.Fprint(w, "authenticated")
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	at := &authTransport{
+		base:    http.DefaultTransport,
+		headers: map[string]string{"Authorization": "Bearer secret"},
+	}
+	client := &http.Client{Transport: at}
+	resp, err := client.Get(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestProgressCallback(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.Checks = []Check{
+		{Name: "check-a", Category: "test", Run: func(target string, client *http.Client) []Finding {
+			return nil
+		}},
+		{Name: "check-b", Category: "test", Run: func(target string, client *http.Client) []Finding {
+			return []Finding{{CheckName: "check-b", Severity: SeverityLow, URL: target}}
+		}},
+	}
+
+	var progUpdates []ScanProgress
+	s.OnProgress = func(p ScanProgress) {
+		progUpdates = append(progUpdates, p)
+	}
+
+	findings := s.Scan(ts.URL)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(findings))
+	}
+	if len(progUpdates) != 2 {
+		t.Fatalf("expected 2 progress updates, got %d", len(progUpdates))
+	}
+	last := progUpdates[len(progUpdates)-1]
+	if last.ChecksTotal != 2 {
+		t.Errorf("ChecksTotal = %d, want 2", last.ChecksTotal)
+	}
+	if last.ChecksCompleted != 2 {
+		t.Errorf("ChecksCompleted = %d, want 2", last.ChecksCompleted)
+	}
+	if last.ElapsedMs < 0 {
+		t.Errorf("ElapsedMs = %d, should be >= 0", last.ElapsedMs)
+	}
+}
+
+func TestProgressCallbackNilIsOK(t *testing.T) {
+	s := New(1, 5*time.Second)
+	s.Checks = []Check{{Name: "noop", Category: "test", Run: func(target string, client *http.Client) []Finding {
+		return nil
+	}}}
+	s.Scan("http://localhost:0")
+}
+
+func TestScopeAllowsInScopeRequests(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "in-scope-response")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.SetScopePatterns([]string{`127\.0\.0\.1`})
+	var gotBody string
+	s.Checks = []Check{{
+		Name: "scope-in-test", Category: "test",
+		Run: func(target string, client *http.Client) []Finding {
+			body, _, _ := doGet(client, target)
+			gotBody = body
+			return nil
+		},
+	}}
+	s.Scan(ts.URL)
+	if gotBody != "in-scope-response" {
+		t.Errorf("body = %q, want 'in-scope-response'", gotBody)
+	}
+}
+
+func TestScopeBlocksOutOfScopeRequests(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "should-not-see-this")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.SetScopePatterns([]string{`^https://allowed\.example\.com`})
+	var gotBody string
+	s.Checks = []Check{{
+		Name: "scope-out-test", Category: "test",
+		Run: func(target string, client *http.Client) []Finding {
+			body, _, _ := doGet(client, target)
+			gotBody = body
+			return nil
+		},
+	}}
+	s.Scan(ts.URL)
+	if gotBody == "should-not-see-this" {
+		t.Error("out-of-scope request should have been blocked")
+	}
+	if gotBody != "" {
+		t.Errorf("expected empty body for out-of-scope, got %q", gotBody)
+	}
+}
+
+func TestScopeNoPatternsAllowsAll(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "open")
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	var gotBody string
+	s.Checks = []Check{{
+		Name: "no-scope-test", Category: "test",
+		Run: func(target string, client *http.Client) []Finding {
+			body, _, _ := doGet(client, target)
+			gotBody = body
+			return nil
+		},
+	}}
+	s.Scan(ts.URL)
+	if gotBody != "open" {
+		t.Errorf("body = %q, want 'open'", gotBody)
+	}
+}
+
+func TestIsInScope(t *testing.T) {
+	s := New(1, 5*time.Second)
+	if !s.isInScope("http://example.com") {
+		t.Error("no patterns should mean everything is in scope")
+	}
+	s.SetScopePatterns([]string{`^https://target\.com`})
+	if !s.isInScope("https://target.com/path") {
+		t.Error("matching URL should be in scope")
+	}
+	if s.isInScope("http://other.com") {
+		t.Error("non-matching URL should be out of scope")
+	}
+}
+
+func TestScanQueueAddAndJobs(t *testing.T) {
+	q := NewScanQueue(2)
+	id1 := q.Add("http://example.com", ScanConfig{})
+	id2 := q.Add("http://example.org", ScanConfig{})
+	if id1 == id2 {
+		t.Error("IDs should be unique")
+	}
+	jobs := q.Jobs()
+	if len(jobs) != 2 {
+		t.Fatalf("expected 2 jobs, got %d", len(jobs))
+	}
+	if jobs[0].Status != "pending" || jobs[1].Status != "pending" {
+		t.Error("new jobs should be pending")
+	}
+}
+
+func TestScanQueueRunsAndCompletes(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	q := NewScanQueue(2)
+	id := q.Add(ts.URL, ScanConfig{
+		CheckNames:  []string{"security-headers"},
+		Concurrency: 1,
+		Timeout:     5 * time.Second,
+	})
+	q.Start()
+
+	select {
+	case res := <-q.Results():
+		if res.JobID != id {
+			t.Errorf("JobID = %q, want %q", res.JobID, id)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for scan result")
+	}
+
+	prog, ok := q.Progress(id)
+	if !ok {
+		t.Fatal("expected to find job progress")
+	}
+	if prog.ChecksCompleted == 0 {
+		t.Error("expected at least one check to be completed")
+	}
+}
+
+func TestScanQueueDefaultMaxConc(t *testing.T) {
+	q := NewScanQueue(0)
+	if q.maxConc != 2 {
+		t.Errorf("maxConc = %d, want 2 (default)", q.maxConc)
+	}
+}
+
+func TestScanQueueProgressNotFound(t *testing.T) {
+	q := NewScanQueue(1)
+	_, ok := q.Progress("nonexistent")
+	if ok {
+		t.Error("Progress for nonexistent job should return false")
+	}
+}
+
+func TestScanQueuePauseResumeOnPending(t *testing.T) {
+	q := NewScanQueue(1)
+	q.Add("http://localhost:0", ScanConfig{CheckNames: []string{"security-headers"}})
+	if q.Pause("scan-1") {
+		t.Error("should not be able to pause a pending job")
+	}
+	if q.Resume("scan-1") {
+		t.Error("should not be able to resume a non-paused job")
+	}
+}
+
+func TestScanQueueStopNonexistent(t *testing.T) {
+	q := NewScanQueue(1)
+	if q.Stop("nonexistent") {
+		t.Error("should not be able to stop a nonexistent job")
+	}
+}
+
+func TestScanQueueWithAuth(t *testing.T) {
+	var gotAuth string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		fmt.Fprint(w, "ok")
+	}))
+	defer ts.Close()
+
+	q := NewScanQueue(1)
+	q.Add(ts.URL, ScanConfig{
+		CheckNames:  []string{"security-headers"},
+		Concurrency: 1,
+		Timeout:     5 * time.Second,
+		Auth:        &AuthConfig{Headers: map[string]string{"Authorization": "Bearer queue-token"}},
+	})
+	q.Start()
+
+	select {
+	case <-q.Results():
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out")
+	}
+
+	if gotAuth != "Bearer queue-token" {
+		t.Errorf("Authorization = %q, want 'Bearer queue-token'", gotAuth)
+	}
+}
+
+func TestScanProgressStruct(t *testing.T) {
+	p := ScanProgress{
+		ChecksTotal:     10,
+		ChecksCompleted: 5,
+		FindingsCount:   3,
+		CurrentCheck:    "xss-reflected",
+		ElapsedMs:       1500,
+	}
+	if p.ChecksTotal != 10 || p.ChecksCompleted != 5 || p.FindingsCount != 3 {
+		t.Error("ScanProgress fields not set correctly")
+	}
+	if p.CurrentCheck != "xss-reflected" {
+		t.Errorf("CurrentCheck = %q, want 'xss-reflected'", p.CurrentCheck)
+	}
+	if p.ElapsedMs != 1500 {
+		t.Errorf("ElapsedMs = %d, want 1500", p.ElapsedMs)
+	}
 }

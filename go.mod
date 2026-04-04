@@ -3,7 +3,9 @@ module github.com/loudmumble/pry
 go 1.25.0
 
 require (
+	github.com/andybalholm/brotli v1.2.1
 	github.com/anthropics/anthropic-sdk-go v1.27.1
+	github.com/klauspost/compress v1.18.5
 	github.com/spf13/cobra v1.8.1
 	golang.org/x/net v0.51.0
 	modernc.org/sqlite v1.46.1

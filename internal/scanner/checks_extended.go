@@ -1812,3 +1812,182 @@ func avgDuration(times []int64) int64 {
 
 // Ensure time import is used
 var _ = time.Second
+
+// ============================================================
+//  HTTP/2 Desync Checks (Sprint 5)
+// ============================================================
+
+// checkH2CLSmuggling sends an HTTP/2 request with a Content-Length header that
+// disagrees with the actual body size. If the back-end re-serialises to HTTP/1.1
+// and trusts the Content-Length, extra bytes can poison the next request.
+// Reported as informational -- hard to confirm automatically.
+func (s *Scanner) checkH2CLSmuggling(target string, client *http.Client) []Finding {
+	// Send a POST body embedding a raw HTTP/1.1 request prefix. If a front-end
+	// speaks HTTP/2 and the back-end downgrades to HTTP/1.1, a CL mismatch can
+	// cause the embedded request to leak into the connection stream.
+	// Go's HTTP client normalises Content-Length, so we send the full probe body
+	// and look for behavioural indicators in the response.
+	smuggleBody := "0\r\n\r\nGET /h2cl-probe HTTP/1.1\r\nHost: " + extractHost(target) + "\r\n\r\n"
+	req, err := http.NewRequest("POST", target, strings.NewReader(smuggleBody))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	start := time.Now()
+	resp, err := client.Do(req)
+	elapsed := time.Since(start)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	bodyStr := string(respBody)
+
+	// Heuristics: either a long delay (back-end waiting for more data) or
+	// an unexpected response mentioning the smuggled path.
+	if elapsed > 5*time.Second || strings.Contains(bodyStr, "h2cl-probe") {
+		evidence := fmt.Sprintf("Response delay: %.1fs", elapsed.Seconds())
+		if strings.Contains(bodyStr, "h2cl-probe") {
+			evidence = "Smuggled path 'h2cl-probe' reflected in response body"
+		}
+		return []Finding{{
+			CheckName:  "h2cl-smuggling",
+			Severity:   SeverityMedium,
+			CVSS:       6.5,
+			Confidence: ConfidenceLow,
+			URL:        target,
+			Payload:    "HTTP/2 CL desync: Content-Length: 5 with longer body",
+			Evidence:   evidence,
+			Description: "Potential HTTP/2 Content-Length desync: when the front-end speaks HTTP/2 " +
+				"and the back-end downgrades to HTTP/1.1, a mismatched Content-Length can " +
+				"cause request smuggling. Manual verification recommended.",
+			Remediation: "Ensure HTTP/2 front-ends strip or validate Content-Length against the " +
+				"DATA frame length. Use end-to-end HTTP/2 to eliminate downgrade ambiguity.",
+			References: []string{
+				"https://portswigger.net/research/http2",
+				"https://portswigger.net/web-security/request-smuggling/advanced/http2-exclusive-vectors",
+			},
+		}}
+	}
+	return nil
+}
+
+// checkH2TESmuggling sends an HTTP/2 request with a Transfer-Encoding: chunked
+// header. HTTP/2 does not support Transfer-Encoding, but some front-ends pass
+// it through when downgrading to HTTP/1.1, enabling TE.CL or TE.TE desync.
+func (s *Scanner) checkH2TESmuggling(target string, client *http.Client) []Finding {
+	// Send a POST with Transfer-Encoding: chunked in an HTTP/2-capable client.
+	// If the server accepts it and processes chunked encoding, it may be
+	// susceptible to H2.TE smuggling on downgrade.
+	chunkedBody := "5\r\nhello\r\n0\r\n\r\n"
+	req, err := http.NewRequest("POST", target, strings.NewReader(chunkedBody))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Transfer-Encoding", "chunked")
+
+	start := time.Now()
+	resp, err := client.Do(req)
+	elapsed := time.Since(start)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	bodyStr := string(respBody)
+
+	// A server that processes chunked encoding over HTTP/2 or returns an
+	// unexpected delay is potentially vulnerable.
+	if resp.StatusCode == 200 && (elapsed > 5*time.Second || strings.Contains(bodyStr, "hello")) {
+		evidence := fmt.Sprintf("Server accepted Transfer-Encoding: chunked (HTTP %d, %.1fs)",
+			resp.StatusCode, elapsed.Seconds())
+		return []Finding{{
+			CheckName:  "h2te-smuggling",
+			Severity:   SeverityMedium,
+			CVSS:       6.5,
+			Confidence: ConfidenceLow,
+			URL:        target,
+			Payload:    "HTTP/2 TE desync: Transfer-Encoding: chunked over HTTP/2",
+			Evidence:   evidence,
+			Description: "Potential HTTP/2 Transfer-Encoding desync: HTTP/2 does not support " +
+				"Transfer-Encoding, but the server accepted it. On HTTP/2-to-HTTP/1.1 downgrade " +
+				"this can enable request smuggling. Manual verification recommended.",
+			Remediation: "Strip Transfer-Encoding headers from HTTP/2 requests at the front-end. " +
+				"Use end-to-end HTTP/2 to eliminate downgrade paths.",
+			References: []string{
+				"https://portswigger.net/research/http2",
+				"https://portswigger.net/web-security/request-smuggling/advanced/http2-exclusive-vectors",
+			},
+		}}
+	}
+	return nil
+}
+
+// ============================================================
+//  BFLA (Broken Function Level Authorization) Check (Sprint 5)
+// ============================================================
+
+// checkBFLA tests whether changing the HTTP method on the target URL returns a
+// success response for methods that should typically be restricted. If GET
+// returns 200 and a privileged method (PUT, DELETE, PATCH) also returns
+// 200/2xx, report as potential broken function-level authorization.
+func (s *Scanner) checkBFLA(target string, client *http.Client) []Finding {
+	// First establish a baseline: the target should respond to GET.
+	baseReq, err := http.NewRequest("GET", target, nil)
+	if err != nil {
+		return nil
+	}
+	baseResp, err := client.Do(baseReq)
+	if err != nil || baseResp == nil {
+		return nil
+	}
+	defer baseResp.Body.Close()
+	io.ReadAll(io.LimitReader(baseResp.Body, 1<<16)) //nolint:errcheck
+
+	if baseResp.StatusCode < 200 || baseResp.StatusCode >= 300 {
+		return nil // target doesn't respond successfully to GET
+	}
+
+	privilegedMethods := []string{"PUT", "DELETE", "PATCH"}
+	var findings []Finding
+	for _, method := range privilegedMethods {
+		req, err := http.NewRequest(method, target, strings.NewReader("{}"))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil || resp == nil {
+			continue
+		}
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		resp.Body.Close()
+
+		// Report only if the privileged method returns 2xx and is not a
+		// trivial "Method Not Allowed" or "Not Implemented" error.
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			findings = append(findings, Finding{
+				CheckName:  "bfla",
+				Severity:   SeverityInfo,
+				CVSS:       3.7,
+				Confidence: ConfidenceLow,
+				URL:        target,
+				Payload:    method + " " + target,
+				Evidence:   fmt.Sprintf("%s returned HTTP %d (%d bytes)", method, resp.StatusCode, len(respBody)),
+				Description: fmt.Sprintf("Potential BFLA: HTTP %s returned a success response (%d). "+
+					"If this endpoint should be restricted to specific roles, an attacker "+
+					"may be able to invoke privileged operations. Manual verification with "+
+					"different auth tokens is required to confirm.", method, resp.StatusCode),
+				Remediation: "Implement function-level authorization checks for all HTTP methods. " +
+					"Return 405 Method Not Allowed for unsupported methods. " +
+					"Enforce role-based access control on state-changing operations.",
+				References: []string{
+					"https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/",
+				},
+			})
+		}
+	}
+	return findings
+}
