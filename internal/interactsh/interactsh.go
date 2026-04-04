@@ -49,6 +49,9 @@ type Client struct {
 	correlationID   string
 	secretKey       string
 	sessions        map[string]*Session
+	// payloadIndex maps a payload subdomain token to the session ID that generated it,
+	// enabling O(1) dispatch of polled interactions instead of iterating all sessions.
+	payloadIndex    map[string]string
 	privateKey      *rsa.PrivateKey
 	publicKeyPEM    string
 	httpClient      *http.Client
@@ -64,8 +67,9 @@ func New(serverURL string) *Client {
 	serverURL = strings.TrimPrefix(serverURL, "http://")
 
 	return &Client{
-		serverURL: serverURL,
-		sessions:  make(map[string]*Session),
+		serverURL:    serverURL,
+		sessions:     make(map[string]*Session),
+		payloadIndex: make(map[string]string),
 		httpClient: &http.Client{
 			Timeout: 15 * time.Second,
 		},
@@ -286,10 +290,22 @@ func (c *Client) Poll() ([]Interaction, error) {
 		interactions = append(interactions, interaction)
 	}
 
-	// Store interactions in active sessions
+	// Dispatch interactions to the correct session via subdomain map lookup.
+	// If a subdomain is indexed to a specific session, only that session receives
+	// the interaction. Unindexed interactions are broadcast to all sessions (backward compat).
 	c.mu.Lock()
-	for _, session := range c.sessions {
-		session.Interactions = append(session.Interactions, interactions...)
+	for _, interaction := range interactions {
+		subdomain := extractSubdomain(interaction.FullID)
+		if sessionID, ok := c.payloadIndex[subdomain]; ok {
+			if session, exists := c.sessions[sessionID]; exists {
+				session.Interactions = append(session.Interactions, interaction)
+			}
+		} else {
+			// No index entry -- broadcast to all sessions.
+			for _, session := range c.sessions {
+				session.Interactions = append(session.Interactions, interaction)
+			}
+		}
 	}
 	c.mu.Unlock()
 
@@ -323,8 +339,14 @@ func decryptAESCFB(key []byte, encDataB64 string) ([]byte, error) {
 
 // GeneratePayload creates a payload URL for a given protocol.
 func (c *Client) GeneratePayload(protocol string) string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	return c.GeneratePayloadForSession(protocol, "")
+}
+
+// GeneratePayloadForSession creates a payload URL and associates the subdomain token
+// with the given session ID for targeted interaction dispatch during Poll.
+func (c *Client) GeneratePayloadForSession(protocol string, sessionID string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	if !c.registered || c.correlationID == "" {
 		return ""
@@ -334,6 +356,12 @@ func (c *Client) GeneratePayload(protocol string) string {
 	if err != nil {
 		return ""
 	}
+
+	// Index this subdomain to the session so Poll can dispatch via map lookup.
+	if sessionID != "" {
+		c.payloadIndex[subdomain] = sessionID
+	}
+
 	base := fmt.Sprintf("%s.%s.%s", subdomain, c.correlationID, c.serverURL)
 
 	switch strings.ToLower(protocol) {
@@ -405,11 +433,27 @@ func (c *Client) ListSessions() []*Session {
 	return result
 }
 
-// DeleteSession removes a session.
+// DeleteSession removes a session and cleans up its payload index entries.
 func (c *Client) DeleteSession(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.sessions, id)
+	// Remove all payload index entries pointing to this session.
+	for subdomain, sid := range c.payloadIndex {
+		if sid == id {
+			delete(c.payloadIndex, subdomain)
+		}
+	}
+}
+
+// extractSubdomain extracts the leading subdomain token from an interaction's FullID.
+// Interactsh FullIDs have the form "subdomain.correlationID.server" — we want the first
+// dot-separated segment so we can look it up in the payloadIndex map.
+func extractSubdomain(fullID string) string {
+	if idx := strings.Index(fullID, "."); idx > 0 {
+		return fullID[:idx]
+	}
+	return fullID
 }
 
 func generateRandomID(length int) (string, error) {

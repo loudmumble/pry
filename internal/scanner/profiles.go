@@ -1,9 +1,7 @@
 package scanner
 
 import (
-	"crypto/tls"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -125,23 +123,10 @@ func (s *Scanner) ScanWithProfile(targetURL string, profileName string) ([]Findi
 		return nil, fmt.Errorf("unknown scan profile: %q", profileName)
 	}
 
-	client := &http.Client{
-		Timeout: profile.Timeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return fmt.Errorf("too many redirects")
-			}
-			return nil
-		},
-	}
-
 	checkNames := profile.Checks
 	if checkNames == nil {
 		checkNames = s.CheckNames()
 	}
 
-	return s.runChecks(targetURL, checkNames, profile.Concurrency, client), nil
+	return s.runChecks(targetURL, checkNames, profile.Concurrency, s.client), nil
 }

@@ -318,7 +318,7 @@ func TestFindGraphQLEndpoint(t *testing.T) {
 	defer ts.Close()
 
 	s := New(1, 5*time.Second)
-	endpoint := findGraphQLEndpoint(ts.URL, s.client)
+	endpoint := s.findGraphQLEndpoint(ts.URL, s.client)
 	if endpoint == "" {
 		t.Fatal("findGraphQLEndpoint returned empty string")
 	}
@@ -334,7 +334,7 @@ func TestFindGraphQLEndpointNotFound(t *testing.T) {
 	defer ts.Close()
 
 	s := New(1, 5*time.Second)
-	endpoint := findGraphQLEndpoint(ts.URL, s.client)
+	endpoint := s.findGraphQLEndpoint(ts.URL, s.client)
 	if endpoint != "" {
 		t.Errorf("expected empty endpoint for non-GraphQL server, got %q", endpoint)
 	}

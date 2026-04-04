@@ -40,6 +40,29 @@ CREATE INDEX IF NOT EXISTS idx_requests_host ON requests(host);
 CREATE INDEX IF NOT EXISTS idx_requests_timestamp ON requests(timestamp);
 CREATE INDEX IF NOT EXISTS idx_requests_method ON requests(method);
 
+CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(
+	url, host, path, resp_body,
+	content=requests,
+	content_rowid=rowid
+);
+
+CREATE TRIGGER IF NOT EXISTS history_fts_ai AFTER INSERT ON requests BEGIN
+	INSERT INTO history_fts(rowid, url, host, path, resp_body)
+	VALUES (new.rowid, new.url, new.host, new.path, CAST(new.resp_body AS TEXT));
+END;
+
+CREATE TRIGGER IF NOT EXISTS history_fts_ad AFTER DELETE ON requests BEGIN
+	INSERT INTO history_fts(history_fts, rowid, url, host, path, resp_body)
+	VALUES ('delete', old.rowid, old.url, old.host, old.path, CAST(old.resp_body AS TEXT));
+END;
+
+CREATE TRIGGER IF NOT EXISTS history_fts_au AFTER UPDATE ON requests BEGIN
+	INSERT INTO history_fts(history_fts, rowid, url, host, path, resp_body)
+	VALUES ('delete', old.rowid, old.url, old.host, old.path, CAST(old.resp_body AS TEXT));
+	INSERT INTO history_fts(rowid, url, host, path, resp_body)
+	VALUES (new.rowid, new.url, new.host, new.path, CAST(new.resp_body AS TEXT));
+END;
+
 CREATE TABLE IF NOT EXISTS findings (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	check_name  TEXT NOT NULL,
@@ -251,9 +274,9 @@ func (h *HistoryDB) FilterEntries(f HistoryFilter) ([]*RequestEntry, error) {
 		args = append(args, f.MaxStatus)
 	}
 	if f.Body != "" {
-		pattern := "%" + f.Body + "%"
-		conditions = append(conditions, "CAST(resp_body AS TEXT) LIKE ?")
-		args = append(args, pattern)
+		// Use FTS5 for body search via a subquery on history_fts.
+		conditions = append(conditions, "rowid IN (SELECT rowid FROM history_fts WHERE history_fts MATCH ?)")
+		args = append(args, "{resp_body}: "+f.Body)
 	}
 
 	where := ""
@@ -380,13 +403,34 @@ func (h *HistoryDB) AppendAnnotation(id string, annotation string) error {
 	return err
 }
 
-// SearchBody searches response bodies for a pattern using LIKE matching.
+// SearchBody searches response bodies for a pattern using FTS5 full-text search.
+// Falls back to LIKE matching if the FTS5 query fails (e.g. special characters).
 func (h *HistoryDB) SearchBody(query string, limit int) ([]*RequestEntry, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	pattern := "%" + query + "%"
+
+	// Try FTS5 first for fast full-text search on resp_body.
 	rows, err := h.db.Query(`
+		SELECT r.id, r.method, r.url, r.host, r.path, r.protocol, r.req_headers, r.req_body,
+		       r.resp_status, r.resp_headers, r.resp_body, r.duration_ms, r.timestamp,
+		       r.is_intercepted, r.was_modified
+		FROM requests r
+		JOIN history_fts f ON f.rowid = r.rowid
+		WHERE history_fts MATCH ?
+		ORDER BY r.timestamp DESC
+		LIMIT ?`, "{resp_body}: "+query, limit)
+	if err == nil {
+		defer rows.Close()
+		entries, scanErr := scanEntries(rows)
+		if scanErr == nil {
+			return entries, nil
+		}
+	}
+
+	// Fallback: LIKE matching for queries that aren't valid FTS5 expressions.
+	pattern := "%" + query + "%"
+	rows2, err := h.db.Query(`
 		SELECT id, method, url, host, path, protocol, req_headers, req_body,
 		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
 		       is_intercepted, was_modified
@@ -397,9 +441,9 @@ func (h *HistoryDB) SearchBody(query string, limit int) ([]*RequestEntry, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer rows2.Close()
 
-	return scanEntries(rows)
+	return scanEntries(rows2)
 }
 
 // FindingRow represents a scanner finding persisted in the history database.

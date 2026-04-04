@@ -261,6 +261,9 @@ func (pf *ProjectFile) SaveHistory(entries []*proxy.RequestEntry) error {
 
 // LoadHistory restores proxy history entries from the project file with pagination.
 // Results are returned in reverse chronological order.
+// TODO(sprint4): switch to keyset pagination for large result sets —
+// OFFSET-based pagination degrades as offset grows because SQLite must scan
+// and discard offset rows before returning results.
 func (pf *ProjectFile) LoadHistory(limit, offset int) ([]*proxy.RequestEntry, error) {
 	if limit <= 0 {
 		limit = 100

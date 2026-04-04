@@ -3,6 +3,7 @@ package scanner
 import (
 	"context"
 	"net/http"
+	"sync"
 )
 
 // ExternalBridge is satisfied by toolbridge.Bridge, declared here to avoid
@@ -15,14 +16,33 @@ type ExternalBridge interface {
 }
 
 // RunExternalTools runs a set of external tool bridges against the target and
-// returns the aggregated findings. Bridges that are not installed produce an
-// informational finding describing how to install the tool; they never fail
-// silently. Pass toolbridge.All() as bridges to run every built-in bridge.
+// returns the aggregated findings. Bridges run concurrently — each bridge
+// already carries its own timeout. Pass toolbridge.All() as bridges to run
+// every built-in bridge.
 func (s *Scanner) RunExternalTools(ctx context.Context, target string, bridges []ExternalBridge) []Finding {
-	var findings []Finding
-	for _, b := range bridges {
-		results := b.Run(ctx, target, s.client)
-		findings = append(findings, results...)
+	if len(bridges) == 0 {
+		return nil
 	}
+
+	var (
+		mu       sync.Mutex
+		findings []Finding
+		wg       sync.WaitGroup
+	)
+
+	wg.Add(len(bridges))
+	for _, b := range bridges {
+		go func(bridge ExternalBridge) {
+			defer wg.Done()
+			results := bridge.Run(ctx, target, s.client)
+			if len(results) > 0 {
+				mu.Lock()
+				findings = append(findings, results...)
+				mu.Unlock()
+			}
+		}(b)
+	}
+	wg.Wait()
+
 	return findings
 }

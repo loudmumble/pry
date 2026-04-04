@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 
 	"github.com/loudmumble/pry/internal/config"
 	"math/rand"
@@ -955,8 +956,13 @@ type GrepExtract struct {
 	EndOffset   int    `json:"end_offset"`   // end byte position (exclusive)
 }
 
-// drainGenerator converts a PayloadGenerator into a string slice.
+// drainGenerator materializes a PayloadGenerator into a string slice.
+// The cap prevents combinatorial explosion from generators like Cluster Bomb
+// where position-count product can exceed available memory (100K payloads at
+// ~100 bytes each is ~10MB vs 1M payloads at ~100MB). A warning is logged
+// when the cap is hit so the operator knows results were truncated.
 func drainGenerator(gen PayloadGenerator) []string {
+	const maxPayloads = 100_000
 	var payloads []string
 	for {
 		p, ok := gen.Next()
@@ -964,7 +970,8 @@ func drainGenerator(gen PayloadGenerator) []string {
 			break
 		}
 		payloads = append(payloads, p)
-		if len(payloads) >= 1000000 {
+		if len(payloads) >= maxPayloads {
+			log.Printf("warning: payload generator capped at %d payloads", maxPayloads)
 			break
 		}
 	}

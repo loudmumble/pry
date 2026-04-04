@@ -656,13 +656,62 @@ func (t *Tracker) scanIssueRows(rows *sql.Rows) ([]Issue, error) {
 			issue.UpdatedAt = ut
 		}
 
-		tags, err := t.getTags(issue.ID)
+		issues = append(issues, issue)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Batch-load tags for all issues in one query instead of N+1 getTags calls.
+	if len(issues) > 0 {
+		ids := make([]string, len(issues))
+		for i := range issues {
+			ids[i] = issues[i].ID
+		}
+		tagMap, err := t.getTagsBatch(ids)
 		if err != nil {
 			return nil, err
 		}
-		issue.Tags = tags
-
-		issues = append(issues, issue)
+		for i := range issues {
+			issues[i].Tags = tagMap[issues[i].ID]
+		}
 	}
-	return issues, rows.Err()
+
+	return issues, nil
+}
+
+// getTagsBatch fetches tags for multiple issue IDs in a single query and
+// returns a map of issue_id -> []string.
+func (t *Tracker) getTagsBatch(ids []string) (map[string][]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+
+	query := fmt.Sprintf(
+		"SELECT issue_id, tag FROM issue_tags WHERE issue_id IN (%s) ORDER BY tag",
+		strings.Join(placeholders, ","),
+	)
+
+	rows, err := t.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("batch get tags: %w", err)
+	}
+	defer rows.Close()
+
+	tagMap := make(map[string][]string)
+	for rows.Next() {
+		var issueID, tag string
+		if err := rows.Scan(&issueID, &tag); err != nil {
+			return nil, fmt.Errorf("scan batch tag: %w", err)
+		}
+		tagMap[issueID] = append(tagMap[issueID], tag)
+	}
+	return tagMap, rows.Err()
 }

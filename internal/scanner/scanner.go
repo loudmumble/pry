@@ -30,16 +30,58 @@ type Scanner struct {
 	Checks      []Check
 	Concurrency int
 	Timeout     time.Duration
-	RateLimit   int // max check launches per second; 0 = unlimited
+	RateLimit   int // max requests per second; 0 = unlimited
 	OOBClient   *interactsh.Client
 	CVEDBPath   string // optional: path to local cvedb directory for PoC URL enrichment
 	client      *http.Client
+	noFollowClient *http.Client // pre-built client that returns on first redirect
 	oobRegistry *oobRegistry // populated per-scan for two-phase OOB collection
+
+	// rateTicker gates actual HTTP requests (set in applyRateLimit).
+	rateTicker *time.Ticker
+
+	// GraphQL endpoint cache: avoids repeated discovery per target host.
+	graphqlOnce     sync.Once
+	graphqlEndpoint string
 
 	// Pause/resume support.
 	pauseMu sync.Mutex
 	pauseCh chan struct{} // closed when NOT paused; created (blocking) when paused
 	paused  bool
+}
+
+// rateLimitedTransport wraps an http.RoundTripper to rate-limit every outgoing
+// request by waiting on a ticker channel before each round-trip.
+type rateLimitedTransport struct {
+	base   http.RoundTripper
+	ticker *time.Ticker
+}
+
+func (rt *rateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	<-rt.ticker.C
+	return rt.base.RoundTrip(req)
+}
+
+// ApplyRateLimit installs a per-request rate limiter on the scanner's HTTP
+// client. Call after setting RateLimit and before Scan. If RateLimit is <= 0
+// this is a no-op.
+func (s *Scanner) ApplyRateLimit() {
+	if s.RateLimit <= 0 {
+		return
+	}
+	if s.rateTicker != nil {
+		s.rateTicker.Stop()
+	}
+	s.rateTicker = time.NewTicker(time.Second / time.Duration(s.RateLimit))
+	base := s.client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	// Avoid double-wrapping if ApplyRateLimit is called more than once.
+	if rlt, ok := base.(*rateLimitedTransport); ok {
+		base = rlt.base
+	}
+	s.client.Transport = &rateLimitedTransport{base: base, ticker: s.rateTicker}
 }
 
 // Pause pauses a running scan. Checks that are already in-flight will complete,
@@ -165,11 +207,15 @@ func extractOOBToken(payload string) string {
 
 // New creates a new scanner with all built-in checks.
 func New(concurrency int, timeout time.Duration) *Scanner {
+	transport := &http.Transport{
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		MaxIdleConnsPerHost: 20,
+		IdleConnTimeout:     90 * time.Second,
+	}
+
 	client := &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
+		Timeout:   timeout,
+		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("too many redirects")
@@ -178,10 +224,19 @@ func New(concurrency int, timeout time.Duration) *Scanner {
 		},
 	}
 
+	noFollowClient := &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
 	s := &Scanner{
-		Concurrency: concurrency,
-		Timeout:     timeout,
-		client:      client,
+		Concurrency:    concurrency,
+		Timeout:        timeout,
+		client:         client,
+		noFollowClient: noFollowClient,
 	}
 
 	s.registerChecks()
@@ -210,22 +265,14 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 
-	// Rate limiting: if configured, gate check launches per second.
-	var rateLimiter <-chan time.Time
-	if s.RateLimit > 0 {
-		ticker := time.NewTicker(time.Second / time.Duration(s.RateLimit))
-		defer ticker.Stop()
-		rateLimiter = ticker.C
-	}
+	// Per-request rate limiting is handled in rateLimitedTransport.RoundTrip
+	// (installed by ApplyRateLimit), so no per-check-launch gating is needed.
 
 	for _, check := range s.Checks {
 		if !nameSet[strings.ToLower(check.Name)] {
 			continue
 		}
 		s.waitIfPaused()
-		if rateLimiter != nil {
-			<-rateLimiter
-		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(c Check) {
@@ -242,12 +289,21 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 
 	wg.Wait()
 
-	// Phase 2: Consolidated OOB collection — single sleep + poll after all checks.
-	if s.oobRegistry != nil && s.oobRegistry.HasExpectations() {
-		time.Sleep(5 * time.Second)
-		interactions, err := s.OOBClient.Poll()
-		if err == nil && len(interactions) > 0 {
-			allFindings = append(allFindings, s.oobRegistry.Resolve(interactions)...)
+	// Phase 2: OOB retry loop — poll at 3s, 7s, 15s cumulative (25s total).
+	// Skip if no OOB client registered or no payloads were injected.
+	if s.oobRegistry != nil && s.oobRegistry.HasExpectations() &&
+		s.OOBClient != nil && s.OOBClient.Registered() {
+		elapsed := time.Duration(0)
+		for _, cumulative := range []time.Duration{3 * time.Second, 7 * time.Second, 15 * time.Second} {
+			wait := cumulative - elapsed
+			if wait > 0 {
+				time.Sleep(wait)
+			}
+			elapsed = cumulative
+			interactions, err := s.OOBClient.Poll()
+			if err == nil && len(interactions) > 0 {
+				allFindings = append(allFindings, s.oobRegistry.Resolve(interactions)...)
+			}
 		}
 	}
 	s.oobRegistry = nil
@@ -956,7 +1012,7 @@ func (s *Scanner) checkParamRedirect(target string, client *http.Client) []Findi
 
 	for _, param := range redirectParams {
 		testURL := injectParam(target, param, evilURL)
-		_, resp, err := doGetNoFollow(client, testURL)
+		_, resp, err := s.doGetNoFollow(testURL)
 		if err != nil || resp == nil {
 			continue
 		}
@@ -1082,7 +1138,7 @@ func (s *Scanner) checkFreemarkerSSTI(target string, client *http.Client) []Find
 func (s *Scanner) checkCRLF(target string, client *http.Client) []Finding {
 	payload := "%0d%0aInjected-Header:%20true"
 	testURL := injectParam(target, "q", payload)
-	_, resp, err := doGetNoFollow(client, testURL)
+	_, resp, err := s.doGetNoFollow(testURL)
 	if err != nil || resp == nil {
 		return nil
 	}
@@ -1195,17 +1251,8 @@ func doGet(client *http.Client, url string) (string, *http.Response, error) {
 	return string(body), resp, err
 }
 
-func doGetNoFollow(client *http.Client, targetURL string) (string, *http.Response, error) {
-	noFollow := &http.Client{
-		Timeout: client.Timeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := noFollow.Get(targetURL)
+func (s *Scanner) doGetNoFollow(targetURL string) (string, *http.Response, error) {
+	resp, err := s.noFollowClient.Get(targetURL)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1407,7 +1454,7 @@ func (s *Scanner) checkOpenRedirectAdvanced(target string, client *http.Client) 
 	for _, param := range params {
 		for _, p := range payloads {
 			testURL := injectParam(target, param, p.payload)
-			body, resp, err := doGetNoFollow(client, testURL)
+			body, resp, err := s.doGetNoFollow(testURL)
 			if err != nil || resp == nil {
 				continue
 			}

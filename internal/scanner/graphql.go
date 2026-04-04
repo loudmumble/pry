@@ -81,28 +81,33 @@ var graphqlPaths = []string{"/graphql", "/api/graphql", "/gql", "/query"}
 
 const introspectionQuery = `{"query":"{ __schema { queryType { name } mutationType { name } types { name kind fields { name type { name kind ofType { name kind } } args { name type { name kind } } } } } }"}`
 
-func findGraphQLEndpoint(target string, client *http.Client) string {
-	u, err := url.Parse(target)
-	if err != nil {
-		return ""
-	}
-	base := fmt.Sprintf("%s://%s", u.Scheme, u.Host)
+// findGraphQLEndpoint discovers a GraphQL endpoint for the target and caches the
+// result so that subsequent GraphQL checks within the same scan reuse it.
+func (s *Scanner) findGraphQLEndpoint(target string, client *http.Client) string {
+	s.graphqlOnce.Do(func() {
+		u, err := url.Parse(target)
+		if err != nil {
+			return
+		}
+		base := fmt.Sprintf("%s://%s", u.Scheme, u.Host)
 
-	for _, path := range graphqlPaths {
-		gqlURL := base + path
-		body, resp, err := doPost(client, gqlURL, "application/json", `{"query":"{ __typename }"}`)
-		if err != nil || resp == nil {
-			continue
+		for _, path := range graphqlPaths {
+			gqlURL := base + path
+			body, resp, err := doPost(client, gqlURL, "application/json", `{"query":"{ __typename }"}`)
+			if err != nil || resp == nil {
+				continue
+			}
+			if resp.StatusCode == 200 && (strings.Contains(body, "__typename") || strings.Contains(body, "\"data\"") || strings.Contains(body, "\"errors\"")) {
+				s.graphqlEndpoint = gqlURL
+				return
+			}
 		}
-		if resp.StatusCode == 200 && (strings.Contains(body, "__typename") || strings.Contains(body, "\"data\"") || strings.Contains(body, "\"errors\"")) {
-			return gqlURL
-		}
-	}
-	return ""
+	})
+	return s.graphqlEndpoint
 }
 
 func (s *Scanner) checkGraphQLIntrospection(target string, client *http.Client) []Finding {
-	gqlURL := findGraphQLEndpoint(target, client)
+	gqlURL := s.findGraphQLEndpoint(target, client)
 	if gqlURL == "" {
 		return nil
 	}
@@ -229,7 +234,7 @@ func probeGraphQLIDOR(gqlURL string, client *http.Client, schema *GraphQLSchema)
 }
 
 func (s *Scanner) checkGraphQLBatching(target string, client *http.Client) []Finding {
-	gqlURL := findGraphQLEndpoint(target, client)
+	gqlURL := s.findGraphQLEndpoint(target, client)
 	if gqlURL == "" {
 		return nil
 	}
@@ -257,7 +262,7 @@ func (s *Scanner) checkGraphQLBatching(target string, client *http.Client) []Fin
 }
 
 func (s *Scanner) checkGraphQLDepthLimit(target string, client *http.Client) []Finding {
-	gqlURL := findGraphQLEndpoint(target, client)
+	gqlURL := s.findGraphQLEndpoint(target, client)
 	if gqlURL == "" {
 		return nil
 	}
@@ -285,7 +290,7 @@ func (s *Scanner) checkGraphQLDepthLimit(target string, client *http.Client) []F
 }
 
 func (s *Scanner) checkGraphQLFieldSuggestions(target string, client *http.Client) []Finding {
-	gqlURL := findGraphQLEndpoint(target, client)
+	gqlURL := s.findGraphQLEndpoint(target, client)
 	if gqlURL == "" {
 		return nil
 	}

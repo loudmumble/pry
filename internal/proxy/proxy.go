@@ -146,7 +146,10 @@ type Proxy struct {
 	wsFramesMu         sync.RWMutex
 
 	cachedTransport *http.Transport
-	transportOnce   sync.Once
+	transportMu     sync.RWMutex
+
+	passiveScanner     *scanner.Scanner
+	passiveScannerOnce sync.Once
 
 	autoFuzzSem    chan struct{}
 	autoFuzzCtx    context.Context
@@ -719,6 +722,70 @@ func (p *Proxy) SetAutoFuzz(enabled bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.autoFuzz = enabled
+}
+
+// SetUpstreamProxy sets the upstream proxy URL at runtime and resets the transport.
+func (p *Proxy) SetUpstreamProxy(proxyURL string) {
+	p.mu.Lock()
+	p.upstreamProxy = proxyURL
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// SetUpstreamProxyType sets the upstream proxy type at runtime.
+func (p *Proxy) SetUpstreamProxyType(proxyType string) {
+	p.mu.Lock()
+	p.upstreamProxyType = strings.ToLower(proxyType)
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// SetClientCert sets a client certificate for mTLS and resets the transport.
+func (p *Proxy) SetClientCert(cert *tls.Certificate) {
+	p.mu.Lock()
+	p.clientCert = cert
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// SetUpstreamCAs sets additional trusted CA certificates and resets the transport.
+func (p *Proxy) SetUpstreamCAs(pool *x509.CertPool) {
+	p.mu.Lock()
+	p.upstreamCAs = pool
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// SetDialTimeout sets the dial timeout and resets the transport.
+func (p *Proxy) SetDialTimeout(d time.Duration) {
+	p.mu.Lock()
+	p.dialTimeout = d
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// SetMaxIdleConns sets the maximum idle connections and resets the transport.
+func (p *Proxy) SetMaxIdleConns(n int) {
+	p.mu.Lock()
+	p.maxIdleConns = n
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// SetMaxIdleConnsPerHost sets the per-host idle connection limit and resets the transport.
+func (p *Proxy) SetMaxIdleConnsPerHost(n int) {
+	p.mu.Lock()
+	p.maxIdleConnsPerHost = n
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// SetIdleConnTimeout sets the idle connection timeout and resets the transport.
+func (p *Proxy) SetIdleConnTimeout(d time.Duration) {
+	p.mu.Lock()
+	p.idleConnTimeout = d
+	p.mu.Unlock()
+	p.resetTransport()
 }
 
 // ScopePatterns returns current scope patterns as strings.
@@ -1438,10 +1505,13 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	doPassiveScan := p.passiveScan
 	p.mu.RUnlock()
 	if doPassiveScan && entry.ResponseStatus > 0 {
+		p.passiveScannerOnce.Do(func() {
+			p.passiveScanner = scanner.New(4, 10*time.Second)
+		})
 		go func(id, targetURL string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			sc := scanner.New(4, 10*time.Second)
+			sc := p.passiveScanner
 			done := make(chan []scanner.Finding, 1)
 			go func() {
 				findings, _ := sc.ScanWithProfile(targetURL, "passive")
@@ -1666,48 +1736,71 @@ func (p *Proxy) addWSFrame(frame *WSFrame) {
 }
 
 func (p *Proxy) getTransport() *http.Transport {
-	p.transportOnce.Do(func() {
-		tlsCfg := &tls.Config{InsecureSkipVerify: true}
-		if p.upstreamCAs != nil {
-			tlsCfg = &tls.Config{RootCAs: p.upstreamCAs}
-		}
-		// mTLS: present client certificate to upstream targets.
-		if p.clientCert != nil {
-			tlsCfg.Certificates = []tls.Certificate{*p.clientCert}
-		}
+	p.transportMu.RLock()
+	if t := p.cachedTransport; t != nil {
+		p.transportMu.RUnlock()
+		return t
+	}
+	p.transportMu.RUnlock()
 
-		maxIdle := 100
-		if p.maxIdleConns > 0 {
-			maxIdle = p.maxIdleConns
-		}
-		maxIdlePerHost := 10
-		if p.maxIdleConnsPerHost > 0 {
-			maxIdlePerHost = p.maxIdleConnsPerHost
-		}
-		idleTimeout := 90 * time.Second
-		if p.idleConnTimeout > 0 {
-			idleTimeout = p.idleConnTimeout
-		}
+	p.transportMu.Lock()
+	defer p.transportMu.Unlock()
+	// Double-check after acquiring write lock.
+	if p.cachedTransport != nil {
+		return p.cachedTransport
+	}
 
-		t := &http.Transport{
-			TLSClientConfig:     tlsCfg,
-			MaxIdleConns:        maxIdle,
-			MaxIdleConnsPerHost: maxIdlePerHost,
-			IdleConnTimeout:     idleTimeout,
+	tlsCfg := &tls.Config{InsecureSkipVerify: true}
+	if p.upstreamCAs != nil {
+		tlsCfg = &tls.Config{RootCAs: p.upstreamCAs}
+	}
+	// mTLS: present client certificate to upstream targets.
+	if p.clientCert != nil {
+		tlsCfg.Certificates = []tls.Certificate{*p.clientCert}
+	}
+
+	maxIdle := 100
+	if p.maxIdleConns > 0 {
+		maxIdle = p.maxIdleConns
+	}
+	maxIdlePerHost := 10
+	if p.maxIdleConnsPerHost > 0 {
+		maxIdlePerHost = p.maxIdleConnsPerHost
+	}
+	idleTimeout := 90 * time.Second
+	if p.idleConnTimeout > 0 {
+		idleTimeout = p.idleConnTimeout
+	}
+
+	t := &http.Transport{
+		TLSClientConfig:     tlsCfg,
+		MaxIdleConns:        maxIdle,
+		MaxIdleConnsPerHost: maxIdlePerHost,
+		IdleConnTimeout:     idleTimeout,
+	}
+	if p.upstreamProxy != "" {
+		proxyURL, err := url.Parse(p.upstreamProxy)
+		if err == nil {
+			t.Proxy = http.ProxyURL(proxyURL)
 		}
-		if p.upstreamProxy != "" {
-			proxyURL, err := url.Parse(p.upstreamProxy)
-			if err == nil {
-				t.Proxy = http.ProxyURL(proxyURL)
-			}
-		}
-		// Enable HTTP/2 for upstream connections
-		if err := http2.ConfigureTransport(t); err != nil {
-			p.logger.Printf("HTTP/2 configuration warning: %v", err)
-		}
-		p.cachedTransport = t
-	})
+	}
+	// Enable HTTP/2 for upstream connections
+	if err := http2.ConfigureTransport(t); err != nil {
+		p.logger.Printf("HTTP/2 configuration warning: %v", err)
+	}
+	p.cachedTransport = t
 	return p.cachedTransport
+}
+
+// resetTransport closes idle connections on the current transport and clears
+// the cache so the next getTransport call creates a fresh one.
+func (p *Proxy) resetTransport() {
+	p.transportMu.Lock()
+	defer p.transportMu.Unlock()
+	if p.cachedTransport != nil {
+		p.cachedTransport.CloseIdleConnections()
+		p.cachedTransport = nil
+	}
 }
 
 func (p *Proxy) dialViaUpstream(target string) (net.Conn, error) {

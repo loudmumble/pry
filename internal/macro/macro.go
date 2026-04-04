@@ -156,13 +156,16 @@ func (m *Macro) Execute(client *http.Client) (*MacroResult, error) {
 		Success:     true,
 	}
 
+	// Regex cache shared across all steps in this execution.
+	regexCache := make(map[string]*regexp.Regexp)
+
 	// Seed with any pre-set variables.
 	for k, v := range m.Variables {
 		result.Variables[k] = v
 	}
 
 	for i, step := range m.Steps {
-		sr := m.executeStep(client, i, step, result.Variables)
+		sr := m.executeStep(client, i, step, result.Variables, regexCache)
 		result.StepResults = append(result.StepResults, sr)
 
 		if sr.Error != "" {
@@ -194,7 +197,8 @@ func (m *Macro) Execute(client *http.Client) (*MacroResult, error) {
 }
 
 // executeStep sends a single request with variable substitution and processes the response.
-func (m *Macro) executeStep(client *http.Client, idx int, step MacroStep, vars map[string]string) StepResult {
+// regexCache is shared across steps so extraction patterns are compiled once per macro execution.
+func (m *Macro) executeStep(client *http.Client, idx int, step MacroStep, vars map[string]string, regexCache map[string]*regexp.Regexp) StepResult {
 	sr := StepResult{
 		StepIndex:   idx,
 		Extractions: make(map[string]string),
@@ -274,9 +278,9 @@ func (m *Macro) executeStep(client *http.Client, idx int, step MacroStep, vars m
 		sr.Headers[k] = v
 	}
 
-	// Run extractions.
+	// Run extractions (regexCache avoids recompiling the same patterns across steps).
 	for _, ext := range step.Extractions {
-		val := runExtraction(ext, resp, sr.Body)
+		val := runExtraction(ext, resp, sr.Body, regexCache)
 		if val != "" {
 			sr.Extractions[ext.Name] = val
 		}
@@ -292,12 +296,28 @@ func (m *Macro) executeStep(client *http.Client, idx int, step MacroStep, vars m
 }
 
 // runExtraction extracts a value from the response according to the Extraction rule.
-func runExtraction(ext Extraction, resp *http.Response, body string) string {
+// If regexCache is non-nil, compiled body regexps are cached for reuse across calls.
+func runExtraction(ext Extraction, resp *http.Response, body string, regexCache map[string]*regexp.Regexp) string {
 	switch ext.Source {
 	case "body":
-		re, err := regexp.Compile(ext.Pattern)
-		if err != nil {
-			return ""
+		var re *regexp.Regexp
+		if regexCache != nil {
+			if cached, ok := regexCache[ext.Pattern]; ok {
+				re = cached
+			} else {
+				var err error
+				re, err = regexp.Compile(ext.Pattern)
+				if err != nil {
+					return ""
+				}
+				regexCache[ext.Pattern] = re
+			}
+		} else {
+			var err error
+			re, err = regexp.Compile(ext.Pattern)
+			if err != nil {
+				return ""
+			}
 		}
 		matches := re.FindStringSubmatch(body)
 		if ext.Group < len(matches) {
