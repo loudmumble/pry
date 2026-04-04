@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/loudmumble/pry/internal/config"
 )
 
 const websocketGUID = "258EAFA5-E914-47DA-95CA-5AB5DF11C855"
@@ -76,7 +78,8 @@ func NewWebSocketRelay(logger interface {
 // then does bidirectional frame relay until either side closes.
 func (ws *WebSocketRelay) Relay(clientConn net.Conn, req *http.Request, targetHost string) error {
 	// Connect to target
-	targetConn, err := net.Dial("tcp", targetHost)
+	// TODO(sprint5): route through upstream proxy when configured
+	targetConn, err := net.DialTimeout("tcp", targetHost, 30*time.Second)
 	if err != nil {
 		return fmt.Errorf("connect to target %s: %w", targetHost, err)
 	}
@@ -248,7 +251,7 @@ func (ws *WebSocketRelay) logFrame(direction string, opcode byte, payload []byte
 		return
 	}
 
-	count := atomic.AddInt64(&ws.frameCount, 1)
+	count := atomic.LoadInt64(&ws.frameCount)
 
 	opcodeStr := opcodeString(opcode)
 	payloadSize := len(payload)
@@ -338,6 +341,10 @@ func readWebSocketFrame(r io.Reader) (opcode byte, payload []byte, raw []byte, e
 	}
 
 	// Read payload
+	if length > uint64(config.MaxWebSocketFrameSize) {
+		err = fmt.Errorf("websocket frame too large: %d bytes (max %d)", length, config.MaxWebSocketFrameSize)
+		return
+	}
 	payloadRaw := make([]byte, length)
 	if _, err = io.ReadFull(r, payloadRaw); err != nil {
 		return

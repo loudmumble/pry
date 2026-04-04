@@ -112,8 +112,11 @@ func (e *MatchReplaceEngine) ListRules() []*MatchReplaceRule {
 
 // UpdateRule updates an existing rule in-place, preserving its ID, position, and enabled state.
 func (e *MatchReplaceEngine) UpdateRule(id string, name string, target MatchReplaceTarget, match, replace string, isRegex bool) error {
+	var compiled *regexp.Regexp
 	if isRegex {
-		if _, err := regexp.Compile(match); err != nil {
+		var err error
+		compiled, err = regexp.Compile(match)
+		if err != nil {
 			return fmt.Errorf("invalid regex pattern %q: %w", match, err)
 		}
 	}
@@ -126,11 +129,7 @@ func (e *MatchReplaceEngine) UpdateRule(id string, name string, target MatchRepl
 			r.Match = match
 			r.Replace = replace
 			r.IsRegex = isRegex
-			if isRegex {
-				r.compiled, _ = regexp.Compile(match)
-			} else {
-				r.compiled = nil
-			}
+			r.compiled = compiled
 			return nil
 		}
 	}

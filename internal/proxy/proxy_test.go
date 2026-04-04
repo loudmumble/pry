@@ -111,8 +111,22 @@ func TestProxyScope(t *testing.T) {
 	scope.AddInclude(".*\\.test\\.com")
 	p.SetScope(scope)
 	got := p.ScopePatterns()
+	if len(got) != 2 {
+		t.Fatalf("expected 2 patterns, got %d", len(got))
+	}
+	if got[0] != "example\\.com" {
+		t.Errorf("expected first pattern example\\.com, got %s", got[0])
+	}
+	if got[1] != ".*\\.test\\.com" {
+		t.Errorf("expected second pattern .*\\.test\\.com, got %s", got[1])
+	}
+}
+
+func TestProxyScopeNilScope(t *testing.T) {
+	p := New()
+	got := p.ScopePatterns()
 	if got != nil {
-		t.Errorf("expected nil from deprecated ScopePatterns, got %v", got)
+		t.Errorf("expected nil when no scope set, got %v", got)
 	}
 }
 

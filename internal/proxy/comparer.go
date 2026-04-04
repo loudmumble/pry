@@ -3,6 +3,7 @@ package proxy
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,7 +20,7 @@ type ComparerItem struct {
 // DiffEntry represents one line in a diff.
 type DiffEntry struct {
 	Line     int    `json:"line"`
-	Type     string `json:"type"` // equal, added, removed, modified
+	Type     string `json:"type"` // equal, added, removed
 	Content  string `json:"content,omitempty"`
 	Content1 string `json:"content1,omitempty"`
 	Content2 string `json:"content2,omitempty"`
@@ -60,6 +61,7 @@ type ByteDiffResult struct {
 
 // ComparerStore manages items for comparison.
 type ComparerStore struct {
+	mu     sync.RWMutex
 	items  []ComparerItem
 	nextID int
 }
@@ -71,6 +73,8 @@ func NewComparerStore() *ComparerStore {
 
 // AddItem adds an item to the store.
 func (s *ComparerStore) AddItem(label, content, source string) ComparerItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.nextID++
 	item := ComparerItem{
 		ID:      fmt.Sprintf("cmp-%d", s.nextID),
@@ -92,64 +96,75 @@ func (s *ComparerStore) AddItem(label, content, source string) ComparerItem {
 
 // GetItems returns all items.
 func (s *ComparerStore) GetItems() []ComparerItem {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.items
 }
 
 // Clear removes all items.
 func (s *ComparerStore) Clear() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.items = nil
 }
 
-// DiffLines performs a line-by-line diff of two strings.
+// DiffLines performs a line-by-line diff of two strings using an LCS-based algorithm.
 func DiffLines(item1, item2 string) *DiffResult {
 	lines1 := strings.Split(item1, "\n")
 	lines2 := strings.Split(item2, "\n")
+	n := len(lines1)
+	m := len(lines2)
 
-	maxLines := len(lines1)
-	if len(lines2) > maxLines {
-		maxLines = len(lines2)
+	// Build LCS table (O(n*m) DP).
+	dp := make([][]int, n+1)
+	for i := range dp {
+		dp[i] = make([]int, m+1)
+	}
+	for i := 1; i <= n; i++ {
+		for j := 1; j <= m; j++ {
+			if lines1[i-1] == lines2[j-1] {
+				dp[i][j] = dp[i-1][j-1] + 1
+			} else if dp[i-1][j] >= dp[i][j-1] {
+				dp[i][j] = dp[i-1][j]
+			} else {
+				dp[i][j] = dp[i][j-1]
+			}
+		}
 	}
 
-	var diffs []DiffEntry
+	// Walk the DP table backwards to produce diff entries.
 	stats := DiffStats{}
-
-	for i := 0; i < maxLines; i++ {
-		var l1, l2 string
-		hasL1 := i < len(lines1)
-		hasL2 := i < len(lines2)
-		if hasL1 {
-			l1 = lines1[i]
-		}
-		if hasL2 {
-			l2 = lines2[i]
-		}
-
-		entry := DiffEntry{Line: i + 1}
-		switch {
-		case hasL1 && hasL2 && l1 == l2:
-			entry.Type = "equal"
-			entry.Content = l1
+	i, j := n, m
+	// Collect entries in reverse, then flip.
+	var rev []DiffEntry
+	for i > 0 || j > 0 {
+		if i > 0 && j > 0 && lines1[i-1] == lines2[j-1] {
+			rev = append(rev, DiffEntry{Type: "equal", Content: lines1[i-1]})
 			stats.Equal++
-		case hasL1 && !hasL2:
-			entry.Type = "removed"
-			entry.Content = l1
-			stats.Removed++
-		case !hasL1 && hasL2:
-			entry.Type = "added"
-			entry.Content = l2
+			i--
+			j--
+		} else if j > 0 && (i == 0 || dp[i][j-1] >= dp[i-1][j]) {
+			rev = append(rev, DiffEntry{Type: "added", Content: lines2[j-1]})
 			stats.Added++
-		default:
-			entry.Type = "modified"
-			entry.Content1 = l1
-			entry.Content2 = l2
-			stats.Modified++
+			j--
+		} else {
+			rev = append(rev, DiffEntry{Type: "removed", Content: lines1[i-1]})
+			stats.Removed++
+			i--
 		}
-		diffs = append(diffs, entry)
+	}
+
+	// Reverse to get forward order and assign line numbers.
+	diffs := make([]DiffEntry, len(rev))
+	for k := range rev {
+		entry := rev[len(rev)-1-k]
+		entry.Line = k + 1
+		diffs[k] = entry
 	}
 
 	return &DiffResult{
 		Mode:      "lines",
-		Identical: stats.Modified == 0 && stats.Added == 0 && stats.Removed == 0,
+		Identical: stats.Added == 0 && stats.Removed == 0,
 		Stats:     stats,
 		Diffs:     diffs,
 	}

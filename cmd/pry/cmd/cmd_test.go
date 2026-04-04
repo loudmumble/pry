@@ -160,7 +160,7 @@ func TestCompareCmdWithItems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compare failed: %v", err)
 	}
-	if !strings.Contains(buf.String(), "modified") {
+	if !strings.Contains(buf.String(), "removed") {
 		t.Error("expected diff output")
 	}
 }

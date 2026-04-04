@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/loudmumble/pry/internal/config"
 	"math/rand"
 	"net"
 	"net/http"
@@ -1639,7 +1641,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					atomic.AddInt64(&consecutiveErrors, 1)
 				} else {
 					atomic.StoreInt64(&consecutiveErrors, 0)
-					respBody, _ := io.ReadAll(httpResp.Body)
+					respBody, _ := io.ReadAll(io.LimitReader(httpResp.Body, config.MaxBodyCaptureSize))
 					httpResp.Body.Close()
 					result.Status = httpResp.StatusCode
 					result.Length = len(respBody)
@@ -1768,7 +1770,7 @@ func turboPipeline(ctx context.Context, cfg TurboIntruderConfig) ([]TurboResult,
 		} else {
 			r.StatusCode = resp.StatusCode
 			r.Headers = turboFlattenHeaders(resp.Header)
-			body, _ := io.ReadAll(resp.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 			resp.Body.Close()
 			r.BodyLen = len(body)
 		}
@@ -1826,7 +1828,7 @@ func turboRace(ctx context.Context, cfg TurboIntruderConfig) ([]TurboResult, err
 			} else {
 				r.StatusCode = resp.StatusCode
 				r.Headers = turboFlattenHeaders(resp.Header)
-				body, _ := io.ReadAll(resp.Body)
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 				resp.Body.Close()
 				r.BodyLen = len(body)
 			}
@@ -1877,7 +1879,7 @@ func turboSinglePacket(ctx context.Context, cfg TurboIntruderConfig) ([]TurboRes
 		} else {
 			r.StatusCode = resp.StatusCode
 			r.Headers = turboFlattenHeaders(resp.Header)
-			body, _ := io.ReadAll(resp.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 			resp.Body.Close()
 			r.BodyLen = len(body)
 		}

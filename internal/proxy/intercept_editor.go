@@ -8,23 +8,26 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 )
 
 // Interceptor handles interactive request interception via $EDITOR.
 type Interceptor struct {
-	enabled bool
+	enabled atomic.Bool
 }
 
 // NewInterceptor creates a new interceptor.
 func NewInterceptor() *Interceptor {
-	return &Interceptor{enabled: true}
+	i := &Interceptor{}
+	i.enabled.Store(true)
+	return i
 }
 
 // InterceptRequest opens the request in $EDITOR for modification.
 // Returns the decision (forward/drop) and any modified request data.
 // If no TTY is available, auto-forwards without modification.
 func (i *Interceptor) InterceptRequest(entry *RequestEntry) (*InterceptDecision, error) {
-	if !i.enabled {
+	if !i.enabled.Load() {
 		return &InterceptDecision{Action: ActionForward}, nil
 	}
 
@@ -125,7 +128,7 @@ func getEditor() string {
 
 // SetEnabled enables or disables the interceptor.
 func (i *Interceptor) SetEnabled(enabled bool) {
-	i.enabled = enabled
+	i.enabled.Store(enabled)
 }
 
 // formatHeadersForDisplay formats HTTP headers for display in editor.

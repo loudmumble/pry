@@ -14,16 +14,123 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/loudmumble/pry/internal/config"
 )
 
+// lruEntry is a node in the doubly-linked list used by lruCertCache.
+type lruEntry struct {
+	key        string
+	cert       *tls.Certificate
+	prev, next *lruEntry
+}
+
+// lruCertCache is a concurrency-safe LRU cache for TLS leaf certificates.
+type lruCertCache struct {
+	mu       sync.Mutex
+	capacity int
+	entries  map[string]*lruEntry
+	head     *lruEntry // most recently used
+	tail     *lruEntry // least recently used
+}
+
+func newLRUCertCache(capacity int) *lruCertCache {
+	return &lruCertCache{
+		capacity: capacity,
+		entries:  make(map[string]*lruEntry, capacity),
+	}
+}
+
+// Get retrieves a certificate from the cache, returning it and true if found.
+// Accessing an entry moves it to the front (most recently used).
+func (c *lruCertCache) Get(key string) (*tls.Certificate, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	e, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	c.moveToFront(e)
+	return e.cert, true
+}
+
+// Put adds a certificate to the cache. If the cache is at capacity, the least
+// recently used entry is evicted.
+func (c *lruCertCache) Put(key string, cert *tls.Certificate) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if e, ok := c.entries[key]; ok {
+		e.cert = cert
+		c.moveToFront(e)
+		return
+	}
+
+	e := &lruEntry{key: key, cert: cert}
+	c.entries[key] = e
+	c.pushFront(e)
+
+	if len(c.entries) > c.capacity {
+		c.removeTail()
+	}
+}
+
+func (c *lruCertCache) moveToFront(e *lruEntry) {
+	if c.head == e {
+		return
+	}
+	c.unlink(e)
+	c.pushFront(e)
+}
+
+func (c *lruCertCache) pushFront(e *lruEntry) {
+	e.prev = nil
+	e.next = c.head
+	if c.head != nil {
+		c.head.prev = e
+	}
+	c.head = e
+	if c.tail == nil {
+		c.tail = e
+	}
+}
+
+func (c *lruCertCache) unlink(e *lruEntry) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		c.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		c.tail = e.prev
+	}
+	e.prev = nil
+	e.next = nil
+}
+
+func (c *lruCertCache) removeTail() {
+	if c.tail == nil {
+		return
+	}
+	e := c.tail
+	c.unlink(e)
+	delete(c.entries, e.key)
+}
+
 // CA manages the root certificate authority used for TLS MITM interception.
+// leafCache uses an LRU to bound memory: the sync.Map it replaced grew without
+// limit, which causes OOM on long-running proxy sessions that see many unique
+// hosts (each entry holds a full tls.Certificate with DER chain).
 type CA struct {
 	cert    *x509.Certificate
 	key     *ecdsa.PrivateKey
 	certPEM []byte
 	keyPEM  []byte
 
-	leafCache sync.Map // map[string]*tls.Certificate
+	leafCache *lruCertCache
 }
 
 // LoadOrCreateCA loads an existing CA from dir, or creates a new one.
@@ -86,10 +193,11 @@ func loadCA(certPath, keyPath string) (*CA, error) {
 	}
 
 	return &CA{
-		cert:    cert,
-		key:     key,
-		certPEM: certPEM,
-		keyPEM:  keyPEM,
+		cert:      cert,
+		key:       key,
+		certPEM:   certPEM,
+		keyPEM:    keyPEM,
+		leafCache: newLRUCertCache(config.MaxLeafCertCacheSize),
 	}, nil
 }
 
@@ -136,18 +244,19 @@ func generateCA() (*CA, error) {
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
 	return &CA{
-		cert:    cert,
-		key:     key,
-		certPEM: certPEM,
-		keyPEM:  keyPEM,
+		cert:      cert,
+		key:       key,
+		certPEM:   certPEM,
+		keyPEM:    keyPEM,
+		leafCache: newLRUCertCache(config.MaxLeafCertCacheSize),
 	}, nil
 }
 
 // GenerateCert creates a TLS certificate for the given hostname,
 // signed by this CA. Results are cached per host.
 func (ca *CA) GenerateCert(host string) (*tls.Certificate, error) {
-	if cached, ok := ca.leafCache.Load(host); ok {
-		return cached.(*tls.Certificate), nil
+	if cached, ok := ca.leafCache.Get(host); ok {
+		return cached, nil
 	}
 
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -185,7 +294,7 @@ func (ca *CA) GenerateCert(host string) (*tls.Certificate, error) {
 		PrivateKey:  leafKey,
 	}
 
-	ca.leafCache.Store(host, tlsCert)
+	ca.leafCache.Put(host, tlsCert)
 	return tlsCert, nil
 }
 

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"net/http"
 	"regexp"
 	"strings"
 )
@@ -142,16 +143,16 @@ func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
 		}
 	}
 
-	// Check cookies
-	if setCookie, ok := respHeaders["set-cookie"]; ok {
-		cookies := strings.Split(setCookie, ",")
-		for _, cookie := range cookies {
-			lc := strings.ToLower(cookie)
+	// Check cookies — use stdlib parser to avoid breaking on comma in Expires dates.
+	// strings.Split(setCookie, ",") misparses "Expires=Thu, 01 Jan 2026 00:00:00 GMT".
+	if setCookieValues, hasCookies := entry.ResponseHeaders["Set-Cookie"]; hasCookies {
+		fakeResp := &http.Response{Header: http.Header{"Set-Cookie": setCookieValues}}
+		for _, cookie := range fakeResp.Cookies() {
 			ci := CookieInfo{
-				Value:    strings.TrimSpace(strings.Split(cookie, ";")[0]),
-				Secure:   strings.Contains(lc, "secure"),
-				HttpOnly: strings.Contains(lc, "httponly"),
-				SameSite: strings.Contains(lc, "samesite"),
+				Value:    cookie.Name + "=" + cookie.Value,
+				Secure:   cookie.Secure,
+				HttpOnly: cookie.HttpOnly,
+				SameSite: cookie.SameSite != http.SameSiteDefaultMode,
 			}
 			result.Cookies = append(result.Cookies, ci)
 

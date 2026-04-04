@@ -147,6 +147,13 @@ type Proxy struct {
 
 	cachedTransport *http.Transport
 	transportOnce   sync.Once
+
+	autoFuzzSem    chan struct{}
+	autoFuzzCtx    context.Context
+	autoFuzzCancel context.CancelFunc
+
+	// connWg tracks active connections for graceful shutdown.
+	connWg sync.WaitGroup
 }
 
 // ResponseModifications controls automatic HTML response transformations.
@@ -163,11 +170,15 @@ type ResponseModifications struct {
 
 // New creates a new proxy instance.
 func New(opts ...Option) *Proxy {
+	ctx, cancel := context.WithCancel(context.Background())
 	p := &Proxy{
-		addr:         config.DefaultProxyAddr,
-		port:         config.DefaultProxyPort,
-		logger:       log.Default(),
-		http2Enabled: true,
+		addr:           config.DefaultProxyAddr,
+		port:           config.DefaultProxyPort,
+		logger:         log.Default(),
+		http2Enabled:   true,
+		autoFuzzSem:    make(chan struct{}, config.MaxAutoFuzzConcurrency),
+		autoFuzzCtx:    ctx,
+		autoFuzzCancel: cancel,
 	}
 	for _, o := range opts {
 		o(p)
@@ -338,10 +349,32 @@ func (p *Proxy) Stop() error {
 	}
 
 	p.running = false
-	if p.listener != nil {
-		return p.listener.Close()
+	if p.autoFuzzCancel != nil {
+		p.autoFuzzCancel()
 	}
-	return nil
+
+	var listenerErr error
+	if p.listener != nil {
+		listenerErr = p.listener.Close()
+	}
+
+	// Release the lock while waiting for active connections to drain,
+	// otherwise handlers that acquire p.mu will deadlock.
+	p.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		p.connWg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		// All connections drained.
+	case <-time.After(30 * time.Second):
+		// Timeout — some connections did not finish in time.
+	}
+	p.mu.Lock() // Re-acquire so the deferred Unlock is balanced.
+
+	return listenerErr
 }
 
 // Running returns whether the proxy is active.
@@ -688,9 +721,16 @@ func (p *Proxy) SetAutoFuzz(enabled bool) {
 	p.autoFuzz = enabled
 }
 
-// ScopePatterns returns current scope patterns (deprecated, returns nil).
+// ScopePatterns returns current scope patterns as strings.
+// Exclude patterns are prefixed with "!".
 func (p *Proxy) ScopePatterns() []string {
-	return nil
+	p.mu.RLock()
+	scope := p.scope
+	p.mu.RUnlock()
+	if scope == nil {
+		return nil
+	}
+	return scope.Patterns()
 }
 
 // History returns captured request history.
@@ -789,7 +829,12 @@ func (p *Proxy) serve() {
 			p.logger.Printf("accept error: %v", err)
 			continue
 		}
-		go p.handleConnection(conn)
+		// Track active connections so Stop() can wait for them to drain.
+		p.connWg.Add(1)
+		go func() {
+			defer p.connWg.Done()
+			p.handleConnection(conn)
+		}()
 	}
 }
 
@@ -917,7 +962,7 @@ func decompressBody(body []byte, encoding string) []byte {
 			return body
 		}
 		defer r.Close()
-		decompressed, err := io.ReadAll(r)
+		decompressed, err := io.ReadAll(io.LimitReader(r, config.MaxBodyCaptureSize))
 		if err != nil {
 			return body
 		}
@@ -925,7 +970,7 @@ func decompressBody(body []byte, encoding string) []byte {
 	case "deflate":
 		r := flate.NewReader(bytes.NewReader(body))
 		defer r.Close()
-		decompressed, err := io.ReadAll(r)
+		decompressed, err := io.ReadAll(io.LimitReader(r, config.MaxBodyCaptureSize))
 		if err != nil {
 			return body
 		}
@@ -1033,7 +1078,11 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		// Read request body
 		var reqBody []byte
 		if req.Body != nil {
-			reqBody, _ = io.ReadAll(req.Body)
+			var readErr error
+			reqBody, readErr = io.ReadAll(io.LimitReader(req.Body, config.MaxBodyCaptureSize))
+			if readErr != nil {
+				p.logger.Printf("error reading request body: %v", readErr)
+			}
 			req.Body.Close()
 		}
 
@@ -1101,7 +1150,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		proxyReq, err := http.NewRequest(entry.Method, entry.URL, strings.NewReader(string(entry.RequestBody)))
 		if err != nil {
 			p.addHistory(entry)
-			return
+			continue
 		}
 		proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
 
@@ -1113,7 +1162,11 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			return
 		}
 
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
+		if readErr != nil {
+			p.logger.Printf("error reading response body: %v", readErr)
+		}
+		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 
 		if ce := resp.Header.Get("Content-Encoding"); ce != "" {
@@ -1163,31 +1216,57 @@ func (p *Proxy) blindTunnel(clientConn net.Conn, targetHost string) {
 	}
 	defer targetConn.Close()
 
-	done := make(chan struct{}, 2)
+	// Wait for BOTH directions to finish to avoid goroutine leak
+	var wg sync.WaitGroup
+	wg.Add(2)
 	go func() {
+		defer wg.Done()
 		io.Copy(targetConn, clientConn)
-		done <- struct{}{}
 	}()
 	go func() {
+		defer wg.Done()
 		io.Copy(clientConn, targetConn)
-		done <- struct{}{}
 	}()
-	<-done
+	wg.Wait()
 }
 
 func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	start := time.Now()
 
-	// Read request body
+	// Read request body (bounded to config.MaxBodyCaptureSize)
 	var reqBody []byte
 	if req.Body != nil {
-		reqBody, _ = io.ReadAll(req.Body)
+		var readErr error
+		reqBody, readErr = io.ReadAll(io.LimitReader(req.Body, config.MaxBodyCaptureSize))
+		if readErr != nil {
+			p.logger.Printf("error reading request body: %v", readErr)
+		}
 		req.Body.Close()
 	}
 
 	targetURL := req.URL.String()
 	if !req.URL.IsAbs() {
 		targetURL = "http://" + req.Host + req.URL.String()
+	}
+
+	// Scope check: out-of-scope HTTP requests are forwarded transparently
+	// (so the browser works) but NOT logged, analyzed, or auto-fuzzed.
+	if p.scopeEnforced && p.scope != nil && !p.scope.InScope(targetURL) {
+		transport := p.getTransport()
+		proxyReq, err := http.NewRequest(req.Method, targetURL, strings.NewReader(string(reqBody)))
+		if err != nil {
+			p.logger.Printf("out-of-scope proxy request creation error: %v", err)
+			return
+		}
+		proxyReq.Header = req.Header.Clone()
+		resp, err := transport.RoundTrip(proxyReq)
+		if err != nil {
+			p.logger.Printf("out-of-scope proxy request error: %v", err)
+			return
+		}
+		defer resp.Body.Close()
+		resp.Write(clientConn)
+		return
 	}
 
 	// Generate request ID
@@ -1264,7 +1343,11 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
+	if readErr != nil {
+		p.logger.Printf("error reading response body: %v", readErr)
+	}
+	io.Copy(io.Discard, resp.Body)
 
 	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
 		respBody = decompressBody(respBody, ce)
@@ -1396,7 +1479,15 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	doAutoFuzz := p.autoFuzz
 	p.mu.RUnlock()
 	if doAutoFuzz && (entry.Method == "POST" || entry.Method == "PUT" || entry.Method == "PATCH") && len(entry.RequestBody) > 0 {
-		go p.runAutoFuzz(entry)
+		select {
+		case p.autoFuzzSem <- struct{}{}:
+			go func() {
+				defer func() { <-p.autoFuzzSem }()
+				p.runAutoFuzz(entry)
+			}()
+		default:
+			// Auto-fuzz at capacity, skip this request
+		}
 	}
 }
 
@@ -1416,7 +1507,11 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 
 			var reqBody []byte
 			if req.Body != nil {
-				reqBody, _ = io.ReadAll(req.Body)
+				var readErr error
+				reqBody, readErr = io.ReadAll(io.LimitReader(req.Body, config.MaxBodyCaptureSize))
+				if readErr != nil {
+					p.logger.Printf("error reading request body: %v", readErr)
+				}
 				req.Body.Close()
 			}
 
@@ -1484,7 +1579,11 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				return
 			}
 
-			respBody, _ := io.ReadAll(resp.Body)
+			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
+			if readErr != nil {
+				p.logger.Printf("error reading response body: %v", readErr)
+			}
+			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 
 			if ce := resp.Header.Get("Content-Encoding"); ce != "" {

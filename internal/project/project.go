@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/loudmumble/pry/internal/proxy"
@@ -17,7 +19,16 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// currentSchemaVersion tracks the project file schema version for migrations.
+// Increment this when adding schema changes; add migration logic in openDB().
+const currentSchemaVersion = 1
+
 const projectSchema = `
+CREATE TABLE IF NOT EXISTS meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS project_meta (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
@@ -523,6 +534,51 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 
+	// Run integrity check
+	var integrityResult string
+	if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrityResult); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("integrity check failed: %w", err)
+	}
+	if integrityResult != "ok" {
+		db.Close()
+		return nil, fmt.Errorf("project file is corrupted: integrity_check returned %q", integrityResult)
+	}
+
+	// Schema versioning
+	var version string
+	err = db.QueryRow("SELECT value FROM meta WHERE key = 'schema_version'").Scan(&version)
+	if err == sql.ErrNoRows {
+		// New project or pre-versioning project — stamp with current version
+		if _, err := db.Exec("INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
+			strconv.Itoa(currentSchemaVersion)); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set initial schema version: %w", err)
+		}
+	} else if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("read schema version: %w", err)
+	} else {
+		v, err := strconv.Atoi(version)
+		if err != nil {
+			db.Close()
+			return nil, fmt.Errorf("invalid schema version %q: %w", version, err)
+		}
+		if v > currentSchemaVersion {
+			db.Close()
+			return nil, fmt.Errorf("project file created by newer version (schema %d, supported %d)", v, currentSchemaVersion)
+		}
+		if v < currentSchemaVersion {
+			// Run migrations here when currentSchemaVersion > 1.
+			// For now, just update the stored version.
+			if _, err := db.Exec("UPDATE meta SET value = ? WHERE key = 'schema_version'",
+				strconv.Itoa(currentSchemaVersion)); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("update schema version: %w", err)
+			}
+		}
+	}
+
 	return db, nil
 }
 
@@ -583,10 +639,14 @@ func scanHistoryRows(rows *sql.Rows) ([]*proxy.RequestEntry, error) {
 		}
 
 		if reqHeadersJSON != "" {
-			json.Unmarshal([]byte(reqHeadersJSON), &entry.RequestHeaders) //nolint:errcheck
+			if err := json.Unmarshal([]byte(reqHeadersJSON), &entry.RequestHeaders); err != nil {
+				log.Printf("warning: failed to parse request headers for entry %s: %v", entry.ID, err)
+			}
 		}
 		if respHeadersJSON.Valid && respHeadersJSON.String != "" {
-			json.Unmarshal([]byte(respHeadersJSON.String), &entry.ResponseHeaders) //nolint:errcheck
+			if err := json.Unmarshal([]byte(respHeadersJSON.String), &entry.ResponseHeaders); err != nil {
+				log.Printf("warning: failed to parse response headers for entry %s: %v", entry.ID, err)
+			}
 		}
 
 		entries = append(entries, &entry)

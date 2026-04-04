@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/loudmumble/pry/internal/config"
 )
 
 // Macro defines a recorded sequence of HTTP requests that can be replayed
@@ -257,7 +259,7 @@ func (m *Macro) executeStep(client *http.Client, idx int, step MacroStep, vars m
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 	if err != nil {
 		sr.Error = fmt.Sprintf("failed to read response: %v", err)
 		sr.DurationMs = maxInt64(time.Since(start).Milliseconds(), 1)

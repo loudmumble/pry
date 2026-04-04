@@ -19,8 +19,12 @@ func TestDiffLinesModified(t *testing.T) {
 	if result.Identical {
 		t.Error("expected not identical")
 	}
-	if result.Stats.Modified != 1 {
-		t.Errorf("expected 1 modified, got %d", result.Stats.Modified)
+	// LCS-based diff: "hello" is equal, "world" is removed, "earth" is added.
+	if result.Stats.Removed != 1 {
+		t.Errorf("expected 1 removed, got %d", result.Stats.Removed)
+	}
+	if result.Stats.Added != 1 {
+		t.Errorf("expected 1 added, got %d", result.Stats.Added)
 	}
 	if result.Stats.Equal != 1 {
 		t.Errorf("expected 1 equal, got %d", result.Stats.Equal)

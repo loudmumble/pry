@@ -2930,7 +2930,11 @@ func (a *App) SaveSettings(s AppSettings) error {
 	if err := os.WriteFile(a.settingsPath(), data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
 	}
+	// Protect a.settings — other bound methods (e.g. GetSettings, proxy startup)
+	// read this field concurrently from the Wails event loop.
+	a.mu.Lock()
 	a.settings = s
+	a.mu.Unlock()
 	return nil
 }
 
@@ -2956,17 +2960,24 @@ func (a *App) LoadSettings() AppSettings {
 
 	data, err := os.ReadFile(a.settingsPath())
 	if err != nil {
+		// Protect a.settings — other bound methods read this field concurrently.
+		a.mu.Lock()
 		a.settings = defaults
+		a.mu.Unlock()
 		return defaults
 	}
 
 	var s AppSettings
 	if err := json.Unmarshal(data, &s); err != nil {
+		a.mu.Lock()
 		a.settings = defaults
+		a.mu.Unlock()
 		return defaults
 	}
 
+	a.mu.Lock()
 	a.settings = s
+	a.mu.Unlock()
 	return s
 }
 

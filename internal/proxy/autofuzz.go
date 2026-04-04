@@ -149,6 +149,14 @@ func (p *Proxy) runAutoFuzz(entry *RequestEntry) {
 
 	for paramName, originalValue := range params {
 		for _, payload := range autoFuzzWordlist {
+			// Check for cancellation before each fuzz request
+			select {
+			case <-p.autoFuzzCtx.Done():
+				p.logger.Printf("[auto-fuzz] Cancelled fuzzing %s %s", entry.Method, entry.URL)
+				return
+			default:
+			}
+
 			// Build fuzzed body
 			var fuzzedBody string
 			if strings.Contains(strings.ToLower(contentType), "application/json") {
@@ -186,7 +194,12 @@ func (p *Proxy) runAutoFuzz(entry *RequestEntry) {
 			}
 
 			// Small delay to avoid overwhelming target
-			time.Sleep(50 * time.Millisecond)
+			select {
+			case <-p.autoFuzzCtx.Done():
+				p.logger.Printf("[auto-fuzz] Cancelled fuzzing %s %s", entry.Method, entry.URL)
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
 			_ = originalValue // used in replacement logic
 		}
 	}

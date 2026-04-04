@@ -80,3 +80,19 @@ func (s *Scope) HasIncludes() bool {
 	defer s.mu.RUnlock()
 	return len(s.includes) > 0
 }
+
+// Patterns returns all include and exclude patterns as strings,
+// with exclude patterns prefixed by "!".
+func (s *Scope) Patterns() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	patterns := make([]string, 0, len(s.includes)+len(s.excludes))
+	for _, re := range s.includes {
+		patterns = append(patterns, re.String())
+	}
+	for _, re := range s.excludes {
+		patterns = append(patterns, "!"+re.String())
+	}
+	return patterns
+}

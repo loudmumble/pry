@@ -251,8 +251,9 @@ func ParseZAPJSON(data []byte) ([]Finding, error) {
 type SARIFRun struct {
 	Tool struct {
 		Driver struct {
-			Name  string `json:"name"`
-			Rules []struct {
+			Name           string `json:"name"`
+			InformationURI string `json:"informationUri,omitempty"`
+			Rules          []struct {
 				ID               string `json:"id"`
 				ShortDescription struct {
 					Text string `json:"text"`
@@ -263,6 +264,15 @@ type SARIFRun struct {
 	Results []SARIFResult `json:"results"`
 }
 
+// SARIFLocation represents a SARIF location element.
+type SARIFLocation struct {
+	PhysicalLocation struct {
+		ArtifactLocation struct {
+			URI string `json:"uri"`
+		} `json:"artifactLocation"`
+	} `json:"physicalLocation"`
+}
+
 // SARIFResult is a SARIF result entry.
 type SARIFResult struct {
 	RuleID  string `json:"ruleId"`
@@ -270,10 +280,12 @@ type SARIFResult struct {
 	Message struct {
 		Text string `json:"text"`
 	} `json:"message"`
+	Locations []SARIFLocation `json:"locations,omitempty"`
 }
 
 // SARIFReport is the root of a SARIF file.
 type SARIFReport struct {
+	Schema  string     `json:"$schema,omitempty"`
 	Version string     `json:"version"`
 	Runs    []SARIFRun `json:"runs"`
 }
@@ -328,21 +340,34 @@ func ExportFindingsSARIF(findings []Finding) ([]byte, error) {
 		} else if f.Severity == "info" {
 			level = "note"
 		}
-		results = append(results, SARIFResult{
+		r := SARIFResult{
 			RuleID: f.Name,
 			Level:  level,
 			Message: struct {
 				Text string `json:"text"`
 			}{Text: f.Description},
-		})
+		}
+		// Build location from finding URL (host + path)
+		uri := f.Host
+		if f.Path != "" {
+			uri += f.Path
+		}
+		if uri != "" {
+			var loc SARIFLocation
+			loc.PhysicalLocation.ArtifactLocation.URI = uri
+			r.Locations = []SARIFLocation{loc}
+		}
+		results = append(results, r)
 	}
 	report := SARIFReport{
+		Schema:  "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
 		Version: "2.1.0",
 		Runs: []SARIFRun{{
 			Results: results,
 		}},
 	}
 	report.Runs[0].Tool.Driver.Name = "pry"
+	report.Runs[0].Tool.Driver.InformationURI = "https://gitlab.com/loudmumble/pry"
 	return json.MarshalIndent(report, "", "  ")
 }
 

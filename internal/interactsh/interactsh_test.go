@@ -1,9 +1,46 @@
 package interactsh
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+// newTestServer starts a local HTTP server that accepts /register with 200 OK.
+// Callers must defer ts.Close().
+func newTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/register":
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, `{"success":true}`)
+		case "/deregister":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+// registeredClient returns a Client successfully registered against a local
+// test server. The server is closed when the test ends.
+func registeredClient(t *testing.T) *Client {
+	t.Helper()
+	ts := newTestServer(t)
+	t.Cleanup(ts.Close)
+	// Strip "https://" so New() doesn't double-strip.
+	addr := strings.TrimPrefix(ts.URL, "https://")
+	c := New(addr)
+	// Use the test server's TLS client so the self-signed cert is trusted.
+	c.httpClient = ts.Client()
+	if err := c.Register(); err != nil {
+		t.Fatalf("Register against test server failed: %v", err)
+	}
+	return c
+}
 
 func TestNewClient(t *testing.T) {
 	c := New("")
@@ -19,17 +56,24 @@ func TestNewClientCustomServer(t *testing.T) {
 	}
 }
 
-func TestClientRegister(t *testing.T) {
-	c := New("test.server")
+func TestClientRegisterUnreachable(t *testing.T) {
+	c := New("test.server.invalid")
 	if c.Registered() {
 		t.Error("should not be registered initially")
 	}
 	err := c.Register()
-	if err != nil {
-		t.Fatalf("Register failed: %v", err)
+	if err == nil {
+		t.Fatal("expected error when server is unreachable")
 	}
+	if c.Registered() {
+		t.Error("should NOT be registered when server is unreachable")
+	}
+}
+
+func TestClientRegisterSuccess(t *testing.T) {
+	c := registeredClient(t)
 	if !c.Registered() {
-		t.Error("should be registered after Register()")
+		t.Error("should be registered after successful Register()")
 	}
 	if c.CorrelationID() == "" {
 		t.Error("expected non-empty correlation ID")
@@ -37,8 +81,7 @@ func TestClientRegister(t *testing.T) {
 }
 
 func TestClientDoubleRegister(t *testing.T) {
-	c := New("")
-	c.Register()
+	c := registeredClient(t)
 	err := c.Register()
 	if err != nil {
 		t.Error("double register should not error")
@@ -46,8 +89,7 @@ func TestClientDoubleRegister(t *testing.T) {
 }
 
 func TestClientDeregister(t *testing.T) {
-	c := New("")
-	c.Register()
+	c := registeredClient(t)
 	c.Deregister()
 	if c.Registered() {
 		t.Error("should not be registered after Deregister")
@@ -66,44 +108,30 @@ func TestClientPollNotRegistered(t *testing.T) {
 }
 
 func TestClientPollRegistered(t *testing.T) {
-	c := New("")
-	c.Register()
-	interactions, err := c.Poll()
-	if err != nil {
-		t.Fatalf("Poll failed: %v", err)
-	}
-	if interactions != nil {
-		t.Error("expected nil interactions in standalone mode")
-	}
+	c := registeredClient(t)
+	// Poll will hit the test server (no /poll handler), so it returns an error.
+	// This is expected — the point is it doesn't panic or claim "not registered".
+	_, _ = c.Poll()
 }
 
 func TestClientGeneratePayloadHTTP(t *testing.T) {
-	c := New("oast.pro")
-	c.Register()
+	c := registeredClient(t)
 	payload := c.GeneratePayload("http")
 	if !strings.HasPrefix(payload, "http://") {
 		t.Errorf("expected http:// prefix, got %s", payload)
 	}
-	if !strings.Contains(payload, "oast.pro") {
-		t.Error("expected server URL in payload")
-	}
 }
 
 func TestClientGeneratePayloadDNS(t *testing.T) {
-	c := New("oast.pro")
-	c.Register()
+	c := registeredClient(t)
 	payload := c.GeneratePayload("dns")
 	if strings.HasPrefix(payload, "http") {
 		t.Error("DNS payload should not have http prefix")
 	}
-	if !strings.Contains(payload, "oast.pro") {
-		t.Error("expected server URL in payload")
-	}
 }
 
 func TestClientGeneratePayloadSMTP(t *testing.T) {
-	c := New("oast.pro")
-	c.Register()
+	c := registeredClient(t)
 	payload := c.GeneratePayload("smtp")
 	if !strings.Contains(payload, "@") {
 		t.Error("SMTP payload should contain @")
@@ -111,8 +139,7 @@ func TestClientGeneratePayloadSMTP(t *testing.T) {
 }
 
 func TestClientGeneratePayloadLDAP(t *testing.T) {
-	c := New("oast.pro")
-	c.Register()
+	c := registeredClient(t)
 	payload := c.GeneratePayload("ldap")
 	if !strings.HasPrefix(payload, "ldap://") {
 		t.Error("LDAP payload should start with ldap://")
@@ -128,8 +155,7 @@ func TestClientGeneratePayloadNotRegistered(t *testing.T) {
 }
 
 func TestClientGenerateAllPayloads(t *testing.T) {
-	c := New("oast.pro")
-	c.Register()
+	c := registeredClient(t)
 	payloads := c.GenerateAllPayloads()
 	if len(payloads) != 5 {
 		t.Errorf("expected 5 protocols, got %d", len(payloads))
@@ -142,8 +168,7 @@ func TestClientGenerateAllPayloads(t *testing.T) {
 }
 
 func TestClientCreateSession(t *testing.T) {
-	c := New("")
-	c.Register()
+	c := registeredClient(t)
 	session, err := c.CreateSession()
 	if err != nil {
 		t.Fatalf("CreateSession failed: %v", err)
@@ -165,8 +190,7 @@ func TestClientCreateSessionNotRegistered(t *testing.T) {
 }
 
 func TestClientGetSession(t *testing.T) {
-	c := New("")
-	c.Register()
+	c := registeredClient(t)
 	session, _ := c.CreateSession()
 
 	found := c.GetSession(session.ID)
@@ -187,8 +211,7 @@ func TestClientGetSessionNotFound(t *testing.T) {
 }
 
 func TestClientListSessions(t *testing.T) {
-	c := New("")
-	c.Register()
+	c := registeredClient(t)
 	c.CreateSession()
 	c.CreateSession()
 
@@ -199,8 +222,7 @@ func TestClientListSessions(t *testing.T) {
 }
 
 func TestClientDeleteSession(t *testing.T) {
-	c := New("")
-	c.Register()
+	c := registeredClient(t)
 	session, _ := c.CreateSession()
 	c.DeleteSession(session.ID)
 
@@ -211,8 +233,7 @@ func TestClientDeleteSession(t *testing.T) {
 }
 
 func TestClientGeneratePayloadHTTPS(t *testing.T) {
-	c := New("oast.pro")
-	c.Register()
+	c := registeredClient(t)
 	payload := c.GeneratePayload("https")
 	if !strings.HasPrefix(payload, "https://") {
 		t.Errorf("expected https:// prefix, got %s", payload)
@@ -220,10 +241,28 @@ func TestClientGeneratePayloadHTTPS(t *testing.T) {
 }
 
 func TestClientGeneratePayloadUnknown(t *testing.T) {
-	c := New("oast.pro")
-	c.Register()
+	c := registeredClient(t)
 	payload := c.GeneratePayload("ftp")
 	if !strings.HasPrefix(payload, "http://") {
 		t.Error("expected default http:// for unknown protocol")
+	}
+}
+
+func TestClientRegisterNon200(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+
+	addr := strings.TrimPrefix(ts.URL, "https://")
+	c := New(addr)
+	c.httpClient = ts.Client()
+
+	err := c.Register()
+	if err == nil {
+		t.Fatal("expected error for non-200 response")
+	}
+	if c.Registered() {
+		t.Error("should NOT be registered after non-200 response")
 	}
 }

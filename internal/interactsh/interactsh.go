@@ -148,21 +148,23 @@ func (c *Client) Register() error {
 	url := fmt.Sprintf("https://%s/register", c.serverURL)
 	resp, err := c.httpClient.Post(url, "application/json", strings.NewReader(string(body)))
 	if err != nil {
-		// Server unreachable — register locally for payload generation only
-		c.registered = true
+		c.registered = false
 		c.serverConnected = false
-		return nil
+		return fmt.Errorf("register request failed: %w", err)
 	}
 	defer func() {
 		io.Copy(io.Discard, resp.Body) //nolint:errcheck
 		resp.Body.Close()
 	}()
 
-	c.registered = true
-	if resp.StatusCode == http.StatusOK {
-		c.serverConnected = true
+	if resp.StatusCode != http.StatusOK {
+		c.registered = false
+		c.serverConnected = false
+		return fmt.Errorf("register returned status %d", resp.StatusCode)
 	}
 
+	c.registered = true
+	c.serverConnected = true
 	return nil
 }
 
