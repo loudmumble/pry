@@ -1,18 +1,25 @@
-// Package report generates professional vulnerability scan reports in HTML, JSON, and CSV formats.
+// Package report generates professional vulnerability scan reports in HTML, JSON, CSV, and PDF formats.
 package report
 
 import (
 	"bytes"
+	"embed"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/loudmumble/pry/internal/tracker"
 )
+
+//go:embed templates/default.html
+var defaultTemplateFS embed.FS
 
 // ReportConfig configures report generation parameters.
 type ReportConfig struct {
@@ -23,14 +30,16 @@ type ReportConfig struct {
 	IncludeEvidence bool     `json:"include_evidence"`
 	IncludeRequests bool     `json:"include_requests"`
 	SeverityFilter  []string `json:"severity_filter,omitempty"` // empty = all
+	TemplatePath    string   `json:"template_path,omitempty"`   // custom HTML template path; empty uses embedded default
 }
 
 // ReportData contains all data needed to render a report.
 type ReportData struct {
-	Config     ReportConfig    `json:"config"`
-	Issues     []tracker.Issue `json:"issues"`
-	ScanDate   time.Time       `json:"scan_date"`
-	Statistics ReportStats     `json:"statistics"`
+	Config           ReportConfig          `json:"config"`
+	Issues           []tracker.Issue       `json:"issues"`
+	ScanDate         time.Time             `json:"scan_date"`
+	Statistics       ReportStats           `json:"statistics"`
+	ComplianceMatrix []ComplianceMatrixRow `json:"compliance_matrix,omitempty"`
 }
 
 // ReportStats contains aggregate statistics for the report.
@@ -39,6 +48,9 @@ type ReportStats struct {
 	BySeverity   map[string]int  `json:"by_severity"`
 	ByStatus     map[string]int  `json:"by_status"`
 	TopVulnTypes []VulnTypeCount `json:"top_vuln_types"`
+	AverageScore float64         `json:"average_score"`
+	HighestScore float64         `json:"highest_score"`
+	RiskGrade    string          `json:"risk_grade"`
 }
 
 // VulnTypeCount represents a vulnerability type and its occurrence count.
@@ -56,12 +68,27 @@ func ComputeStats(issues []tracker.Issue) ReportStats {
 	}
 
 	vulnCounts := make(map[string]int)
+	var totalCVSS float64
+	var cvssCount int
 
 	for _, iss := range issues {
 		stats.BySeverity[iss.Severity]++
 		stats.ByStatus[string(iss.Status)]++
 		vulnCounts[iss.CheckName]++
+		if iss.CVSS > 0 {
+			totalCVSS += iss.CVSS
+			cvssCount++
+			if iss.CVSS > stats.HighestScore {
+				stats.HighestScore = iss.CVSS
+			}
+		}
 	}
+
+	if cvssCount > 0 {
+		stats.AverageScore = totalCVSS / float64(cvssCount)
+	}
+
+	stats.RiskGrade = computeRiskGrade(stats.BySeverity)
 
 	for name, count := range vulnCounts {
 		stats.TopVulnTypes = append(stats.TopVulnTypes, VulnTypeCount{
@@ -81,6 +108,30 @@ func ComputeStats(issues []tracker.Issue) ReportStats {
 	return stats
 }
 
+// computeRiskGrade assigns a letter grade (A-F) based on severity distribution.
+func computeRiskGrade(bySeverity map[string]int) string {
+	critical := bySeverity["critical"]
+	high := bySeverity["high"]
+	medium := bySeverity["medium"]
+
+	switch {
+	case critical > 0:
+		return "F"
+	case high >= 3:
+		return "D"
+	case high > 0:
+		return "D"
+	case medium >= 5:
+		return "C"
+	case medium > 0:
+		return "C"
+	case bySeverity["low"] > 0:
+		return "B"
+	default:
+		return "A"
+	}
+}
+
 // GenerateHTML generates a self-contained HTML vulnerability report.
 func GenerateHTML(data ReportData) ([]byte, error) {
 	// Sort issues by severity order
@@ -90,6 +141,9 @@ func GenerateHTML(data ReportData) ([]byte, error) {
 		return severityOrder(sortedIssues[i].Severity) < severityOrder(sortedIssues[j].Severity)
 	})
 	data.Issues = sortedIssues
+
+	// Build compliance matrix
+	data.ComplianceMatrix = BuildComplianceMatrix(data.Issues)
 
 	// Group by severity
 	grouped := make(map[string][]tracker.Issue)
@@ -142,9 +196,72 @@ func GenerateHTML(data ReportData) ([]byte, error) {
 			}
 			return s[:max] + "..."
 		},
+		"formatCVSS": func(score float64) string {
+			if score <= 0 {
+				return "N/A"
+			}
+			return fmt.Sprintf("%.1f", score)
+		},
+		"cvssColor": func(score float64) string {
+			switch {
+			case score >= 9.0:
+				return "#dc2626"
+			case score >= 7.0:
+				return "#ea580c"
+			case score >= 4.0:
+				return "#d97706"
+			case score > 0:
+				return "#2563eb"
+			default:
+				return "#6b7280"
+			}
+		},
+		"cvssSeverity": func(score float64) string {
+			switch {
+			case score >= 9.0:
+				return "Critical"
+			case score >= 7.0:
+				return "High"
+			case score >= 4.0:
+				return "Medium"
+			case score > 0:
+				return "Low"
+			default:
+				return "None"
+			}
+		},
+		"lookupCompliance": func(checkName string) ComplianceEntry {
+			entry, _ := LookupCompliance(checkName)
+			return entry
+		},
+		"hasCompliance": func(checkName string) bool {
+			_, ok := LookupCompliance(checkName)
+			return ok
+		},
+		"riskGradeColor": func(grade string) string {
+			switch grade {
+			case "A":
+				return "#16a34a"
+			case "B":
+				return "#2563eb"
+			case "C":
+				return "#d97706"
+			case "D":
+				return "#ea580c"
+			case "F":
+				return "#dc2626"
+			default:
+				return "#6b7280"
+			}
+		},
 	}
 
-	tmpl, err := template.New("report").Funcs(funcMap).Parse(htmlTemplate)
+	tmplStr, err := loadTemplate(data.Config.TemplatePath)
+	if err != nil {
+		return nil, fmt.Errorf("load template: %w", err)
+	}
+
+	tmpl, err := template.New("report").Funcs(funcMap).Parse(tmplStr)
 	if err != nil {
 		return nil, fmt.Errorf("parse template: %w", err)
 	}
@@ -157,8 +274,86 @@ func GenerateHTML(data ReportData) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// loadTemplate returns the HTML template string. If customPath is non-empty
+// and the file exists, it reads that file; otherwise it uses the embedded default.
+func loadTemplate(customPath string) (string, error) {
+	if customPath != "" {
+		data, err := os.ReadFile(customPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				// Fall through to embedded default.
+			} else {
+				return "", fmt.Errorf("read custom template %q: %w", customPath, err)
+			}
+		} else {
+			return string(data), nil
+		}
+	}
+	data, err := defaultTemplateFS.ReadFile("templates/default.html")
+	if err != nil {
+		return "", fmt.Errorf("read embedded template: %w", err)
+	}
+	return string(data), nil
+}
+
+// GeneratePDF generates a PDF report. It first produces HTML, then converts it
+// to PDF using wkhtmltopdf if available on the system PATH.
+func GeneratePDF(data ReportData) ([]byte, error) {
+	htmlBytes, err := GenerateHTML(data)
+	if err != nil {
+		return nil, fmt.Errorf("generate HTML for PDF: %w", err)
+	}
+
+	wkPath, lookErr := exec.LookPath("wkhtmltopdf")
+	if lookErr != nil {
+		return nil, fmt.Errorf("wkhtmltopdf not found in PATH; install it (https://wkhtmltopdf.org/) or use 'pry report generate --format html' and print to PDF from a browser")
+	}
+
+	// Write HTML to temp file
+	tmpDir, err := os.MkdirTemp("", "pry-report-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	htmlPath := filepath.Join(tmpDir, "report.html")
+	pdfPath := filepath.Join(tmpDir, "report.pdf")
+
+	if err := os.WriteFile(htmlPath, htmlBytes, 0600); err != nil {
+		return nil, fmt.Errorf("write temp HTML: %w", err)
+	}
+
+	cmd := exec.Command(wkPath,
+		"--enable-local-file-access",
+		"--print-media-type",
+		"--page-size", "A4",
+		"--margin-top", "15mm",
+		"--margin-bottom", "15mm",
+		"--margin-left", "10mm",
+		"--margin-right", "10mm",
+		htmlPath,
+		pdfPath,
+	)
+
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("wkhtmltopdf failed: %w\nOutput: %s", err, string(output))
+	}
+
+	pdfBytes, err := os.ReadFile(pdfPath)
+	if err != nil {
+		return nil, fmt.Errorf("read PDF output: %w", err)
+	}
+
+	return pdfBytes, nil
+}
+
 // GenerateJSON exports report data as formatted JSON.
 func GenerateJSON(data ReportData) ([]byte, error) {
+	// Populate compliance matrix for JSON output too
+	if data.ComplianceMatrix == nil {
+		data.ComplianceMatrix = BuildComplianceMatrix(data.Issues)
+	}
+
 	out, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("marshal report: %w", err)
@@ -175,13 +370,18 @@ func GenerateCSV(issues []tracker.Issue) ([]byte, error) {
 	if err := w.Write([]string{
 		"ID", "Check Name", "Severity", "Confidence", "Status",
 		"URL", "Parameter", "Payload", "Evidence", "Description",
-		"Notes", "Tags", "Created At", "Updated At",
+		"CVSS", "Remediation", "CVEs", "References",
+		"Notes", "Tags", "Request ID", "Created At", "Updated At",
 	}); err != nil {
 		return nil, fmt.Errorf("write header: %w", err)
 	}
 
 	for _, iss := range issues {
 		tags := strings.Join(iss.Tags, "; ")
+		cvssStr := ""
+		if iss.CVSS > 0 {
+			cvssStr = fmt.Sprintf("%.1f", iss.CVSS)
+		}
 		if err := w.Write([]string{
 			iss.ID,
 			iss.CheckName,
@@ -193,8 +393,13 @@ func GenerateCSV(issues []tracker.Issue) ([]byte, error) {
 			iss.Payload,
 			iss.Evidence,
 			iss.Description,
+			cvssStr,
+			iss.Remediation,
+			iss.CVEs,
+			iss.References,
 			iss.Notes,
 			tags,
+			iss.RequestID,
 			iss.CreatedAt.Format(time.RFC3339),
 			iss.UpdatedAt.Format(time.RFC3339),
 		}); err != nil {
@@ -280,333 +485,3 @@ func statusColor(status string) string {
 		return "#374151"
 	}
 }
-
-const htmlTemplate = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{{.Config.Title}}</title>
-<style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-    line-height: 1.6; color: #1f2937; background: #f9fafb;
-  }
-  .container { max-width: 1100px; margin: 0 auto; padding: 2rem; }
-  .header {
-    background: linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
-    color: white; padding: 3rem 2rem; margin-bottom: 2rem; border-radius: 12px;
-  }
-  .header h1 { font-size: 2rem; margin-bottom: 0.5rem; }
-  .header .meta { opacity: 0.85; font-size: 0.95rem; }
-  .header .meta span { margin-right: 2rem; }
-  .card {
-    background: white; border-radius: 8px; padding: 1.5rem;
-    margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-  }
-  .card h2 { font-size: 1.3rem; margin-bottom: 1rem; color: #1e3a5f; border-bottom: 2px solid #e5e7eb; padding-bottom: 0.5rem; }
-  .card h3 { font-size: 1.1rem; margin: 1rem 0 0.5rem; color: #374151; }
-
-  /* Executive Summary */
-  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
-  .stat-box {
-    text-align: center; padding: 1.2rem 0.5rem; border-radius: 8px;
-    border: 1px solid #e5e7eb;
-  }
-  .stat-box .number { font-size: 2rem; font-weight: 700; }
-  .stat-box .label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.8; }
-
-  /* Pie chart (CSS-only) */
-  .pie-container { display: flex; align-items: center; gap: 2rem; flex-wrap: wrap; margin: 1rem 0; }
-  .pie {
-    width: 180px; height: 180px; border-radius: 50%;
-    position: relative; overflow: hidden; flex-shrink: 0;
-  }
-  .pie-legend { list-style: none; }
-  .pie-legend li { display: flex; align-items: center; margin-bottom: 0.4rem; font-size: 0.9rem; }
-  .pie-legend .dot { width: 12px; height: 12px; border-radius: 50%; margin-right: 0.5rem; flex-shrink: 0; }
-
-  /* Statistics table */
-  table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
-  th, td { text-align: left; padding: 0.6rem 1rem; border-bottom: 1px solid #e5e7eb; }
-  th { background: #f8fafc; font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em; color: #64748b; }
-  td { font-size: 0.95rem; }
-  tr:hover td { background: #f8fafc; }
-
-  /* Severity badges */
-  .badge {
-    display: inline-block; padding: 0.2rem 0.7rem; border-radius: 9999px;
-    font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
-  }
-  .badge-critical { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
-  .badge-high { background: #fff7ed; color: #ea580c; border: 1px solid #fed7aa; }
-  .badge-medium { background: #fffbeb; color: #d97706; border: 1px solid #fde68a; }
-  .badge-low { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
-  .badge-info { background: #f9fafb; color: #6b7280; border: 1px solid #d1d5db; }
-
-  .status-badge {
-    display: inline-block; padding: 0.15rem 0.5rem; border-radius: 4px;
-    font-size: 0.75rem; font-weight: 500;
-  }
-
-  /* Issue sections */
-  .severity-section { margin-top: 1.5rem; }
-  .severity-section h3 {
-    display: flex; align-items: center; gap: 0.5rem;
-    padding: 0.6rem 1rem; border-radius: 6px; margin-bottom: 1rem;
-  }
-  .issue-card {
-    border: 1px solid #e5e7eb; border-radius: 8px; padding: 1.2rem;
-    margin-bottom: 1rem; border-left: 4px solid;
-  }
-  .issue-card .issue-header {
-    display: flex; justify-content: space-between; align-items: flex-start;
-    margin-bottom: 0.8rem; flex-wrap: wrap; gap: 0.5rem;
-  }
-  .issue-card .issue-title { font-weight: 600; font-size: 1rem; }
-  .issue-card .issue-id { font-family: monospace; font-size: 0.85rem; color: #64748b; }
-  .issue-detail { margin-bottom: 0.5rem; }
-  .issue-detail .label { font-weight: 600; font-size: 0.85rem; color: #64748b; min-width: 90px; display: inline-block; }
-  .issue-detail .value { font-size: 0.9rem; word-break: break-all; }
-  .evidence-box {
-    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px;
-    padding: 0.8rem; margin-top: 0.5rem; font-family: monospace; font-size: 0.85rem;
-    white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow-y: auto;
-  }
-
-  .footer {
-    text-align: center; padding: 2rem; color: #9ca3af; font-size: 0.85rem;
-    border-top: 1px solid #e5e7eb; margin-top: 2rem;
-  }
-
-  /* Print styles */
-  @media print {
-    body { background: white; font-size: 11pt; }
-    .container { padding: 0; max-width: none; }
-    .header { background: #1e3a5f !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .card { box-shadow: none; border: 1px solid #ddd; break-inside: avoid; }
-    .issue-card { break-inside: avoid; }
-    .badge, .status-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .pie { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  }
-</style>
-</head>
-<body>
-<div class="container">
-
-  <!-- Header -->
-  <div class="header">
-    <h1>{{.Config.Title}}</h1>
-    {{if .Config.Description}}<p style="margin-top: 0.5rem; opacity: 0.9;">{{.Config.Description}}</p>{{end}}
-    <div class="meta" style="margin-top: 1rem;">
-      {{if .Config.Author}}<span>Author: {{.Config.Author}}</span>{{end}}
-      {{if .Config.Target}}<span>Target: {{.Config.Target}}</span>{{end}}
-      <span>Date: {{formatTime .ScanDate}}</span>
-    </div>
-  </div>
-
-  <!-- Executive Summary -->
-  <div class="card">
-    <h2>Executive Summary</h2>
-    <div class="summary-grid">
-      <div class="stat-box" style="border-color: #dc2626;">
-        <div class="number" style="color: #dc2626;">{{getCount .Statistics.BySeverity "critical"}}</div>
-        <div class="label">Critical</div>
-      </div>
-      <div class="stat-box" style="border-color: #ea580c;">
-        <div class="number" style="color: #ea580c;">{{getCount .Statistics.BySeverity "high"}}</div>
-        <div class="label">High</div>
-      </div>
-      <div class="stat-box" style="border-color: #d97706;">
-        <div class="number" style="color: #d97706;">{{getCount .Statistics.BySeverity "medium"}}</div>
-        <div class="label">Medium</div>
-      </div>
-      <div class="stat-box" style="border-color: #2563eb;">
-        <div class="number" style="color: #2563eb;">{{getCount .Statistics.BySeverity "low"}}</div>
-        <div class="label">Low</div>
-      </div>
-      <div class="stat-box" style="border-color: #6b7280;">
-        <div class="number" style="color: #6b7280;">{{getCount .Statistics.BySeverity "info"}}</div>
-        <div class="label">Info</div>
-      </div>
-    </div>
-
-    <!-- Pie chart -->
-    {{if gt .Statistics.TotalIssues 0}}
-    <div class="pie-container">
-      <div class="pie" style="background: conic-gradient(
-        #dc2626 0deg {{pieDegrees (getCount .Statistics.BySeverity "critical") .Statistics.TotalIssues}}deg,
-        #ea580c {{pieDegrees (getCount .Statistics.BySeverity "critical") .Statistics.TotalIssues}}deg {{pieDegrees (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) .Statistics.TotalIssues}}deg,
-        #d97706 {{pieDegrees (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) .Statistics.TotalIssues}}deg {{pieDegrees (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) .Statistics.TotalIssues}}deg,
-        #2563eb {{pieDegrees (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) .Statistics.TotalIssues}}deg {{pieDegrees (add (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) (getCount .Statistics.BySeverity "low")) .Statistics.TotalIssues}}deg,
-        #6b7280 {{pieDegrees (add (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) (getCount .Statistics.BySeverity "low")) .Statistics.TotalIssues}}deg 360deg
-      );"></div>
-      <ul class="pie-legend">
-        <li><span class="dot" style="background: #dc2626;"></span> Critical ({{getCount .Statistics.BySeverity "critical"}})</li>
-        <li><span class="dot" style="background: #ea580c;"></span> High ({{getCount .Statistics.BySeverity "high"}})</li>
-        <li><span class="dot" style="background: #d97706;"></span> Medium ({{getCount .Statistics.BySeverity "medium"}})</li>
-        <li><span class="dot" style="background: #2563eb;"></span> Low ({{getCount .Statistics.BySeverity "low"}})</li>
-        <li><span class="dot" style="background: #6b7280;"></span> Info ({{getCount .Statistics.BySeverity "info"}})</li>
-      </ul>
-    </div>
-    {{end}}
-
-    <p style="margin-top: 1rem; color: #4b5563;">
-      A total of <strong>{{.Statistics.TotalIssues}}</strong> issue{{if ne .Statistics.TotalIssues 1}}s were{{else}} was{{end}} identified during the security assessment.
-      {{if gt (getCount .Statistics.BySeverity "critical") 0}}
-      <strong style="color: #dc2626;">{{getCount .Statistics.BySeverity "critical"}} critical</strong> issue{{if ne (getCount .Statistics.BySeverity "critical") 1}}s require{{else}} requires{{end}} immediate attention.
-      {{end}}
-    </p>
-  </div>
-
-  <!-- Statistics -->
-  <div class="card">
-    <h2>Statistics</h2>
-
-    <h3>Issues by Severity</h3>
-    <table>
-      <thead><tr><th>Severity</th><th>Count</th><th>Percentage</th></tr></thead>
-      <tbody>
-        {{range severityOrder}}
-        {{if hasIssues .}}
-        <tr>
-          <td><span class="badge badge-{{.}}">{{upper .}}</span></td>
-          <td>{{getCount $.Statistics.BySeverity .}}</td>
-          <td>{{printf "%.1f" (piePercent (getCount $.Statistics.BySeverity .) $.Statistics.TotalIssues)}}%</td>
-        </tr>
-        {{end}}
-        {{end}}
-      </tbody>
-    </table>
-
-    {{if gt (len .Statistics.TopVulnTypes) 0}}
-    <h3>Top Vulnerability Types</h3>
-    <table>
-      <thead><tr><th>Check Name</th><th>Count</th></tr></thead>
-      <tbody>
-        {{range .Statistics.TopVulnTypes}}
-        <tr>
-          <td>{{.CheckName}}</td>
-          <td>{{.Count}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-    {{end}}
-
-    {{if gt (len .Statistics.ByStatus) 0}}
-    <h3>Issues by Status</h3>
-    <table>
-      <thead><tr><th>Status</th><th>Count</th></tr></thead>
-      <tbody>
-        {{range $status, $count := .Statistics.ByStatus}}
-        <tr>
-          <td><span class="status-badge" style="background: {{statusColor $status}}22; color: {{statusColor $status}};">{{$status}}</span></td>
-          <td>{{$count}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-    {{end}}
-  </div>
-
-  <!-- Issue Details -->
-  <div class="card">
-    <h2>Issue Details</h2>
-
-    {{range severityOrder}}
-    {{if hasIssues .}}
-    <div class="severity-section">
-      <h3 style="background: {{severityBgColor .}}; color: {{severityColor .}};">
-        <span class="badge badge-{{.}}">{{upper .}}</span>
-        {{len (groupedIssues .)}} Issue{{if ne (len (groupedIssues .)) 1}}s{{end}}
-      </h3>
-
-      {{range groupedIssues .}}
-      <div class="issue-card" style="border-left-color: {{severityColor .Severity}};">
-        <div class="issue-header">
-          <div>
-            <span class="issue-title">{{.CheckName}}</span>
-            <span class="issue-id">{{.ID}}</span>
-          </div>
-          <div>
-            <span class="badge badge-{{.Severity}}">{{upper .Severity}}</span>
-            <span class="status-badge" style="background: {{statusColor (printf "%s" .Status)}}22; color: {{statusColor (printf "%s" .Status)}}; margin-left: 0.3rem;">{{.Status}}</span>
-          </div>
-        </div>
-
-        {{if .Description}}
-        <div class="issue-detail">
-          <span class="label">Description</span>
-          <span class="value">{{.Description}}</span>
-        </div>
-        {{end}}
-
-        <div class="issue-detail">
-          <span class="label">URL</span>
-          <span class="value">{{.URL}}</span>
-        </div>
-
-        {{if .Parameter}}
-        <div class="issue-detail">
-          <span class="label">Parameter</span>
-          <span class="value">{{.Parameter}}</span>
-        </div>
-        {{end}}
-
-        {{if .Confidence}}
-        <div class="issue-detail">
-          <span class="label">Confidence</span>
-          <span class="value">{{.Confidence}}</span>
-        </div>
-        {{end}}
-
-        {{if .Payload}}
-        <div class="issue-detail">
-          <span class="label">Payload</span>
-          <div class="evidence-box">{{.Payload}}</div>
-        </div>
-        {{end}}
-
-        {{if .Evidence}}
-        <div class="issue-detail">
-          <span class="label">Evidence</span>
-          <div class="evidence-box">{{.Evidence}}</div>
-        </div>
-        {{end}}
-
-        {{if .Notes}}
-        <div class="issue-detail">
-          <span class="label">Notes</span>
-          <div class="evidence-box">{{.Notes}}</div>
-        </div>
-        {{end}}
-
-        {{if .Tags}}
-        <div class="issue-detail" style="margin-top: 0.5rem;">
-          {{range .Tags}}
-          <span style="display: inline-block; background: #e0e7ff; color: #3730a3; padding: 0.1rem 0.5rem; border-radius: 4px; font-size: 0.75rem; margin-right: 0.3rem;">{{.}}</span>
-          {{end}}
-        </div>
-        {{end}}
-      </div>
-      {{end}}
-    </div>
-    {{end}}
-    {{end}}
-
-    {{if eq .Statistics.TotalIssues 0}}
-    <p style="text-align: center; padding: 2rem; color: #6b7280;">No issues to display.</p>
-    {{end}}
-  </div>
-
-  <!-- Footer -->
-  <div class="footer">
-    <p>Generated by pry Security Scanner &mdash; {{formatTime .ScanDate}}</p>
-    <p style="margin-top: 0.3rem;">This report is confidential and intended for authorized recipients only.</p>
-  </div>
-
-</div>
-</body>
-</html>`

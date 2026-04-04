@@ -7,10 +7,11 @@ import (
 
 // Type aliases — identical to the internal types.
 type (
-	Tracker     = internal.Tracker
-	Issue       = internal.Issue
-	IssueFilter = internal.IssueFilter
-	IssueStatus = internal.IssueStatus
+	Tracker       = internal.Tracker
+	Issue         = internal.Issue
+	IssueFilter   = internal.IssueFilter
+	IssueStatus   = internal.IssueStatus
+	AuditLogEntry = internal.AuditLogEntry
 )
 
 // Status constants.
@@ -25,3 +26,6 @@ const (
 
 // Constructor function.
 var OpenTracker = internal.OpenTracker
+
+// ValidTransition checks if a status transition is allowed by the state machine.
+var ValidTransition = internal.ValidTransition

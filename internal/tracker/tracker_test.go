@@ -3,6 +3,7 @@ package tracker
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/loudmumble/pry/internal/scanner"
@@ -88,6 +89,76 @@ func TestImportFromScanner(t *testing.T) {
 	}
 }
 
+func TestImportPreservesAllFields(t *testing.T) {
+	tr, cleanup := tempDB(t)
+	defer cleanup()
+
+	findings := []scanner.Finding{
+		{
+			CheckName:   "sqli-blind",
+			Severity:    scanner.SeverityCritical,
+			Confidence:  scanner.ConfidenceHigh,
+			CVSS:        9.8,
+			URL:         "https://example.com/login",
+			Parameter:   "username",
+			Payload:     "' OR 1=1--",
+			Evidence:    "time-based delay detected",
+			Description: "Blind SQL injection",
+			Remediation: "Use parameterized queries",
+			PoC:         "curl -d 'username=...' https://example.com/login",
+			ExploitSteps: []string{
+				"Send payload in username field",
+				"Observe 5-second delay",
+			},
+			CVEs: []scanner.CVERef{
+				{ID: "CVE-2024-1234", Description: "Test CVE"},
+			},
+			References: []string{
+				"https://owasp.org/sqli",
+			},
+		},
+	}
+
+	imported, err := tr.ImportFromScanner(findings)
+	if err != nil {
+		t.Fatalf("ImportFromScanner: %v", err)
+	}
+	if imported != 1 {
+		t.Fatalf("expected 1 imported, got %d", imported)
+	}
+
+	issues, err := tr.ListIssues(IssueFilter{}, 100, 0)
+	if err != nil {
+		t.Fatalf("ListIssues: %v", err)
+	}
+	if len(issues) != 1 {
+		t.Fatalf("expected 1 issue, got %d", len(issues))
+	}
+
+	got := issues[0]
+	if got.CVSS != 9.8 {
+		t.Errorf("expected CVSS 9.8, got %f", got.CVSS)
+	}
+	if got.Remediation != "Use parameterized queries" {
+		t.Errorf("expected remediation, got %q", got.Remediation)
+	}
+	if got.PoC != "curl -d 'username=...' https://example.com/login" {
+		t.Errorf("expected PoC, got %q", got.PoC)
+	}
+	if got.Confidence != "high" {
+		t.Errorf("expected confidence 'high', got %q", got.Confidence)
+	}
+	if !strings.Contains(got.ExploitSteps, "Send payload") {
+		t.Errorf("expected exploit steps JSON to contain 'Send payload', got %q", got.ExploitSteps)
+	}
+	if !strings.Contains(got.CVEs, "CVE-2024-1234") {
+		t.Errorf("expected CVEs JSON to contain 'CVE-2024-1234', got %q", got.CVEs)
+	}
+	if !strings.Contains(got.References, "owasp.org") {
+		t.Errorf("expected references JSON to contain 'owasp.org', got %q", got.References)
+	}
+}
+
 func TestCreateAndGetIssue(t *testing.T) {
 	tr, cleanup := tempDB(t)
 	defer cleanup()
@@ -156,6 +227,85 @@ func TestUpdateStatus(t *testing.T) {
 	}
 	if got.Notes == "" {
 		t.Error("expected notes to be set")
+	}
+}
+
+func TestStatusTransitionValidation(t *testing.T) {
+	tr, cleanup := tempDB(t)
+	defer cleanup()
+
+	tr.ImportFromScanner(sampleFindings()[:1]) //nolint:errcheck
+
+	issues, err := tr.ListIssues(IssueFilter{}, 100, 0)
+	if err != nil {
+		t.Fatalf("ListIssues: %v", err)
+	}
+	id := issues[0].ID
+
+	// Invalid: new -> fixed (must go through confirmed first)
+	err = tr.UpdateStatus(id, StatusFixed, "")
+	if err == nil {
+		t.Error("expected error for invalid transition new -> fixed")
+	}
+	if err != nil && !strings.Contains(err.Error(), "invalid status transition") {
+		t.Errorf("expected 'invalid status transition' error, got: %v", err)
+	}
+
+	// Invalid: new -> retest
+	err = tr.UpdateStatus(id, StatusRetest, "")
+	if err == nil {
+		t.Error("expected error for invalid transition new -> retest")
+	}
+
+	// Valid: new -> confirmed
+	if err := tr.UpdateStatus(id, StatusConfirmed, ""); err != nil {
+		t.Fatalf("valid transition new -> confirmed failed: %v", err)
+	}
+
+	// Valid: confirmed -> fixed
+	if err := tr.UpdateStatus(id, StatusFixed, ""); err != nil {
+		t.Fatalf("valid transition confirmed -> fixed failed: %v", err)
+	}
+
+	// Valid: fixed -> retest
+	if err := tr.UpdateStatus(id, StatusRetest, ""); err != nil {
+		t.Fatalf("valid transition fixed -> retest failed: %v", err)
+	}
+
+	// Valid: retest -> confirmed
+	if err := tr.UpdateStatus(id, StatusConfirmed, ""); err != nil {
+		t.Fatalf("valid transition retest -> confirmed failed: %v", err)
+	}
+}
+
+func TestValidTransition(t *testing.T) {
+	tests := []struct {
+		from  IssueStatus
+		to    IssueStatus
+		valid bool
+	}{
+		{StatusNew, StatusConfirmed, true},
+		{StatusNew, StatusFalsePositive, true},
+		{StatusNew, StatusFixed, false},
+		{StatusNew, StatusAccepted, false},
+		{StatusNew, StatusRetest, false},
+		{StatusConfirmed, StatusFixed, true},
+		{StatusConfirmed, StatusAccepted, true},
+		{StatusConfirmed, StatusFalsePositive, true},
+		{StatusConfirmed, StatusNew, false},
+		{StatusFixed, StatusRetest, true},
+		{StatusFixed, StatusNew, false},
+		{StatusAccepted, StatusRetest, true},
+		{StatusAccepted, StatusNew, false},
+		{StatusRetest, StatusNew, true},
+		{StatusRetest, StatusConfirmed, true},
+		{StatusRetest, StatusFixed, false},
+	}
+	for _, tt := range tests {
+		got := ValidTransition(tt.from, tt.to)
+		if got != tt.valid {
+			t.Errorf("ValidTransition(%q, %q) = %v, want %v", tt.from, tt.to, got, tt.valid)
+		}
 	}
 }
 
@@ -429,5 +579,114 @@ func TestUpdateStatusNotFound(t *testing.T) {
 	err := tr.UpdateStatus("nonexistent", StatusConfirmed, "")
 	if err == nil {
 		t.Error("expected error for nonexistent issue")
+	}
+}
+
+func TestAuditLogOnStatusChange(t *testing.T) {
+	tr, cleanup := tempDB(t)
+	defer cleanup()
+
+	tr.ImportFromScanner(sampleFindings()[:1]) //nolint:errcheck
+	issues, err := tr.ListIssues(IssueFilter{}, 100, 0)
+	if err != nil {
+		t.Fatalf("ListIssues: %v", err)
+	}
+	id := issues[0].ID
+
+	// Transition new -> confirmed
+	if err := tr.UpdateStatus(id, StatusConfirmed, "verified"); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+
+	entries, err := tr.GetAuditLog(id)
+	if err != nil {
+		t.Fatalf("GetAuditLog: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 audit entry, got %d", len(entries))
+	}
+	if entries[0].Action != "status_change" {
+		t.Errorf("expected action 'status_change', got %q", entries[0].Action)
+	}
+	if entries[0].OldValue != "new" {
+		t.Errorf("expected old_value 'new', got %q", entries[0].OldValue)
+	}
+	if entries[0].NewValue != "confirmed" {
+		t.Errorf("expected new_value 'confirmed', got %q", entries[0].NewValue)
+	}
+}
+
+func TestAuditLogOnNoteAdded(t *testing.T) {
+	tr, cleanup := tempDB(t)
+	defer cleanup()
+
+	tr.ImportFromScanner(sampleFindings()[:1]) //nolint:errcheck
+	issues, err := tr.ListIssues(IssueFilter{}, 100, 0)
+	if err != nil {
+		t.Fatalf("ListIssues: %v", err)
+	}
+	id := issues[0].ID
+
+	if err := tr.AddNote(id, "test note"); err != nil {
+		t.Fatalf("AddNote: %v", err)
+	}
+
+	entries, err := tr.GetAuditLog(id)
+	if err != nil {
+		t.Fatalf("GetAuditLog: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 audit entry, got %d", len(entries))
+	}
+	if entries[0].Action != "note_added" {
+		t.Errorf("expected action 'note_added', got %q", entries[0].Action)
+	}
+	if entries[0].NewValue != "test note" {
+		t.Errorf("expected new_value 'test note', got %q", entries[0].NewValue)
+	}
+}
+
+func TestImportCollisionAppendsEvidence(t *testing.T) {
+	tr, cleanup := tempDB(t)
+	defer cleanup()
+
+	// Import a finding with specific evidence.
+	f1 := []scanner.Finding{
+		{
+			CheckName:   "xss-stored",
+			Severity:    scanner.SeverityHigh,
+			URL:         "https://example.com/post",
+			Parameter:   "body",
+			Evidence:    "evidence-A",
+			Description: "Stored XSS",
+		},
+	}
+	imported, err := tr.ImportFromScanner(f1)
+	if err != nil {
+		t.Fatalf("ImportFromScanner: %v", err)
+	}
+	if imported != 1 {
+		t.Fatalf("expected 1 imported, got %d", imported)
+	}
+
+	// Import the same finding again (same ID) -- evidence should be appended, not a new row.
+	imported2, err := tr.ImportFromScanner(f1)
+	if err != nil {
+		t.Fatalf("ImportFromScanner (collision): %v", err)
+	}
+	if imported2 != 0 {
+		t.Errorf("expected 0 new imports on collision, got %d", imported2)
+	}
+
+	// Verify evidence was appended.
+	issues, err := tr.ListIssues(IssueFilter{CheckName: "xss-stored"}, 100, 0)
+	if err != nil {
+		t.Fatalf("ListIssues: %v", err)
+	}
+	if len(issues) != 1 {
+		t.Fatalf("expected 1 issue, got %d", len(issues))
+	}
+	if !strings.Contains(issues[0].Evidence, "evidence-A") {
+		t.Errorf("expected evidence to contain 'evidence-A', got %q", issues[0].Evidence)
 	}
 }

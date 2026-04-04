@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{.Config.Title}}</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    line-height: 1.6; color: #1f2937; background: #f9fafb;
+  }
+  .container { max-width: 1100px; margin: 0 auto; padding: 2rem; }
+  .header {
+    background: linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
+    color: white; padding: 3rem 2rem; margin-bottom: 2rem; border-radius: 12px;
+  }
+  .header h1 { font-size: 2rem; margin-bottom: 0.5rem; }
+  .header .meta { opacity: 0.85; font-size: 0.95rem; }
+  .header .meta span { margin-right: 2rem; }
+  .card {
+    background: white; border-radius: 8px; padding: 1.5rem;
+    margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  }
+  .card h2 { font-size: 1.3rem; margin-bottom: 1rem; color: #1e3a5f; border-bottom: 2px solid #e5e7eb; padding-bottom: 0.5rem; }
+  .card h3 { font-size: 1.1rem; margin: 1rem 0 0.5rem; color: #374151; }
+
+  /* Executive Summary */
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+  .stat-box {
+    text-align: center; padding: 1.2rem 0.5rem; border-radius: 8px;
+    border: 1px solid #e5e7eb;
+  }
+  .stat-box .number { font-size: 2rem; font-weight: 700; }
+  .stat-box .label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.8; }
+
+  /* Pie chart (CSS-only) */
+  .pie-container { display: flex; align-items: center; gap: 2rem; flex-wrap: wrap; margin: 1rem 0; }
+  .pie {
+    width: 180px; height: 180px; border-radius: 50%;
+    position: relative; overflow: hidden; flex-shrink: 0;
+  }
+  .pie-legend { list-style: none; }
+  .pie-legend li { display: flex; align-items: center; margin-bottom: 0.4rem; font-size: 0.9rem; }
+  .pie-legend .dot { width: 12px; height: 12px; border-radius: 50%; margin-right: 0.5rem; flex-shrink: 0; }
+
+  /* Risk metrics */
+  .risk-metrics { display: flex; gap: 1.5rem; margin: 1rem 0; flex-wrap: wrap; }
+  .risk-metric {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0.6rem 1rem; border-radius: 8px; border: 1px solid #e5e7eb; background: #f8fafc;
+  }
+  .risk-metric .metric-value { font-size: 1.3rem; font-weight: 700; }
+  .risk-metric .metric-label { font-size: 0.8rem; color: #64748b; }
+  .risk-grade {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 48px; height: 48px; border-radius: 50%; font-size: 1.5rem; font-weight: 700; color: white;
+  }
+
+  /* Statistics table */
+  table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+  th, td { text-align: left; padding: 0.6rem 1rem; border-bottom: 1px solid #e5e7eb; }
+  th { background: #f8fafc; font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.03em; color: #64748b; }
+  td { font-size: 0.95rem; }
+  tr:hover td { background: #f8fafc; }
+
+  /* Severity badges */
+  .badge {
+    display: inline-block; padding: 0.2rem 0.7rem; border-radius: 9999px;
+    font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .badge-critical { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+  .badge-high { background: #fff7ed; color: #ea580c; border: 1px solid #fed7aa; }
+  .badge-medium { background: #fffbeb; color: #d97706; border: 1px solid #fde68a; }
+  .badge-low { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
+  .badge-info { background: #f9fafb; color: #6b7280; border: 1px solid #d1d5db; }
+
+  .status-badge {
+    display: inline-block; padding: 0.15rem 0.5rem; border-radius: 4px;
+    font-size: 0.75rem; font-weight: 500;
+  }
+
+  .cvss-badge {
+    display: inline-block; padding: 0.2rem 0.6rem; border-radius: 4px;
+    font-size: 0.75rem; font-weight: 600; color: white;
+  }
+
+  /* Issue sections */
+  .severity-section { margin-top: 1.5rem; }
+  .severity-section h3 {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0.6rem 1rem; border-radius: 6px; margin-bottom: 1rem;
+  }
+  .issue-card {
+    border: 1px solid #e5e7eb; border-radius: 8px; padding: 1.2rem;
+    margin-bottom: 1rem; border-left: 4px solid;
+  }
+  .issue-card .issue-header {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    margin-bottom: 0.8rem; flex-wrap: wrap; gap: 0.5rem;
+  }
+  .issue-card .issue-title { font-weight: 600; font-size: 1rem; }
+  .issue-card .issue-id { font-family: monospace; font-size: 0.85rem; color: #64748b; }
+  .issue-detail { margin-bottom: 0.5rem; }
+  .issue-detail .label { font-weight: 600; font-size: 0.85rem; color: #64748b; min-width: 90px; display: inline-block; }
+  .issue-detail .value { font-size: 0.9rem; word-break: break-all; }
+  .evidence-box {
+    background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px;
+    padding: 0.8rem; margin-top: 0.5rem; font-family: monospace; font-size: 0.85rem;
+    white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow-y: auto;
+  }
+  .remediation-box {
+    background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 4px;
+    padding: 0.8rem; margin-top: 0.5rem; font-size: 0.9rem; color: #166534;
+  }
+  .compliance-tags {
+    display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.4rem;
+  }
+  .compliance-tag {
+    display: inline-block; padding: 0.15rem 0.5rem; border-radius: 4px;
+    font-size: 0.7rem; font-weight: 500; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe;
+  }
+  .request-box {
+    background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px;
+    padding: 0.8rem; margin-top: 0.5rem; font-family: monospace; font-size: 0.85rem;
+    white-space: pre-wrap; word-break: break-all;
+  }
+
+  .footer {
+    text-align: center; padding: 2rem; color: #9ca3af; font-size: 0.85rem;
+    border-top: 1px solid #e5e7eb; margin-top: 2rem;
+  }
+
+  /* Print styles */
+  @media print {
+    body { background: white; font-size: 11pt; }
+    .container { padding: 0; max-width: none; }
+    .header { background: #1e3a5f !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .card { box-shadow: none; border: 1px solid #ddd; break-inside: avoid; }
+    .issue-card { break-inside: avoid; }
+    .badge, .status-badge, .cvss-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .pie, .risk-grade { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Header -->
+  <div class="header">
+    <h1>{{.Config.Title}}</h1>
+    {{if .Config.Description}}<p style="margin-top: 0.5rem; opacity: 0.9;">{{.Config.Description}}</p>{{end}}
+    <div class="meta" style="margin-top: 1rem;">
+      {{if .Config.Author}}<span>Author: {{.Config.Author}}</span>{{end}}
+      {{if .Config.Target}}<span>Target: {{.Config.Target}}</span>{{end}}
+      <span>Date: {{formatTime .ScanDate}}</span>
+    </div>
+  </div>
+
+  <!-- Executive Summary -->
+  <div class="card">
+    <h2>Executive Summary</h2>
+    <div class="summary-grid">
+      <div class="stat-box" style="border-color: #dc2626;">
+        <div class="number" style="color: #dc2626;">{{getCount .Statistics.BySeverity "critical"}}</div>
+        <div class="label">Critical</div>
+      </div>
+      <div class="stat-box" style="border-color: #ea580c;">
+        <div class="number" style="color: #ea580c;">{{getCount .Statistics.BySeverity "high"}}</div>
+        <div class="label">High</div>
+      </div>
+      <div class="stat-box" style="border-color: #d97706;">
+        <div class="number" style="color: #d97706;">{{getCount .Statistics.BySeverity "medium"}}</div>
+        <div class="label">Medium</div>
+      </div>
+      <div class="stat-box" style="border-color: #2563eb;">
+        <div class="number" style="color: #2563eb;">{{getCount .Statistics.BySeverity "low"}}</div>
+        <div class="label">Low</div>
+      </div>
+      <div class="stat-box" style="border-color: #6b7280;">
+        <div class="number" style="color: #6b7280;">{{getCount .Statistics.BySeverity "info"}}</div>
+        <div class="label">Info</div>
+      </div>
+    </div>
+
+    <!-- Risk Metrics -->
+    <div class="risk-metrics">
+      <div class="risk-metric">
+        <div class="risk-grade" style="background: {{riskGradeColor .Statistics.RiskGrade}};">{{.Statistics.RiskGrade}}</div>
+        <div>
+          <div class="metric-label">Risk Grade</div>
+        </div>
+      </div>
+      {{if ne (formatCVSS .Statistics.AverageScore) "N/A"}}
+      <div class="risk-metric">
+        <div class="metric-value" style="color: {{cvssColor .Statistics.AverageScore}};">{{formatCVSS .Statistics.AverageScore}}</div>
+        <div>
+          <div class="metric-label">Avg CVSS</div>
+        </div>
+      </div>
+      {{end}}
+      {{if ne (formatCVSS .Statistics.HighestScore) "N/A"}}
+      <div class="risk-metric">
+        <div class="metric-value" style="color: {{cvssColor .Statistics.HighestScore}};">{{formatCVSS .Statistics.HighestScore}}</div>
+        <div>
+          <div class="metric-label">Highest CVSS</div>
+        </div>
+      </div>
+      {{end}}
+    </div>
+
+    <!-- Pie chart -->
+    {{if gt .Statistics.TotalIssues 0}}
+    <div class="pie-container">
+      <div class="pie" style="background: conic-gradient(
+        #dc2626 0deg {{pieDegrees (getCount .Statistics.BySeverity "critical") .Statistics.TotalIssues}}deg,
+        #ea580c {{pieDegrees (getCount .Statistics.BySeverity "critical") .Statistics.TotalIssues}}deg {{pieDegrees (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) .Statistics.TotalIssues}}deg,
+        #d97706 {{pieDegrees (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) .Statistics.TotalIssues}}deg {{pieDegrees (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) .Statistics.TotalIssues}}deg,
+        #2563eb {{pieDegrees (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) .Statistics.TotalIssues}}deg {{pieDegrees (add (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) (getCount .Statistics.BySeverity "low")) .Statistics.TotalIssues}}deg,
+        #6b7280 {{pieDegrees (add (add (add (getCount .Statistics.BySeverity "critical") (getCount .Statistics.BySeverity "high")) (getCount .Statistics.BySeverity "medium")) (getCount .Statistics.BySeverity "low")) .Statistics.TotalIssues}}deg 360deg
+      );"></div>
+      <ul class="pie-legend">
+        <li><span class="dot" style="background: #dc2626;"></span> Critical ({{getCount .Statistics.BySeverity "critical"}})</li>
+        <li><span class="dot" style="background: #ea580c;"></span> High ({{getCount .Statistics.BySeverity "high"}})</li>
+        <li><span class="dot" style="background: #d97706;"></span> Medium ({{getCount .Statistics.BySeverity "medium"}})</li>
+        <li><span class="dot" style="background: #2563eb;"></span> Low ({{getCount .Statistics.BySeverity "low"}})</li>
+        <li><span class="dot" style="background: #6b7280;"></span> Info ({{getCount .Statistics.BySeverity "info"}})</li>
+      </ul>
+    </div>
+    {{end}}
+
+    <p style="margin-top: 1rem; color: #4b5563;">
+      A total of <strong>{{.Statistics.TotalIssues}}</strong> issue{{if ne .Statistics.TotalIssues 1}}s were{{else}} was{{end}} identified during the security assessment.
+      {{if gt (getCount .Statistics.BySeverity "critical") 0}}
+      <strong style="color: #dc2626;">{{getCount .Statistics.BySeverity "critical"}} critical</strong> issue{{if ne (getCount .Statistics.BySeverity "critical") 1}}s require{{else}} requires{{end}} immediate attention.
+      {{end}}
+    </p>
+  </div>
+
+  <!-- Statistics -->
+  <div class="card">
+    <h2>Statistics</h2>
+
+    <h3>Issues by Severity</h3>
+    <table>
+      <thead><tr><th>Severity</th><th>Count</th><th>Percentage</th></tr></thead>
+      <tbody>
+        {{range severityOrder}}
+        {{if hasIssues .}}
+        <tr>
+          <td><span class="badge badge-{{.}}">{{upper .}}</span></td>
+          <td>{{getCount $.Statistics.BySeverity .}}</td>
+          <td>{{printf "%.1f" (piePercent (getCount $.Statistics.BySeverity .) $.Statistics.TotalIssues)}}%</td>
+        </tr>
+        {{end}}
+        {{end}}
+      </tbody>
+    </table>
+
+    {{if gt (len .Statistics.TopVulnTypes) 0}}
+    <h3>Top Vulnerability Types</h3>
+    <table>
+      <thead><tr><th>Check Name</th><th>Count</th></tr></thead>
+      <tbody>
+        {{range .Statistics.TopVulnTypes}}
+        <tr>
+          <td>{{.CheckName}}</td>
+          <td>{{.Count}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{end}}
+
+    {{if gt (len .Statistics.ByStatus) 0}}
+    <h3>Issues by Status</h3>
+    <table>
+      <thead><tr><th>Status</th><th>Count</th></tr></thead>
+      <tbody>
+        {{range $status, $count := .Statistics.ByStatus}}
+        <tr>
+          <td><span class="status-badge" style="background: {{statusColor $status}}22; color: {{statusColor $status}};">{{$status}}</span></td>
+          <td>{{$count}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </div>
+
+  <!-- Compliance Matrix -->
+  {{if gt (len .ComplianceMatrix) 0}}
+  <div class="card">
+    <h2>Compliance Matrix</h2>
+    <p style="color: #4b5563; margin-bottom: 1rem;">Mapping of identified vulnerabilities to industry standards.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Vulnerability</th>
+          <th>Severity</th>
+          <th>Count</th>
+          <th>OWASP Top 10</th>
+          <th>CWE</th>
+          <th>PCI DSS</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .ComplianceMatrix}}
+        <tr>
+          <td>{{.CheckName}}</td>
+          <td><span class="badge badge-{{.Severity}}">{{upper .Severity}}</span></td>
+          <td>{{.Count}}</td>
+          <td>{{.Entry.OWASP}}</td>
+          <td>{{.Entry.CWE}}</td>
+          <td>{{.Entry.PCIDSS}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+
+  <!-- Issue Details -->
+  <div class="card">
+    <h2>Issue Details</h2>
+
+    {{range severityOrder}}
+    {{if hasIssues .}}
+    <div class="severity-section">
+      <h3 style="background: {{severityBgColor .}}; color: {{severityColor .}};">
+        <span class="badge badge-{{.}}">{{upper .}}</span>
+        {{len (groupedIssues .)}} Issue{{if ne (len (groupedIssues .)) 1}}s{{end}}
+      </h3>
+
+      {{range groupedIssues .}}
+      <div class="issue-card" style="border-left-color: {{severityColor .Severity}};">
+        <div class="issue-header">
+          <div>
+            <span class="issue-title">{{.CheckName}}</span>
+            <span class="issue-id">{{.ID}}</span>
+          </div>
+          <div>
+            <span class="badge badge-{{.Severity}}">{{upper .Severity}}</span>
+            {{if ne (formatCVSS .CVSS) "N/A"}}<span class="cvss-badge" style="background: {{cvssColor .CVSS}};">CVSS {{formatCVSS .CVSS}}</span>{{end}}
+            <span class="status-badge" style="background: {{statusColor (printf "%s" .Status)}}22; color: {{statusColor (printf "%s" .Status)}}; margin-left: 0.3rem;">{{.Status}}</span>
+          </div>
+        </div>
+
+        {{if .Description}}
+        <div class="issue-detail">
+          <span class="label">Description</span>
+          <span class="value">{{.Description}}</span>
+        </div>
+        {{end}}
+
+        <div class="issue-detail">
+          <span class="label">URL</span>
+          <span class="value">{{.URL}}</span>
+        </div>
+
+        {{if .Parameter}}
+        <div class="issue-detail">
+          <span class="label">Parameter</span>
+          <span class="value">{{.Parameter}}</span>
+        </div>
+        {{end}}
+
+        {{if .Confidence}}
+        <div class="issue-detail">
+          <span class="label">Confidence</span>
+          <span class="value">{{.Confidence}}</span>
+        </div>
+        {{end}}
+
+        {{if .Payload}}
+        <div class="issue-detail">
+          <span class="label">Payload</span>
+          <div class="evidence-box">{{.Payload}}</div>
+        </div>
+        {{end}}
+
+        {{if .Evidence}}
+        <div class="issue-detail">
+          <span class="label">Evidence</span>
+          <div class="evidence-box">{{.Evidence}}</div>
+        </div>
+        {{end}}
+
+        {{if and $.Config.IncludeRequests .RequestID}}
+        <div class="issue-detail">
+          <span class="label">Request</span>
+          <div class="request-box">Request ID: {{.RequestID}} | {{.URL}}</div>
+        </div>
+        {{end}}
+
+        {{if .Remediation}}
+        <div class="issue-detail">
+          <span class="label">Remediation</span>
+          <div class="remediation-box">{{.Remediation}}</div>
+        </div>
+        {{end}}
+
+        {{if .CVEs}}
+        <div class="issue-detail">
+          <span class="label">CVEs</span>
+          <span class="value">{{.CVEs}}</span>
+        </div>
+        {{end}}
+
+        {{if .References}}
+        <div class="issue-detail">
+          <span class="label">References</span>
+          <span class="value">{{.References}}</span>
+        </div>
+        {{end}}
+
+        {{if hasCompliance .CheckName}}
+        <div class="compliance-tags">
+          <span class="compliance-tag">{{(lookupCompliance .CheckName).OWASP}}</span>
+          <span class="compliance-tag">{{(lookupCompliance .CheckName).CWE}}</span>
+          <span class="compliance-tag">PCI DSS {{(lookupCompliance .CheckName).PCIDSS}}</span>
+        </div>
+        {{end}}
+
+        {{if .Notes}}
+        <div class="issue-detail">
+          <span class="label">Notes</span>
+          <div class="evidence-box">{{.Notes}}</div>
+        </div>
+        {{end}}
+
+        {{if .Tags}}
+        <div class="issue-detail" style="margin-top: 0.5rem;">
+          {{range .Tags}}
+          <span style="display: inline-block; background: #e0e7ff; color: #3730a3; padding: 0.1rem 0.5rem; border-radius: 4px; font-size: 0.75rem; margin-right: 0.3rem;">{{.}}</span>
+          {{end}}
+        </div>
+        {{end}}
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+    {{end}}
+
+    {{if eq .Statistics.TotalIssues 0}}
+    <p style="text-align: center; padding: 2rem; color: #6b7280;">No issues to display.</p>
+    {{end}}
+  </div>
+
+  <!-- Footer -->
+  <div class="footer">
+    <p>Generated by pry Security Scanner &mdash; {{formatTime .ScanDate}}</p>
+    <p style="margin-top: 0.3rem;">This report is confidential and intended for authorized recipients only.</p>
+  </div>
+
+</div>
+</body>
+</html>

@@ -12,15 +12,16 @@ import (
 )
 
 var reportFlags struct {
-	dbPath   string
-	title    string
-	author   string
-	target   string
-	desc     string
-	output   string
-	format   string
-	status   string
-	severity string
+	dbPath       string
+	title        string
+	author       string
+	target       string
+	desc         string
+	output       string
+	format       string
+	status       string
+	severity     string
+	templatePath string
 }
 
 var reportCmd = &cobra.Command{
@@ -36,7 +37,9 @@ var reportGenerateCmd = &cobra.Command{
 	Example: `  pry report generate --title "Security Assessment" --author "pry" --output report.html
   pry report generate --format json --output report.json
   pry report generate --format csv --output findings.csv
-  pry report generate --title "Q1 Pentest" --target example.com --output report.html`,
+  pry report generate --format pdf --output report.pdf
+  pry report generate --title "Q1 Pentest" --target example.com --output report.html
+  pry report generate --template /path/to/custom.html --output report.html`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if reportFlags.output == "" {
 			return fmt.Errorf("--output is required")
@@ -64,13 +67,14 @@ var reportGenerateCmd = &cobra.Command{
 
 		format := reportFlags.format
 		if format == "" {
-			// Detect from output extension
 			ext := filepath.Ext(reportFlags.output)
 			switch ext {
 			case ".json":
 				format = "json"
 			case ".csv":
 				format = "csv"
+			case ".pdf":
+				format = "pdf"
 			default:
 				format = "html"
 			}
@@ -81,32 +85,63 @@ var reportGenerateCmd = &cobra.Command{
 		switch format {
 		case "html":
 			stats := report.ComputeStats(issues)
+			title := reportFlags.title
+			if title == "" {
+				title = "pry Security Assessment Report"
+			}
 			data := report.ReportData{
 				Config: report.ReportConfig{
-					Title:           reportFlags.title,
+					Title:           title,
 					Author:          reportFlags.author,
 					Target:          reportFlags.target,
 					Description:     reportFlags.desc,
 					IncludeEvidence: true,
+					IncludeRequests: true,
+					TemplatePath:    reportFlags.templatePath,
 				},
 				Issues:     issues,
 				ScanDate:   time.Now().UTC(),
 				Statistics: stats,
 			}
-			if data.Config.Title == "" {
-				data.Config.Title = "pry Security Assessment Report"
-			}
-
 			output, err = report.GenerateHTML(data)
 			if err != nil {
 				return fmt.Errorf("generate HTML: %w", err)
 			}
 
-		case "json":
+		case "pdf":
 			stats := report.ComputeStats(issues)
+			title := reportFlags.title
+			if title == "" {
+				title = "pry Security Assessment Report"
+			}
 			data := report.ReportData{
 				Config: report.ReportConfig{
-					Title:  reportFlags.title,
+					Title:           title,
+					Author:          reportFlags.author,
+					Target:          reportFlags.target,
+					Description:     reportFlags.desc,
+					IncludeEvidence: true,
+					IncludeRequests: true,
+					TemplatePath:    reportFlags.templatePath,
+				},
+				Issues:     issues,
+				ScanDate:   time.Now().UTC(),
+				Statistics: stats,
+			}
+			output, err = report.GeneratePDF(data)
+			if err != nil {
+				return fmt.Errorf("generate PDF: %w", err)
+			}
+
+		case "json":
+			stats := report.ComputeStats(issues)
+			title := reportFlags.title
+			if title == "" {
+				title = "pry Security Assessment Report"
+			}
+			data := report.ReportData{
+				Config: report.ReportConfig{
+					Title:  title,
 					Author: reportFlags.author,
 					Target: reportFlags.target,
 				},
@@ -114,10 +149,6 @@ var reportGenerateCmd = &cobra.Command{
 				ScanDate:   time.Now().UTC(),
 				Statistics: stats,
 			}
-			if data.Config.Title == "" {
-				data.Config.Title = "pry Security Assessment Report"
-			}
-
 			output, err = report.GenerateJSON(data)
 			if err != nil {
 				return fmt.Errorf("generate JSON: %w", err)
@@ -130,7 +161,7 @@ var reportGenerateCmd = &cobra.Command{
 			}
 
 		default:
-			return fmt.Errorf("unsupported format: %s (use html, json, or csv)", format)
+			return fmt.Errorf("unsupported format: %s (use html, json, csv, or pdf)", format)
 		}
 
 		if err := os.WriteFile(reportFlags.output, output, 0644); err != nil {
@@ -155,6 +186,7 @@ func init() {
 	reportGenerateCmd.Flags().StringVar(&reportFlags.format, "format", "", "Output format: html, json, csv (auto-detected from extension)")
 	reportGenerateCmd.Flags().StringVar(&reportFlags.status, "status", "", "Filter issues by status")
 	reportGenerateCmd.Flags().StringVar(&reportFlags.severity, "severity", "", "Filter issues by severity")
+	reportGenerateCmd.Flags().StringVar(&reportFlags.templatePath, "template", "", "Custom HTML template path (overrides built-in template)")
 
 	reportCmd.AddCommand(reportGenerateCmd)
 	rootCmd.AddCommand(reportCmd)

@@ -7,16 +7,21 @@ import (
 
 // Type aliases — identical to the internal types.
 type (
-	ReportConfig  = internal.ReportConfig
-	ReportData    = internal.ReportData
-	ReportStats   = internal.ReportStats
-	VulnTypeCount = internal.VulnTypeCount
+	ReportConfig        = internal.ReportConfig
+	ReportData          = internal.ReportData
+	ReportStats         = internal.ReportStats
+	VulnTypeCount       = internal.VulnTypeCount
+	ComplianceEntry     = internal.ComplianceEntry
+	ComplianceMatrixRow = internal.ComplianceMatrixRow
 )
 
 // Functions.
 var (
-	GenerateHTML = internal.GenerateHTML
-	GenerateJSON = internal.GenerateJSON
-	GenerateCSV  = internal.GenerateCSV
-	ComputeStats = internal.ComputeStats
+	GenerateHTML          = internal.GenerateHTML
+	GenerateJSON          = internal.GenerateJSON
+	GenerateCSV           = internal.GenerateCSV
+	GeneratePDF           = internal.GeneratePDF
+	ComputeStats          = internal.ComputeStats
+	LookupCompliance      = internal.LookupCompliance
+	BuildComplianceMatrix = internal.BuildComplianceMatrix
 )

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,21 +32,60 @@ const (
 
 // Issue represents a tracked vulnerability finding with workflow metadata.
 type Issue struct {
-	ID          string      `json:"id"`
-	CheckName   string      `json:"check_name"`
-	Severity    string      `json:"severity"`
-	Confidence  string      `json:"confidence"`
-	URL         string      `json:"url"`
-	Parameter   string      `json:"parameter,omitempty"`
-	Payload     string      `json:"payload,omitempty"`
-	Evidence    string      `json:"evidence,omitempty"`
-	Description string      `json:"description"`
-	Status      IssueStatus `json:"status"`
-	Notes       string      `json:"notes,omitempty"`
-	Tags        []string    `json:"tags,omitempty"`
-	CreatedAt   time.Time   `json:"created_at"`
-	UpdatedAt   time.Time   `json:"updated_at"`
-	RequestID   string      `json:"request_id,omitempty"`
+	ID           string      `json:"id"`
+	CheckName    string      `json:"check_name"`
+	Severity     string      `json:"severity"`
+	Confidence   string      `json:"confidence"`
+	URL          string      `json:"url"`
+	Parameter    string      `json:"parameter,omitempty"`
+	Payload      string      `json:"payload,omitempty"`
+	Evidence     string      `json:"evidence,omitempty"`
+	Description  string      `json:"description"`
+	CVSS         float64     `json:"cvss,omitempty"`
+	Remediation  string      `json:"remediation,omitempty"`
+	PoC          string      `json:"poc,omitempty"`
+	ExploitSteps string      `json:"exploit_steps,omitempty"`
+	CVEs         string      `json:"cves,omitempty"`
+	References   string      `json:"references,omitempty"`
+	Status       IssueStatus `json:"status"`
+	Notes        string      `json:"notes,omitempty"`
+	Tags         []string    `json:"tags,omitempty"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+	RequestID    string      `json:"request_id,omitempty"`
+}
+
+// AuditLogEntry represents a single entry in the issue audit log.
+type AuditLogEntry struct {
+	ID        int64     `json:"id"`
+	IssueID   string    `json:"issue_id"`
+	Timestamp time.Time `json:"timestamp"`
+	Action    string    `json:"action"`
+	OldValue  string    `json:"old_value,omitempty"`
+	NewValue  string    `json:"new_value,omitempty"`
+}
+
+// validTransitions defines the allowed status transitions (state machine).
+var validTransitions = map[IssueStatus][]IssueStatus{
+	StatusNew:       {StatusConfirmed, StatusFalsePositive},
+	StatusConfirmed: {StatusFixed, StatusAccepted, StatusFalsePositive},
+	StatusFixed:     {StatusRetest},
+	StatusAccepted:  {StatusRetest},
+	StatusRetest:    {StatusNew, StatusConfirmed},
+}
+
+// ValidTransition returns true if transitioning from oldStatus to newStatus is allowed.
+func ValidTransition(oldStatus, newStatus IssueStatus) bool {
+	allowed, ok := validTransitions[oldStatus]
+	if !ok {
+		return false
+	}
+	for _, s := range allowed {
+		if s == newStatus {
+			return true
+		}
+	}
+	return false
 }
 
 // IssueFilter defines criteria for listing issues.
@@ -60,25 +100,32 @@ type IssueFilter struct {
 
 // Tracker manages issues persisted in a SQLite database.
 type Tracker struct {
-	db *sql.DB
+	db     *sql.DB
+	hasFTS bool // true when FTS5 virtual table was created successfully
 }
 
 const trackerSchema = `
 CREATE TABLE IF NOT EXISTS issues (
-	id          TEXT PRIMARY KEY,
-	check_name  TEXT NOT NULL,
-	severity    TEXT NOT NULL,
-	confidence  TEXT NOT NULL DEFAULT 'firm',
-	url         TEXT NOT NULL,
-	parameter   TEXT DEFAULT '',
-	payload     TEXT DEFAULT '',
-	evidence    TEXT DEFAULT '',
-	description TEXT DEFAULT '',
-	status      TEXT NOT NULL DEFAULT 'new',
-	notes       TEXT DEFAULT '',
-	created_at  TEXT NOT NULL,
-	updated_at  TEXT NOT NULL,
-	request_id  TEXT DEFAULT ''
+	id            TEXT PRIMARY KEY,
+	check_name    TEXT NOT NULL,
+	severity      TEXT NOT NULL,
+	confidence    TEXT NOT NULL DEFAULT 'firm',
+	url           TEXT NOT NULL,
+	parameter     TEXT DEFAULT '',
+	payload       TEXT DEFAULT '',
+	evidence      TEXT DEFAULT '',
+	description   TEXT DEFAULT '',
+	cvss          REAL DEFAULT 0,
+	remediation   TEXT DEFAULT '',
+	poc           TEXT DEFAULT '',
+	exploit_steps TEXT DEFAULT '',
+	cves          TEXT DEFAULT '',
+	references_   TEXT DEFAULT '',
+	status        TEXT NOT NULL DEFAULT 'new',
+	notes         TEXT DEFAULT '',
+	created_at    TEXT NOT NULL,
+	updated_at    TEXT NOT NULL,
+	request_id    TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS issue_tags (
@@ -88,10 +135,38 @@ CREATE TABLE IF NOT EXISTS issue_tags (
 	FOREIGN KEY (issue_id) REFERENCES issues(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS issue_audit_log (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	issue_id  TEXT NOT NULL,
+	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+	action    TEXT NOT NULL,
+	old_value TEXT DEFAULT '',
+	new_value TEXT DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_issues_status ON issues(status);
 CREATE INDEX IF NOT EXISTS idx_issues_severity ON issues(severity);
 CREATE INDEX IF NOT EXISTS idx_issues_check_name ON issues(check_name);
 CREATE INDEX IF NOT EXISTS idx_issue_tags_tag ON issue_tags(tag);
+CREATE INDEX IF NOT EXISTS idx_audit_log_issue_id ON issue_audit_log(issue_id);
+`
+
+// migrateSchema adds columns that may not exist in older databases.
+const migrateSchema = `
+ALTER TABLE issues ADD COLUMN cvss REAL DEFAULT 0;
+ALTER TABLE issues ADD COLUMN remediation TEXT DEFAULT '';
+ALTER TABLE issues ADD COLUMN poc TEXT DEFAULT '';
+ALTER TABLE issues ADD COLUMN exploit_steps TEXT DEFAULT '';
+ALTER TABLE issues ADD COLUMN cves TEXT DEFAULT '';
+ALTER TABLE issues ADD COLUMN references_ TEXT DEFAULT '';
+`
+
+// ftsSchema creates the FTS5 virtual table for full-text search.
+const ftsSchema = `
+CREATE VIRTUAL TABLE IF NOT EXISTS issues_fts USING fts5(
+	title, description, evidence, remediation, notes,
+	content=issues, content_rowid=rowid
+);
 `
 
 // OpenTracker opens or creates a tracker database at the given path.
@@ -125,7 +200,24 @@ func OpenTracker(dbPath string) (*Tracker, error) {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 
-	return &Tracker{db: db}, nil
+	// Backward-compatible migration: add new columns for existing databases.
+	// Each ALTER TABLE runs independently; "duplicate column" errors from
+	// already-migrated DBs are silently ignored.
+	for _, stmt := range strings.Split(migrateSchema, ";") {
+		stmt = strings.TrimSpace(stmt)
+		if stmt == "" {
+			continue
+		}
+		db.Exec(stmt) //nolint:errcheck
+	}
+
+	// FTS5 virtual table (best-effort; not all SQLite builds include FTS5).
+	hasFTS := false
+	if _, ftsErr := db.Exec(ftsSchema); ftsErr == nil {
+		hasFTS = true
+	}
+
+	return &Tracker{db: db, hasFTS: hasFTS}, nil
 }
 
 // Close closes the tracker database connection.
@@ -137,15 +229,20 @@ func (t *Tracker) Close() error {
 }
 
 // generateID creates a deterministic issue ID from key fields for deduplication.
-func generateID(checkName, url, parameter string) string {
+// Evidence is included in the hash to reduce collisions when the same check
+// fires on the same URL+parameter with different evidence.
+func generateID(checkName, url, parameter, evidence string) string {
 	h := sha256.New()
 	h.Write([]byte(checkName))
 	h.Write([]byte(url))
 	h.Write([]byte(parameter))
+	h.Write([]byte(evidence))
 	return "ISS-" + hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-// ImportFromScanner bulk-imports scanner findings, deduplicating by URL+check+param.
+// ImportFromScanner bulk-imports scanner findings, deduplicating by
+// URL+check+param+evidence. On ID collision the evidence is appended so
+// no data is silently dropped.
 // Returns the number of new issues imported.
 func (t *Tracker) ImportFromScanner(findings []scanner.Finding) (int, error) {
 	tx, err := t.db.Begin()
@@ -157,19 +254,44 @@ func (t *Tracker) ImportFromScanner(findings []scanner.Finding) (int, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	imported := 0
 
-	stmt, err := tx.Prepare(`
-		INSERT OR IGNORE INTO issues
-			(id, check_name, severity, confidence, url, parameter, payload, evidence, description, status, notes, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`)
+	insertStmt, err := tx.Prepare(`
+		INSERT INTO issues
+			(id, check_name, severity, confidence, url, parameter, payload, evidence,
+			 description, cvss, remediation, poc, exploit_steps, cves, references_,
+			 status, notes, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			evidence = evidence || char(10) || excluded.evidence,
+			updated_at = excluded.updated_at`)
 	if err != nil {
-		return 0, fmt.Errorf("prepare statement: %w", err)
+		return 0, fmt.Errorf("prepare insert: %w", err)
 	}
-	defer stmt.Close()
+	defer insertStmt.Close()
+
+	// Pre-check existence so we can distinguish new inserts from conflict updates,
+	// since ON CONFLICT DO UPDATE reports RowsAffected=1 for both cases.
+	existsStmt, err := tx.Prepare("SELECT 1 FROM issues WHERE id = ?")
+	if err != nil {
+		return 0, fmt.Errorf("prepare exists: %w", err)
+	}
+	defer existsStmt.Close()
 
 	for _, f := range findings {
-		id := generateID(f.CheckName, f.URL, f.Parameter)
-		confidence := "firm"
-		result, err := stmt.Exec(
+		id := generateID(f.CheckName, f.URL, f.Parameter, f.Evidence)
+
+		var dummy int
+		isNew := existsStmt.QueryRow(id).Scan(&dummy) == sql.ErrNoRows
+
+		confidence := string(f.Confidence)
+		if confidence == "" {
+			confidence = "firm"
+		}
+
+		exploitStepsJSON, _ := json.Marshal(f.ExploitSteps)
+		cvesJSON, _ := json.Marshal(f.CVEs)
+		refsJSON, _ := json.Marshal(f.References)
+
+		_, execErr := insertStmt.Exec(
 			id,
 			f.CheckName,
 			string(f.Severity),
@@ -179,15 +301,20 @@ func (t *Tracker) ImportFromScanner(findings []scanner.Finding) (int, error) {
 			f.Payload,
 			f.Evidence,
 			f.Description,
+			f.CVSS,
+			f.Remediation,
+			f.PoC,
+			string(exploitStepsJSON),
+			string(cvesJSON),
+			string(refsJSON),
 			string(StatusNew),
 			now,
 			now,
 		)
-		if err != nil {
-			return imported, fmt.Errorf("insert finding %s: %w", f.CheckName, err)
+		if execErr != nil {
+			return imported, fmt.Errorf("insert finding %s: %w", f.CheckName, execErr)
 		}
-		affected, raErr := result.RowsAffected()
-		if raErr == nil && affected > 0 {
+		if isNew {
 			imported++
 		}
 	}
@@ -202,7 +329,7 @@ func (t *Tracker) ImportFromScanner(findings []scanner.Finding) (int, error) {
 func (t *Tracker) CreateIssue(issue Issue) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if issue.ID == "" {
-		issue.ID = generateID(issue.CheckName, issue.URL, issue.Parameter)
+		issue.ID = generateID(issue.CheckName, issue.URL, issue.Parameter, issue.Evidence)
 	}
 	if issue.Status == "" {
 		issue.Status = StatusNew
@@ -216,8 +343,10 @@ func (t *Tracker) CreateIssue(issue Issue) error {
 
 	_, err = tx.Exec(`
 		INSERT INTO issues
-			(id, check_name, severity, confidence, url, parameter, payload, evidence, description, status, notes, created_at, updated_at, request_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, check_name, severity, confidence, url, parameter, payload, evidence,
+			 description, cvss, remediation, poc, exploit_steps, cves, references_,
+			 status, notes, created_at, updated_at, request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		issue.ID,
 		issue.CheckName,
 		issue.Severity,
@@ -227,6 +356,12 @@ func (t *Tracker) CreateIssue(issue Issue) error {
 		issue.Payload,
 		issue.Evidence,
 		issue.Description,
+		issue.CVSS,
+		issue.Remediation,
+		issue.PoC,
+		issue.ExploitSteps,
+		issue.CVEs,
+		issue.References,
 		string(issue.Status),
 		issue.Notes,
 		now,
@@ -260,7 +395,8 @@ func (t *Tracker) GetIssue(id string) (*Issue, error) {
 
 	err := t.db.QueryRow(`
 		SELECT id, check_name, severity, confidence, url, parameter, payload, evidence,
-		       description, status, notes, created_at, updated_at, request_id
+		       description, cvss, remediation, poc, exploit_steps, cves, references_,
+		       status, notes, created_at, updated_at, request_id
 		FROM issues WHERE id = ?`, id).Scan(
 		&issue.ID,
 		&issue.CheckName,
@@ -271,6 +407,12 @@ func (t *Tracker) GetIssue(id string) (*Issue, error) {
 		&issue.Payload,
 		&issue.Evidence,
 		&issue.Description,
+		&issue.CVSS,
+		&issue.Remediation,
+		&issue.PoC,
+		&issue.ExploitSteps,
+		&issue.CVEs,
+		&issue.References,
 		&issue.Status,
 		&issue.Notes,
 		&createdStr,
@@ -301,7 +443,22 @@ func (t *Tracker) GetIssue(id string) (*Issue, error) {
 }
 
 // UpdateStatus changes the status of an issue and optionally appends a note.
+// The transition is validated against the state machine; invalid transitions
+// return an error.
 func (t *Tracker) UpdateStatus(id string, status IssueStatus, notes string) error {
+	// Look up the current status for transition validation.
+	var currentStatus IssueStatus
+	if err := t.db.QueryRow("SELECT status FROM issues WHERE id = ?", id).Scan(&currentStatus); err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("issue %q not found", id)
+		}
+		return fmt.Errorf("get current status: %w", err)
+	}
+
+	if !ValidTransition(currentStatus, status) {
+		return fmt.Errorf("invalid status transition from %q to %q", currentStatus, status)
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
 	var query string
@@ -326,6 +483,10 @@ func (t *Tracker) UpdateStatus(id string, status IssueStatus, notes string) erro
 	if affected == 0 {
 		return fmt.Errorf("issue %q not found", id)
 	}
+
+	// Audit log: record the status change.
+	t.writeAuditLog(id, "status_change", string(currentStatus), string(status))
+
 	return nil
 }
 
@@ -350,6 +511,10 @@ func (t *Tracker) AddNote(id string, note string) error {
 	if affected == 0 {
 		return fmt.Errorf("issue %q not found", id)
 	}
+
+	// Audit log: record the note addition.
+	t.writeAuditLog(id, "note_added", "", note)
+
 	return nil
 }
 
@@ -456,7 +621,8 @@ func (t *Tracker) ListIssues(filter IssueFilter, limit, offset int) ([]Issue, er
 
 	query := fmt.Sprintf(`
 		SELECT i.id, i.check_name, i.severity, i.confidence, i.url, i.parameter,
-		       i.payload, i.evidence, i.description, i.status, i.notes,
+		       i.payload, i.evidence, i.description, i.cvss, i.remediation, i.poc,
+		       i.exploit_steps, i.cves, i.references_, i.status, i.notes,
 		       i.created_at, i.updated_at, i.request_id
 		FROM issues i
 		%s
@@ -530,6 +696,7 @@ func (t *Tracker) MarkFalsePositive(id string, reason string) error {
 }
 
 // BulkUpdateStatus updates the status of multiple issues at once.
+// Note: this bypasses transition validation for bulk operations.
 func (t *Tracker) BulkUpdateStatus(ids []string, status IssueStatus) error {
 	if len(ids) == 0 {
 		return nil
@@ -573,17 +740,51 @@ func (t *Tracker) DeleteIssue(id string) error {
 	return nil
 }
 
-// Search performs full-text search across URL, description, and notes fields.
+// Search performs full-text search. It tries FTS5 MATCH first and falls back
+// to LIKE queries when FTS5 is unavailable.
 func (t *Tracker) Search(query string) ([]Issue, error) {
+	if t.hasFTS {
+		results, err := t.searchFTS(query)
+		if err == nil && len(results) > 0 {
+			return results, nil
+		}
+		// FTS5 returned no results or failed; fall through to LIKE.
+	}
+	return t.searchLIKE(query)
+}
+
+// searchFTS uses the FTS5 virtual table for full-text search.
+func (t *Tracker) searchFTS(query string) ([]Issue, error) {
+	rows, err := t.db.Query(`
+		SELECT i.id, i.check_name, i.severity, i.confidence, i.url, i.parameter,
+		       i.payload, i.evidence, i.description, i.cvss, i.remediation, i.poc,
+		       i.exploit_steps, i.cves, i.references_, i.status, i.notes,
+		       i.created_at, i.updated_at, i.request_id
+		FROM issues i
+		JOIN issues_fts f ON f.rowid = i.rowid
+		WHERE issues_fts MATCH ?
+		ORDER BY rank
+		LIMIT 200`, query)
+	if err != nil {
+		return nil, fmt.Errorf("fts search: %w", err)
+	}
+	defer rows.Close()
+	return t.scanIssueRows(rows)
+}
+
+// searchLIKE is the LIKE-based fallback for full-text search.
+func (t *Tracker) searchLIKE(query string) ([]Issue, error) {
 	pattern := "%" + query + "%"
 	rows, err := t.db.Query(`
 		SELECT i.id, i.check_name, i.severity, i.confidence, i.url, i.parameter,
-		       i.payload, i.evidence, i.description, i.status, i.notes,
+		       i.payload, i.evidence, i.description, i.cvss, i.remediation, i.poc,
+		       i.exploit_steps, i.cves, i.references_, i.status, i.notes,
 		       i.created_at, i.updated_at, i.request_id
 		FROM issues i
-		WHERE i.url LIKE ? OR i.description LIKE ? OR i.notes LIKE ? OR i.check_name LIKE ?
+		WHERE i.url LIKE ? OR i.description LIKE ? OR i.notes LIKE ?
+		      OR i.check_name LIKE ? OR i.remediation LIKE ?
 		ORDER BY i.created_at DESC
-		LIMIT 200`, pattern, pattern, pattern, pattern)
+		LIMIT 200`, pattern, pattern, pattern, pattern, pattern)
 	if err != nil {
 		return nil, fmt.Errorf("search issues: %w", err)
 	}
@@ -592,8 +793,40 @@ func (t *Tracker) Search(query string) ([]Issue, error) {
 	return t.scanIssueRows(rows)
 }
 
-// Clear removes all issues and tags from the tracker database.
+// GetAuditLog retrieves the audit log entries for a given issue, newest first.
+func (t *Tracker) GetAuditLog(issueID string) ([]AuditLogEntry, error) {
+	rows, err := t.db.Query(`
+		SELECT id, issue_id, timestamp, action, old_value, new_value
+		FROM issue_audit_log
+		WHERE issue_id = ?
+		ORDER BY timestamp DESC`, issueID)
+	if err != nil {
+		return nil, fmt.Errorf("get audit log: %w", err)
+	}
+	defer rows.Close()
+
+	var entries []AuditLogEntry
+	for rows.Next() {
+		var e AuditLogEntry
+		var tsStr string
+		if err := rows.Scan(&e.ID, &e.IssueID, &tsStr, &e.Action, &e.OldValue, &e.NewValue); err != nil {
+			return nil, fmt.Errorf("scan audit entry: %w", err)
+		}
+		if ts, err := time.Parse("2006-01-02 15:04:05", tsStr); err == nil {
+			e.Timestamp = ts
+		} else if ts, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
+			e.Timestamp = ts
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
+// Clear removes all issues, tags, and audit log entries from the tracker database.
 func (t *Tracker) Clear() error {
+	if _, err := t.db.Exec("DELETE FROM issue_audit_log"); err != nil {
+		return fmt.Errorf("clear audit log: %w", err)
+	}
 	if _, err := t.db.Exec("DELETE FROM issue_tags"); err != nil {
 		return fmt.Errorf("clear tags: %w", err)
 	}
@@ -604,6 +837,15 @@ func (t *Tracker) Clear() error {
 }
 
 // --- internal helpers ---
+
+// writeAuditLog inserts an entry into the audit log. Errors are silently
+// ignored so that audit logging never breaks the primary operation.
+func (t *Tracker) writeAuditLog(issueID, action, oldValue, newValue string) {
+	t.db.Exec( //nolint:errcheck
+		"INSERT INTO issue_audit_log (issue_id, action, old_value, new_value) VALUES (?, ?, ?, ?)",
+		issueID, action, oldValue, newValue,
+	)
+}
 
 func (t *Tracker) getTags(issueID string) ([]string, error) {
 	rows, err := t.db.Query("SELECT tag FROM issue_tags WHERE issue_id = ? ORDER BY tag", issueID)
@@ -639,6 +881,12 @@ func (t *Tracker) scanIssueRows(rows *sql.Rows) ([]Issue, error) {
 			&issue.Payload,
 			&issue.Evidence,
 			&issue.Description,
+			&issue.CVSS,
+			&issue.Remediation,
+			&issue.PoC,
+			&issue.ExploitSteps,
+			&issue.CVEs,
+			&issue.References,
 			&issue.Status,
 			&issue.Notes,
 			&createdStr,

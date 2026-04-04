@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -88,9 +89,12 @@ type Finding struct {
 	Description string `json:"description"`
 	Remediation string `json:"remediation,omitempty"`
 	Source      string `json:"source"`
+	RawRequest  string `json:"raw_request,omitempty"`
+	RawResponse string `json:"raw_response,omitempty"`
 }
 
 // ParseBurpXML parses Burp Suite XML export content.
+// Preserves request/response data from RequestResponse elements (6.15).
 func ParseBurpXML(data []byte) ([]Finding, error) {
 	var issues Issues
 	if err := xml.Unmarshal(data, &issues); err != nil {
@@ -109,7 +113,7 @@ func ParseBurpXML(data []byte) ([]Finding, error) {
 		if host == "" {
 			host = "unknown"
 		}
-		findings = append(findings, Finding{
+		f := Finding{
 			ID:          issue.SerialNumber,
 			Name:        issue.Name,
 			Host:        host,
@@ -119,7 +123,13 @@ func ParseBurpXML(data []byte) ([]Finding, error) {
 			Description: issue.IssueDetail,
 			Remediation: issue.RemediationDetail,
 			Source:      "burp-xml",
-		})
+		}
+		// Preserve first request/response pair if present
+		if len(issue.RequestResponse) > 0 {
+			f.RawRequest = issue.RequestResponse[0].Request.Value
+			f.RawResponse = issue.RequestResponse[0].Response.Value
+		}
+		findings = append(findings, f)
 	}
 
 	return findings, nil
@@ -161,6 +171,7 @@ type ZAPReport struct {
 }
 
 // ParseZAPXML parses a ZAP XML report.
+// Maps alert.URI to Finding.Host and Finding.Path (6.16).
 func ParseZAPXML(data []byte) ([]Finding, error) {
 	var report ZAPReport
 	if err := xml.Unmarshal(data, &report); err != nil {
@@ -177,10 +188,25 @@ func ParseZAPXML(data []byte) ([]Finding, error) {
 					sev = normalizeSeverity(parts[0])
 				}
 			}
+			host := site.Host
+			path := ""
+			// Extract host and path from alert URI if available
+			if alert.URI != "" {
+				if u, err := url.Parse(alert.URI); err == nil {
+					path = u.Path
+					if u.RawQuery != "" {
+						path += "?" + u.RawQuery
+					}
+					if host == "" {
+						host = u.Host
+					}
+				}
+			}
 			findings = append(findings, Finding{
 				ID:          "ZAP-" + alert.PluginID,
 				Name:        alert.Name,
-				Host:        site.Host,
+				Host:        host,
+				Path:        path,
 				Severity:    sev,
 				Confidence:  alert.Confidence,
 				Description: alert.Desc,
@@ -247,18 +273,25 @@ func ParseZAPJSON(data []byte) ([]Finding, error) {
 	return findings, nil
 }
 
+// SARIFRule represents a SARIF rule with metadata.
+type SARIFRule struct {
+	ID               string `json:"id"`
+	ShortDescription struct {
+		Text string `json:"text"`
+	} `json:"shortDescription"`
+	FullDescription struct {
+		Text string `json:"text"`
+	} `json:"fullDescription,omitempty"`
+	Properties map[string]interface{} `json:"properties,omitempty"`
+}
+
 // SARIFRun represents a SARIF run element.
 type SARIFRun struct {
 	Tool struct {
 		Driver struct {
-			Name           string `json:"name"`
-			InformationURI string `json:"informationUri,omitempty"`
-			Rules          []struct {
-				ID               string `json:"id"`
-				ShortDescription struct {
-					Text string `json:"text"`
-				} `json:"shortDescription"`
-			} `json:"rules"`
+			Name           string      `json:"name"`
+			InformationURI string      `json:"informationUri,omitempty"`
+			Rules          []SARIFRule `json:"rules"`
 		} `json:"driver"`
 	} `json:"tool"`
 	Results []SARIFResult `json:"results"`
@@ -280,7 +313,8 @@ type SARIFResult struct {
 	Message struct {
 		Text string `json:"text"`
 	} `json:"message"`
-	Locations []SARIFLocation `json:"locations,omitempty"`
+	Locations  []SARIFLocation        `json:"locations,omitempty"`
+	Properties map[string]interface{} `json:"properties,omitempty"`
 }
 
 // SARIFReport is the root of a SARIF file.
@@ -291,6 +325,8 @@ type SARIFReport struct {
 }
 
 // ParseSARIF parses a SARIF report.
+// Extracts locations, rule metadata (shortDescription/fullDescription),
+// and properties for remediation/references (6.13).
 func ParseSARIF(data []byte) ([]Finding, error) {
 	var report SARIFReport
 	if err := json.Unmarshal(data, &report); err != nil {
@@ -299,15 +335,70 @@ func ParseSARIF(data []byte) ([]Finding, error) {
 
 	var findings []Finding
 	for _, run := range report.Runs {
+		// Build rule index for description/properties lookup
+		ruleMap := make(map[string]SARIFRule, len(run.Tool.Driver.Rules))
+		for _, rule := range run.Tool.Driver.Rules {
+			ruleMap[rule.ID] = rule
+		}
+
 		for _, result := range run.Results {
 			sev := normalizeSeverity(result.Level)
-			findings = append(findings, Finding{
+			description := result.Message.Text
+
+			// Fall back to rule shortDescription or fullDescription if message is empty
+			if description == "" {
+				if rule, ok := ruleMap[result.RuleID]; ok {
+					description = rule.ShortDescription.Text
+					if description == "" {
+						description = rule.FullDescription.Text
+					}
+				}
+			}
+
+			f := Finding{
 				ID:          result.RuleID,
 				Name:        result.RuleID,
 				Severity:    sev,
-				Description: result.Message.Text,
+				Description: description,
 				Source:      "sarif",
-			})
+			}
+
+			// Extract host and path from first location URI
+			if len(result.Locations) > 0 {
+				uri := result.Locations[0].PhysicalLocation.ArtifactLocation.URI
+				if uri != "" {
+					if u, err := url.Parse(uri); err == nil && u.Host != "" {
+						f.Host = u.Scheme + "://" + u.Host
+						f.Path = u.Path
+						if u.RawQuery != "" {
+							f.Path += "?" + u.RawQuery
+						}
+					} else {
+						// Non-URL URI (e.g. file path) -- store as path
+						f.Path = uri
+					}
+				}
+			}
+
+			// Extract remediation from result properties or rule properties
+			if result.Properties != nil {
+				if rem, ok := result.Properties["remediation"]; ok {
+					if s, ok := rem.(string); ok {
+						f.Remediation = s
+					}
+				}
+			}
+			if f.Remediation == "" {
+				if rule, ok := ruleMap[result.RuleID]; ok && rule.Properties != nil {
+					if rem, ok := rule.Properties["remediation"]; ok {
+						if s, ok := rem.(string); ok {
+							f.Remediation = s
+						}
+					}
+				}
+			}
+
+			findings = append(findings, f)
 		}
 	}
 	return findings, nil
@@ -371,6 +462,60 @@ func ExportFindingsSARIF(findings []Finding) ([]byte, error) {
 	return json.MarshalIndent(report, "", "  ")
 }
 
+// ExportFindingsBurpXML exports findings as Burp-compatible XML (6.14).
+func ExportFindingsBurpXML(findings []Finding) ([]byte, error) {
+	type xmlIssue struct {
+		XMLName               xml.Name `xml:"issue"`
+		SerialNumber          int      `xml:"serialNumber"`
+		Type                  string   `xml:"type"`
+		Name                  string   `xml:"name"`
+		Host                  string   `xml:"host"`
+		Path                  string   `xml:"path"`
+		Severity              string   `xml:"severity"`
+		Confidence            string   `xml:"confidence"`
+		IssueBackground       string   `xml:"issueBackground"`
+		RemediationBackground string   `xml:"remediationBackground"`
+	}
+	type xmlIssues struct {
+		XMLName xml.Name   `xml:"issues"`
+		Issues  []xmlIssue `xml:"issue"`
+	}
+
+	out := xmlIssues{}
+	for i, f := range findings {
+		severity := titleCase(f.Severity)
+		out.Issues = append(out.Issues, xmlIssue{
+			SerialNumber:          i + 1,
+			Type:                  f.ID,
+			Name:                  f.Name,
+			Host:                  f.Host,
+			Path:                  f.Path,
+			Severity:              severity,
+			Confidence:            f.Confidence,
+			IssueBackground:       f.Description,
+			RemediationBackground: f.Remediation,
+		})
+	}
+
+	data, err := xml.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal Burp XML: %w", err)
+	}
+	return append([]byte(xml.Header), data...), nil
+}
+
+// titleCase uppercases the first byte of s (ASCII-safe replacement for
+// the deprecated strings.Title).
+func titleCase(s string) string {
+	if s == "" {
+		return s
+	}
+	if s[0] >= 'a' && s[0] <= 'z' {
+		return string(s[0]-32) + s[1:]
+	}
+	return s
+}
+
 func normalizeSeverity(s string) string {
 	lower := strings.ToLower(strings.TrimSpace(s))
 	switch {
@@ -388,4 +533,3 @@ func normalizeSeverity(s string) string {
 		return lower
 	}
 }
-
