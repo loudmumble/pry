@@ -5,11 +5,15 @@ package crawler
 import (
 	"bufio"
 	"context"
+	"encoding/xml"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +35,17 @@ type CrawlConfig struct {
 	FollowRedirects  bool              // follow HTTP redirects
 	MaxRedirects     int               // max redirect hops
 	Headers          map[string]string // custom headers per request
+
+	// Session management (7.4)
+	Cookies   []*http.Cookie   // initial cookies to set
+	CookieJar http.CookieJar  // cookie jar for session persistence
+
+	// Rate limiting (7.5)
+	RequestDelay        time.Duration // fixed delay between requests per worker
+	MaxRequestsPerSecond float64      // max requests/sec (0 = unlimited)
+
+	// Form submission (7.1)
+	SubmitForms bool // populate and submit discovered forms
 }
 
 // CrawlResult holds data extracted from a single crawled page.
@@ -76,6 +91,9 @@ type queueItem struct {
 	depth int
 }
 
+// maxVisitedSize is the upper bound on the visited set (7.8).
+const maxVisitedSize = 1_000_000
+
 // Crawler is the web spider engine.
 type Crawler struct {
 	config      CrawlConfig
@@ -84,6 +102,7 @@ type Crawler struct {
 	excludes    []*regexp.Regexp
 	visited     map[string]bool
 	visitedMu   sync.Mutex
+	visitedFull bool // true once visited map hit maxVisitedSize
 	graph       *CrawlGraph
 	graphMu     sync.Mutex
 	queue       chan queueItem
@@ -94,6 +113,11 @@ type Crawler struct {
 	cancelMu    sync.Mutex
 	robotsCache map[string]*robotsData
 	robotsMu    sync.Mutex
+
+	// Rate limiting (7.5)
+	rateTicker *time.Ticker
+	currentDelay   time.Duration
+	currentDelayMu sync.Mutex
 }
 
 // robotsData caches parsed robots.txt rules for a host.
@@ -118,9 +142,10 @@ func New(config CrawlConfig) *Crawler {
 	}
 
 	c := &Crawler{
-		config:      config,
-		visited:     make(map[string]bool),
-		robotsCache: make(map[string]*robotsData),
+		config:       config,
+		visited:      make(map[string]bool),
+		robotsCache:  make(map[string]*robotsData),
+		currentDelay: config.RequestDelay,
 		graph: &CrawlGraph{
 			Nodes: make(map[string]*CrawlResult),
 			Edges: make(map[string][]string),
@@ -139,6 +164,33 @@ func New(config CrawlConfig) *Crawler {
 		}
 	}
 
+	// Session management (7.4): set up cookie jar
+	jar := config.CookieJar
+	if jar == nil && len(config.Cookies) > 0 {
+		jar, _ = cookiejar.New(nil)
+	}
+	if jar != nil && len(config.Cookies) > 0 {
+		// Group cookies by their domain and add to jar
+		bySeed := make(map[string][]*http.Cookie)
+		for _, seed := range config.Seeds {
+			if u, err := url.Parse(seed); err == nil {
+				key := u.Scheme + "://" + u.Host
+				bySeed[key] = config.Cookies
+			}
+		}
+		for rawURL, cookies := range bySeed {
+			if u, err := url.Parse(rawURL); err == nil {
+				jar.SetCookies(u, cookies)
+			}
+		}
+	}
+
+	// Rate limiting (7.5): set up rate ticker
+	if config.MaxRequestsPerSecond > 0 {
+		interval := time.Duration(float64(time.Second) / config.MaxRequestsPerSecond)
+		c.rateTicker = time.NewTicker(interval)
+	}
+
 	// Build HTTP client
 	transport := &http.Transport{
 		MaxIdleConns:        config.Concurrency * 2,
@@ -149,15 +201,20 @@ func New(config CrawlConfig) *Crawler {
 	c.client = &http.Client{
 		Transport: transport,
 		Timeout:   config.Timeout,
+		Jar:       jar,
 	}
 	if !config.FollowRedirects {
 		c.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		}
 	} else {
+		// Redirect scope enforcement (7.7)
 		c.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if len(via) >= config.MaxRedirects {
 				return fmt.Errorf("stopped after %d redirects", config.MaxRedirects)
+			}
+			if !c.inScope(req.URL.String()) {
+				return fmt.Errorf("redirect to out-of-scope URL: %s", req.URL)
 			}
 			return nil
 		}
@@ -180,12 +237,22 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 	c.cancelMu.Unlock()
 	defer cancel()
 
+	// Clean up rate ticker on exit
+	if c.rateTicker != nil {
+		defer c.rateTicker.Stop()
+	}
+
 	// Buffered queue — large enough to avoid blocking in most cases
 	c.queue = make(chan queueItem, c.config.Concurrency*100)
 
 	// WaitGroup tracks in-flight work: Add(1) before enqueue, Done() after processing.
 	// This avoids the race where a worker receives an item but hasn't signalled yet.
 	var itemWg sync.WaitGroup
+
+	// Sitemap fetching (7.3): enqueue URLs from sitemap before seeds
+	for _, seed := range c.config.Seeds {
+		c.fetchSitemap(seed, &itemWg)
+	}
 
 	// Enqueue seeds
 	for _, seed := range c.config.Seeds {
@@ -218,6 +285,9 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 						return
 					}
 
+					// Rate limiting (7.5)
+					c.applyRateLimit(ctx)
+
 					result := c.crawlPage(ctx, item)
 
 					// Skip pages that weren't actually fetched (e.g. max pages exceeded)
@@ -247,6 +317,16 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 						}
 					}
 
+					// Form submission (7.1)
+					if c.config.SubmitForms {
+						for _, f := range result.Forms {
+							formURLs := c.submitForm(ctx, f, item.url)
+							for _, fu := range formURLs {
+								c.enqueueIfNew(fu, item.depth+1, &itemWg)
+							}
+						}
+					}
+
 					itemWg.Done()
 				}
 			}
@@ -267,12 +347,20 @@ func (c *Crawler) Stop() {
 	}
 }
 
-// markVisited returns true if the URL was already visited.
+// markVisited returns true if the URL was already visited or if
+// the visited set has reached its upper bound (7.8).
 func (c *Crawler) markVisited(u string) bool {
 	c.visitedMu.Lock()
 	defer c.visitedMu.Unlock()
 	if c.visited[u] {
 		return true
+	}
+	if len(c.visited) >= maxVisitedSize {
+		if !c.visitedFull {
+			c.visitedFull = true
+			log.Printf("crawler: visited set reached %d entries, stopping new URL discovery", maxVisitedSize)
+		}
+		return true // treat as already visited
 	}
 	c.visited[u] = true
 	return false
@@ -386,8 +474,63 @@ func (c *Crawler) crawlPage(ctx context.Context, item queueItem) CrawlResult {
 	}
 	defer resp.Body.Close()
 
+	// Rate limiting (7.5): handle HTTP 429 with Retry-After and delay doubling
+	if resp.StatusCode == http.StatusTooManyRequests {
+		retryAfter := resp.Header.Get("Retry-After")
+		wait := c.getDelay() * 2
+		if wait == 0 {
+			wait = time.Second
+		}
+		if retryAfter != "" {
+			if secs, err := strconv.Atoi(retryAfter); err == nil {
+				wait = time.Duration(secs) * time.Second
+			}
+		}
+		c.setDelay(wait)
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			result.Error = ctx.Err().Error()
+			result.DurationMs = time.Since(start).Milliseconds()
+			return result
+		}
+		// Retry the request once
+		resp.Body.Close()
+		req2, _ := http.NewRequestWithContext(ctx, http.MethodGet, item.url, nil)
+		if req2 != nil {
+			req2.Header.Set("User-Agent", c.config.UserAgent)
+			for k, v := range c.config.Headers {
+				req2.Header.Set(k, v)
+			}
+			resp, err = c.client.Do(req2)
+			if err != nil {
+				result.Error = err.Error()
+				result.DurationMs = time.Since(start).Milliseconds()
+				return result
+			}
+			defer resp.Body.Close()
+		}
+	}
+
 	result.StatusCode = resp.StatusCode
 	result.ContentType = resp.Header.Get("Content-Type")
+
+	// Read body — limit to 10MB
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	if err != nil {
+		result.Error = err.Error()
+		result.DurationMs = time.Since(start).Milliseconds()
+		return result
+	}
+
+	// JS endpoint extraction (7.2)
+	if isJSContent(result.ContentType) || strings.HasSuffix(strings.ToLower(item.url), ".js") {
+		baseURL, _ := url.Parse(item.url)
+		jsEndpoints := extractJSEndpoints(string(bodyBytes), baseURL)
+		result.Links = append(result.Links, jsEndpoints...)
+		result.DurationMs = time.Since(start).Milliseconds()
+		return result
+	}
 
 	// Only parse HTML content
 	if !isHTMLContent(result.ContentType) {
@@ -395,10 +538,9 @@ func (c *Crawler) crawlPage(ctx context.Context, item queueItem) CrawlResult {
 		return result
 	}
 
-	// Parse HTML body — limit read to 10MB
-	bodyReader := io.LimitReader(resp.Body, 10*1024*1024)
+	// Parse HTML body
 	baseURL, _ := url.Parse(item.url)
-	links, externalLinks, forms, comments, scripts, pageTitle := parseHTML(bodyReader, baseURL)
+	links, externalLinks, forms, comments, scripts, pageTitle := parseHTML(strings.NewReader(string(bodyBytes)), baseURL)
 
 	result.Title = pageTitle
 	result.Links = links
@@ -438,17 +580,14 @@ func (c *Crawler) isDisallowedByRobots(rawURL string) bool {
 		path = "/"
 	}
 
-	// Check allow first (more specific)
+	// Check allow first (more specific) — supports wildcards (7.6)
 	for _, a := range data.allow {
-		if strings.HasPrefix(path, a) {
+		if robotsPatternMatch(a, path) {
 			return false
 		}
 	}
 	for _, d := range data.disallow {
-		if d == "/" {
-			return true
-		}
-		if strings.HasPrefix(path, d) {
+		if robotsPatternMatch(d, path) {
 			return true
 		}
 	}
@@ -456,9 +595,12 @@ func (c *Crawler) isDisallowedByRobots(rawURL string) bool {
 }
 
 // fetchRobotsTxt fetches and parses robots.txt for a host.
+// Uses a 5-second timeout to avoid blocking the crawl (7.9).
 func (c *Crawler) fetchRobotsTxt(host string) *robotsData {
 	robotsURL := host + "/robots.txt"
-	req, err := http.NewRequest(http.MethodGet, robotsURL, nil)
+	ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, robotsURL, nil)
 	if err != nil {
 		return nil
 	}
@@ -689,4 +831,307 @@ func normalizeURL(raw string) string {
 func isHTMLContent(ct string) bool {
 	ct = strings.ToLower(ct)
 	return strings.Contains(ct, "text/html") || strings.Contains(ct, "application/xhtml")
+}
+
+// isJSContent checks if a Content-Type header indicates JavaScript.
+func isJSContent(ct string) bool {
+	ct = strings.ToLower(ct)
+	return strings.Contains(ct, "javascript") || strings.Contains(ct, "application/ecmascript")
+}
+
+// ---- 7.1: Form submission ----
+
+// formFieldDefault returns an intelligent default value for a form field.
+func formFieldDefault(f FormField) string {
+	if f.Value != "" {
+		return f.Value
+	}
+	switch strings.ToLower(f.Type) {
+	case "email":
+		return "test@test.com"
+	case "password":
+		return "test123"
+	case "number":
+		return "1"
+	case "hidden":
+		return f.Value // keep existing (already returned above if non-empty)
+	default:
+		// text, search, textarea, and everything else
+		return "test"
+	}
+}
+
+// submitForm constructs a request from a form and returns any discovered URLs.
+func (c *Crawler) submitForm(ctx context.Context, form FormInfo, pageURL string) []string {
+	if form.Action == "" {
+		return nil
+	}
+
+	values := url.Values{}
+	for _, f := range form.Fields {
+		if f.Name == "" {
+			continue
+		}
+		values.Set(f.Name, formFieldDefault(f))
+	}
+
+	method := strings.ToUpper(form.Method)
+	if method == "" {
+		method = "GET"
+	}
+
+	var req *http.Request
+	var err error
+
+	if method == "GET" {
+		actionURL, parseErr := url.Parse(form.Action)
+		if parseErr != nil {
+			return nil
+		}
+		actionURL.RawQuery = values.Encode()
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, actionURL.String(), nil)
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, form.Action, strings.NewReader(values.Encode()))
+		if req != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+	}
+	if err != nil {
+		return nil
+	}
+
+	req.Header.Set("User-Agent", c.config.UserAgent)
+	for k, v := range c.config.Headers {
+		req.Header.Set(k, v)
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+
+	// Collect the final URL after redirects
+	var discovered []string
+	finalURL := resp.Request.URL.String()
+	if finalURL != form.Action && finalURL != pageURL {
+		discovered = append(discovered, finalURL)
+	}
+
+	// If HTML response, extract links from it
+	ct := resp.Header.Get("Content-Type")
+	if isHTMLContent(ct) {
+		bodyReader := io.LimitReader(resp.Body, 10*1024*1024)
+		baseURL, _ := url.Parse(finalURL)
+		links, _, _, _, _, _ := parseHTML(bodyReader, baseURL)
+		discovered = append(discovered, links...)
+	}
+
+	return discovered
+}
+
+// ---- 7.2: JS endpoint extraction ----
+
+// jsEndpointPatterns are compiled regexes for extracting URLs from JavaScript.
+var jsEndpointPatterns = []*regexp.Regexp{
+	// String literals containing paths
+	regexp.MustCompile(`["'](/[a-zA-Z0-9_\-./]+)["']`),
+	// fetch() calls
+	regexp.MustCompile(`fetch\(\s*["']([^"']+)["']`),
+	// axios calls
+	regexp.MustCompile(`axios\.(?:get|post|put|patch|delete|request)\(\s*["']([^"']+)["']`),
+	// XMLHttpRequest open
+	regexp.MustCompile(`\.open\(\s*["'](?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)["']\s*,\s*["']([^"']+)["']`),
+}
+
+// extractJSEndpoints extracts URL patterns from JavaScript source code.
+func extractJSEndpoints(body string, baseURL *url.URL) []string {
+	seen := make(map[string]bool)
+	var results []string
+
+	for _, re := range jsEndpointPatterns {
+		matches := re.FindAllStringSubmatch(body, -1)
+		for _, m := range matches {
+			if len(m) < 2 {
+				continue
+			}
+			raw := m[1]
+			// Skip very short or single-char paths and common non-URL patterns
+			if len(raw) < 2 || raw == "//" {
+				continue
+			}
+			resolved := resolveURL(raw, baseURL)
+			if resolved == "" {
+				continue
+			}
+			if !seen[resolved] {
+				seen[resolved] = true
+				results = append(results, resolved)
+			}
+		}
+	}
+
+	return results
+}
+
+// ---- 7.3: Sitemap fetching ----
+
+// sitemapURLSet is the XML structure for sitemap.xml.
+type sitemapURLSet struct {
+	XMLName xml.Name     `xml:"urlset"`
+	URLs    []sitemapURL `xml:"url"`
+}
+
+type sitemapURL struct {
+	Loc string `xml:"loc"`
+}
+
+// sitemapIndex is the XML structure for sitemap_index.xml.
+type sitemapIndex struct {
+	XMLName  xml.Name        `xml:"sitemapindex"`
+	Sitemaps []sitemapEntry  `xml:"sitemap"`
+}
+
+type sitemapEntry struct {
+	Loc string `xml:"loc"`
+}
+
+// fetchSitemap tries to fetch and parse sitemap.xml and sitemap_index.xml
+// from the base URL, enqueuing discovered URLs.
+func (c *Crawler) fetchSitemap(seedURL string, wg *sync.WaitGroup) {
+	parsed, err := url.Parse(seedURL)
+	if err != nil {
+		return
+	}
+	base := parsed.Scheme + "://" + parsed.Host
+
+	sitemapURLs := []string{
+		base + "/sitemap.xml",
+		base + "/sitemap_index.xml",
+	}
+
+	for _, smURL := range sitemapURLs {
+		c.parseSitemapURL(smURL, base, wg, 0)
+	}
+}
+
+// parseSitemapURL fetches a single sitemap URL and enqueues its entries.
+// depth prevents infinite recursion on sitemap indexes.
+func (c *Crawler) parseSitemapURL(smURL string, base string, wg *sync.WaitGroup, depth int) {
+	if depth > 2 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, smURL, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("User-Agent", c.config.UserAgent)
+
+	resp, err := c.client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	if err != nil {
+		return
+	}
+
+	// Try as sitemap index first
+	var idx sitemapIndex
+	if xml.Unmarshal(bodyBytes, &idx) == nil && len(idx.Sitemaps) > 0 {
+		for _, entry := range idx.Sitemaps {
+			if entry.Loc != "" {
+				c.parseSitemapURL(entry.Loc, base, wg, depth+1)
+			}
+		}
+		return
+	}
+
+	// Try as regular urlset
+	var urlset sitemapURLSet
+	if xml.Unmarshal(bodyBytes, &urlset) == nil {
+		for _, u := range urlset.URLs {
+			norm := normalizeURL(u.Loc)
+			if norm != "" {
+				c.enqueueIfNew(norm, 0, wg)
+			}
+		}
+	}
+}
+
+// ---- 7.5: Rate limiting ----
+
+// applyRateLimit enforces the configured rate limit / request delay.
+func (c *Crawler) applyRateLimit(ctx context.Context) {
+	delay := c.getDelay()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return
+		}
+	}
+	if c.rateTicker != nil {
+		select {
+		case <-c.rateTicker.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (c *Crawler) getDelay() time.Duration {
+	c.currentDelayMu.Lock()
+	defer c.currentDelayMu.Unlock()
+	return c.currentDelay
+}
+
+func (c *Crawler) setDelay(d time.Duration) {
+	c.currentDelayMu.Lock()
+	defer c.currentDelayMu.Unlock()
+	c.currentDelay = d
+}
+
+// ---- 7.6: robots.txt wildcard matching ----
+
+// robotsPatternMatch converts a robots.txt pattern (with * and $) to a regex
+// and tests it against the given path.
+func robotsPatternMatch(pattern, path string) bool {
+	if pattern == "" {
+		return false
+	}
+
+	// Build regex from robots.txt pattern:
+	// Split on *, quote each segment, rejoin with .*
+	hasEndAnchor := strings.HasSuffix(pattern, "$")
+	pat := pattern
+	if hasEndAnchor {
+		pat = pat[:len(pat)-1]
+	}
+
+	parts := strings.Split(pat, "*")
+	var regexParts []string
+	for _, p := range parts {
+		regexParts = append(regexParts, regexp.QuoteMeta(p))
+	}
+	expr := "^" + strings.Join(regexParts, ".*")
+	if hasEndAnchor {
+		expr += "$"
+	}
+
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		// Fallback to prefix match
+		return strings.HasPrefix(path, pattern)
+	}
+	return re.MatchString(path)
 }

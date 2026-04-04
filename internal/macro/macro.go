@@ -41,15 +41,25 @@ type MacroStep struct {
 	Extractions []Extraction      `json:"extractions"` // values to extract from response
 	Validations []Validation      `json:"validations"` // check response meets expectations
 	Timeout     time.Duration     `json:"timeout"`
+	Condition   *StepCondition    `json:"condition,omitempty"` // optional conditional branching
+}
+
+// StepCondition defines a post-execution condition that can redirect
+// the macro flow to a different step or abort execution.
+type StepCondition struct {
+	Type    string `json:"type"`     // "status_equals", "body_contains", "extraction_empty"
+	Value   string `json:"value"`    // expected value for the check
+	OnFalse int    `json:"on_false"` // step index to jump to (-1 = skip to next, -2 = abort)
 }
 
 // Extraction defines how to pull a value from an HTTP response and store it
 // as a named variable for use in subsequent steps.
 type Extraction struct {
-	Name    string `json:"name"`    // variable name to store result
-	Source  string `json:"source"`  // "header", "body", "cookie", "status"
-	Pattern string `json:"pattern"` // regex with capture group, or header/cookie name
-	Group   int    `json:"group"`   // regex capture group (0 = whole match)
+	Name    string `json:"name"`               // variable name to store result
+	Source  string `json:"source"`             // "header", "body", "cookie", "status", "json"
+	Pattern string `json:"pattern"`            // regex with capture group, header/cookie name, or JSON path (e.g. $.data.token)
+	Group   int    `json:"group"`              // regex capture group (0 = whole match)
+	ApplyAs string `json:"apply_as,omitempty"` // how to apply: "header", "cookie", "query_param", "body_replace", "" (auto heuristic)
 }
 
 // Validation defines an assertion against the HTTP response to verify
@@ -94,8 +104,11 @@ type SessionHandler struct {
 	Macros      []*Macro
 	CookieJar   http.CookieJar
 	Rules       []SessionRule
+	RetryOn401  bool // when true, auto re-auth on 401/403 and retry once
 	mu          sync.Mutex
 	regexCache  map[string]*regexp.Regexp
+	recording   bool          // true while recording proxy traffic
+	recorded    []MacroStep   // steps captured during recording
 }
 
 // SessionRule maps a URL scope pattern to a macro that should be executed
@@ -164,7 +177,10 @@ func (m *Macro) Execute(client *http.Client) (*MacroResult, error) {
 		result.Variables[k] = v
 	}
 
-	for i, step := range m.Steps {
+	// Index-based loop to support conditional branching (StepCondition.OnFalse jump targets).
+	i := 0
+	for i < len(m.Steps) {
+		step := m.Steps[i]
 		sr := m.executeStep(client, i, step, result.Variables, regexCache)
 		result.StepResults = append(result.StepResults, sr)
 
@@ -191,6 +207,29 @@ func (m *Macro) Execute(client *http.Client) (*MacroResult, error) {
 		if !result.Success {
 			break
 		}
+
+		// Evaluate conditional branching (7.11) after successful step execution.
+		if step.Condition != nil {
+			if !evaluateCondition(step.Condition, sr) {
+				switch step.Condition.OnFalse {
+				case -2: // abort macro
+					result.Success = false
+					result.Error = fmt.Sprintf("step %d condition failed (type=%s), aborting", i, step.Condition.Type)
+					i = len(m.Steps)
+					continue
+				case -1: // skip to next step (default)
+					i++
+					continue
+				default:
+					if step.Condition.OnFalse >= 0 && step.Condition.OnFalse < len(m.Steps) {
+						i = step.Condition.OnFalse
+						continue
+					}
+				}
+			}
+		}
+
+		i++
 	}
 
 	return result, nil
@@ -337,6 +376,13 @@ func runExtraction(ext Extraction, resp *http.Response, body string, regexCache 
 		}
 		return ""
 
+	case "json":
+		val, err := evaluateJSONPath([]byte(body), ext.Pattern)
+		if err != nil {
+			return ""
+		}
+		return val
+
 	case "status":
 		return fmt.Sprintf("%d", resp.StatusCode)
 	}
@@ -440,8 +486,8 @@ func (sh *SessionHandler) HandleRequest(req *http.Request, statusCode int) error
 			continue
 		}
 
-		macro := sh.findMacro(rule.MacroID)
-		if macro == nil {
+		m := sh.findMacro(rule.MacroID)
+		if m == nil {
 			continue
 		}
 
@@ -450,12 +496,12 @@ func (sh *SessionHandler) HandleRequest(req *http.Request, statusCode int) error
 			Timeout: 30 * time.Second,
 		}
 
-		result, err := macro.Execute(client)
+		result, err := m.Execute(client)
 		if err != nil {
-			return fmt.Errorf("macro %q execution failed: %w", macro.Name, err)
+			return fmt.Errorf("macro %q execution failed: %w", m.Name, err)
 		}
 		if !result.Success {
-			return fmt.Errorf("macro %q failed: %s", macro.Name, result.Error)
+			return fmt.Errorf("macro %q failed: %s", m.Name, result.Error)
 		}
 
 		// Apply cookies from the jar to the outgoing request.
@@ -463,17 +509,91 @@ func (sh *SessionHandler) HandleRequest(req *http.Request, statusCode int) error
 			req.AddCookie(c)
 		}
 
-		// Apply extracted variables as headers if they look like tokens.
-		for k, v := range result.Variables {
-			lk := strings.ToLower(k)
-			if strings.Contains(lk, "token") || strings.Contains(lk, "csrf") ||
-				strings.Contains(lk, "authorization") {
-				req.Header.Set(k, v)
+		// Apply extracted variables using ApplyAs when set, fall back to heuristic.
+		sh.applyExtractions(req, m, result)
+	}
+
+	return nil
+}
+
+// HandleRequestWithRetry wraps HandleRequest and, when RetryOn401 is enabled,
+// automatically re-runs associated macros on 401/403 and retries the request once.
+// The doRequest callback performs the actual HTTP request; it is called up to 2 times.
+func (sh *SessionHandler) HandleRequestWithRetry(req *http.Request, doRequest func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	// First pass: run "always" macros.
+	if err := sh.HandleRequest(req, 0); err != nil {
+		return nil, err
+	}
+
+	resp, err := doRequest(req)
+	if err != nil {
+		return nil, err
+	}
+
+	// If auto re-auth is disabled or response is not 401/403, return as-is.
+	if !sh.RetryOn401 || (resp.StatusCode != 401 && resp.StatusCode != 403) {
+		return resp, nil
+	}
+
+	// Re-run macros triggered by the auth failure status code.
+	if err := sh.HandleRequest(req, resp.StatusCode); err != nil {
+		return resp, nil // return original response on macro failure
+	}
+
+	// Retry the original request once with updated credentials.
+	retryResp, retryErr := doRequest(req)
+	if retryErr != nil {
+		return resp, nil // return original response on retry failure
+	}
+
+	return retryResp, nil
+}
+
+// applyExtractions applies extracted variables to the request. When an extraction
+// has ApplyAs set, it uses that method. Otherwise falls back to the name-based heuristic.
+func (sh *SessionHandler) applyExtractions(req *http.Request, m *Macro, result *MacroResult) {
+	// Build a lookup of extraction ApplyAs by variable name.
+	applyAsMap := make(map[string]string)
+	for _, step := range m.Steps {
+		for _, ext := range step.Extractions {
+			if ext.ApplyAs != "" {
+				applyAsMap[ext.Name] = ext.ApplyAs
 			}
 		}
 	}
 
-	return nil
+	for k, v := range result.Variables {
+		applyAs, hasExplicit := applyAsMap[k]
+		if hasExplicit {
+			switch applyAs {
+			case "header":
+				req.Header.Set(k, v)
+			case "cookie":
+				req.AddCookie(&http.Cookie{Name: k, Value: v})
+			case "query_param":
+				q := req.URL.Query()
+				q.Set(k, v)
+				req.URL.RawQuery = q.Encode()
+			case "body_replace":
+				if req.Body != nil && req.ContentLength != 0 {
+					bodyBytes, readErr := io.ReadAll(req.Body)
+					if readErr == nil {
+						replaced := strings.ReplaceAll(string(bodyBytes), "{{"+k+"}}", v)
+						req.Body = io.NopCloser(strings.NewReader(replaced))
+						req.ContentLength = int64(len(replaced))
+					}
+				}
+			}
+			continue
+		}
+
+		// Fall back to original heuristic for backward compatibility.
+		lk := strings.ToLower(k)
+		if strings.Contains(lk, "token") || strings.Contains(lk, "csrf") ||
+			strings.Contains(lk, "authorization") {
+			req.Header.Set(k, v)
+		}
+	}
 }
 
 // RunMacro manually executes a specific macro by ID.
@@ -554,9 +674,9 @@ func ValidateMacro(m *Macro) []string {
 			if ext.Name == "" {
 				errs = append(errs, fmt.Sprintf("step %d extraction %d: name is required", i, j))
 			}
-			validSources := map[string]bool{"header": true, "body": true, "cookie": true, "status": true}
+			validSources := map[string]bool{"header": true, "body": true, "cookie": true, "status": true, "json": true}
 			if !validSources[ext.Source] {
-				errs = append(errs, fmt.Sprintf("step %d extraction %d: invalid source %q (must be header, body, cookie, or status)", i, j, ext.Source))
+				errs = append(errs, fmt.Sprintf("step %d extraction %d: invalid source %q (must be header, body, cookie, status, or json)", i, j, ext.Source))
 			}
 			if ext.Source == "body" && ext.Pattern != "" {
 				if _, err := regexp.Compile(ext.Pattern); err != nil {
