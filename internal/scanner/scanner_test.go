@@ -418,6 +418,8 @@ func TestCheckCachePoisoning(t *testing.T) {
 }
 
 func TestCheckHTTPRequestSmuggling(t *testing.T) {
+	// Basic string-indicator smuggling check was removed (returns nil) because it
+	// is redundant with the real CL.TE desync check in checks_extended.go.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
 			fmt.Fprint(w, "desync detected in request parsing")
@@ -430,14 +432,8 @@ func TestCheckHTTPRequestSmuggling(t *testing.T) {
 	s := New(1, 5*time.Second)
 	s.FilterChecks([]string{"http-smuggling"})
 	findings := s.Scan(ts.URL)
-	if len(findings) == 0 {
-		t.Fatal("expected smuggling finding, got none")
-	}
-	if findings[0].CheckName != "http-smuggling" {
-		t.Errorf("check name = %q, want http-smuggling", findings[0].CheckName)
-	}
-	if findings[0].Severity != SeverityHigh {
-		t.Errorf("severity = %q, want high", findings[0].Severity)
+	if len(findings) != 0 {
+		t.Errorf("expected no findings from disabled basic smuggling check, got %d", len(findings))
 	}
 }
 
@@ -482,8 +478,8 @@ func TestCheckJWTWeaknessHS256(t *testing.T) {
 	if len(findings) == 0 {
 		t.Fatal("expected JWT HS256 finding, got none")
 	}
-	if findings[0].Severity != SeverityLow {
-		t.Errorf("severity = %q, want low for HS256", findings[0].Severity)
+	if findings[0].Severity != SeverityInfo {
+		t.Errorf("severity = %q, want info for HS256 with no weak secret match", findings[0].Severity)
 	}
 }
 
@@ -510,8 +506,8 @@ func TestCheckIDOR(t *testing.T) {
 	if findings[0].CheckName != "idor" {
 		t.Errorf("check name = %q, want idor", findings[0].CheckName)
 	}
-	if findings[0].Severity != SeverityHigh {
-		t.Errorf("severity = %q, want high", findings[0].Severity)
+	if findings[0].Severity != SeverityInfo {
+		t.Errorf("severity = %q, want info (IDOR reclassified to informational)", findings[0].Severity)
 	}
 }
 
@@ -1016,6 +1012,10 @@ func TestCheckJinjaSSTIPostBody(t *testing.T) {
 			name := r.PostFormValue("name")
 			if name == "{{1337*1337}}" {
 				fmt.Fprint(w, "Hello 1787569!")
+				return
+			}
+			if name == "{{13*37}}" {
+				fmt.Fprint(w, "Hello 481!")
 				return
 			}
 		}

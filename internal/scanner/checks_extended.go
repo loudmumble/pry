@@ -364,14 +364,14 @@ func (s *Scanner) checkMassAssignment(target string, client *http.Client) []Find
 					cves := LookupCVEs("mass-assignment", s.CVEDBPath)
 					return []Finding{{
 						CheckName:  "mass-assignment",
-						Severity:   SeverityHigh,
+						Severity:   SeverityInfo,
 						CVSS:       8.1,
 						Confidence: ConfidenceMedium,
 						URL:        target,
 						Payload:    payload,
 						Evidence:   truncate(body, 300),
-						Description: "Mass Assignment: the API binds all submitted JSON properties to the model without filtering, " +
-							"allowing privilege escalation by injecting fields like role=admin or is_admin=true.",
+						Description: "Potential Mass Assignment: the API echoes back privilege-related fields when extra properties " +
+							"are submitted. Confirmation requires authenticated testing to verify actual privilege escalation.",
 						Remediation: "Use explicit allowlists for model binding (allowedAttributes / permit in Rails, @JsonIgnoreProperties in Spring). " +
 							"Never bind raw request bodies directly to persistence models.",
 						PoC: fmt.Sprintf("curl -X POST -H 'Content-Type: application/json' -d '%s' '%s'", payload, target),
@@ -501,6 +501,28 @@ func (s *Scanner) checkSSTIHandlebars(target string, client *http.Client) []Find
 // ============================================================
 
 func (s *Scanner) checkNoSQLMongoDB(target string, client *http.Client) []Finding {
+	// Pre-check: GET the endpoint and verify it contains login-related indicators
+	// before sending NoSQL operator payloads that are meaningless against non-login pages.
+	pageBody, _, getErr := doGet(client, target)
+	if getErr != nil {
+		return nil
+	}
+	pageLower := strings.ToLower(pageBody)
+	loginIndicators := []string{
+		"password", "passwd", "login", "signin", "sign_in", "sign-in",
+		"authenticate", "auth", "credentials",
+	}
+	hasLoginIndicator := false
+	for _, ind := range loginIndicators {
+		if strings.Contains(pageLower, ind) {
+			hasLoginIndicator = true
+			break
+		}
+	}
+	if !hasLoginIndicator {
+		return nil
+	}
+
 	payloads := []struct {
 		body        string
 		contentType string
