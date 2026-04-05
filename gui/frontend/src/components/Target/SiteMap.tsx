@@ -14,7 +14,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
-import { detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
+import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 import { decodeBody } from '../../utils/decodeBody'
 
@@ -714,7 +714,7 @@ export function SiteMap() {
                         <div className="h-full" onContextMenu={handleDetailPaneContextMenu}>
                           <MonacoEditor
                             value={getEntryRawRequest(selectedEntry)}
-                            language="plaintext"
+                            language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
                             readOnly
                             height="100%"
                           />
@@ -724,10 +724,7 @@ export function SiteMap() {
                         <div className="h-full" onContextMenu={handleDetailPaneContextMenu}>
                           <MonacoEditor
                             value={getEntryRawResponse(selectedEntry)}
-                            language={detectBodyLanguage(
-                              extractContentTypeFromMap(selectedEntry.response_headers as Record<string, string[]> | undefined),
-                              decodeBody(selectedEntry.response_body)
-                            )}
+                            language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
                             readOnly
                             height="100%"
                           />
