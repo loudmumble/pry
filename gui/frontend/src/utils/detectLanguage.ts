@@ -22,39 +22,29 @@ export function detectBodyLanguage(contentType?: string, body?: string): string 
 
 /**
  * Detect language for raw HTTP request text.
- * Extracts Content-Type from request headers, then detects body language.
- * Returns body language if body exists, otherwise 'plaintext'.
+ * Raw HTTP messages (headers + body) always use the custom 'http' language
+ * which handles header highlighting and body-aware syntax (JSON, XML, HTML)
+ * within a single Monarch tokenizer. Returning a body-specific language like
+ * 'html' or 'json' would cause Monaco to apply that language's syntax
+ * highlighting to the HTTP headers, breaking the display.
  */
 export function detectRawRequestLanguage(rawRequest: string): string {
   if (!rawRequest) return 'plaintext'
-  const headerEnd = rawRequest.indexOf('\r\n\r\n')
-  const headerEndAlt = rawRequest.indexOf('\n\n')
-  const splitIdx = headerEnd !== -1 ? headerEnd : headerEndAlt
-  if (splitIdx === -1) return isRawHttp(rawRequest) ? 'http' : 'plaintext'
-  const headerSection = rawRequest.substring(0, splitIdx)
-  const bodySection = rawRequest.substring(splitIdx).replace(/^[\r\n]+/, '')
-  if (!bodySection) return 'http'
-  const ct = extractContentType(headerSection)
-  const bodyLang = detectBodyLanguage(ct, bodySection)
-  return bodyLang === 'plaintext' ? 'http' : bodyLang
+  if (isRawHttp(rawRequest)) return 'http'
+  // Not raw HTTP — detect body language for standalone body display
+  return detectBodyLanguage(undefined, rawRequest)
 }
 
 /**
  * Detect language for raw HTTP response text (status + headers + body).
- * Extracts Content-Type from response headers, then detects body language.
+ * Always returns 'http' for raw HTTP responses so that the custom Monarch
+ * tokenizer handles both header and body highlighting correctly.
  */
 export function detectRawResponseLanguage(rawResponse: string): string {
   if (!rawResponse) return 'plaintext'
-  const headerEnd = rawResponse.indexOf('\r\n\r\n')
-  const headerEndAlt = rawResponse.indexOf('\n\n')
-  const splitIdx = headerEnd !== -1 ? headerEnd : headerEndAlt
-  if (splitIdx === -1) return isRawHttp(rawResponse) ? 'http' : 'plaintext'
-  const headerSection = rawResponse.substring(0, splitIdx)
-  const bodySection = rawResponse.substring(splitIdx).replace(/^[\r\n]+/, '')
-  if (!bodySection) return 'http'
-  const ct = extractContentType(headerSection)
-  const bodyLang = detectBodyLanguage(ct, bodySection)
-  return bodyLang === 'plaintext' ? 'http' : bodyLang
+  if (isRawHttp(rawResponse)) return 'http'
+  // Not raw HTTP — detect body language for standalone body display
+  return detectBodyLanguage(undefined, rawResponse)
 }
 
 function isRawHttp(text: string): boolean {
