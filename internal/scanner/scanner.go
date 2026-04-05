@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
@@ -81,6 +82,9 @@ type Scanner struct {
 	// GraphQL endpoint cache: avoids repeated discovery per target host.
 	graphqlOnce     sync.Once
 	graphqlEndpoint string
+
+	// Context for cancellation support.
+	ctx context.Context
 
 	// Pause/resume support.
 	pauseMu sync.Mutex
@@ -242,6 +246,18 @@ func (s *Scanner) IsPaused() bool {
 	s.pauseMu.Lock()
 	defer s.pauseMu.Unlock()
 	return s.paused
+}
+
+// SetContext sets a context on the scanner for cancellation support.
+func (s *Scanner) SetContext(ctx context.Context) {
+	s.ctx = ctx
+}
+
+// Close releases resources held by the scanner (e.g. rate-limit ticker).
+func (s *Scanner) Close() {
+	if s.rateTicker != nil {
+		s.rateTicker.Stop()
+	}
 }
 
 // waitIfPaused blocks until the scanner is unpaused. Returns immediately if not paused.
@@ -411,6 +427,20 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 	for _, check := range s.Checks {
 		if !nameSet[strings.ToLower(check.Name)] {
 			continue
+		}
+		// Bug fix: ScanQueue.Stop() sets status to "stopped" but the scan
+		// runs to completion because there's no cancellation path. The ctx
+		// field is set by ScanQueue.runJob and cancelled by ScanQueue.Stop()
+		// so we can break out of the check loop early.
+		if s.ctx != nil {
+			select {
+			case <-s.ctx.Done():
+				break
+			default:
+			}
+			if s.ctx.Err() != nil {
+				break
+			}
 		}
 		s.waitIfPaused()
 		wg.Add(1)

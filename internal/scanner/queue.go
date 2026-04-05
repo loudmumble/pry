@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ type ScanJob struct {
 	Status   string       `json:"status"` // "pending", "running", "paused", "completed", "stopped"
 	Progress ScanProgress `json:"progress"`
 
+	Cancel   context.CancelFunc `json:"-"`
 	scanner  *Scanner
 	findings []Finding
 }
@@ -43,7 +45,6 @@ type ScanQueue struct {
 	running int
 	results chan *ScanResult
 	nextID  int
-	stopCh  chan struct{}
 	wg      sync.WaitGroup
 }
 
@@ -56,7 +57,6 @@ func NewScanQueue(maxConc int) *ScanQueue {
 	return &ScanQueue{
 		maxConc: maxConc,
 		results: make(chan *ScanResult, 64),
-		stopCh:  make(chan struct{}),
 	}
 }
 
@@ -117,6 +117,19 @@ func (q *ScanQueue) runJob(job *ScanJob) {
 	}
 
 	s := New(conc, timeout)
+	// Bug 2 fix: rateTicker is never stopped after Scan() completes, leaking
+	// the underlying goroutine. Close() stops it.
+	defer s.Close()
+
+	// Bug 1 fix: Stop() sets status to "stopped" but the scan runs to
+	// completion because there is no cancellation mechanism. Create a per-job
+	// context so Stop() can cancel the running scan's check loop.
+	ctx, cancel := context.WithCancel(context.Background())
+	s.SetContext(ctx)
+
+	q.mu.Lock()
+	job.Cancel = cancel
+	q.mu.Unlock()
 
 	// Apply auth if configured.
 	if job.Config.Auth != nil {
@@ -196,13 +209,17 @@ func (q *ScanQueue) Resume(id string) bool {
 	return false
 }
 
-// Stop stops a running or paused scan job. The job is marked "stopped"
-// and its scanner is resumed (so in-flight goroutines can exit).
+// Stop stops a running or paused scan job. The job is marked "stopped",
+// its context is cancelled so runChecks breaks out of the check loop,
+// and its scanner is resumed so any blocked waitIfPaused unblocks.
 func (q *ScanQueue) Stop(id string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for _, job := range q.items {
 		if job.ID == id && (job.Status == "running" || job.Status == "paused") {
+			if job.Cancel != nil {
+				job.Cancel()
+			}
 			if job.scanner != nil {
 				// Resume first so any blocked waitIfPaused unblocks.
 				job.scanner.Resume()
@@ -236,6 +253,20 @@ func (q *ScanQueue) Jobs() []ScanJob {
 		out[i].scanner = nil // don't leak internal state
 	}
 	return out
+}
+
+// Prune removes completed and stopped jobs from the queue, preventing
+// unbounded growth of the items slice.
+func (q *ScanQueue) Prune() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var active []*ScanJob
+	for _, j := range q.items {
+		if j.Status != "completed" && j.Status != "stopped" {
+			active = append(active, j)
+		}
+	}
+	q.items = active
 }
 
 // Wait blocks until all queued jobs have completed or been stopped.

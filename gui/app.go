@@ -218,8 +218,8 @@ type App struct {
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
 
-	activeScanner *scanner.Scanner
-	scannerMu     sync.Mutex
+	activeScanners map[string]*scanner.Scanner
+	scannerMu      sync.Mutex
 
 	// MCP server (coming soon — fields reserved for future implementation)
 	mcpMu      sync.Mutex
@@ -229,6 +229,7 @@ type App struct {
 	// Auto-investigate on findings
 	autoInvestigateMu       sync.RWMutex
 	autoInvestigateSeverity string // "disabled", "critical", "high", "medium", "low"
+	aiInvestigateSem        chan struct{}
 
 	// SysReptor integration
 	sysReptorMu     sync.RWMutex
@@ -250,7 +251,9 @@ func NewApp() *App {
 		logger:                  logger.New(10000),
 		bcheckEnabled:           make(map[string]bool),
 		bcheckFiles:             make(map[string]string),
+		activeScanners:          make(map[string]*scanner.Scanner),
 		autoInvestigateSeverity: "disabled",
+		aiInvestigateSem:        make(chan struct{}, 2),
 	}
 }
 
@@ -1193,7 +1196,7 @@ func (a *App) RunEngagementAnalysis() string {
 			})
 			return
 		}
-		entries := a.proxyInst.History(0, 0)
+		entries := a.proxyInst.History(100000, 0)
 		findings := proxy.FindAllEngagement(entries)
 		runtime.EventsEmit(a.ctx, "engagement:complete", map[string]interface{}{
 			"op_id":    opID,
@@ -1217,7 +1220,7 @@ func (a *App) RunEngagementByType(toolType string) string {
 			})
 			return
 		}
-		entries := a.proxyInst.History(0, 0)
+		entries := a.proxyInst.History(100000, 0)
 		var findings []proxy.EngagementFinding
 		switch toolType {
 		case "comments":
@@ -1251,30 +1254,32 @@ func (a *App) RunEngagementByType(toolType string) string {
 // Frontend: the Scanner tab has disabled Pause/Resume buttons that need to be
 // enabled and connected to these Wails bindings (Sprint 8.5 frontend task).
 
-// PauseScan pauses the current active scan.
+// PauseScan pauses all active scans.
 func (a *App) PauseScan() {
 	a.scannerMu.Lock()
-	if a.activeScanner != nil {
-		a.activeScanner.Pause()
+	for _, sc := range a.activeScanners {
+		sc.Pause()
 	}
 	a.scannerMu.Unlock()
 }
 
-// ResumeScan resumes a paused scan.
+// ResumeScan resumes all paused scans.
 func (a *App) ResumeScan() {
 	a.scannerMu.Lock()
-	if a.activeScanner != nil {
-		a.activeScanner.Resume()
+	for _, sc := range a.activeScanners {
+		sc.Resume()
 	}
 	a.scannerMu.Unlock()
 }
 
-// IsScanPaused returns whether the current scan is paused.
+// IsScanPaused returns whether any active scan is paused.
 func (a *App) IsScanPaused() bool {
 	a.scannerMu.Lock()
 	defer a.scannerMu.Unlock()
-	if a.activeScanner != nil {
-		return a.activeScanner.IsPaused()
+	for _, sc := range a.activeScanners {
+		if sc.IsPaused() {
+			return true
+		}
 	}
 	return false
 }
@@ -1399,13 +1404,13 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
-		// Store active scanner for pause/resume support.
+		// Store active scanner for pause/resume support, keyed by opID.
 		a.scannerMu.Lock()
-		a.activeScanner = sc
+		a.activeScanners[opID] = sc
 		a.scannerMu.Unlock()
 		findings := sc.Scan(targetURL)
 		a.scannerMu.Lock()
-		a.activeScanner = nil
+		delete(a.activeScanners, opID)
 		a.scannerMu.Unlock()
 
 		for _, f := range findings {
@@ -1478,7 +1483,7 @@ func (a *App) RunExternalTools(targetURL string) string {
 			ext[i] = b
 		}
 
-		findings := sc.RunExternalTools(context.Background(), targetURL, ext)
+		findings := sc.RunExternalTools(a.ctx, targetURL, ext)
 		for _, f := range findings {
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
 			a.persistFinding(f, "external")
@@ -2428,7 +2433,7 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 			MaxRedirects:    5,
 		}
 		c := crawler.New(config)
-		graph, err := c.Start(context.Background())
+		graph, err := c.Start(a.ctx)
 		if err != nil {
 			runtime.EventsEmit(a.ctx, "crawler:error", map[string]interface{}{
 				"op_id": opID,
@@ -2483,10 +2488,11 @@ func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scope
 		depth := 0
 		formCount := 0
 
+	crawlLoop:
 		for depth <= maxDepth && len(result.Pages) < maxPages && len(queue) > 0 {
 			select {
 			case <-a.ctx.Done():
-				break
+				break crawlLoop
 			default:
 			}
 
@@ -3987,11 +3993,17 @@ func (a *App) maybeAutoInvestigate(f scanner.Finding) {
 	if err != nil {
 		return
 	}
-	go func() {
-		if err := a.AiInvestigate(string(findingJSON), "", ""); err != nil {
-			runtime.EventsEmit(a.ctx, "ai:error", fmt.Sprintf("auto-investigate failed: %v", err))
-		}
-	}()
+	select {
+	case a.aiInvestigateSem <- struct{}{}:
+		go func() {
+			defer func() { <-a.aiInvestigateSem }()
+			if err := a.AiInvestigate(string(findingJSON), "", ""); err != nil {
+				runtime.EventsEmit(a.ctx, "ai:error", fmt.Sprintf("auto-investigate failed: %v", err))
+			}
+		}()
+	default:
+		// At capacity, skip this investigation
+	}
 }
 
 // ========== SYSREPTOR INTEGRATION ==========
