@@ -428,16 +428,16 @@ func (g *CharSubstitutionGenerator) build() {
 	g.built = true
 	for _, p := range g.BasePayloads {
 		g.variants = append(g.variants, p)
-		substituted := []rune(p)
-		changed := false
-		for i, r := range substituted {
+		// Generate per-character variants: for each substitutable position,
+		// produce a variant with only that single character substituted.
+		runes := []rune(p)
+		for i, r := range runes {
 			if rep, ok := g.Substitutions[r]; ok {
-				substituted[i] = rep
-				changed = true
+				variant := make([]rune, len(runes))
+				copy(variant, runes)
+				variant[i] = rep
+				g.variants = append(g.variants, string(variant))
 			}
-		}
-		if changed {
-			g.variants = append(g.variants, string(substituted))
 		}
 	}
 }
@@ -464,11 +464,26 @@ type CaseModificationGenerator struct {
 }
 
 // NewCaseModificationGenerator creates a case modification generator.
+// When mode is "all" or empty, all four modes (lower, upper, proper, toggle) are applied
+// to each payload. Otherwise only the specified single mode is applied.
 func NewCaseModificationGenerator(payloads []string, mode string) *CaseModificationGenerator {
 	if mode == "" {
-		mode = "lower"
+		mode = "all"
 	}
 	return &CaseModificationGenerator{BasePayloads: payloads, Mode: mode}
+}
+
+// toggleCase inverts the case of every letter in s.
+func toggleCase(s string) string {
+	runes := []rune(s)
+	for i, r := range runes {
+		if r >= 'a' && r <= 'z' {
+			runes[i] = r - 32
+		} else if r >= 'A' && r <= 'Z' {
+			runes[i] = r + 32
+		}
+	}
+	return string(runes)
 }
 
 func (g *CaseModificationGenerator) build() {
@@ -477,23 +492,22 @@ func (g *CaseModificationGenerator) build() {
 	}
 	g.built = true
 	for _, p := range g.BasePayloads {
-		switch g.Mode {
-		case "upper":
-			g.variants = append(g.variants, strings.ToUpper(p))
-		case "proper":
-			g.variants = append(g.variants, toProperCase(p))
-		case "toggle":
-			runes := []rune(p)
-			for i, r := range runes {
-				if r >= 'a' && r <= 'z' {
-					runes[i] = r - 32
-				} else if r >= 'A' && r <= 'Z' {
-					runes[i] = r + 32
-				}
-			}
-			g.variants = append(g.variants, string(runes))
-		default:
+		if g.Mode == "all" {
 			g.variants = append(g.variants, strings.ToLower(p))
+			g.variants = append(g.variants, strings.ToUpper(p))
+			g.variants = append(g.variants, toProperCase(p))
+			g.variants = append(g.variants, toggleCase(p))
+		} else {
+			switch g.Mode {
+			case "upper":
+				g.variants = append(g.variants, strings.ToUpper(p))
+			case "proper":
+				g.variants = append(g.variants, toProperCase(p))
+			case "toggle":
+				g.variants = append(g.variants, toggleCase(p))
+			default:
+				g.variants = append(g.variants, strings.ToLower(p))
+			}
 		}
 	}
 }
@@ -1493,6 +1507,11 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 		if requestTimeout < 1 {
 			requestTimeout = 1
 		}
+	}
+
+	// Default MaxRedirects to 10 when redirects are enabled but no limit is set
+	if cfg.FollowRedirects && cfg.MaxRedirects == 0 {
+		cfg.MaxRedirects = 10
 	}
 
 	// Shared transport + client: reuses TCP/TLS connections across all requests

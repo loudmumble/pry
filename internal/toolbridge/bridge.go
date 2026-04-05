@@ -77,8 +77,9 @@ func runCommand(ctx context.Context, timeout time.Duration, args ...string) (str
 	defer cancel()
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	var buf bytes.Buffer
+	var stderrBuf bytes.Buffer
 	cmd.Stdout = &buf
-	cmd.Stderr = &buf
+	cmd.Stderr = &stderrBuf
 	err := cmd.Run()
 	return buf.String(), err
 }
@@ -94,12 +95,16 @@ func isInstalled(binary string) bool {
 // ============================================================
 
 // SQLMapBridge wraps sqlmap for automated SQL injection detection.
-type SQLMapBridge struct{}
+type SQLMapBridge struct {
+	Level int // sqlmap --level (1-5, default 2)
+	Risk  int // sqlmap --risk (1-3, default 1)
+}
 
-func NewSQLMapBridge() *SQLMapBridge { return &SQLMapBridge{} }
+// NewSQLMapBridge creates a bridge with the existing defaults (level=2, risk=1).
+func NewSQLMapBridge() *SQLMapBridge { return &SQLMapBridge{Level: 2, Risk: 1} }
 
-func (b *SQLMapBridge) Name() string    { return "sqlmap" }
-func (b *SQLMapBridge) Binary() string  { return "sqlmap" }
+func (b *SQLMapBridge) Name() string      { return "sqlmap" }
+func (b *SQLMapBridge) Binary() string    { return "sqlmap" }
 func (b *SQLMapBridge) IsInstalled() bool { return isInstalled("sqlmap") }
 
 func (b *SQLMapBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
@@ -114,14 +119,23 @@ func (b *SQLMapBridge) Run(ctx context.Context, target string, client *http.Clie
 	}
 	defer os.RemoveAll(tmpDir)
 
+	level := b.Level
+	if level < 1 || level > 5 {
+		level = 2
+	}
+	risk := b.Risk
+	if risk < 1 || risk > 3 {
+		risk = 1
+	}
+
 	out, _ := runCommand(ctx, defaultTimeout,
 		"sqlmap", "-u", target,
-		"--batch",          // non-interactive
-		"--level=2",        // standard coverage
-		"--risk=1",         // safe risk
+		"--batch",
+		fmt.Sprintf("--level=%d", level),
+		fmt.Sprintf("--risk=%d", risk),
 		"--output-dir="+tmpDir,
-		"--forms",          // detect form parameters
-		"--crawl=2",        // light crawl for params
+		"--forms",
+		"--crawl=2",
 		"--random-agent",
 	)
 
@@ -450,58 +464,58 @@ func (b *ArjunBridge) Run(ctx context.Context, target string, client *http.Clien
 	}
 	defer os.RemoveAll(tmpDir)
 
-	out, _ := runCommand(ctx, defaultTimeout,
+	jsonPath := tmpDir + "/output.json"
+	runCommand(ctx, defaultTimeout, //nolint:errcheck
 		"arjun",
 		"-u", target,
-		"-oJ", tmpDir+"/output.json",
-		"-t", "10",    // 10 threads
-		"-d", "2",     // delay 2s between requests
+		"-oJ", jsonPath,
+		"-t", "10",
+		"-d", "2",
 	)
 
-	return parseArjunOutput(out, target)
+	return parseArjunJSONFile(jsonPath, target)
 }
 
-func parseArjunOutput(out, target string) []scanner.Finding {
-	var findings []scanner.Finding
-	lines := strings.Split(out, "\n")
-	var discovered []string
-	for _, line := range lines {
-		lower := strings.ToLower(line)
-		if strings.Contains(lower, "found") && strings.Contains(lower, "parameter") {
-			findings = append(findings, scanner.Finding{
-				CheckName:   "arjun-params",
-				Severity:    scanner.SeverityInfo,
-				Confidence:  scanner.ConfidenceHigh,
-				URL:         target,
-				Evidence:    strings.TrimSpace(line),
-				Description: "Hidden/undocumented parameter discovered by arjun: " + strings.TrimSpace(line) + ". " +
-					"Unknown parameters may bypass input validation or expose debug functionality.",
-				Remediation: "Audit all discovered parameters for injection vulnerabilities. " +
-					"Remove debug/test parameters from production endpoints. " +
-					"Document all accepted parameters in API specification.",
-				PoC: fmt.Sprintf("arjun -u '%s'", target),
-				References: []string{"https://github.com/s0md3v/Arjun"},
-			})
-		}
-		// Extract parameter names from [+] output
-		if strings.Contains(line, "[+]") && strings.Contains(lower, "param") {
-			discovered = append(discovered, strings.TrimSpace(line))
-		}
+// arjunJSONOutput represents arjun's JSON output format.
+// Arjun writes a JSON array of objects with url and params fields.
+type arjunJSONOutput struct {
+	URL    string   `json:"url"`
+	Method string   `json:"method"`
+	Params []string `json:"params"`
+}
+
+// parseArjunJSONFile reads arjun's -oJ output file and converts to findings.
+func parseArjunJSONFile(path, target string) []scanner.Finding {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// Fall back: no output file produced (arjun found nothing or errored)
+		return nil
 	}
 
-	if len(discovered) > 0 {
+	var results []arjunJSONOutput
+	if err := json.Unmarshal(data, &results); err != nil {
+		return nil
+	}
+
+	var findings []scanner.Finding
+	for _, r := range results {
+		if len(r.Params) == 0 {
+			continue
+		}
+		paramList := strings.Join(r.Params, ", ")
 		findings = append(findings, scanner.Finding{
-			CheckName:  "arjun-param-list",
+			CheckName:  "arjun-params",
 			Severity:   scanner.SeverityInfo,
 			Confidence: scanner.ConfidenceHigh,
-			URL:        target,
-			Evidence:   strings.Join(discovered, "; "),
-			Description: fmt.Sprintf("arjun discovered %d parameter(s): %s. "+
+			URL:        r.URL,
+			Evidence:   fmt.Sprintf("method=%s params=[%s]", r.Method, paramList),
+			Description: fmt.Sprintf("arjun discovered %d hidden parameter(s) on %s: %s. "+
 				"Each parameter should be tested for injection vulnerabilities.",
-				len(discovered), strings.Join(discovered, ", ")),
-			Remediation: "Test each discovered parameter with injection payloads. " +
-				"Remove undocumented parameters. Enforce parameter allowlists server-side.",
-			PoC: fmt.Sprintf("arjun -u '%s' --stable", target),
+				len(r.Params), r.URL, paramList),
+			Remediation: "Audit all discovered parameters for injection vulnerabilities. " +
+				"Remove debug/test parameters from production endpoints. " +
+				"Document all accepted parameters in API specification.",
+			PoC:        fmt.Sprintf("arjun -u '%s' --stable", target),
 			References: []string{"https://github.com/s0md3v/Arjun"},
 		})
 	}

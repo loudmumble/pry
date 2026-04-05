@@ -1,7 +1,11 @@
 // Package mcp provides an MCP stdio server for pry.
 // Tools: repeat, encode, decode, hash, smart-decode, analyze, compare,
-// history-list, history-get, history-clear, scope-add, scope-remove,
-// match-replace-add, match-replace-list, match-replace-remove, match-replace-test.
+// scope-add, scope-check,
+// match-replace-add, match-replace-list, match-replace-remove,
+// match-replace-toggle, match-replace-test,
+// intruder, scan,
+// crawler-start, sequencer-analyze, tracker-list, tracker-import,
+// report-generate, history-search.
 package mcp
 
 import (
@@ -12,15 +16,24 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/loudmumble/pry/internal/crawler"
+	"github.com/loudmumble/pry/internal/historydb"
 	"github.com/loudmumble/pry/internal/proxy"
+	"github.com/loudmumble/pry/internal/report"
 	"github.com/loudmumble/pry/internal/scanner"
+	"github.com/loudmumble/pry/internal/sequencer"
+	"github.com/loudmumble/pry/internal/tracker"
 )
 
 const serverName = "pry"
-const serverVersion = "0.2.0"
+const serverVersion = "0.3.0"
+
+// toolTimeout is the maximum duration a single tool invocation may run.
+const toolTimeout = 5 * time.Minute
 
 // Serve runs the MCP stdio server.
 func Serve(in io.Reader, out io.Writer) error {
@@ -31,11 +44,11 @@ func Serve(in io.Reader, out io.Writer) error {
 		out:          out,
 	}
 
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 
-	for scanner.Scan() {
-		line := scanner.Text()
+	for sc.Scan() {
+		line := sc.Text()
 		if line == "" {
 			continue
 		}
@@ -53,7 +66,10 @@ func Serve(in io.Reader, out io.Writer) error {
 		case "initialize":
 			writeResult(out, id, map[string]interface{}{
 				"protocolVersion": "2024-11-05",
-				"capabilities":    map[string]interface{}{"tools": map[string]interface{}{}},
+				"capabilities": map[string]interface{}{
+					"tools":     map[string]interface{}{},
+					"resources": map[string]interface{}{},
+				},
 				"serverInfo": map[string]interface{}{
 					"name":    serverName,
 					"version": serverVersion,
@@ -71,12 +87,16 @@ func Serve(in io.Reader, out io.Writer) error {
 			args, _ := params["arguments"].(map[string]interface{})
 			result := s.callTool(name, args)
 			writeResult(out, id, result)
+		case "resources/list":
+			writeResult(out, id, map[string]interface{}{
+				"resources": resourceList(),
+			})
 		default:
 			writeError(out, id, -32601, fmt.Sprintf("Method not found: %s", method))
 		}
 	}
 
-	return scanner.Err()
+	return sc.Err()
 }
 
 // ServeStdio runs the MCP server on stdin/stdout.
@@ -89,6 +109,18 @@ type server struct {
 	scope        *proxy.Scope
 	matchReplace *proxy.MatchReplaceEngine
 	out          io.Writer
+}
+
+// resourceList returns MCP resource descriptors exposed by pry.
+func resourceList() []map[string]interface{} {
+	return []map[string]interface{}{
+		{
+			"uri":         "pry://history",
+			"name":        "Proxy History",
+			"description": "HTTP request/response history captured by the proxy.",
+			"mimeType":    "application/json",
+		},
+	}
 }
 
 func toolList() []map[string]interface{} {
@@ -293,10 +325,85 @@ func toolList() []map[string]interface{} {
 				"required": []string{"url"},
 			},
 		},
+		// ── New tools (Sprint 9) ──
+		{
+			"name":        "crawler-start",
+			"description": "Start a web crawl from a seed URL, discovering links, forms, and endpoints.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"url":       map[string]interface{}{"type": "string", "description": "Seed URL to crawl."},
+					"max_depth": map[string]interface{}{"type": "integer", "description": "Maximum link-following depth (default: 3)."},
+					"max_pages": map[string]interface{}{"type": "integer", "description": "Maximum pages to crawl (default: 100)."},
+				},
+				"required": []string{"url"},
+			},
+		},
+		{
+			"name":        "sequencer-analyze",
+			"description": "Analyze a list of tokens for randomness quality using entropy, FIPS 140-2, and compression tests.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"tokens": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "List of tokens to analyze (minimum 2)."},
+				},
+				"required": []string{"tokens"},
+			},
+		},
+		{
+			"name":        "tracker-list",
+			"description": "List tracked vulnerability issues with optional filters.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"status":   map[string]interface{}{"type": "string", "description": "Filter by status (new, confirmed, fixed, false_positive, accepted, retest)."},
+					"severity": map[string]interface{}{"type": "string", "description": "Filter by severity (critical, high, medium, low, info)."},
+					"limit":    map[string]interface{}{"type": "integer", "description": "Max results (default: 50)."},
+				},
+			},
+		},
+		{
+			"name":        "tracker-import",
+			"description": "Import scanner findings JSON into the issue tracker.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"findings": map[string]interface{}{"type": "string", "description": "JSON array of scanner findings to import."},
+				},
+				"required": []string{"findings"},
+			},
+		},
+		{
+			"name":        "report-generate",
+			"description": "Generate a vulnerability report from tracked issues.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"format": map[string]interface{}{"type": "string", "description": "Report format: html, json, or csv (default: json)."},
+					"title":  map[string]interface{}{"type": "string", "description": "Report title."},
+					"target": map[string]interface{}{"type": "string", "description": "Target description."},
+				},
+			},
+		},
+		{
+			"name":        "history-search",
+			"description": "Search proxy history by query string (FTS) or list recent entries.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"query": map[string]interface{}{"type": "string", "description": "Search query (FTS5 expression, or empty for recent)."},
+					"limit": map[string]interface{}{"type": "integer", "description": "Max results (default: 50)."},
+				},
+			},
+		},
 	}
 }
 
 func (s *server) callTool(name string, args map[string]interface{}) map[string]interface{} {
+	// Wrap every tool invocation with a 5-minute timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
+	defer cancel()
+
 	switch name {
 	case "repeat":
 		return s.toolRepeat(args)
@@ -327,9 +434,21 @@ func (s *server) callTool(name string, args map[string]interface{}) map[string]i
 	case "match-replace-test":
 		return s.toolMatchReplaceTest(args)
 	case "intruder":
-		return s.toolIntruder(args)
+		return s.toolIntruder(ctx, args)
 	case "scan":
-		return s.toolScan(args)
+		return s.toolScan(ctx, args)
+	case "crawler-start":
+		return s.toolCrawlerStart(ctx, args)
+	case "sequencer-analyze":
+		return s.toolSequencerAnalyze(args)
+	case "tracker-list":
+		return s.toolTrackerList(args)
+	case "tracker-import":
+		return s.toolTrackerImport(args)
+	case "report-generate":
+		return s.toolReportGenerate(args)
+	case "history-search":
+		return s.toolHistorySearch(args)
 	default:
 		return toolError(fmt.Sprintf("Unknown tool: %s", name))
 	}
@@ -655,7 +774,7 @@ func (s *server) toolMatchReplaceTest(args map[string]interface{}) map[string]in
 	})
 }
 
-func (s *server) toolIntruder(args map[string]interface{}) map[string]interface{} {
+func (s *server) toolIntruder(ctx context.Context, args map[string]interface{}) map[string]interface{} {
 	urlStr, _ := args["url"].(string)
 	if urlStr == "" {
 		return toolError("url is required")
@@ -683,8 +802,8 @@ func (s *server) toolIntruder(args map[string]interface{}) map[string]interface{
 	var payloads []string
 	if pl, ok := args["payloads"].([]interface{}); ok {
 		for _, p := range pl {
-			if s, ok := p.(string); ok {
-				payloads = append(payloads, s)
+			if str, ok := p.(string); ok {
+				payloads = append(payloads, str)
 			}
 		}
 	}
@@ -729,7 +848,7 @@ func (s *server) toolIntruder(args map[string]interface{}) map[string]interface{
 	resultCh := make(chan proxy.IntruderResult, 100)
 	var results []map[string]interface{}
 	go func() {
-		proxy.RunIntruder(context.Background(), cfg, resultCh)
+		proxy.RunIntruder(ctx, cfg, resultCh)
 	}()
 
 	for r := range resultCh {
@@ -751,7 +870,7 @@ func (s *server) toolIntruder(args map[string]interface{}) map[string]interface{
 	})
 }
 
-func (s *server) toolScan(args map[string]interface{}) map[string]interface{} {
+func (s *server) toolScan(ctx context.Context, args map[string]interface{}) map[string]interface{} {
 	urlStr, _ := args["url"].(string)
 	if urlStr == "" {
 		return toolError("url is required")
@@ -780,7 +899,22 @@ func (s *server) toolScan(args map[string]interface{}) map[string]interface{} {
 		}
 	}
 
-	findings := sc.Scan(urlStr)
+	// Use a channel to respect context cancellation.
+	type scanResult struct {
+		findings []scanner.Finding
+	}
+	ch := make(chan scanResult, 1)
+	go func() {
+		ch <- scanResult{findings: sc.Scan(urlStr)}
+	}()
+
+	var findings []scanner.Finding
+	select {
+	case <-ctx.Done():
+		return toolError("scan timed out")
+	case r := <-ch:
+		findings = r.findings
+	}
 
 	items := make([]map[string]interface{}, len(findings))
 	for i, f := range findings {
@@ -797,6 +931,270 @@ func (s *server) toolScan(args map[string]interface{}) map[string]interface{} {
 		"url":      urlStr,
 		"findings": items,
 		"total":    len(items),
+	})
+}
+
+// ── New tool implementations (Sprint 9) ─────────────────────────────────────
+
+func (s *server) toolCrawlerStart(ctx context.Context, args map[string]interface{}) map[string]interface{} {
+	urlStr, _ := args["url"].(string)
+	if urlStr == "" {
+		return toolError("url is required")
+	}
+
+	maxDepth := 3
+	if d, ok := args["max_depth"].(float64); ok && d > 0 {
+		maxDepth = int(d)
+	}
+	maxPages := 100
+	if p, ok := args["max_pages"].(float64); ok && p > 0 {
+		maxPages = int(p)
+	}
+
+	cfg := crawler.CrawlConfig{
+		Seeds:       []string{urlStr},
+		MaxDepth:    maxDepth,
+		MaxPages:    maxPages,
+		Concurrency: 5,
+		Timeout:     10 * time.Second,
+	}
+
+	c := crawler.New(cfg)
+
+	type crawlOut struct {
+		graph *crawler.CrawlGraph
+		err   error
+	}
+	ch := make(chan crawlOut, 1)
+	go func() {
+		g, err := c.Start(ctx)
+		ch <- crawlOut{graph: g, err: err}
+	}()
+
+	var graph *crawler.CrawlGraph
+	select {
+	case <-ctx.Done():
+		c.Stop()
+		return toolError("crawl timed out")
+	case out := <-ch:
+		if out.err != nil {
+			return toolError(fmt.Sprintf("crawl failed: %s", out.err))
+		}
+		graph = out.graph
+	}
+
+	urls := make([]string, 0, len(graph.Nodes))
+	for u := range graph.Nodes {
+		urls = append(urls, u)
+	}
+
+	return toolResult(map[string]interface{}{
+		"seed":       urlStr,
+		"pages":      len(graph.Nodes),
+		"urls":       urls,
+		"edge_count": len(graph.Edges),
+	})
+}
+
+func (s *server) toolSequencerAnalyze(args map[string]interface{}) map[string]interface{} {
+	tokensRaw, ok := args["tokens"].([]interface{})
+	if !ok || len(tokensRaw) == 0 {
+		return toolError("tokens array is required")
+	}
+
+	tokens := make([]string, 0, len(tokensRaw))
+	for _, t := range tokensRaw {
+		if str, ok := t.(string); ok {
+			tokens = append(tokens, str)
+		}
+	}
+
+	result, err := sequencer.AnalyzeTokens(tokens)
+	if err != nil {
+		return toolError(fmt.Sprintf("analysis failed: %s", err))
+	}
+
+	return toolResult(map[string]interface{}{
+		"token_count":       result.TokenCount,
+		"token_length":      result.TokenLength,
+		"overall_score":     result.OverallScore,
+		"overall_rating":    result.OverallRating,
+		"compression_ratio": result.CompressionRatio,
+		"autocorrelation":   result.Autocorrelation,
+		"fips_all_passed":   result.FIPSResults.AllPassed,
+	})
+}
+
+func (s *server) toolTrackerList(args map[string]interface{}) map[string]interface{} {
+	home, _ := os.UserHomeDir()
+	dbPath := filepath.Join(home, ".pry", "tracker.db")
+
+	t, err := tracker.OpenTracker(dbPath)
+	if err != nil {
+		return toolError(fmt.Sprintf("open tracker: %s", err))
+	}
+	defer t.Close()
+
+	filter := tracker.IssueFilter{}
+	if st, ok := args["status"].(string); ok && st != "" {
+		filter.Status = tracker.IssueStatus(st)
+	}
+	if sev, ok := args["severity"].(string); ok && sev != "" {
+		filter.Severity = sev
+	}
+
+	limit := 50
+	if l, ok := args["limit"].(float64); ok && l > 0 {
+		limit = int(l)
+	}
+
+	issues, err := t.ListIssues(filter, limit, 0)
+	if err != nil {
+		return toolError(fmt.Sprintf("list issues: %s", err))
+	}
+
+	items := make([]map[string]interface{}, len(issues))
+	for i, iss := range issues {
+		items[i] = map[string]interface{}{
+			"id":        iss.ID,
+			"check":     iss.CheckName,
+			"severity":  iss.Severity,
+			"status":    string(iss.Status),
+			"url":       iss.URL,
+			"parameter": iss.Parameter,
+		}
+	}
+
+	return toolResult(map[string]interface{}{
+		"total":  len(items),
+		"issues": items,
+	})
+}
+
+func (s *server) toolTrackerImport(args map[string]interface{}) map[string]interface{} {
+	findingsJSON, _ := args["findings"].(string)
+	if findingsJSON == "" {
+		return toolError("findings JSON string is required")
+	}
+
+	var findings []scanner.Finding
+	if err := json.Unmarshal([]byte(findingsJSON), &findings); err != nil {
+		return toolError(fmt.Sprintf("parse findings: %s", err))
+	}
+
+	home, _ := os.UserHomeDir()
+	dbPath := filepath.Join(home, ".pry", "tracker.db")
+
+	t, err := tracker.OpenTracker(dbPath)
+	if err != nil {
+		return toolError(fmt.Sprintf("open tracker: %s", err))
+	}
+	defer t.Close()
+
+	imported, err := t.ImportFromScanner(findings)
+	if err != nil {
+		return toolError(fmt.Sprintf("import failed: %s", err))
+	}
+
+	return toolResult(map[string]interface{}{
+		"imported": imported,
+		"total":    len(findings),
+	})
+}
+
+func (s *server) toolReportGenerate(args map[string]interface{}) map[string]interface{} {
+	format := "json"
+	if f, ok := args["format"].(string); ok && f != "" {
+		format = strings.ToLower(f)
+	}
+
+	home, _ := os.UserHomeDir()
+	dbPath := filepath.Join(home, ".pry", "tracker.db")
+
+	t, err := tracker.OpenTracker(dbPath)
+	if err != nil {
+		return toolError(fmt.Sprintf("open tracker: %s", err))
+	}
+	defer t.Close()
+
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return toolError(fmt.Sprintf("list issues: %s", err))
+	}
+
+	cfg := report.ReportConfig{
+		IncludeEvidence: true,
+	}
+	if title, ok := args["title"].(string); ok {
+		cfg.Title = title
+	}
+	if target, ok := args["target"].(string); ok {
+		cfg.Target = target
+	}
+
+	data := report.ReportData{
+		Config:     cfg,
+		Issues:     issues,
+		ScanDate:   time.Now(),
+		Statistics: report.ComputeStats(issues),
+	}
+
+	var output []byte
+	switch format {
+	case "html":
+		output, err = report.GenerateHTML(data)
+	case "csv":
+		output, err = report.GenerateCSV(issues)
+	default:
+		output, err = report.GenerateJSON(data)
+	}
+	if err != nil {
+		return toolError(fmt.Sprintf("generate report: %s", err))
+	}
+
+	return toolResult(map[string]interface{}{
+		"format": format,
+		"size":   len(output),
+		"report": truncate(string(output), 100000),
+	})
+}
+
+func (s *server) toolHistorySearch(args map[string]interface{}) map[string]interface{} {
+	query, _ := args["query"].(string)
+	limit := 50
+	if l, ok := args["limit"].(float64); ok && l > 0 {
+		limit = int(l)
+	}
+
+	db, err := historydb.Open("")
+	if err != nil {
+		return toolError(fmt.Sprintf("open history db: %s", err))
+	}
+	defer db.Close()
+
+	results, err := db.Search(query, limit)
+	if err != nil {
+		return toolError(fmt.Sprintf("search failed: %s", err))
+	}
+
+	items := make([]map[string]interface{}, len(results))
+	for i, r := range results {
+		items[i] = map[string]interface{}{
+			"id":            r.ID,
+			"method":        r.Method,
+			"host":          r.Host,
+			"path":          r.Path,
+			"status_code":   r.StatusCode,
+			"content_type":  r.ContentType,
+			"response_size": r.ResponseSize,
+			"duration_ms":   r.DurationMS,
+		}
+	}
+
+	return toolResult(map[string]interface{}{
+		"query":   query,
+		"total":   len(items),
+		"results": items,
 	})
 }
 

@@ -13,15 +13,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/loudmumble/pry/internal/macro"
 	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/loudmumble/pry/internal/scanner"
+	"github.com/loudmumble/pry/internal/tracker"
 
 	_ "modernc.org/sqlite"
 )
 
 // currentSchemaVersion tracks the project file schema version for migrations.
 // Increment this when adding schema changes; add migration logic in openDB().
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 const projectSchema = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -83,6 +85,39 @@ CREATE TABLE IF NOT EXISTS match_replace_rules (
 	enabled     INTEGER DEFAULT 1,
 	comment     TEXT DEFAULT '',
 	header_name TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS tracker_issues (
+	id            TEXT PRIMARY KEY,
+	check_name    TEXT NOT NULL,
+	severity      TEXT NOT NULL,
+	confidence    TEXT DEFAULT '',
+	url           TEXT NOT NULL,
+	parameter     TEXT DEFAULT '',
+	payload       TEXT DEFAULT '',
+	evidence      TEXT DEFAULT '',
+	description   TEXT DEFAULT '',
+	cvss          REAL DEFAULT 0,
+	remediation   TEXT DEFAULT '',
+	poc           TEXT DEFAULT '',
+	exploit_steps TEXT DEFAULT '',
+	cves          TEXT DEFAULT '',
+	refs          TEXT DEFAULT '',
+	status        TEXT NOT NULL DEFAULT 'new',
+	notes         TEXT DEFAULT '',
+	tags          TEXT DEFAULT '[]',
+	created_at    TEXT NOT NULL,
+	updated_at    TEXT NOT NULL,
+	request_id    TEXT DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracker_issues_status ON tracker_issues(status);
+
+CREATE TABLE IF NOT EXISTS macros (
+	id          TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	description TEXT DEFAULT '',
+	data_json   TEXT NOT NULL
 );
 `
 
@@ -468,6 +503,234 @@ func (pf *ProjectFile) LoadMatchReplaceRules() ([]proxy.MatchReplaceRule, error)
 	return rules, rows.Err()
 }
 
+// SaveTrackerIssues persists tracker issues into the project file.
+// Existing issues are replaced entirely.
+func (pf *ProjectFile) SaveTrackerIssues(issues []tracker.Issue) error {
+	tx, err := pf.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if _, err := tx.Exec("DELETE FROM tracker_issues"); err != nil {
+		return fmt.Errorf("clear tracker issues: %w", err)
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO tracker_issues
+			(id, check_name, severity, confidence, url, parameter, payload, evidence,
+			 description, cvss, remediation, poc, exploit_steps, cves, refs,
+			 status, notes, tags, created_at, updated_at, request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, iss := range issues {
+		tagsJSON, _ := json.Marshal(iss.Tags)
+		_, err := stmt.Exec(
+			iss.ID, iss.CheckName, iss.Severity, iss.Confidence,
+			iss.URL, iss.Parameter, iss.Payload, iss.Evidence,
+			iss.Description, iss.CVSS, iss.Remediation, iss.PoC,
+			iss.ExploitSteps, iss.CVEs, iss.References,
+			string(iss.Status), iss.Notes, string(tagsJSON),
+			iss.CreatedAt.Format(time.RFC3339Nano),
+			iss.UpdatedAt.Format(time.RFC3339Nano),
+			iss.RequestID,
+		)
+		if err != nil {
+			return fmt.Errorf("insert issue %s: %w", iss.ID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadTrackerIssues restores all tracker issues from the project file.
+func (pf *ProjectFile) LoadTrackerIssues() ([]tracker.Issue, error) {
+	rows, err := pf.db.Query(`
+		SELECT id, check_name, severity, confidence, url, parameter, payload, evidence,
+		       description, cvss, remediation, poc, exploit_steps, cves, refs,
+		       status, notes, tags, created_at, updated_at, request_id
+		FROM tracker_issues
+		ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query tracker issues: %w", err)
+	}
+	defer rows.Close()
+
+	var issues []tracker.Issue
+	for rows.Next() {
+		var iss tracker.Issue
+		var status, tagsJSON, createdStr, updatedStr string
+		if err := rows.Scan(
+			&iss.ID, &iss.CheckName, &iss.Severity, &iss.Confidence,
+			&iss.URL, &iss.Parameter, &iss.Payload, &iss.Evidence,
+			&iss.Description, &iss.CVSS, &iss.Remediation, &iss.PoC,
+			&iss.ExploitSteps, &iss.CVEs, &iss.References,
+			&status, &iss.Notes, &tagsJSON,
+			&createdStr, &updatedStr, &iss.RequestID,
+		); err != nil {
+			return nil, fmt.Errorf("scan issue: %w", err)
+		}
+		iss.Status = tracker.IssueStatus(status)
+		if t, err := time.Parse(time.RFC3339Nano, createdStr); err == nil {
+			iss.CreatedAt = t
+		}
+		if t, err := time.Parse(time.RFC3339Nano, updatedStr); err == nil {
+			iss.UpdatedAt = t
+		}
+		json.Unmarshal([]byte(tagsJSON), &iss.Tags) //nolint:errcheck
+		issues = append(issues, iss)
+	}
+	return issues, rows.Err()
+}
+
+// SaveMacros persists macro definitions into the project file as JSON blobs.
+// Existing macros are replaced entirely.
+func (pf *ProjectFile) SaveMacros(macros []macro.Macro) error {
+	tx, err := pf.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if _, err := tx.Exec("DELETE FROM macros"); err != nil {
+		return fmt.Errorf("clear macros: %w", err)
+	}
+
+	stmt, err := tx.Prepare(`INSERT INTO macros (id, name, description, data_json) VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, m := range macros {
+		data, err := json.Marshal(m)
+		if err != nil {
+			return fmt.Errorf("marshal macro %s: %w", m.ID, err)
+		}
+		if _, err := stmt.Exec(m.ID, m.Name, m.Description, string(data)); err != nil {
+			return fmt.Errorf("insert macro %s: %w", m.ID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadMacros restores all macro definitions from the project file.
+func (pf *ProjectFile) LoadMacros() ([]macro.Macro, error) {
+	rows, err := pf.db.Query(`SELECT data_json FROM macros ORDER BY name ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query macros: %w", err)
+	}
+	defer rows.Close()
+
+	var macros []macro.Macro
+	for rows.Next() {
+		var dataJSON string
+		if err := rows.Scan(&dataJSON); err != nil {
+			return nil, fmt.Errorf("scan macro: %w", err)
+		}
+		var m macro.Macro
+		if err := json.Unmarshal([]byte(dataJSON), &m); err != nil {
+			return nil, fmt.Errorf("unmarshal macro: %w", err)
+		}
+		macros = append(macros, m)
+	}
+	return macros, rows.Err()
+}
+
+// ExportData is the top-level structure for a JSON project export.
+type ExportData struct {
+	Name     string                   `json:"name"`
+	Created  time.Time                `json:"created"`
+	Modified time.Time                `json:"modified"`
+	History  []exportHistoryEntry     `json:"history"`
+	Findings []scanner.Finding        `json:"findings"`
+	Scope    []string                 `json:"scope"`
+	Rules    []proxy.MatchReplaceRule `json:"match_replace_rules"`
+	Issues   []tracker.Issue          `json:"tracker_issues"`
+	Macros   []macro.Macro            `json:"macros"`
+}
+
+type exportHistoryEntry struct {
+	ID             string    `json:"id"`
+	Method         string    `json:"method"`
+	URL            string    `json:"url"`
+	Host           string    `json:"host"`
+	Path           string    `json:"path"`
+	Protocol       string    `json:"protocol"`
+	ResponseStatus int       `json:"response_status"`
+	DurationMs     int64     `json:"duration_ms"`
+	Timestamp      time.Time `json:"timestamp"`
+	IsIntercepted  bool      `json:"is_intercepted"`
+	WasModified    bool      `json:"was_modified"`
+}
+
+// Export dumps the entire project to a JSON file at the given path.
+// History entries include metadata only (no request/response bodies).
+func (pf *ProjectFile) Export(path string) error {
+	data := ExportData{
+		Name:     pf.Name,
+		Created:  pf.Created,
+		Modified: pf.Modified,
+	}
+
+	// Load history metadata only
+	rows, err := pf.db.Query(`
+		SELECT id, method, url, host, path, protocol, resp_status, duration_ms,
+		       timestamp, is_intercepted, was_modified
+		FROM history ORDER BY timestamp DESC`)
+	if err != nil {
+		return fmt.Errorf("query history for export: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e exportHistoryEntry
+		var tsStr string
+		var intercepted, modified int
+		if err := rows.Scan(&e.ID, &e.Method, &e.URL, &e.Host, &e.Path, &e.Protocol,
+			&e.ResponseStatus, &e.DurationMs, &tsStr, &intercepted, &modified); err != nil {
+			return fmt.Errorf("scan history for export: %w", err)
+		}
+		e.IsIntercepted = intercepted == 1
+		e.WasModified = modified == 1
+		if t, err := time.Parse(time.RFC3339Nano, tsStr); err == nil {
+			e.Timestamp = t
+		}
+		data.History = append(data.History, e)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate history for export: %w", err)
+	}
+
+	data.Findings, _ = pf.LoadFindings()
+	data.Scope, _ = pf.LoadScopePatterns()
+	data.Rules, _ = pf.LoadMatchReplaceRules()
+	data.Issues, _ = pf.LoadTrackerIssues()
+	data.Macros, _ = pf.LoadMacros()
+
+	out, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal export: %w", err)
+	}
+
+	if err := os.WriteFile(path, out, 0600); err != nil {
+		return fmt.Errorf("write export file: %w", err)
+	}
+	return nil
+}
+
 // SaveMetadata stores a key-value pair in the project metadata table.
 func (pf *ProjectFile) SaveMetadata(key, value string) error {
 	_, err := pf.db.Exec(
@@ -545,7 +808,7 @@ func openDB(path string) (*sql.DB, error) {
 	}
 	if integrityResult != "ok" {
 		db.Close()
-		return nil, fmt.Errorf("project file is corrupted: integrity_check returned %q", integrityResult)
+		return nil, fmt.Errorf("project file corrupted: %s. Create a backup before attempting recovery", path)
 	}
 
 	// Schema versioning
@@ -572,8 +835,10 @@ func openDB(path string) (*sql.DB, error) {
 			return nil, fmt.Errorf("project file created by newer version (schema %d, supported %d)", v, currentSchemaVersion)
 		}
 		if v < currentSchemaVersion {
-			// Run migrations here when currentSchemaVersion > 1.
-			// For now, just update the stored version.
+			if err := migrateSchema(db, v); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("migrate schema from v%d: %w", v, err)
+			}
 			if _, err := db.Exec("UPDATE meta SET value = ? WHERE key = 'schema_version'",
 				strconv.Itoa(currentSchemaVersion)); err != nil {
 				db.Close()
@@ -583,6 +848,55 @@ func openDB(path string) (*sql.DB, error) {
 	}
 
 	return db, nil
+}
+
+// migrateSchema applies incremental schema migrations from oldVersion to currentSchemaVersion.
+// Each version bump gets its own case block. The CREATE TABLE IF NOT EXISTS in projectSchema
+// handles new tables for fresh projects; this function handles existing projects that were
+// created at an older schema version where the new tables don't exist yet.
+func migrateSchema(db *sql.DB, oldVersion int) error {
+	// v1 -> v2: tracker_issues and macros tables (already in projectSchema CREATE IF NOT EXISTS,
+	// but for existing v1 databases the schema was executed before these tables were added).
+	if oldVersion < 2 {
+		migrations := []string{
+			`CREATE TABLE IF NOT EXISTS tracker_issues (
+				id            TEXT PRIMARY KEY,
+				check_name    TEXT NOT NULL,
+				severity      TEXT NOT NULL,
+				confidence    TEXT DEFAULT '',
+				url           TEXT NOT NULL,
+				parameter     TEXT DEFAULT '',
+				payload       TEXT DEFAULT '',
+				evidence      TEXT DEFAULT '',
+				description   TEXT DEFAULT '',
+				cvss          REAL DEFAULT 0,
+				remediation   TEXT DEFAULT '',
+				poc           TEXT DEFAULT '',
+				exploit_steps TEXT DEFAULT '',
+				cves          TEXT DEFAULT '',
+				refs          TEXT DEFAULT '',
+				status        TEXT NOT NULL DEFAULT 'new',
+				notes         TEXT DEFAULT '',
+				tags          TEXT DEFAULT '[]',
+				created_at    TEXT NOT NULL,
+				updated_at    TEXT NOT NULL,
+				request_id    TEXT DEFAULT ''
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_tracker_issues_status ON tracker_issues(status)`,
+			`CREATE TABLE IF NOT EXISTS macros (
+				id          TEXT PRIMARY KEY,
+				name        TEXT NOT NULL,
+				description TEXT DEFAULT '',
+				data_json   TEXT NOT NULL
+			)`,
+		}
+		for _, m := range migrations {
+			if _, err := db.Exec(m); err != nil {
+				return fmt.Errorf("v1->v2 migration: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func hasPrySuffix(path string) bool {

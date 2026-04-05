@@ -389,6 +389,9 @@ func pokerTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
 	passed := chi >= minBound && chi <= maxBound
 
 	details := fmt.Sprintf("chi-square=%.4f, expected [%.2f, %.2f] for %d segments", chi, minBound, maxBound, numSegments)
+	if numSegments < 100 {
+		details = fmt.Sprintf("WARNING: only %d segments (< 100), chi-square may be unreliable; ", numSegments) + details
+	}
 	if baseDetail != "" {
 		details = baseDetail + "; " + details
 	}
@@ -491,11 +494,16 @@ func runsTest(bits []byte, bitCount int, baseDetail string) FIPSTestResult {
 			scaledMin = 0
 		}
 
-		totalRuns := zeroRuns[length] + oneRuns[length]
-		if totalRuns < scaledMin || totalRuns > scaledMax {
+		// FIPS 140-2 requires checking zero-runs and one-runs SEPARATELY
+		if zeroRuns[length] < scaledMin || zeroRuns[length] > scaledMax {
 			passed = false
 			failDetails = append(failDetails,
-				fmt.Sprintf("run-len=%d: count=%d, expected [%d, %d]", length, totalRuns, scaledMin, scaledMax))
+				fmt.Sprintf("run-len=%d zero-runs: count=%d, expected [%d, %d]", length, zeroRuns[length], scaledMin, scaledMax))
+		}
+		if oneRuns[length] < scaledMin || oneRuns[length] > scaledMax {
+			passed = false
+			failDetails = append(failDetails,
+				fmt.Sprintf("run-len=%d one-runs: count=%d, expected [%d, %d]", length, oneRuns[length], scaledMin, scaledMax))
 		}
 	}
 
