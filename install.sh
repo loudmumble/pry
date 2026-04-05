@@ -223,6 +223,15 @@ step "Cleaning old build artifacts"
 rm -f "$BUILD_DIR/pry" "$BUILD_DIR/pry-gui" "$BUILD_DIR/pry-gui.bin"
 ok "Build directory cleaned"
 
+
+# ─── Step 6b: Sync Go module dependencies ────────────────────────────────────
+step "Syncing Go module dependencies"
+cd "$SCRIPT_DIR"
+go mod download 2>/dev/null || true
+cd "$SCRIPT_DIR/gui"
+go mod download 2>/dev/null || true
+cd "$SCRIPT_DIR"
+ok "Go modules synced"
 # ─── Step 7: Build GUI (primary) ─────────────────────────────────────────────
 step "Building GUI (primary) — React frontend"
 
