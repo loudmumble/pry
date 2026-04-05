@@ -218,8 +218,10 @@ type App struct {
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
 
-	activeScanners map[string]*scanner.Scanner
-	scannerMu      sync.Mutex
+	activeScanners  map[string]*scanner.Scanner
+	activeScanCancels map[string]context.CancelFunc
+	scannerMu       sync.Mutex
+	scanCancelMu    sync.Mutex
 
 	// MCP server (coming soon — fields reserved for future implementation)
 	mcpMu      sync.Mutex
@@ -252,6 +254,7 @@ func NewApp() *App {
 		bcheckEnabled:           make(map[string]bool),
 		bcheckFiles:             make(map[string]string),
 		activeScanners:          make(map[string]*scanner.Scanner),
+		activeScanCancels:       make(map[string]context.CancelFunc),
 		autoInvestigateSeverity: "disabled",
 		aiInvestigateSem:        make(chan struct{}, 2),
 	}
@@ -374,6 +377,9 @@ func (a *App) startup(ctx context.Context) {
 			})
 		}
 		return result
+	}
+	extAPI.GetSiteMap = func() []map[string]interface{} {
+		return a.buildSiteMapForExtensions()
 	}
 	extAPI.CreateIssue = func(title, severity, description, issueURL string) error {
 		a.trackerMu.Lock()
@@ -1360,10 +1366,13 @@ func (a *App) RunEngagementByType(toolType string) string {
 	return opID
 }
 
-// ========== SCANNER PAUSE/RESUME ==========
-// Backend methods PauseScan, ResumeScan, and IsScanPaused are fully wired.
-// Frontend: the Scanner tab has disabled Pause/Resume buttons that need to be
-// enabled and connected to these Wails bindings (Sprint 8.5 frontend task).
+// ========== SCANNER PAUSE/RESUME/STOP ==========
+// PauseScan, ResumeScan, StopScan, and IsScanPaused are wired to the
+// activeScanners and activeScanCancels maps. ScanURLWithConfig registers each
+// scan and sets a cancellable context via scanner.SetContext.
+//
+// Frontend: the Scanner tab has Pause/Resume/Stop buttons that should call
+// these Wails bindings. Enable them in the React frontend when ready.
 
 // PauseScan pauses all active scans.
 func (a *App) PauseScan() {
@@ -1381,6 +1390,26 @@ func (a *App) ResumeScan() {
 		sc.Resume()
 	}
 	a.scannerMu.Unlock()
+}
+
+// StopScan cancels all active scans by invoking their context cancel funcs
+// stored in activeScanCancels. The scanner check loop (runChecks) checks
+// ctx.Done() and exits early when the context is cancelled.
+func (a *App) StopScan() {
+	// Resume paused scans first so they unblock and observe the cancelled context.
+	a.scannerMu.Lock()
+	for _, sc := range a.activeScanners {
+		sc.Resume()
+	}
+	a.scannerMu.Unlock()
+
+	// Cancel all active scan contexts.
+	a.scanCancelMu.Lock()
+	for id, cancel := range a.activeScanCancels {
+		cancel()
+		delete(a.activeScanCancels, id)
+	}
+	a.scanCancelMu.Unlock()
 }
 
 // IsScanPaused returns whether any active scan is paused.
@@ -1515,14 +1544,28 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
-		// Store active scanner for pause/resume support, keyed by opID.
+		// Wire a cancellable context so StopScan can abort this scan.
+		scanCtx, scanCancel := context.WithCancel(context.Background())
+		sc.SetContext(scanCtx)
+
+		// Store active scanner and its cancel func for pause/resume/stop.
 		a.scannerMu.Lock()
 		a.activeScanners[opID] = sc
 		a.scannerMu.Unlock()
+		a.scanCancelMu.Lock()
+		a.activeScanCancels[opID] = scanCancel
+		a.scanCancelMu.Unlock()
+
 		findings := sc.Scan(targetURL)
+
+		// Clean up scanner and cancel references.
 		a.scannerMu.Lock()
 		delete(a.activeScanners, opID)
 		a.scannerMu.Unlock()
+		a.scanCancelMu.Lock()
+		delete(a.activeScanCancels, opID)
+		a.scanCancelMu.Unlock()
+		scanCancel() // ensure context resources are freed
 
 		for _, f := range findings {
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
@@ -4426,4 +4469,62 @@ func (a *App) AgoraSubmitTask(agentName, description string) (map[string]interfa
 func (a *App) AgoraGetTaskStatus(taskID string) (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
 	return toolchain.AgoraGetTaskStatus(cfg.Agora, taskID)
+}
+
+// buildSiteMapForExtensions groups proxy history entries by host and path,
+// returning a structure consumable by JS extensions via helpers.getSiteMap().
+// Called from the GetSiteMap provider wired at startup (line 382).
+func (a *App) buildSiteMapForExtensions() []map[string]interface{} {
+	entries := a.GetHistory(5000, 0)
+	if len(entries) == 0 {
+		return []map[string]interface{}{}
+	}
+
+	type pathInfo struct {
+		methods map[string]bool
+		count   int
+	}
+	hostMap := make(map[string]map[string]*pathInfo)
+
+	for _, e := range entries {
+		host := e.Host
+		if host == "" {
+			host = "unknown"
+		}
+		p := e.Path
+		if p == "" {
+			p = "/"
+		}
+		if _, ok := hostMap[host]; !ok {
+			hostMap[host] = make(map[string]*pathInfo)
+		}
+		pi, ok := hostMap[host][p]
+		if !ok {
+			pi = &pathInfo{methods: make(map[string]bool)}
+			hostMap[host][p] = pi
+		}
+		pi.methods[e.Method] = true
+		pi.count++
+	}
+
+	result := make([]map[string]interface{}, 0, len(hostMap))
+	for host, paths := range hostMap {
+		pathList := make([]map[string]interface{}, 0, len(paths))
+		for p, pi := range paths {
+			methods := make([]string, 0, len(pi.methods))
+			for m := range pi.methods {
+				methods = append(methods, m)
+			}
+			pathList = append(pathList, map[string]interface{}{
+				"path":    p,
+				"methods": methods,
+				"count":   pi.count,
+			})
+		}
+		result = append(result, map[string]interface{}{
+			"host":  host,
+			"paths": pathList,
+		})
+	}
+	return result
 }

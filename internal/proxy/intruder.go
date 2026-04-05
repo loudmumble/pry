@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 
 	"github.com/loudmumble/pry/internal/config"
 	"math/rand"
@@ -594,6 +593,19 @@ func (g *RuntimeFileGenerator) Reset() {
 	g.done = false
 }
 
+// Close releases the underlying file handle. Implements io.Closer so that
+// RunIntruder can clean up generators after an attack completes.
+func (g *RuntimeFileGenerator) Close() error {
+	if g.file != nil {
+		err := g.file.Close()
+		g.file = nil
+		g.scanner = nil
+		g.done = true
+		return err
+	}
+	return nil
+}
+
 // CharacterFrobberGenerator takes a base string and yields variations where each byte
 // is incremented by 1 one position at a time.
 type CharacterFrobberGenerator struct {
@@ -970,13 +982,33 @@ type GrepExtract struct {
 	EndOffset   int    `json:"end_offset"`   // end byte position (exclusive)
 }
 
+// payloadIterator wraps a PayloadGenerator into a lazy, resumable iterator.
+// This avoids materializing all payloads into memory upfront, which matters for
+// generators that can produce millions of values (e.g., BruteForce, Numbers).
+type payloadIterator struct {
+	gen  PayloadGenerator
+	done bool
+}
+
+// Next returns the next payload from the underlying generator.
+// Returns ("", false) when the generator is exhausted.
+func (it *payloadIterator) Next() (string, bool) {
+	if it.done {
+		return "", false
+	}
+	val, ok := it.gen.Next()
+	if !ok {
+		it.done = true
+		return "", false
+	}
+	return val, true
+}
+
 // drainGenerator materializes a PayloadGenerator into a string slice.
-// The cap prevents combinatorial explosion from generators like Cluster Bomb
-// where position-count product can exceed available memory (100K payloads at
-// ~100 bytes each is ~10MB vs 1M payloads at ~100MB). A warning is logged
-// when the cap is hit so the operator knows results were truncated.
+// This is required for attack types that need random access to the payload set
+// (Pitchfork, Cluster Bomb). Sniper and Battering Ram use streamDrainGenerator
+// instead to avoid holding all payloads in memory simultaneously.
 func drainGenerator(gen PayloadGenerator) []string {
-	const maxPayloads = 100_000
 	var payloads []string
 	for {
 		p, ok := gen.Next()
@@ -984,12 +1016,17 @@ func drainGenerator(gen PayloadGenerator) []string {
 			break
 		}
 		payloads = append(payloads, p)
-		if len(payloads) >= maxPayloads {
-			log.Printf("warning: payload generator capped at %d payloads", maxPayloads)
-			break
-		}
 	}
 	return payloads
+}
+
+// streamDrainGenerator returns a payloadIterator for streaming consumption.
+// Used by Sniper and Battering Ram attacks which iterate linearly and don't
+// need random access to the full payload set. For Pitchfork and Cluster Bomb,
+// use drainGenerator instead since the combination logic requires indexing into
+// all payload sets simultaneously.
+func streamDrainGenerator(gen PayloadGenerator) *payloadIterator {
+	return &payloadIterator{gen: gen}
 }
 
 // applyGrepMatches checks response body against all GrepMatch patterns.
@@ -1462,9 +1499,18 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 		return fmt.Errorf("no §marker§ positions found in template")
 	}
 
+	// For Sniper and Battering Ram with a generator, stream payloads lazily
+	// to avoid materializing the entire payload set into memory. These attack
+	// types iterate linearly and don't need random access. Pitchfork and Cluster
+	// Bomb require materialization because their combination logic indexes into
+	// all payload sets simultaneously.
 	payloads := cfg.Payloads
 	if cfg.Generator != nil {
-		payloads = drainGenerator(cfg.Generator)
+		if (cfg.AttackType == AttackSniper || cfg.AttackType == AttackBatteringRam) && len(cfg.PayloadSets) == 0 && len(cfg.PayloadFiles) == 0 {
+			payloads = nil // will be streamed below
+		} else {
+			payloads = drainGenerator(cfg.Generator)
+		}
 	}
 
 	if len(cfg.PayloadFiles) > 0 {
@@ -1481,6 +1527,12 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 		} else {
 			cfg.PayloadSets = append(cfg.PayloadSets, fileSets...)
 		}
+	}
+
+	// Streaming path: Sniper/Battering Ram with a generator and no payload sets.
+	// Build combinations on-the-fly from the iterator instead of pre-materializing.
+	if cfg.Generator != nil && payloads == nil {
+		return runStreamingIntruder(ctx, cfg, positions, resultCh)
 	}
 
 	payloadSets := cfg.PayloadSets
@@ -1701,6 +1753,248 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 	}
 
 	wg.Wait()
+	// Close any generators that implement io.Closer (e.g., RuntimeFileGenerator
+	// holds an open file handle that must be released).
+	if cfg.Generator != nil {
+		if closer, ok := cfg.Generator.(io.Closer); ok {
+			closer.Close()
+		}
+	}
+	close(resultCh)
+	return nil
+}
+
+// runStreamingIntruder handles Sniper and Battering Ram attacks with a streaming
+// generator. Instead of materializing all payloads upfront, it pulls values lazily
+// from the iterator and dispatches work as payloads arrive. This keeps memory
+// usage proportional to concurrency rather than total payload count.
+func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []IntruderPosition, resultCh chan<- IntruderResult) error {
+	iter := streamDrainGenerator(cfg.Generator)
+
+	concurrency := cfg.Concurrency
+	if concurrency <= 0 {
+		concurrency = 10
+	}
+
+	templates := []string{cfg.Template}
+	if len(cfg.RequestGroup) > 0 {
+		templates = append(templates, cfg.RequestGroup...)
+	}
+
+	requestTimeout := 15
+	if cfg.Timeout > 0 {
+		requestTimeout = cfg.Timeout / 1000
+		if requestTimeout < 1 {
+			requestTimeout = 1
+		}
+	}
+	if cfg.FollowRedirects && cfg.MaxRedirects == 0 {
+		cfg.MaxRedirects = 10
+	}
+
+	sharedTransport := &http.Transport{
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		MaxIdleConns:        concurrency * 2,
+		MaxIdleConnsPerHost: concurrency,
+		IdleConnTimeout:     90 * time.Second,
+		DisableKeepAlives:   false,
+	}
+	sharedClient := &http.Client{
+		Timeout:   time.Duration(requestTimeout) * time.Second,
+		Transport: sharedTransport,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if !cfg.FollowRedirects {
+				return http.ErrUseLastResponse
+			}
+			if len(via) >= cfg.MaxRedirects {
+				return fmt.Errorf("stopped after %d redirects", cfg.MaxRedirects)
+			}
+			return nil
+		},
+	}
+	defer sharedTransport.CloseIdleConnections()
+
+	var consecutiveErrors int64
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, concurrency)
+	resultID := 0
+	var mu sync.Mutex
+
+	dispatchCombo := func(c PayloadCombination) {
+		processedValues := make([]string, len(c.Values))
+		skip := false
+		for i, v := range c.Values {
+			proc := cfg.Processor
+			if i < len(cfg.Processors) && cfg.Processors[i] != nil {
+				proc = cfg.Processors[i]
+			}
+			if proc != nil {
+				processed, ok := proc.Process(v)
+				if !ok {
+					skip = true
+					break
+				}
+				processedValues[i] = processed
+			} else {
+				processedValues[i] = v
+			}
+		}
+		if skip {
+			return
+		}
+
+		c = PayloadCombination{Values: processedValues, Label: c.Label}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		wg.Add(1)
+		go func(c PayloadCombination) {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			if cfg.RequestDelay > 0 {
+				delay := time.Duration(cfg.RequestDelay) * time.Millisecond
+				if cfg.DelayIncrement > 0 {
+					errCount := atomic.LoadInt64(&consecutiveErrors)
+					delay += time.Duration(cfg.DelayIncrement*int(errCount)) * time.Millisecond
+				}
+				if cfg.RandomJitter {
+					jitter := rand.Int63n(int64(cfg.RequestDelay))
+					delay += time.Duration(jitter) * time.Millisecond
+				}
+				time.Sleep(delay)
+			}
+
+			for _, tmpl := range templates {
+				mu.Lock()
+				resultID++
+				id := resultID
+				mu.Unlock()
+
+				tmplPositions := positions
+				if tmpl != cfg.Template {
+					tmplPositions = ExtractPositions(tmpl)
+				}
+				filled := FillTemplate(tmpl, tmplPositions, c.Values)
+				method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
+
+				if cfg.TargetHost != "" {
+					if u, err := url.Parse(urlStr); err == nil {
+						u.Host = cfg.TargetHost
+						urlStr = u.String()
+					}
+				}
+				for k, v := range cfg.CustomHeaders {
+					headers[k] = v
+				}
+
+				start := time.Now()
+				var reqBody io.Reader
+				if body != "" {
+					reqBody = strings.NewReader(body)
+				}
+				httpReq, reqErr := http.NewRequestWithContext(ctx, method, urlStr, reqBody)
+				if reqErr != nil {
+					result := IntruderResult{ID: id, Payload: c.Label, Duration: time.Since(start).Milliseconds(), Error: reqErr.Error(), Request: filled}
+					select {
+					case resultCh <- result:
+					case <-ctx.Done():
+						return
+					}
+					continue
+				}
+				for k, v := range headers {
+					lk := strings.ToLower(k)
+					if lk == "host" {
+						httpReq.Host = v
+						continue
+					}
+					if lk == "content-length" {
+						continue
+					}
+					httpReq.Header.Set(k, v)
+				}
+
+				httpResp, err := sharedClient.Do(httpReq)
+				duration := time.Since(start).Milliseconds()
+
+				result := IntruderResult{ID: id, Payload: c.Label, Duration: duration, Request: filled}
+				if err != nil {
+					result.Error = err.Error()
+					atomic.AddInt64(&consecutiveErrors, 1)
+				} else {
+					atomic.StoreInt64(&consecutiveErrors, 0)
+					respBody, _ := io.ReadAll(io.LimitReader(httpResp.Body, config.MaxBodyCaptureSize))
+					httpResp.Body.Close()
+					result.Status = httpResp.StatusCode
+					result.Length = len(respBody)
+					var respBuf strings.Builder
+					respBuf.WriteString(httpResp.Proto + " " + httpResp.Status + "\r\n")
+					for hk, hvals := range httpResp.Header {
+						for _, hv := range hvals {
+							respBuf.WriteString(hk + ": " + hv + "\r\n")
+						}
+					}
+					respBuf.WriteString("\r\n")
+					respBuf.Write(respBody)
+					result.Response = respBuf.String()
+					if len(cfg.GrepMatches) > 0 {
+						result.GrepMatchResults = applyGrepMatches(result.Response, cfg.GrepMatches)
+					}
+					if len(cfg.GrepExtracts) > 0 {
+						result.Extracts = applyGrepExtracts(result.Response, cfg.GrepExtracts)
+					}
+				}
+
+				select {
+				case resultCh <- result:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}(c)
+	}
+
+	// Stream payloads from iterator and build combinations on-the-fly.
+	switch cfg.AttackType {
+	case AttackSniper:
+		for {
+			payload, ok := iter.Next()
+			if !ok {
+				break
+			}
+			for posIdx := range positions {
+				values := make([]string, len(positions))
+				for i, p := range positions {
+					if i == posIdx {
+						values[i] = payload
+					} else {
+						values[i] = p.Name
+					}
+				}
+				dispatchCombo(PayloadCombination{Values: values, Label: payload})
+			}
+		}
+	case AttackBatteringRam:
+		for {
+			payload, ok := iter.Next()
+			if !ok {
+				break
+			}
+			values := make([]string, len(positions))
+			for i := range values {
+				values[i] = payload
+			}
+			dispatchCombo(PayloadCombination{Values: values, Label: payload})
+		}
+	}
+
+	wg.Wait()
+	if closer, ok := cfg.Generator.(io.Closer); ok {
+		closer.Close()
+	}
 	close(resultCh)
 	return nil
 }
@@ -1811,16 +2105,24 @@ func turboRace(ctx context.Context, cfg TurboIntruderConfig) ([]TurboResult, err
 	conns := make([]net.Conn, len(cfg.Payloads))
 	requests := make([][]byte, len(cfg.Payloads))
 
-	// Open all connections and prepare requests.
+	// Open all connections concurrently. Sequential setup adds latency that
+	// undermines race condition testing — the whole point of this engine is
+	// that all writes hit the server at the same instant.
+	var setupWg sync.WaitGroup
 	for i, payload := range cfg.Payloads {
-		conn, err := turboConnect(cfg)
-		if err != nil {
-			results[i] = TurboResult{Payload: payload, Error: err.Error()}
-			continue
-		}
-		conns[i] = conn
 		requests[i] = buildRawRequest(cfg.RequestTemplate, payload)
+		setupWg.Add(1)
+		go func(idx int) {
+			defer setupWg.Done()
+			conn, err := turboConnect(cfg)
+			if err != nil {
+				results[idx] = TurboResult{Payload: cfg.Payloads[idx], Error: err.Error()}
+				return
+			}
+			conns[idx] = conn
+		}(i)
 	}
+	setupWg.Wait()
 
 	// Synchronization gate: release all writes at once.
 	gate := make(chan struct{})

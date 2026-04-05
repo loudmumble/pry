@@ -12,6 +12,8 @@ type (
 	IssueFilter   = internal.IssueFilter
 	IssueStatus   = internal.IssueStatus
 	AuditLogEntry = internal.AuditLogEntry
+	JiraConfig    = internal.JiraConfig
+	GitLabConfig  = internal.GitLabConfig
 )
 
 // Status constants.
@@ -29,3 +31,9 @@ var OpenTracker = internal.OpenTracker
 
 // ValidTransition checks if a status transition is allowed by the state machine.
 var ValidTransition = internal.ValidTransition
+
+// Export functions for Jira and GitLab issue creation.
+var (
+	ExportToJira   = internal.ExportToJira
+	ExportToGitLab = internal.ExportToGitLab
+)

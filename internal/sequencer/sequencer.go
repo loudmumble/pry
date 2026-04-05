@@ -619,23 +619,38 @@ func autocorrelationTest(tokens []string) float64 {
 		return 0
 	}
 
-	// Test autocorrelation at lags that are multiples of the token bit length
-	// and some intermediate lags
-	lags := []int{1, 2, 4, 8, 16}
-	if bpt > 1 {
-		lags = append(lags, bpt)
-	}
-
-	// Sort and deduplicate lags
-	sort.Ints(lags)
-	var uniqueLags []int
+	// Build a comprehensive lag set:
+	// 1. Power-of-2 lags up to half the sequence length — catches patterns at
+	//    binary-aligned boundaries common in PRNGs and counter-based tokens.
+	// 2. Byte-boundary lags (multiples of 8 up to bitsPerToken) — detects
+	//    correlations at character/byte boundaries in hex or ASCII tokens.
+	// 3. The token bit length itself — catches per-token repetition.
 	seen := make(map[int]bool)
-	for _, l := range lags {
+	var lags []int
+	addLag := func(l int) {
 		if l > 0 && l < n/2 && !seen[l] {
-			uniqueLags = append(uniqueLags, l)
 			seen[l] = true
+			lags = append(lags, l)
 		}
 	}
+
+	// Power-of-2 lags up to half sequence length
+	for p := 1; p <= n/2; p *= 2 {
+		addLag(p)
+	}
+
+	// Byte-boundary lags (multiples of 8 up to bitsPerToken)
+	for m := 8; m <= bpt; m += 8 {
+		addLag(m)
+	}
+
+	// Token bit length
+	if bpt > 1 {
+		addLag(bpt)
+	}
+
+	sort.Ints(lags)
+	uniqueLags := lags
 
 	if len(uniqueLags) == 0 {
 		return 0

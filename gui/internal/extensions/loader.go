@@ -168,6 +168,14 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		return vm.ToValue([]map[string]interface{}{})
 	})
 
+	// getSiteMap() -> [{host, paths: [{path, method, status, count}]}]
+	helpers.Set("getSiteMap", func(call goja.FunctionCall) goja.Value {
+		if api.GetSiteMap != nil {
+			return vm.ToValue(api.GetSiteMap())
+		}
+		return vm.ToValue([]map[string]interface{}{})
+	})
+
 	// createIssue(title, severity, description, url)
 	helpers.Set("createIssue", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 4 {

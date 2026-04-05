@@ -76,6 +76,9 @@ type (
 	WSIntruderConfig          = internal.WSIntruderConfig
 	WSIntruderResult          = internal.WSIntruderResult
 	SSEEvent                  = internal.SSEEvent
+	SavedFilter               = internal.SavedFilter
+	GRPCMessage               = internal.GRPCMessage
+	ProtoField                = internal.ProtoField
 )
 
 const (

@@ -296,9 +296,10 @@ func (pf *ProjectFile) SaveHistory(entries []*proxy.RequestEntry) error {
 
 // LoadHistory restores proxy history entries from the project file with pagination.
 // Results are returned in reverse chronological order.
-// TODO(sprint4): switch to keyset pagination for large result sets —
-// OFFSET-based pagination degrades as offset grows because SQLite must scan
-// and discard offset rows before returning results.
+// Note: OFFSET-based pagination is kept for backward compatibility. For large
+// result sets, prefer LoadHistoryAfter which uses keyset pagination -- the
+// database seeks directly to the cursor row via the indexed timestamp column
+// instead of scanning and discarding offset rows.
 func (pf *ProjectFile) LoadHistory(limit, offset int) ([]*proxy.RequestEntry, error) {
 	if limit <= 0 {
 		limit = 100
@@ -312,6 +313,44 @@ func (pf *ProjectFile) LoadHistory(limit, offset int) ([]*proxy.RequestEntry, er
 		LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("query history: %w", err)
+	}
+	defer rows.Close()
+
+	return scanHistoryRows(rows)
+}
+
+// LoadHistoryAfter uses keyset (cursor) pagination to fetch history entries
+// older than the given cursor timestamp. This is O(limit) regardless of how
+// deep into the result set you are, unlike OFFSET which is O(offset + limit).
+// Pass time.Time{} (zero value) to start from the most recent entry.
+func (pf *ProjectFile) LoadHistoryAfter(cursor time.Time, limit int) ([]*proxy.RequestEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+
+	var rows *sql.Rows
+	var err error
+
+	if cursor.IsZero() {
+		rows, err = pf.db.Query(`
+			SELECT id, method, url, host, path, protocol, req_headers, req_body,
+			       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+			       is_intercepted, was_modified
+			FROM history
+			ORDER BY timestamp DESC
+			LIMIT ?`, limit)
+	} else {
+		rows, err = pf.db.Query(`
+			SELECT id, method, url, host, path, protocol, req_headers, req_body,
+			       resp_status, resp_headers, resp_body, duration_ms, timestamp,
+			       is_intercepted, was_modified
+			FROM history
+			WHERE timestamp < ?
+			ORDER BY timestamp DESC
+			LIMIT ?`, cursor.Format(time.RFC3339Nano), limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query history (keyset): %w", err)
 	}
 	defer rows.Close()
 

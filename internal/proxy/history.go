@@ -399,6 +399,83 @@ func scanEntries(rows *sql.Rows) ([]*RequestEntry, error) {
 	return entries, rows.Err()
 }
 
+// ========== SAVED FILTERS ==========
+
+const savedFiltersSchema = `CREATE TABLE IF NOT EXISTS saved_filters (
+	name TEXT PRIMARY KEY,
+	filter_json TEXT NOT NULL,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);`
+
+// SavedFilter is a named, persisted history filter that the user can recall.
+type SavedFilter struct {
+	Name      string        `json:"name"`
+	Filters   HistoryFilter `json:"filters"`
+	CreatedAt time.Time     `json:"created_at"`
+}
+
+// ensureSavedFiltersTable creates the saved_filters table if it does not exist.
+func (h *HistoryDB) ensureSavedFiltersTable() {
+	h.db.Exec(savedFiltersSchema) //nolint:errcheck // idempotent DDL
+}
+
+// SaveFilter persists a named filter. If a filter with the same name already
+// exists it is replaced.
+func (h *HistoryDB) SaveFilter(filter SavedFilter) error {
+	h.ensureSavedFiltersTable()
+	data, err := json.Marshal(filter.Filters)
+	if err != nil {
+		return fmt.Errorf("marshal filter: %w", err)
+	}
+	_, err = h.db.Exec(
+		`INSERT OR REPLACE INTO saved_filters (name, filter_json, created_at) VALUES (?, ?, ?)`,
+		filter.Name, string(data), time.Now().Format(time.RFC3339),
+	)
+	return err
+}
+
+// LoadFilters returns all saved filters ordered by creation time.
+func (h *HistoryDB) LoadFilters() ([]SavedFilter, error) {
+	h.ensureSavedFiltersTable()
+	rows, err := h.db.Query(`SELECT name, filter_json, created_at FROM saved_filters ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var filters []SavedFilter
+	for rows.Next() {
+		var sf SavedFilter
+		var filterJSON string
+		var createdStr string
+		if err := rows.Scan(&sf.Name, &filterJSON, &createdStr); err != nil {
+			return nil, fmt.Errorf("scan saved filter: %w", err)
+		}
+		if err := json.Unmarshal([]byte(filterJSON), &sf.Filters); err != nil {
+			return nil, fmt.Errorf("unmarshal filter %q: %w", sf.Name, err)
+		}
+		if t, err := time.Parse(time.RFC3339, createdStr); err == nil {
+			sf.CreatedAt = t
+		}
+		filters = append(filters, sf)
+	}
+	return filters, rows.Err()
+}
+
+// DeleteFilter removes a saved filter by name.
+func (h *HistoryDB) DeleteFilter(name string) error {
+	h.ensureSavedFiltersTable()
+	result, err := h.db.Exec(`DELETE FROM saved_filters WHERE name = ?`, name)
+	if err != nil {
+		return err
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("filter %q not found", name)
+	}
+	return nil
+}
+
 func boolToInt(b bool) int {
 	if b {
 		return 1

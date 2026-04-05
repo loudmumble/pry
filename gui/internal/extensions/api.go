@@ -58,6 +58,10 @@ type ProxyHistoryProvider func(limit int) []map[string]interface{}
 // Set by the App layer to bridge extension API to tracker data.
 type ScanIssuesProvider func() []map[string]interface{}
 
+// SiteMapProvider returns a tree of discovered hosts and paths grouped from
+// proxy history. Set by the App layer; used by helpers.getSiteMap() in JS.
+type SiteMapProvider func() []map[string]interface{}
+
 // IssueCreator programmatically creates a tracker issue.
 // Set by the App layer to bridge extension API to the tracker.
 type IssueCreator func(title, severity, description, url string) error
@@ -76,6 +80,7 @@ type ExtensionAPI struct {
 	// Providers set by the App layer for state access
 	GetProxyHistory ProxyHistoryProvider
 	GetScanIssues   ScanIssuesProvider
+	GetSiteMap      SiteMapProvider
 	CreateIssue     IssueCreator
 }
 

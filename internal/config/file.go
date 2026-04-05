@@ -5,23 +5,27 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"gopkg.in/yaml.v3"
 )
 
-// FileConfig represents user configuration loaded from ~/.pry/config.json.
+// FileConfig represents user configuration loaded from ~/.pry/config.yaml
+// (preferred) or ~/.pry/config.json (backward compatibility).
 type FileConfig struct {
-	ProxyPort        int    `json:"proxy_port"`
-	ProxyAddr        string `json:"proxy_addr"`
-	Timeout          int    `json:"timeout"`
-	HistoryLimit     int    `json:"history_limit"`
-	Concurrency      int    `json:"concurrency"`
-	InteractshServer string `json:"interactsh_server"`
-	LogLevel         string `json:"log_level"`
-	MaxBodySize      int64  `json:"max_body_size"`
-	ScanRateLimit    int    `json:"scan_rate_limit"`
+	ProxyPort        int    `json:"proxy_port" yaml:"proxy_port"`
+	ProxyAddr        string `json:"proxy_addr" yaml:"proxy_addr"`
+	Timeout          int    `json:"timeout" yaml:"timeout"`
+	HistoryLimit     int    `json:"history_limit" yaml:"history_limit"`
+	Concurrency      int    `json:"concurrency" yaml:"concurrency"`
+	InteractshServer string `json:"interactsh_server" yaml:"interactsh_server"`
+	LogLevel         string `json:"log_level" yaml:"log_level"`
+	MaxBodySize      int64  `json:"max_body_size" yaml:"max_body_size"`
+	ScanRateLimit    int    `json:"scan_rate_limit" yaml:"scan_rate_limit"`
 }
 
-// LoadConfig loads configuration from ~/.pry/config.json, applies defaults
-// from package constants, then overrides with environment variables.
+// LoadConfig loads configuration from ~/.pry/config.yaml (preferred) or
+// ~/.pry/config.json (backward compatibility), applies defaults from
+// package constants, then overrides with environment variables.
 func LoadConfig() (*FileConfig, error) {
 	cfg := &FileConfig{
 		ProxyPort:        DefaultProxyPort,
@@ -35,12 +39,15 @@ func LoadConfig() (*FileConfig, error) {
 		ScanRateLimit:    0,
 	}
 
-	// Try ~/.pry/config.json
 	home, err := os.UserHomeDir()
 	if err == nil {
-		path := filepath.Join(home, ".pry", "config.json")
-		if data, err := os.ReadFile(path); err == nil {
-			// Decode over defaults — only set fields present in the file
+		// Prefer YAML config, fall back to JSON for backward compatibility.
+		yamlPath := filepath.Join(home, ".pry", "config.yaml")
+		jsonPath := filepath.Join(home, ".pry", "config.json")
+
+		if data, err := os.ReadFile(yamlPath); err == nil {
+			_ = yaml.Unmarshal(data, cfg)
+		} else if data, err := os.ReadFile(jsonPath); err == nil {
 			_ = json.Unmarshal(data, cfg)
 		}
 	}
