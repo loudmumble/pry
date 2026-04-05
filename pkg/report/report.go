@@ -13,6 +13,7 @@ type (
 	VulnTypeCount       = internal.VulnTypeCount
 	ComplianceEntry     = internal.ComplianceEntry
 	ComplianceMatrixRow = internal.ComplianceMatrixRow
+	Narrative           = internal.Narrative
 )
 
 // Functions.
@@ -24,4 +25,5 @@ var (
 	ComputeStats          = internal.ComputeStats
 	LookupCompliance      = internal.LookupCompliance
 	BuildComplianceMatrix = internal.BuildComplianceMatrix
+	GenerateNarrative     = internal.GenerateNarrative
 )

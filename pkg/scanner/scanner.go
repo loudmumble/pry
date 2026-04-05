@@ -22,6 +22,8 @@ type (
 	ScanJob          = internal.ScanJob
 	ScanResult       = internal.ScanResult
 	ScanQueue        = internal.ScanQueue
+	AuthzTester      = internal.AuthzTester
+	AuthzResult      = internal.AuthzResult
 )
 
 var (
@@ -32,4 +34,5 @@ var (
 	DeduplicateFindings  = internal.DeduplicateFindings
 	GenerateCSRFPoC      = internal.GenerateCSRFPoC
 	NewScanQueue         = internal.NewScanQueue
+	DiffFindings         = internal.DiffFindings
 )

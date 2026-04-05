@@ -1369,6 +1369,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			p.applyResponseMods(entry)
 			p.applyDomRules(entry)
 			p.applyResponseIntercept(entry)
+			annotateSSEEntry(entry)
 
 			p.addHistory(entry)
 
@@ -1585,6 +1586,10 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		p.applyResponseMods(entry)
 		p.applyDomRules(entry)
 		p.applyResponseIntercept(entry)
+
+		// Sprint 12.8: Detect and annotate SSE (text/event-stream) responses
+		// so the history DB and UI can display parsed event metadata.
+		annotateSSEEntry(entry)
 
 		p.addHistory(entry)
 

@@ -73,6 +73,9 @@ type (
 	TurboEngine               = internal.TurboEngine
 	TurboIntruderConfig       = internal.TurboIntruderConfig
 	TurboResult               = internal.TurboResult
+	WSIntruderConfig          = internal.WSIntruderConfig
+	WSIntruderResult          = internal.WSIntruderResult
+	SSEEvent                  = internal.SSEEvent
 )
 
 const (
@@ -118,6 +121,7 @@ var (
 	NewIllegalUnicodeGenerator   = internal.NewIllegalUnicodeGenerator
 	GenerateCombinations         = internal.GenerateCombinations
 	RunTurboIntruder             = internal.RunTurboIntruder
+	RunWSIntruder                = internal.RunWSIntruder
 	SendToRepeater               = internal.SendToRepeater
 	SendToIntruder               = internal.SendToIntruder
 	SendToScanURL                = internal.SendToScanURL

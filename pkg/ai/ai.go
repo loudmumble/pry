@@ -17,6 +17,7 @@ type (
 	Agent                = internal.Agent
 	ToolExecutor         = internal.ToolExecutor
 	ToolDeps             = internal.ToolDeps
+	PayloadContext       = internal.PayloadContext
 	InvestigationStep    = internal.InvestigationStep
 	InvestigationResult  = internal.InvestigationResult
 	InvestigationStatus  = internal.InvestigationStatus
@@ -32,6 +33,7 @@ var (
 	NewRegistry    = internal.NewRegistry
 	DefaultConfig  = internal.DefaultConfig
 	NewAgent       = internal.NewAgent
-	BuildTools     = internal.BuildTools
-	NewTraceLogger = internal.NewTraceLogger
+	BuildTools         = internal.BuildTools
+	NewTraceLogger     = internal.NewTraceLogger
+	GeneratePayloads   = internal.GeneratePayloads
 )
