@@ -39,6 +39,10 @@ var (
 	// Athena (offensive wiki)
 	AthenaSearch       = internal.AthenaSearch
 	AthenaGetTechnique = internal.AthenaGetTechnique
+	AthenaListSources  = internal.AthenaListSources
+	AthenaGetStats     = internal.AthenaGetStats
+	AthenaLoadPresets  = internal.AthenaLoadPresets
+	AthenaHealth       = internal.AthenaHealth
 
 	// Agora (multi-agent orchestration)
 	AgoraRegisterAgent    = internal.AgoraRegisterAgent

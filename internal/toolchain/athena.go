@@ -25,16 +25,69 @@ func AthenaSearch(cfg AthenaConfig, query string) (string, error) {
 	return toJSON(result), nil
 }
 
-// AthenaGetTechnique gets details about a specific technique by ID.
+// AthenaGetTechnique gets details about a specific item/technique by ID.
 func AthenaGetTechnique(cfg AthenaConfig, techniqueID string) (string, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
 		return "", fmt.Errorf("athena integration not enabled")
 	}
 
-	endpoint := fmt.Sprintf("%s/api/techniques/%s", trimURL(cfg.BaseURL), url.PathEscape(techniqueID))
+	endpoint := fmt.Sprintf("%s/api/items/%s", trimURL(cfg.BaseURL), url.PathEscape(techniqueID))
 	var result interface{}
 	if err := apiGet(endpoint, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
+}
+
+// AthenaListSources lists all registered sources from Athena.
+func AthenaListSources(cfg AthenaConfig) (string, error) {
+	if !cfg.Enabled || cfg.BaseURL == "" {
+		return "", fmt.Errorf("athena integration not enabled")
+	}
+
+	endpoint := fmt.Sprintf("%s/api/sources", trimURL(cfg.BaseURL))
+	var result interface{}
+	if err := apiGet(endpoint, &result); err != nil {
+		return "", err
+	}
+	return toJSON(result), nil
+}
+
+// AthenaGetStats returns statistics from the Athena knowledge base.
+func AthenaGetStats(cfg AthenaConfig) (string, error) {
+	if !cfg.Enabled || cfg.BaseURL == "" {
+		return "", fmt.Errorf("athena integration not enabled")
+	}
+
+	endpoint := fmt.Sprintf("%s/api/stats", trimURL(cfg.BaseURL))
+	var result interface{}
+	if err := apiGet(endpoint, &result); err != nil {
+		return "", err
+	}
+	return toJSON(result), nil
+}
+
+// AthenaLoadPresets triggers loading preset sources via Athena's API.
+func AthenaLoadPresets(cfg AthenaConfig) (string, error) {
+	if !cfg.Enabled || cfg.BaseURL == "" {
+		return "", fmt.Errorf("athena integration not enabled")
+	}
+
+	endpoint := fmt.Sprintf("%s/api/presets", trimURL(cfg.BaseURL))
+	var result interface{}
+	if err := apiPost(endpoint, nil, &result); err != nil {
+		return "", err
+	}
+	return toJSON(result), nil
+}
+
+// AthenaHealth checks if the Athena service is reachable and healthy.
+func AthenaHealth(cfg AthenaConfig) error {
+	if !cfg.Enabled || cfg.BaseURL == "" {
+		return fmt.Errorf("athena integration not enabled")
+	}
+
+	endpoint := fmt.Sprintf("%s/api/health", trimURL(cfg.BaseURL))
+	var result interface{}
+	return apiGet(endpoint, &result)
 }

@@ -4476,10 +4476,34 @@ func (a *App) AthenaSearch(query string) (string, error) {
 	return toolchain.AthenaSearch(cfg.Athena, query)
 }
 
-// AthenaGetTechnique gets details about a specific technique by ID from Athena.
+// AthenaGetTechnique gets details about a specific item/technique by ID from Athena.
 func (a *App) AthenaGetTechnique(id string) (string, error) {
 	cfg := a.GetToolchainConfig()
 	return toolchain.AthenaGetTechnique(cfg.Athena, id)
+}
+
+// AthenaListSources lists all registered sources from Athena.
+func (a *App) AthenaListSources() (string, error) {
+	cfg := a.GetToolchainConfig()
+	return toolchain.AthenaListSources(cfg.Athena)
+}
+
+// AthenaGetStats returns knowledge base statistics from Athena.
+func (a *App) AthenaGetStats() (string, error) {
+	cfg := a.GetToolchainConfig()
+	return toolchain.AthenaGetStats(cfg.Athena)
+}
+
+// AthenaLoadPresets triggers loading of preset security wiki sources in Athena.
+func (a *App) AthenaLoadPresets() (string, error) {
+	cfg := a.GetToolchainConfig()
+	return toolchain.AthenaLoadPresets(cfg.Athena)
+}
+
+// AthenaHealth checks if the Athena service is reachable.
+func (a *App) AthenaHealth() error {
+	cfg := a.GetToolchainConfig()
+	return toolchain.AthenaHealth(cfg.Athena)
 }
 
 // --- Agora (multi-agent orchestration) ---
