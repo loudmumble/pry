@@ -942,6 +942,22 @@ var jsEndpointPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`axios\.(?:get|post|put|patch|delete|request)\(\s*["']([^"']+)["']`),
 	// XMLHttpRequest open
 	regexp.MustCompile(`\.open\(\s*["'](?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)["']\s*,\s*["']([^"']+)["']`),
+	// React/Vue Router path definitions
+	regexp.MustCompile(`path:\s*["'](/[^"']+)["']`),
+	// Angular route definitions
+	regexp.MustCompile(`(?:component|loadChildren|redirectTo).*?path:\s*["'](/[^"']+)["']`),
+	// Programmatic navigation (React Router, Vue Router)
+	regexp.MustCompile(`(?:navigate|push|replace)\(\s*["'](/[^"']+)["']`),
+	// window.location assignments
+	regexp.MustCompile(`window\.location(?:\.href)?\s*=\s*["']([^"']+)["']`),
+	// API base URL definitions
+	regexp.MustCompile(`(?:baseURL|apiUrl|API_URL|BASE_URL|API_BASE)\s*[:=]\s*["']([^"']+)["']`),
+	// WebSocket URL patterns
+	regexp.MustCompile(`new\s+WebSocket\(\s*["']([^"']+)["']`),
+	// Template literals with API paths (captures the literal part)
+	regexp.MustCompile("`(/api/[^`]+)`"),
+	// href/src assignments in JS
+	regexp.MustCompile(`\.(?:href|src|action)\s*=\s*["']([^"']+)["']`),
 }
 
 // extractJSEndpoints extracts URL patterns from JavaScript source code.

@@ -1,0 +1,570 @@
+// Package apiserver provides a REST API server for programmatic access to pry's
+// core capabilities: proxy control, repeater, scanner, crawler, tracker,
+// encoder/decoder, and report generation.
+package apiserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/loudmumble/pry/internal/crawler"
+	"github.com/loudmumble/pry/internal/proxy"
+	"github.com/loudmumble/pry/internal/report"
+	"github.com/loudmumble/pry/internal/scanner"
+	"github.com/loudmumble/pry/internal/tracker"
+)
+
+// Server is the REST API server wrapping pry's internal packages.
+type Server struct {
+	proxy   *proxy.Proxy
+	scanner *scanner.Scanner
+	tracker *tracker.Tracker
+	mux     *http.ServeMux
+	server  *http.Server
+	port    int
+	addr    string
+	mu      sync.Mutex
+}
+
+// New creates a new API server on the given address and port.
+func New(port int, addr string) *Server {
+	s := &Server{
+		port: port,
+		addr: addr,
+		mux:  http.NewServeMux(),
+	}
+	s.registerRoutes()
+	return s
+}
+
+// Start begins listening for HTTP requests. It blocks until the server is
+// stopped or encounters a fatal error.
+func (s *Server) Start() error {
+	listenAddr := fmt.Sprintf("%s:%d", s.addr, s.port)
+	s.server = &http.Server{
+		Addr:              listenAddr,
+		Handler:           s.corsMiddleware(s.mux),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return s.server.ListenAndServe()
+}
+
+// Stop gracefully shuts down the API server.
+func (s *Server) Stop() error {
+	if s.server == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Stop proxy if it was started via the API.
+	s.mu.Lock()
+	if s.proxy != nil {
+		_ = s.proxy.Stop()
+	}
+	if s.tracker != nil {
+		s.tracker.Close()
+	}
+	s.mu.Unlock()
+
+	return s.server.Shutdown(ctx)
+}
+
+// corsMiddleware adds CORS headers for browser access.
+func (s *Server) corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("/api/status", s.handleStatus)
+	s.mux.HandleFunc("/api/proxy/start", s.handleProxyStart)
+	s.mux.HandleFunc("/api/proxy/stop", s.handleProxyStop)
+	s.mux.HandleFunc("/api/repeat", s.handleRepeat)
+	s.mux.HandleFunc("/api/scan", s.handleScan)
+	s.mux.HandleFunc("/api/scan/findings", s.handleScanFindings)
+	s.mux.HandleFunc("/api/crawl", s.handleCrawl)
+	s.mux.HandleFunc("/api/history", s.handleHistory)
+	s.mux.HandleFunc("/api/tracker/issues", s.handleTrackerIssues)
+	s.mux.HandleFunc("/api/encode", s.handleEncode)
+	s.mux.HandleFunc("/api/decode", s.handleDecode)
+	s.mux.HandleFunc("/api/report", s.handleReport)
+}
+
+// --- JSON helpers ---
+
+func jsonError(w http.ResponseWriter, msg string, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func jsonOK(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method != method {
+		jsonError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	return true
+}
+
+// --- Handlers ---
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	status := map[string]interface{}{
+		"server":        "running",
+		"proxy_running": false,
+		"request_count": 0,
+	}
+	if s.proxy != nil {
+		ps := s.proxy.Status()
+		status["proxy_running"] = ps["running"]
+		status["request_count"] = ps["requestCount"]
+	}
+	jsonOK(w, status)
+}
+
+func (s *Server) handleProxyStart(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.proxy != nil {
+		ps := s.proxy.Status()
+		if running, ok := ps["running"].(bool); ok && running {
+			jsonError(w, "proxy already running", http.StatusConflict)
+			return
+		}
+	}
+
+	// Create proxy with default settings.
+	caDir := filepath.Join(os.Getenv("HOME"), ".pry")
+	ca, err := proxy.LoadOrCreateCA(caDir)
+	if err != nil {
+		jsonError(w, fmt.Sprintf("failed to initialize CA: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	p := proxy.New(proxy.WithCA(ca))
+	if err := p.Start(); err != nil {
+		jsonError(w, fmt.Sprintf("failed to start proxy: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	s.proxy = p
+	jsonOK(w, map[string]interface{}{
+		"status":  "started",
+		"address": p.ListenAddr(),
+	})
+}
+
+func (s *Server) handleProxyStop(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.proxy == nil {
+		jsonError(w, "proxy not running", http.StatusConflict)
+		return
+	}
+	if err := s.proxy.Stop(); err != nil {
+		jsonError(w, fmt.Sprintf("failed to stop proxy: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.proxy = nil
+	jsonOK(w, map[string]string{"status": "stopped"})
+}
+
+// repeatRequestBody is the JSON body for POST /api/repeat.
+type repeatRequestBody struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+	Timeout int               `json:"timeout"`
+}
+
+func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body repeatRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.URL == "" {
+		jsonError(w, "url is required", http.StatusBadRequest)
+		return
+	}
+
+	rr := proxy.RepeatRequest{
+		Method:  body.Method,
+		URL:     body.URL,
+		Headers: body.Headers,
+		Body:    body.Body,
+		Timeout: body.Timeout,
+	}
+	resp, err := proxy.Repeat(rr)
+	if err != nil {
+		jsonError(w, fmt.Sprintf("request failed: %v", err), http.StatusBadGateway)
+		return
+	}
+	jsonOK(w, resp)
+}
+
+// scanRequestBody is the JSON body for POST /api/scan.
+type scanRequestBody struct {
+	URL        string `json:"url"`
+	Profile    string `json:"profile"`
+	AuthHeader string `json:"auth_header"`
+}
+
+// lastScanFindings stores findings from the most recent scan for retrieval via
+// GET /api/scan/findings.
+var (
+	lastScanFindings   []scanner.Finding
+	lastScanFindingsMu sync.Mutex
+)
+
+func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body scanRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.URL == "" {
+		jsonError(w, "url is required", http.StatusBadRequest)
+		return
+	}
+
+	if !strings.HasPrefix(body.URL, "http://") && !strings.HasPrefix(body.URL, "https://") {
+		body.URL = "http://" + body.URL
+	}
+
+	sc := scanner.New(10, 10*time.Second)
+
+	if body.AuthHeader != "" {
+		sc.SetAuth(&scanner.AuthConfig{
+			Headers: map[string]string{"Authorization": body.AuthHeader},
+		})
+	}
+
+	var findings []scanner.Finding
+	if body.Profile != "" {
+		var err error
+		findings, err = sc.ScanWithProfile(body.URL, body.Profile)
+		if err != nil {
+			jsonError(w, fmt.Sprintf("scan failed: %v", err), http.StatusBadRequest)
+			return
+		}
+	} else {
+		findings = sc.Scan(body.URL)
+	}
+
+	lastScanFindingsMu.Lock()
+	lastScanFindings = findings
+	lastScanFindingsMu.Unlock()
+
+	jsonOK(w, map[string]interface{}{
+		"status":   "complete",
+		"findings": len(findings),
+		"results":  findings,
+	})
+}
+
+func (s *Server) handleScanFindings(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	lastScanFindingsMu.Lock()
+	findings := lastScanFindings
+	lastScanFindingsMu.Unlock()
+
+	if findings == nil {
+		findings = []scanner.Finding{}
+	}
+	jsonOK(w, findings)
+}
+
+// crawlRequestBody is the JSON body for POST /api/crawl.
+type crawlRequestBody struct {
+	URL      string `json:"url"`
+	Depth    int    `json:"depth"`
+	MaxPages int    `json:"max_pages"`
+}
+
+func (s *Server) handleCrawl(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body crawlRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.URL == "" {
+		jsonError(w, "url is required", http.StatusBadRequest)
+		return
+	}
+
+	depth := body.Depth
+	if depth <= 0 {
+		depth = 3
+	}
+	maxPages := body.MaxPages
+	if maxPages <= 0 {
+		maxPages = 100
+	}
+
+	cfg := crawler.CrawlConfig{
+		Seeds:    []string{body.URL},
+		MaxDepth: depth,
+		MaxPages: maxPages,
+		Concurrency: 5,
+		Timeout:  10 * time.Second,
+	}
+	c := crawler.New(cfg)
+
+	var results []crawler.CrawlResult
+	graph, err := c.StartWithCallback(context.Background(), func(cr crawler.CrawlResult) {
+		results = append(results, cr)
+	})
+	if err != nil {
+		jsonError(w, fmt.Sprintf("crawl failed: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	nodeCount := 0
+	if graph != nil {
+		nodeCount = len(graph.Nodes)
+	}
+	jsonOK(w, map[string]interface{}{
+		"status":   "complete",
+		"pages":    nodeCount,
+		"results":  results,
+	})
+}
+
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	s.mu.Lock()
+	p := s.proxy
+	s.mu.Unlock()
+
+	if p == nil {
+		jsonOK(w, []interface{}{})
+		return
+	}
+
+	limit := 50
+	offset := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+
+	entries := p.History(limit, offset)
+	if entries == nil {
+		entries = []*proxy.RequestEntry{}
+	}
+	jsonOK(w, entries)
+}
+
+func (s *Server) handleTrackerIssues(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	s.mu.Lock()
+	t := s.tracker
+	s.mu.Unlock()
+
+	if t == nil {
+		// Open default tracker database.
+		dbPath := filepath.Join(os.Getenv("HOME"), ".pry", "tracker.db")
+		var err error
+		t, err = tracker.OpenTracker(dbPath)
+		if err != nil {
+			jsonError(w, fmt.Sprintf("failed to open tracker: %v", err), http.StatusInternalServerError)
+			return
+		}
+		s.mu.Lock()
+		s.tracker = t
+		s.mu.Unlock()
+	}
+
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 100, 0)
+	if err != nil {
+		jsonError(w, fmt.Sprintf("failed to list issues: %v", err), http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, issues)
+}
+
+// encodeRequestBody is the JSON body for POST /api/encode and /api/decode.
+type encodeRequestBody struct {
+	Input    string `json:"input"`
+	Encoding string `json:"encoding"`
+}
+
+func (s *Server) handleEncode(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body encodeRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.Input == "" {
+		jsonError(w, "input is required", http.StatusBadRequest)
+		return
+	}
+	encoding := body.Encoding
+	if encoding == "" {
+		encoding = "base64"
+	}
+
+	result, err := proxy.Encode(body.Input, encoding)
+	if err != nil {
+		jsonError(w, fmt.Sprintf("encode failed: %v", err), http.StatusBadRequest)
+		return
+	}
+	jsonOK(w, map[string]string{"result": result})
+}
+
+func (s *Server) handleDecode(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body encodeRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.Input == "" {
+		jsonError(w, "input is required", http.StatusBadRequest)
+		return
+	}
+	encoding := body.Encoding
+	if encoding == "" {
+		encoding = "base64"
+	}
+
+	result, err := proxy.Decode(body.Input, encoding)
+	if err != nil {
+		jsonError(w, fmt.Sprintf("decode failed: %v", err), http.StatusBadRequest)
+		return
+	}
+	jsonOK(w, map[string]string{"result": result})
+}
+
+// reportRequestBody is the JSON body for POST /api/report.
+type reportRequestBody struct {
+	Format string           `json:"format"` // html, json, csv
+	Issues []tracker.Issue  `json:"issues"`
+	Title  string           `json:"title"`
+	Target string           `json:"target"`
+}
+
+func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var body reportRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+
+	format := strings.ToLower(body.Format)
+	if format == "" {
+		format = "json"
+	}
+
+	issues := body.Issues
+	if issues == nil {
+		issues = []tracker.Issue{}
+	}
+
+	data := report.ReportData{
+		Config: report.ReportConfig{
+			Title:           body.Title,
+			Target:          body.Target,
+			IncludeEvidence: true,
+		},
+		Issues:     issues,
+		ScanDate:   time.Now(),
+		Statistics: report.ComputeStats(issues),
+	}
+
+	switch format {
+	case "html":
+		out, err := report.GenerateHTML(data)
+		if err != nil {
+			jsonError(w, fmt.Sprintf("report generation failed: %v", err), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.Write(out)
+
+	case "csv":
+		out, err := report.GenerateCSV(issues)
+		if err != nil {
+			jsonError(w, fmt.Sprintf("report generation failed: %v", err), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		w.Write(out)
+
+	default:
+		out, err := report.GenerateJSON(data)
+		if err != nil {
+			jsonError(w, fmt.Sprintf("report generation failed: %v", err), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(out)
+	}
+}
