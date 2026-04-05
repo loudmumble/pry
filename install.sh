@@ -2,6 +2,12 @@
 # install.sh — Unified pry installer
 # Builds GUI (primary) + CLI (secondary) in one run.
 # Supports: Arch/Manjaro/EndeavourOS, Debian/Ubuntu/Kali/Parrot
+#
+# Flags:
+#   --install     Build + install system-wide (requires sudo)
+#   --uninstall   Remove pry from the system
+#   --upgrade     git pull + rebuild + reinstall
+#   --test        Run test suite after building
 set -euo pipefail
 
 # ─── colours ────────────────────────────────────────────────────────────────
@@ -20,6 +26,31 @@ die()   { echo -e "${RED}✗ ERROR: $*${RESET}" >&2; exit 1; }
 # ─── resolve script directory (project root) ────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+
+# ─── --uninstall ─────────────────────────────────────────────────────────────
+if [[ "${1:-}" == "--uninstall" ]]; then
+    step "Uninstalling pry"
+    sudo rm -f /usr/local/bin/pry /usr/local/bin/pry-gui /usr/local/bin/pry-gui.bin
+    sudo rm -f /usr/share/applications/pry-gui.desktop
+    sudo rm -f /usr/share/pixmaps/pry-gui.png
+    ok "pry uninstalled"
+    exit 0
+fi
+
+# ─── --upgrade (pulls, then falls through to build + install) ────────────────
+RUN_TESTS=false
+if [[ "${1:-}" == "--upgrade" ]]; then
+    step "Upgrading pry"
+    git pull --ff-only || die "git pull failed"
+    set -- "--install"
+fi
+
+# ─── --test flag (can combine: --install --test or standalone --test) ────────
+for arg in "$@"; do
+    if [[ "$arg" == "--test" ]]; then
+        RUN_TESTS=true
+    fi
+done
 
 BUILD_DIR="$SCRIPT_DIR/build"
 mkdir -p "$BUILD_DIR"
@@ -66,7 +97,7 @@ else
 fi
 
 # ─── Step 2: Check Go 1.24+ ─────────────────────────────────────────────────
-step "Checking Go version"
+step "Checking Go version (1.24+ minimum)"
 
 if ! command -v go &>/dev/null; then
     if $IS_ARCH; then
@@ -184,7 +215,13 @@ else
     fi
 fi
 
-LDFLAGS="-s -w"
+VERSION="$(grep 'VERSION' Makefile | head -1 | awk '{print $NF}' || echo '0.1.0')"
+LDFLAGS="-s -w -X github.com/loudmumble/pry/internal/config.Version=${VERSION}"
+
+# ─── Clean old build artifacts ───────────────────────────────────────────────
+step "Cleaning old build artifacts"
+rm -f "$BUILD_DIR/pry" "$BUILD_DIR/pry-gui" "$BUILD_DIR/pry-gui.bin"
+ok "Build directory cleaned"
 
 # ─── Step 7: Build GUI (primary) ─────────────────────────────────────────────
 step "Building GUI (primary) — React frontend"
@@ -216,6 +253,17 @@ CGO_ENABLED=0 go build \
 
 ok "CLI binary built: build/pry"
 
+# ─── Create config directory ─────────────────────────────────────────────────
+mkdir -p "${HOME}/.pry"
+
+# ─── Run tests (--test flag) ─────────────────────────────────────────────────
+if $RUN_TESTS; then
+    step "Running test suite"
+    cd "$SCRIPT_DIR"
+    make test
+    ok "All tests passed"
+fi
+
 # ─── Step 9: Verify builds ───────────────────────────────────────────────────
 step "Verifying builds"
 
@@ -226,7 +274,7 @@ CLI_BIN="$BUILD_DIR/pry"
 [[ -x "$CLI_BIN" ]] || die "build/pry not found or not executable"
 
 # Verify CLI runs (GUI requires a display — skip headless check)
-if "$CLI_BIN" version &>/dev/null || "$CLI_BIN" --version &>/dev/null || "$CLI_BIN" help &>/dev/null; then
+if "$CLI_BIN" --version &>/dev/null; then
     ok "CLI binary runs cleanly"
 else
     die "CLI binary failed to execute. Check build output."
@@ -259,11 +307,16 @@ CLI_SIZE="$(du -sh "$CLI_BIN" | cut -f1)"
 echo ""
 echo -e "${BOLD}${GREEN}Build complete!${RESET}"
 echo ""
+echo -e "  ${GREEN}✓${RESET} Version: $("$CLI_BIN" --version 2>&1 || echo 'unknown')"
 echo -e "  ${GREEN}✓ pry-gui${RESET}      → ${BOLD}build/pry-gui${RESET}      (${GUI_SIZE})  ${CYAN}[GUI — desktop application]${RESET}"
 echo -e "  ${GREEN}✓ pry         ${RESET} → ${BOLD}build/pry        ${RESET}  (${CLI_SIZE})  ${CYAN}[CLI — static binary, no deps]${RESET}"
 echo ""
 echo -e "  Run the GUI:  ${BOLD}./build/pry-gui${RESET}  (Wayland-first; wraps ./build/pry-gui.bin)"
 echo -e "  Run the CLI:  ${BOLD}./build/pry --help${RESET}"
+echo ""
+echo -e "  ${CYAN}Shell completion:${RESET} pry completion bash >> ~/.bashrc"
+echo -e "                     pry completion zsh >> ~/.zshrc"
+echo -e "                     pry completion fish > ~/.config/fish/completions/pry.fish"
 echo ""
 if [[ "${1:-}" != "--install" ]]; then
   echo -e "  To install system-wide:  ${BOLD}./install.sh --install${RESET}  (requires sudo)"
@@ -277,6 +330,14 @@ if [[ "${1:-}" == "--install" ]]; then
   INSTALL_BIN_DIR="/usr/local/bin"
   INSTALL_APPS_DIR="/usr/share/applications"
   INSTALL_ICONS_DIR="/usr/share/pixmaps"
+
+  # Remove stale binaries
+  for old_bin in /usr/local/bin/pry /usr/local/bin/pry-gui /usr/local/bin/pry-gui.bin; do
+      if [[ -f "$old_bin" ]]; then
+          sudo rm -f "$old_bin"
+          warn "Removed stale $old_bin"
+      fi
+  done
 
   # Verify builds exist
   [[ -f "$GUI_BIN_REAL" ]] || die "GUI binary not found: $GUI_BIN_REAL — run without --install first to build"
@@ -334,9 +395,14 @@ SYSWRAPPER
   echo ""
   echo -e "${BOLD}${GREEN}System install complete!${RESET}"
   echo ""
+  echo -e "  ${GREEN}✓${RESET} Version: $("$CLI_BIN" --version 2>&1 || echo 'unknown')"
   echo -e "  ${GREEN}✓${RESET} Launch from application menu: ${BOLD}pry${RESET}"
   echo -e "  ${GREEN}✓${RESET} Launch from terminal:         ${BOLD}pry-gui${RESET}"
   echo -e "  ${GREEN}✓${RESET} CLI available:                ${BOLD}pry --help${RESET}"
+  echo ""
+  echo -e "  ${CYAN}Shell completion:${RESET} pry completion bash >> ~/.bashrc"
+  echo -e "                     pry completion zsh >> ~/.zshrc"
+  echo -e "                     pry completion fish > ~/.config/fish/completions/pry.fish"
   echo ""
   echo -e "  ${CYAN}Taskbar/panel:${RESET} Right-click your panel → Add launcher → search 'pry'"
   echo -e "  ${CYAN}Hyprland:${RESET}     Add to your keybind config:"

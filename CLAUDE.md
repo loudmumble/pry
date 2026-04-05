@@ -17,11 +17,11 @@ Web testing proxy with intercept, repeat, and analysis — CLI + GUI desktop app
 
 ## Architecture
 
-- **Language**: Go 1.24+, static CLI binary (CGO_ENABLED=0)
+- **Language**: Go 1.25+, static CLI binary (CGO_ENABLED=0)
 - **CLI Module**: `github.com/loudmumble/pry`
 - **GUI Module**: `pry-gui` (separate module in `gui/`, Wails v2 desktop app)
 - **Go Workspace**: `go.work` links both modules (`use . ./gui`)
-- **CLI**: Cobra command framework
+- **CLI**: Cobra command framework (28 commands)
 - **GUI**: Wails v2 + React/TypeScript (Burp Suite Pro-equivalent desktop app)
 
 ## Project Structure
@@ -31,9 +31,17 @@ pry/
   main.go                       # CLI entry point
   go.mod / go.work              # Module + workspace config
   Makefile                      # Build targets (see below)
-  cmd/pry/cmd/                  # Cobra commands (proxy, repeat, encode, scan, crawl, macro, tracker, report, etc.)
+  cmd/pry/cmd/                  # Cobra commands (28 total: proxy, repeat, encode, scan, crawl, macro, tracker, report, ci, etc.)
   internal/proxy/               # Proxy engine, repeater, intruder, encoder, comparer, HTTP/2 MITM, WebSocket editing
-  internal/scanner/             # Active/passive vulnerability scanner (114 checks + 5 scan profiles + GraphQL + OOB/blind + timing + external tools)
+    ws_intruder.go              # WebSocket message fuzzing
+    sse.go                      # SSE interception and parsing
+    grpc.go                     # gRPC/protobuf decoding
+  internal/scanner/             # Active/passive vulnerability scanner (115 checks + 5 scan profiles + GraphQL + OOB/blind + timing + external tools)
+    queue.go                    # Scan queue with pause/resume/stop
+    authz.go                    # BOLA/AuthZ testing engine
+    diff.go                     # Differential scanning
+    domxss.go                   # DOM XSS verification stub
+  internal/pipeline/            # Crawl->Scan->Report pipeline engine
   internal/toolbridge/          # External tool bridges: sqlmap, ghauri, commix, trufflehog, arjun
   internal/sequencer/           # Token randomness analysis (FIPS 140-2, Shannon entropy)
   internal/project/             # .pry project file save/load (SQLite)
@@ -41,15 +49,22 @@ pry/
   internal/crawler/             # Web crawler/spider (scope-aware, form extraction, crawl graph, robots.txt)
   internal/macro/               # Session handling macros (record/replay, variable extraction, cookie jar)
   internal/tracker/             # Issue tracker (SQLite, status workflow, false positive marking)
-  internal/report/              # Report generation (HTML, JSON, CSV with executive summary)
+    export.go                   # Jira/GitLab issue export
+  internal/report/              # Report generation (HTML, JSON, CSV, PDF with executive summary)
+    narrative.go                # AI report narrative generation
+    compliance.go               # OWASP/CWE/PCI DSS compliance mapping
+    templates/                  # Embeddable report templates
   internal/ai/                  # AI assistant integration
+    payloads.go                 # AI-powered payload generation
   internal/burp/                # Burp/ZAP/SARIF import/export
   internal/config/              # Default configuration constants
+    file.go                     # Config file + env var loading
   internal/dom/                 # DOM manipulation rules
   internal/historydb/           # SQLite history database layer
   internal/interactsh/          # OOB testing client
-  internal/mcp/                 # MCP (Model Context Protocol) server
+  internal/mcp/                 # MCP (Model Context Protocol) server (22 tools)
   internal/output/              # CLI output formatting
+    table.go                    # Shared table formatter
   internal/toolchain/           # External tool detection and management
   pkg/proxy/                    # Public re-export of internal/proxy (for GUI)
   pkg/scanner/                  # Public re-export of internal/scanner (for GUI)
@@ -67,7 +82,7 @@ pry/
   pkg/mcp/                      # Public re-export of internal/mcp (for GUI)
   pkg/toolchain/                # Public re-export of internal/toolchain (for GUI)
   gui/                          # Wails v2 desktop app (separate Go module: pry-gui)
-    main.go / app.go            # Wails entry + 184 bound backend methods
+    main.go / app.go            # Wails entry + 195 bound backend methods
     go.mod                      # module: pry-gui
     frontend/src/               # React 18 + TypeScript components
     frontend/dist/              # Built frontend (embedded into binary via go:embed)
@@ -82,7 +97,7 @@ pry/
 
 ### CLI (CGO_ENABLED=0, fully static)
 ```bash
-make build-local               # Build CLI for current OS → build/pry
+make build-local               # Build CLI for current OS -> build/pry
 make build-linux               # Cross-compile Linux amd64/arm64
 make build-darwin              # Cross-compile Darwin amd64/arm64
 CGO_ENABLED=0 go build -o build/pry .  # Manual
@@ -97,7 +112,7 @@ CGO_ENABLED=0 go build -o build/pry .  # Manual
 make install-gui-deps          # Installs libgtk-3-dev + libwebkit2gtk-4.0-dev or 4.1-dev
 
 # Build GUI (auto-detects webkit version, builds React frontend then Go binary)
-make build-gui                 # → build/pry-gui
+make build-gui                 # -> build/pry-gui
 
 # Manual steps:
 cd gui/frontend && npm install && npm run build
@@ -121,10 +136,10 @@ make clean
 
 ## GUI Details
 
-- 184 Go methods bound to frontend via Wails (`gui/app.go`)
-- Wails events: `proxy:request`, `intercept:queued`, `intercept:cleared`, `intercept:response:queued`, `intercept:response:cleared`, `scanner:finding`, `intruder:result:{id}`, `extension:output`
-- GUI imports all `pkg/*` re-exports (`proxy`, `scanner`, `toolbridge`, `sequencer`, `logger`, `project`, `crawler`, `macro`, `tracker`, `report`, `ai`, `dom`, `interactsh`, `mcp`, `toolchain`) — NOT `internal/` directly (Go internal pkg rule)
-- `gui/frontend/wailsjs/` is AUTO-GENERATED by Wails — manual additions (e.g. GetAutoFuzzEnabled, SetAutoFuzzEnabled) must match Go method signatures in `gui/app.go`
+- 195 Go methods bound to frontend via Wails (`gui/app.go`)
+- Wails events: `proxy:request`, `proxy:status`, `intercept:queued`, `intercept:cleared`, `intercept:response:queued`, `intercept:response:cleared`, `scanner:finding`, `scanner:complete`, `intruder:result:{id}`, `extension:output`, `repeater:complete`, `tools:complete`, `crawler:complete`, `crawler:page`, `engagement:complete`, `logger:entry`, `sequencer:capture:token`, `sequencer:capture:done`, `turbo:result`, `turbo:done`, `ai:chunk`, `ai:investigate:step`
+- GUI imports all `pkg/*` re-exports (`proxy`, `scanner`, `toolbridge`, `sequencer`, `logger`, `project`, `crawler`, `macro`, `tracker`, `report`, `ai`, `dom`, `interactsh`, `mcp`, `toolchain`) -- NOT `internal/` directly (Go internal pkg rule)
+- `gui/frontend/wailsjs/` is AUTO-GENERATED by Wails -- manual additions (e.g. GetAutoFuzzEnabled, SetAutoFuzzEnabled) must match Go method signatures in `gui/app.go`
 
 ## Intruder (Burp Pro Parity)
 
@@ -132,7 +147,7 @@ make clean
 
 8 processing rules: prefix, suffix, match/replace, encode, decode, hash, skip-if-matches, URL-encode.
 
-Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb), resource pool (max concurrency, request delay, delay increment, random jitter), grep match/extract with offset-based extraction, custom headers, request groups, TurboIntruder (3 engines: pipeline, race, single-packet).
+Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb), resource pool (max concurrency, request delay, delay increment, random jitter), grep match/extract with offset-based extraction, custom headers, request groups, TurboIntruder (3 engines: pipeline, race, single-packet). Streaming payload iteration for Sniper/Battering Ram (memory proportional to concurrency, not payload count). TurboRace parallel connection setup for race condition testing. WebSocket message fuzzing via `ws_intruder.go`.
 
 ## Proxy Features (Burp Pro Parity)
 
@@ -142,13 +157,119 @@ Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb),
 - TLS pass-through rules: skip MITM for specified host patterns
 - Configurable timeouts, connection pool settings (idle conns, per-host limits)
 - Header stripping: remove specified request/response headers
-- Response modifications: unhide hidden fields, enable disabled fields, remove JS, remove maxlength, remove form validation, remove object/embed tags, convert HTTPS→HTTP, remove Secure cookie flag
+- Response modifications: unhide hidden fields, enable disabled fields, remove JS, remove maxlength, remove form validation, remove object/embed tags, convert HTTPS->HTTP, remove Secure cookie flag
 - Client certificate (mTLS) support for upstream targets
 - Match/replace rules engine for request/response modification
 - Scope enforcement with include/exclude regex patterns
-- Passive security analysis and auto-fuzzing
+- Passive security analysis and auto-fuzzing (concurrency limited to 3 via MaxAutoFuzzConcurrency)
 - Persistent SQLite history database with search/filter
 - Engagement tools: find comments, scripts, emails, hidden fields, password fields, external links, server errors
+- Brotli (`br`) and Zstandard (`zstd`) decompression
+- Accept-Encoding rewriting to supported encodings (`gzip, deflate, br, zstd`)
+- Response streaming for bodies >10 MB (metadata-only history for oversized responses)
+- History entry highlighting (colors) and comments for triage
+- Saved search filters/views (SavedFilter with named filter presets)
+- SSE (Server-Sent Events) detection and event parsing (`sse.go`)
+- gRPC/protobuf raw wire format decoding without .proto files (`grpc.go`)
+- Extension request modifier pipeline (extensions can modify requests in-flight via `registerRequestModifier()`)
+- Graceful shutdown with 30s connection drain
+
+## Scanner Features
+
+- 115 checks + 5 scan profiles (quick, standard, deep, api, passive)
+- Authenticated scanning (AuthConfig with static headers)
+- Scan queue with pause/resume/stop and max concurrent scans (`queue.go`)
+- Progress callback (per-check progress events via ProgressCallback)
+- Scope enforcement in scanner
+- Content-Type-specific payloads (query, form, JSON)
+- Parameter discovery from HTML forms and response body
+- BOLA/AuthZ testing: 3-way auth comparison (high-priv, low-priv, unauthenticated) via `authz.go`
+- Differential scanning: DiffFindings for baseline comparison (`diff.go`)
+- H2.CL and H2.TE request smuggling/desync checks
+- BFLA (Broken Function Level Authorization) check
+- DOM XSS verification stub for headless browser in GUI (`domxss.go`)
+- AI-powered context-aware payload generation (`internal/ai/payloads.go`)
+
+## Report Features
+
+- HTML, JSON, CSV, PDF (via wkhtmltopdf)
+- CVSS scores per finding + aggregate risk score (AverageScore, HighestScore)
+- Risk grade (A-F) based on severity distribution
+- Remediation guidance per finding
+- Compliance mapping: 95 checks mapped to OWASP/CWE/PCI DSS (`compliance.go`)
+- Custom template support (embedded default template + override path)
+- AI narrative generation: executive summary, attack narrative, prioritized remediation (`narrative.go`)
+
+## Crawler Features
+
+- Scope-aware crawling with configurable max depth and max pages
+- Form submission with intelligent field defaults (`formFieldDefault`)
+- JavaScript endpoint extraction (fetch/axios/XHR patterns via `extractJSEndpoints`)
+- sitemap.xml + sitemap_index.xml parsing
+- Session management (cookie jar, cookies config)
+- Rate limiting with 429 backoff and delay doubling
+- robots.txt wildcard and anchor support
+- Redirect scope enforcement (blocks out-of-scope redirects)
+
+## Macro Features
+
+- Record/replay session handling macros
+- Variable extraction with regex from headers/body
+- JSON Path extraction (`$.data.token`) via `evaluateJSONPath`
+- Conditional branching: `status_equals`, `body_contains` with abort/jump actions
+- Auto re-authentication on 401/403 (RetryOn401 flag)
+- Proxy traffic recording
+- Shared cookie jar with proxy
+- Explicit ApplyAs field on extractions (header, cookie, query param)
+
+## CI/CD
+
+- `pry ci <url>` command for pipeline integration
+- Output formats: SARIF, JSON, HTML
+- `--fail-on` severity threshold with exit codes (0 = clean, 1 = findings above threshold)
+- `--baseline` for differential scanning (filters out known findings)
+- `--auth-header` and `--cookie` for authenticated scans
+- `--profile` to select scan profile (quick, standard, deep, api)
+
+## MCP (Model Context Protocol)
+
+- 22 tools: repeat, encode, decode, hash, smart-decode, compare, analyze, scope-add, scope-check, match-replace-add, match-replace-list, match-replace-remove, match-replace-toggle, match-replace-test, intruder, scan, crawler-start, sequencer-analyze, tracker-list, tracker-import, report-generate, history-search
+- Resources support: `pry://history` (proxy history)
+- 5-minute tool timeout per invocation
+
+## Config
+
+- `~/.pry/config.yaml` (preferred) or `~/.pry/config.json` (fallback)
+- Environment variable overrides: PRY_PROXY_PORT, PRY_PROXY_ADDR, PRY_TIMEOUT, PRY_LOG_LEVEL, PRY_INTERACTSH_SERVER
+
+## Tracker Features
+
+- SQLite-backed issue tracking with status workflow
+- Fields: CVSS, remediation, PoC, CVEs, references preserved
+- Status transition state machine (new -> confirmed -> fixed/false_positive/accepted -> retest)
+- Audit log for all status changes
+- FTS5 full-text search (best-effort; degrades gracefully without FTS5)
+- Jira and GitLab issue export (`export.go`)
+
+## Import/Export
+
+- SARIF v2.1.0 compliant export (with locations, rule metadata, properties)
+- Burp XML import AND export (`ExportFindingsBurpXML`)
+- ZAP XML import (with URI preservation) and ZAP JSON import
+- Request/response evidence preservation in findings
+
+## Project Files
+
+- Schema versioning with migration (`migrateSchema` handles v1->v2+)
+- Stores: history, findings, scope, match/replace rules, tracker issues, macros
+- Export to JSON (`ExportData` struct with full project dump)
+- Merge two project files (`Merge(dst, src)` with deduplication)
+
+## Extensions
+
+- goja JS runtime with 43 default embedded extensions + 7 preset profiles
+- API helpers: `makeHttpRequest()`, `registerRequestModifier()`, `getProxyHistory()`, `getScanIssues()`, `getSiteMap()`, `createIssue()`
+- BCheck YAML runner with operators: `or`, `not contains`, `<`, `>`, `<=`, `contains`
 
 ## Status Bar
 
@@ -156,16 +277,16 @@ Bottom status bar includes: proxy address, request count, Passive Scan toggle, A
 
 ## Testing
 
-682 tests across 16 packages. All pass without external dependencies.
+797 tests across 18 packages. All pass without external dependencies.
 
 ## Hard Rules
 
-- No CGO for CLI — static binary (CGO_ENABLED=0)
-- GUI needs GTK3 + WebKit2GTK on Linux (4.0 or 4.1 — use `-tags webkit2_41` for 4.1)
-- No Docker — runs directly on host
-- No Python — Go only
+- No CGO for CLI -- static binary (CGO_ENABLED=0)
+- GUI needs GTK3 + WebKit2GTK on Linux (4.0 or 4.1 -- use `-tags webkit2_41` for 4.1)
+- No Docker -- runs directly on host
+- No Python -- Go only
 - Secrets from env only
-- GitLab only — no GitHub
-- `node-legacy/` is archived — do not modify
-- `gui/frontend/wailsjs/` is auto-generated — manual binding additions must match Go method signatures in `gui/app.go`
-- Do NOT `go build ./gui/...` from repo root — use `make build-gui` or `cd gui && go build .`
+- GitLab only -- no GitHub
+- `node-legacy/` is archived -- do not modify
+- `gui/frontend/wailsjs/` is auto-generated -- manual binding additions must match Go method signatures in `gui/app.go`
+- Do NOT `go build ./gui/...` from repo root -- use `make build-gui` or `cd gui && go build .`
