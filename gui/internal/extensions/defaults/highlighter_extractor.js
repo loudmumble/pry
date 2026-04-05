@@ -1,10 +1,10 @@
-// Highlighter Extractor — Sensitive data pattern detection in responses
+// Highlighter Extractor — Sensitive data pattern detection in responses (passive)
 // Checks responses for credit cards, SSNs, emails, phone numbers, internal IPs, and JWTs.
 
 registerExtenderCallbacks({
     extensionName: "Highlighter Extractor",
     extensionDescription: "Detects sensitive data patterns in HTTP responses including credit cards, SSNs, JWTs, and internal IPs",
-    extensionVersion: "1.0.0",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -13,25 +13,25 @@ var sensitivePatterns = [
         name: "Visa Card Number",
         pattern: /\b4[0-9]{3}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4}\b/g,
         severity: "medium",
-        remediation: "Ensure credit card numbers are masked/tokenized in all responses. PCI DSS requires masking all but last 4 digits."
+        remediation: "Mask credit card numbers — PCI DSS requires masking all but last 4 digits."
     },
     {
         name: "MasterCard Number",
         pattern: /\b5[1-5][0-9]{2}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4}[\s\-]?[0-9]{4}\b/g,
         severity: "medium",
-        remediation: "Ensure credit card numbers are masked/tokenized in all responses. PCI DSS requires masking all but last 4 digits."
+        remediation: "Mask credit card numbers — PCI DSS requires masking all but last 4 digits."
     },
     {
         name: "Amex Card Number",
         pattern: /\b3[47][0-9]{2}[\s\-]?[0-9]{6}[\s\-]?[0-9]{5}\b/g,
         severity: "medium",
-        remediation: "Ensure credit card numbers are masked/tokenized in all responses. PCI DSS requires masking all but last 4 digits."
+        remediation: "Mask credit card numbers — PCI DSS requires masking all but last 4 digits."
     },
     {
         name: "SSN Pattern",
         pattern: /\b[0-9]{3}[\-\s][0-9]{2}[\-\s][0-9]{4}\b/g,
         severity: "medium",
-        remediation: "Social Security Numbers must never appear in HTTP responses. Mask or remove entirely."
+        remediation: "SSNs must never appear in HTTP responses."
     },
     {
         name: "Email Address",
@@ -49,25 +49,25 @@ var sensitivePatterns = [
         name: "Internal IP (10.x.x.x)",
         pattern: /\b10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b/g,
         severity: "medium",
-        remediation: "Internal IP addresses should not be exposed in responses. Review server configuration for information leakage."
+        remediation: "Internal IP addresses should not be exposed in responses."
     },
     {
         name: "Internal IP (172.16-31.x.x)",
         pattern: /\b172\.(?:1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}\b/g,
         severity: "medium",
-        remediation: "Internal IP addresses should not be exposed in responses. Review server configuration for information leakage."
+        remediation: "Internal IP addresses should not be exposed in responses."
     },
     {
         name: "Internal IP (192.168.x.x)",
         pattern: /\b192\.168\.[0-9]{1,3}\.[0-9]{1,3}\b/g,
         severity: "medium",
-        remediation: "Internal IP addresses should not be exposed in responses. Review server configuration for information leakage."
+        remediation: "Internal IP addresses should not be exposed in responses."
     },
     {
         name: "JWT Token",
         pattern: /eyJ[a-zA-Z0-9_\-]+\.eyJ[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+/g,
         severity: "medium",
-        remediation: "JWT tokens in response bodies may enable session hijacking. Ensure tokens are only transmitted via secure headers."
+        remediation: "JWT tokens in response bodies may enable session hijacking."
     }
 ];
 
@@ -153,12 +153,13 @@ callbacks.addProxyListener({
                         masked.push(v);
                     }
                 }
-                callbacks.printOutput("[Highlighter] " + finding.type + " detected at " + url + ": " + masked.join(", "));
+                callbacks.printOutput("[Highlighter] " + finding.type + " at " + url + ": " + masked.join(", "));
             }
         }
     }
 });
 
-callbacks.addContextMenuItem("Extract Sensitive Highlights", "scan");
-callbacks.addContextMenuItem("Find Regex Pattern in Response", "pattern-match");
+// No context menu items — Highlighter Extractor is purely passive.
+// It scans all response bodies automatically through the proxy listener.
+
 callbacks.printOutput("[Highlighter Extractor] Extension loaded — scanning responses for sensitive data patterns");

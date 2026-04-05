@@ -1,10 +1,11 @@
-// Retire Extended — Extended vulnerable JavaScript library detection
-// Checks for additional vulnerable library versions beyond the basic 6 in retire_scanner.js.
+// Retire Extended — Active + Passive extended vulnerable JavaScript library detection
+// Passive: Checks for additional vulnerable library versions beyond the basic 6.
+// Active: Shares the "Scan for Vulnerable JS Libraries" handler with retire_scanner.js pattern.
 
 registerExtenderCallbacks({
     extensionName: "Retire Extended",
     extensionDescription: "Extended detection of vulnerable JavaScript libraries including Vue.js, Ember, Backbone, Handlebars, D3, Socket.io, Axios, and more",
-    extensionVersion: "1.0.0",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -198,9 +199,7 @@ function parseVersion(versionStr) {
 }
 
 function isVulnerable(version, maxSafe) {
-    if (maxSafe === null) {
-        return true;
-    }
+    if (maxSafe === null) return true;
     for (var i = 0; i < 3; i++) {
         var v = version[i] || 0;
         var s = maxSafe[i] || 0;
@@ -215,6 +214,7 @@ function scanBody(body, url) {
     for (var i = 0; i < vulnerableLibs.length; i++) {
         var lib = vulnerableLibs[i];
         for (var p = 0; p < lib.patterns.length; p++) {
+            lib.patterns[p].lastIndex = 0;
             var match = lib.patterns[p].exec(body);
             if (match && match[1]) {
                 var version = parseVersion(match[1]);
@@ -235,6 +235,7 @@ function scanBody(body, url) {
     return findings;
 }
 
+// --- Passive scanner ---
 callbacks.addScannerCheck({
     passiveAuditRequest: function(req, resp) {
         if (!resp || !resp.body) return [];
@@ -264,6 +265,82 @@ callbacks.addScannerCheck({
     }
 });
 
-callbacks.addContextMenuItem("Extended Retire.js Scan", "scan");
-callbacks.addContextMenuItem("Check Additional JS Libraries", "test-libs");
-callbacks.printOutput("[Retire Extended] Extension loaded — monitoring for " + vulnerableLibs.length + " additional vulnerable JS libraries");
+// --- Active context menu handler ---
+
+callbacks.addContextMenuItem("Scan for Vulnerable JS Libraries (Extended)", "scan-extended-js");
+callbacks.registerContextMenuHandler("scan-extended-js", function(targetURL, requestData) {
+    callbacks.printOutput("[Retire Extended] Fetching " + targetURL + " to scan for vulnerable JS libraries...");
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[Retire Extended] No response from " + targetURL);
+        return;
+    }
+    callbacks.printOutput("[Retire Extended] Received " + resp.body.length + " bytes (status " + resp.status + ")");
+
+    var body = resp.body;
+    var allFindings = [];
+
+    // Scan the main page body
+    var mainFindings = scanBody(body, targetURL);
+    for (var mf = 0; mf < mainFindings.length; mf++) {
+        allFindings.push(mainFindings[mf]);
+    }
+
+    // Extract and scan external scripts
+    var scriptSrcPattern = /<script[^>]+src\s*=\s*["']([^"']+)["']/gi;
+    var scriptMatch;
+    var scriptUrls = [];
+    var seen = {};
+
+    while ((scriptMatch = scriptSrcPattern.exec(body)) !== null && scriptUrls.length < 30) {
+        var src = scriptMatch[1];
+        if (!src || src.indexOf("data:") === 0) continue;
+
+        if (src.indexOf("//") === 0) {
+            src = "https:" + src;
+        } else if (src.indexOf("/") === 0) {
+            var baseMatch = /^(https?:\/\/[^\/]+)/i.exec(targetURL);
+            if (baseMatch) src = baseMatch[1] + src;
+        } else if (src.indexOf("http") !== 0) {
+            var dirMatch = /^(https?:\/\/[^?#]*\/)/i.exec(targetURL);
+            if (dirMatch) src = dirMatch[1] + src;
+        }
+
+        if (!seen[src]) {
+            seen[src] = true;
+            scriptUrls.push(src);
+        }
+    }
+
+    callbacks.printOutput("[Retire Extended] Found " + scriptUrls.length + " external script(s) to check");
+
+    for (var si = 0; si < scriptUrls.length; si++) {
+        var scriptResp = helpers.makeHttpRequest("GET", scriptUrls[si], null, null);
+        if (scriptResp && scriptResp.body) {
+            var scriptFindings = scanBody(scriptResp.body, scriptUrls[si]);
+            for (var sf = 0; sf < scriptFindings.length; sf++) {
+                allFindings.push(scriptFindings[sf]);
+            }
+        }
+    }
+
+    if (allFindings.length === 0) {
+        callbacks.printOutput("[Retire Extended] No vulnerable JS libraries detected (checked " + vulnerableLibs.length + " libraries)");
+        return;
+    }
+
+    callbacks.printOutput("[Retire Extended] === " + allFindings.length + " Vulnerable Library Finding(s) ===");
+    for (var f = 0; f < allFindings.length; f++) {
+        callbacks.printOutput("[Retire Extended]   " + allFindings[f].name);
+        callbacks.printOutput("[Retire Extended]     " + allFindings[f].detail);
+        helpers.createIssue(
+            allFindings[f].name,
+            allFindings[f].severity,
+            allFindings[f].detail,
+            allFindings[f].url
+        );
+    }
+    callbacks.printOutput("[Retire Extended] === End extended library scan ===");
+});
+
+callbacks.printOutput("[Retire Extended] Extension loaded — passive detection of " + vulnerableLibs.length + " libraries + 1 active context menu action");

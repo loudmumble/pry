@@ -1,10 +1,10 @@
-// Param Classifier — HUNT-style parameter classification
+// Param Classifier — HUNT-style parameter classification (passive)
 // Inspects request parameters and classifies those commonly associated with vulnerabilities.
 
 registerExtenderCallbacks({
     extensionName: "Param Classifier",
     extensionDescription: "HUNT-style classification of interesting HTTP parameters by vulnerability category",
-    extensionVersion: "1.0.0",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -70,8 +70,8 @@ function extractBodyParams(body, contentType) {
             var parsed = JSON.parse(body);
             if (parsed && typeof parsed === "object") {
                 var keys = Object.keys(parsed);
-                for (var i = 0; i < keys.length; i++) {
-                    params[keys[i].toLowerCase()] = String(parsed[keys[i]]);
+                for (var j = 0; j < keys.length; j++) {
+                    params[keys[j].toLowerCase()] = String(parsed[keys[j]]);
                 }
             }
         } catch (e) {}
@@ -114,32 +114,33 @@ callbacks.addScannerCheck({
 
         var bodyParams = extractBodyParams(req.body || "", contentType);
         var bodyKeys = Object.keys(bodyParams);
-        for (var i = 0; i < bodyKeys.length; i++) {
-            allParams[bodyKeys[i]] = bodyParams[bodyKeys[i]];
+        for (var j = 0; j < bodyKeys.length; j++) {
+            allParams[bodyKeys[j]] = bodyParams[bodyKeys[j]];
         }
 
         var issues = [];
         var paramNames = Object.keys(allParams);
-        for (var i = 0; i < paramNames.length; i++) {
-            var categories = classifyParam(paramNames[i]);
+        for (var k = 0; k < paramNames.length; k++) {
+            var categories = classifyParam(paramNames[k]);
             for (var c = 0; c < categories.length; c++) {
                 var cat = categories[c];
                 var issue = {
-                    name: "Interesting Parameter [" + categoryDescriptions[cat] + "]: " + paramNames[i],
-                    detail: "Parameter '" + paramNames[i] + "' (value: " + allParams[paramNames[i]].substring(0, 100) + ") is commonly associated with " + categoryDescriptions[cat] + " vulnerabilities. Manual testing recommended.",
+                    name: "Interesting Parameter [" + categoryDescriptions[cat] + "]: " + paramNames[k],
+                    detail: "Parameter '" + paramNames[k] + "' (value: " + allParams[paramNames[k]].substring(0, 100) + ") is commonly associated with " + categoryDescriptions[cat] + " vulnerabilities.",
                     severity: categorySeverity[cat],
                     confidence: "tentative",
-                    remediation: "Test this parameter for " + categoryDescriptions[cat] + " using targeted payloads",
+                    remediation: "Test this parameter for " + categoryDescriptions[cat] + " using targeted payloads.",
                     url: req.url
                 };
                 issues.push(issue);
-                callbacks.printOutput("[Param Classifier] " + cat.toUpperCase() + " indicator: '" + paramNames[i] + "' at " + req.url);
+                callbacks.printOutput("[Param Classifier] " + cat.toUpperCase() + " indicator: '" + paramNames[k] + "' at " + req.url);
             }
         }
         return issues;
     }
 });
 
-callbacks.addContextMenuItem("Classify Parameter Types", "scan");
-callbacks.addContextMenuItem("Identify Injection-Prone Params", "test-injection");
+// No context menu items — Param Classifier is purely passive.
+// It automatically flags interesting parameters through the scanner check.
+
 callbacks.printOutput("[Param Classifier] Extension loaded — classifying parameters across 5 vulnerability categories");

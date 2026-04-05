@@ -1,10 +1,10 @@
-// Flow Analyzer — Request/response flow pattern tracking
+// Flow Analyzer — Request/response flow pattern tracking (passive)
 // Detects redirect chains, authentication flows, API call sequences, and request dependencies.
 
 registerExtenderCallbacks({
     extensionName: "Flow Analyzer",
     extensionDescription: "Tracks request/response flow patterns including redirect chains, authentication flows, and API call sequences",
-    extensionVersion: "1.0.0",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -23,7 +23,6 @@ function getHeader(headers, name) {
 var requestHistory = [];
 var maxHistory = 200;
 var redirectChains = {};
-var authFlows = [];
 
 var authPatterns = [
     { pattern: /\/login/i, type: "login" },
@@ -101,7 +100,6 @@ callbacks.addProxyListener({
             type: identifyRequestType(path)
         };
 
-        // Add to history
         requestHistory.push(entry);
         if (requestHistory.length > maxHistory) {
             requestHistory.shift();
@@ -122,7 +120,6 @@ callbacks.addProxyListener({
                     timestamp: now
                 });
 
-                // Report long redirect chains
                 if (redirectChains[chainKey].length >= 3) {
                     var chain = redirectChains[chainKey];
                     var chainStr = "";
@@ -131,7 +128,7 @@ callbacks.addProxyListener({
                     }
                     chainStr += chain[chain.length - 1].to;
 
-                    callbacks.printOutput("[Flow Analyzer] Redirect chain detected (" + chain.length + " hops): " + chainStr);
+                    callbacks.printOutput("[Flow Analyzer] Redirect chain (" + chain.length + " hops): " + chainStr);
                     redirectChains[chainKey] = [];
                 }
             }
@@ -139,9 +136,8 @@ callbacks.addProxyListener({
 
         // Detect authentication flows
         if (entry.type === "login" || entry.type === "auth" || entry.type === "oauth" || entry.type === "sso") {
-            // Look at recent history for flow pattern
             var flowWindow = [];
-            var cutoff = now - 30000; // 30 second window
+            var cutoff = now - 30000;
             for (var h = requestHistory.length - 1; h >= 0 && h >= requestHistory.length - 20; h--) {
                 if (requestHistory[h].timestamp >= cutoff && requestHistory[h].host === host) {
                     flowWindow.unshift(requestHistory[h]);
@@ -157,15 +153,15 @@ callbacks.addProxyListener({
                 }
 
                 if (flowTypes.length >= 2) {
-                    callbacks.printOutput("[Flow Analyzer] Authentication flow detected on " + host + ": " + flowTypes.join(" -> "));
+                    callbacks.printOutput("[Flow Analyzer] Auth flow on " + host + ": " + flowTypes.join(" -> "));
                 }
             }
         }
 
-        // Detect API call sequences (same host, rapid succession)
+        // Detect API call sequences
         if (entry.type === "api" || entry.type === "versioned-api" || entry.type === "rest") {
             var apiWindow = [];
-            var apiCutoff = now - 5000; // 5 second window
+            var apiCutoff = now - 5000;
             for (var a = requestHistory.length - 1; a >= 0 && a >= requestHistory.length - 10; a--) {
                 var hEntry = requestHistory[a];
                 if (hEntry.timestamp >= apiCutoff && hEntry.host === host &&
@@ -183,7 +179,7 @@ callbacks.addProxyListener({
             }
         }
 
-        // Detect dependency indicators (Set-Cookie followed by Cookie usage)
+        // Detect session token set
         if (resp.status >= 200 && resp.status < 400) {
             var setCookie = getHeader(resp.headers, "Set-Cookie");
             if (setCookie) {
@@ -194,6 +190,7 @@ callbacks.addProxyListener({
     }
 });
 
-callbacks.addContextMenuItem("Analyze Request / Response Flow", "scan");
-callbacks.addContextMenuItem("Detect Multi-Step Sequences", "detect-flow");
+// No context menu items — Flow Analyzer is purely passive.
+// It tracks live traffic patterns and logs findings as they occur.
+
 callbacks.printOutput("[Flow Analyzer] Extension loaded — tracking request/response flow patterns");

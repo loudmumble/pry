@@ -1,10 +1,11 @@
-// Request Smuggler — HTTP request smuggling detection
-// Detects Transfer-Encoding/Content-Length conflicts, TE.CL, CL.TE, and HTTP/2 downgrade patterns.
+// Request Smuggler — HTTP request smuggling detection + active probing
+// Passive: Detects TE/CL conflicts, obfuscated TE headers, HTTP/2 downgrade.
+// Active: Sends CL.TE and TE.CL timing probes to detect desync.
 
 registerExtenderCallbacks({
     extensionName: "Request Smuggler",
-    extensionDescription: "Detects HTTP request smuggling indicators including TE/CL conflicts, TE.CL and CL.TE patterns, and HTTP/2 downgrade opportunities",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects HTTP request smuggling indicators and actively probes for CL.TE and TE.CL desync",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -33,6 +34,13 @@ function getAllHeaderVariants(headers, name) {
     return results;
 }
 
+function getHost(url) {
+    var match = /^https?:\/\/([^\/\?#]+)/i.exec(url);
+    return match ? match[1] : "";
+}
+
+// ========== PASSIVE DETECTION ==========
+
 callbacks.addScannerCheck({
     passiveAuditRequest: function(req, resp) {
         if (!req || !req.url) return [];
@@ -40,7 +48,6 @@ callbacks.addScannerCheck({
         var url = req.url;
         var issues = [];
 
-        // Check request headers for smuggling indicators
         var reqHeaders = req.headers || {};
         var respHeaders = (resp && resp.headers) ? resp.headers : {};
 
@@ -81,7 +88,6 @@ callbacks.addScannerCheck({
         if (reqTE) {
             var teValue = reqTE.toLowerCase();
             var obfuscated = false;
-            // Check for TE obfuscation techniques
             if (teValue.indexOf("chunked") !== -1 && teValue !== "chunked") {
                 obfuscated = true;
             }
@@ -89,7 +95,7 @@ callbacks.addScannerCheck({
                 obfuscated = true;
             }
             if (teValue.indexOf(",") !== -1) {
-                obfuscated = true; // Multiple TE values
+                obfuscated = true;
             }
 
             if (obfuscated) {
@@ -127,11 +133,8 @@ callbacks.addScannerCheck({
             }
         }
 
-        // Check for chunked encoding in response body
+        // Check for smuggled request indicators in response body
         if (resp && resp.body) {
-            var body = resp.body;
-
-            // Check for smuggled request indicators in response
             var smuggleIndicators = [
                 { pattern: /HTTP\/1\.[01]\s+\d{3}/g, name: "HTTP response line in body" },
                 { pattern: /0\r\n\r\n/g, name: "Chunked terminator in body" }
@@ -139,7 +142,7 @@ callbacks.addScannerCheck({
 
             for (var si = 0; si < smuggleIndicators.length; si++) {
                 smuggleIndicators[si].pattern.lastIndex = 0;
-                if (smuggleIndicators[si].pattern.test(body)) {
+                if (smuggleIndicators[si].pattern.test(resp.body)) {
                     issues.push({
                         name: "Potential Request Smuggling Evidence: " + smuggleIndicators[si].name,
                         detail: "Response body from " + url + " contains " + smuggleIndicators[si].name + ". " +
@@ -155,10 +158,6 @@ callbacks.addScannerCheck({
 
         // Check for proxy/server headers that indicate multi-tier architecture
         if (resp && resp.headers) {
-            var server = getHeader(respHeaders, "Server");
-            var xPoweredBy = getHeader(respHeaders, "X-Powered-By");
-            var xFwdFor = getHeader(respHeaders, "X-Forwarded-For");
-
             var proxyIndicators = [];
             if (getHeader(respHeaders, "Via")) proxyIndicators.push("Via");
             if (getHeader(respHeaders, "X-Forwarded-For")) proxyIndicators.push("X-Forwarded-For");
@@ -187,7 +186,171 @@ callbacks.addScannerCheck({
     }
 });
 
-callbacks.addContextMenuItem("Test HTTP Request Smuggling", "scan");
-callbacks.addContextMenuItem("Test TE.CL Desync", "test-tecl");
-callbacks.addContextMenuItem("Test CL.TE Desync", "test-clte");
-callbacks.printOutput("[Request Smuggler] Extension loaded — monitoring for HTTP request smuggling indicators");
+// ========== ACTIVE CONTEXT MENU HANDLERS ==========
+
+callbacks.addContextMenuItem("Test HTTP Request Smuggling", "test-smuggling");
+callbacks.registerContextMenuHandler("test-smuggling", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Request Smuggler] === Testing HTTP Request Smuggling on " + targetURL + " ===");
+    callbacks.printOutput("[Request Smuggler] NOTE: These are safe informational probes. They detect desync potential via timing and response analysis.");
+
+    var host = getHost(targetURL);
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var findings = [];
+
+    // Step 1: Baseline timing
+    callbacks.printOutput("[Request Smuggler] Fetching baseline response...");
+    var baselineStart = Date.now();
+    var baseline = helpers.makeHttpRequest("GET", targetURL, originalHeaders, "");
+    var baselineTime = Date.now() - baselineStart;
+    if (!baseline || !baseline.status) {
+        callbacks.printOutput("[Request Smuggler] ERROR: Could not reach target.");
+        return null;
+    }
+    callbacks.printOutput("[Request Smuggler] Baseline: HTTP " + baseline.status + " in " + baselineTime + "ms");
+
+    // Step 2: Check for multi-tier architecture
+    var hasProxy = false;
+    var proxyEvidence = [];
+    if (baseline.headers) {
+        var proxyHdrs = ["Via", "X-Cache", "X-Forwarded-For", "CF-RAY", "X-Amz-Cf-Id", "X-Served-By", "X-Varnish"];
+        for (var ph = 0; ph < proxyHdrs.length; ph++) {
+            var pv = getHeader(baseline.headers, proxyHdrs[ph]);
+            if (pv) {
+                hasProxy = true;
+                proxyEvidence.push(proxyHdrs[ph] + ": " + pv);
+            }
+        }
+    }
+    if (hasProxy) {
+        callbacks.printOutput("[Request Smuggler] Multi-tier architecture detected: " + proxyEvidence.join(", "));
+    } else {
+        callbacks.printOutput("[Request Smuggler] No obvious proxy/CDN headers detected. Smuggling may still be possible.");
+    }
+
+    // Step 3: CL.TE detection probe
+    // Send a request with Content-Length that is shorter than the body,
+    // combined with Transfer-Encoding: chunked.
+    // If the front-end uses CL and the back-end uses TE, the back-end will wait for the
+    // chunked terminator and eventually time out, revealing a CL.TE desync.
+    callbacks.printOutput("[Request Smuggler] Testing CL.TE desync probe...");
+    var clteHeaders = {};
+    var hKeys = Object.keys(originalHeaders);
+    for (var k = 0; k < hKeys.length; k++) {
+        clteHeaders[hKeys[k]] = originalHeaders[hKeys[k]];
+    }
+    clteHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+    clteHeaders["Content-Length"] = "4";
+    clteHeaders["Transfer-Encoding"] = "chunked";
+
+    // The body: CL says 4 bytes ("1\r\nZ"), TE says chunk "1\r\nZ\r\n" then expects "0\r\n\r\n"
+    // If backend uses TE, it reads "1\r\nZ\r\n" as a 1-byte chunk, then waits for next chunk => timeout
+    var clteBody = "1\r\nZ\r\nQ";
+
+    var clteStart = Date.now();
+    var clteResp = helpers.makeHttpRequest("POST", targetURL, clteHeaders, clteBody);
+    var clteTime = Date.now() - clteStart;
+
+    if (clteResp) {
+        callbacks.printOutput("[Request Smuggler] CL.TE probe: HTTP " + clteResp.status + " in " + clteTime + "ms");
+
+        // If the response took significantly longer (>5s more than baseline), it may indicate
+        // the back-end waited for more chunked data
+        if (clteTime > baselineTime + 5000) {
+            callbacks.printOutput("[Request Smuggler] FINDING: CL.TE desync detected! Response was " + (clteTime - baselineTime) + "ms slower than baseline.");
+            helpers.reportFinding(
+                "HTTP Request Smuggling: CL.TE Desync Detected",
+                "high",
+                "A CL.TE desync was detected at " + targetURL + ". The probe request with conflicting " +
+                "Content-Length and Transfer-Encoding headers caused a " + clteTime + "ms response time " +
+                "(baseline: " + baselineTime + "ms), indicating the back-end parsed Transfer-Encoding while " +
+                "the front-end parsed Content-Length.\n" +
+                "Proxy evidence: " + (proxyEvidence.length > 0 ? proxyEvidence.join(", ") : "none detected"),
+                targetURL
+            );
+            findings.push({ name: "CL.TE desync", severity: "high", url: targetURL });
+        }
+
+        // Also check for anomalous status codes
+        if (clteResp.status === 400 || clteResp.status === 501) {
+            callbacks.printOutput("[Request Smuggler] Note: Server returned " + clteResp.status + " which may indicate TE/CL conflict handling.");
+        }
+    }
+
+    // Step 4: TE.CL detection probe
+    // Send a request where TE says the body is complete (0\r\n\r\n terminator) but CL is larger.
+    // If front-end uses TE and back-end uses CL, the back-end will wait for more data => timeout.
+    callbacks.printOutput("[Request Smuggler] Testing TE.CL desync probe...");
+    var teclHeaders = {};
+    for (var k2 = 0; k2 < hKeys.length; k2++) {
+        teclHeaders[hKeys[k2]] = originalHeaders[hKeys[k2]];
+    }
+    teclHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+    teclHeaders["Content-Length"] = "100";
+    teclHeaders["Transfer-Encoding"] = "chunked";
+
+    // TE sees "0\r\n\r\n" = end of chunks. CL says 100 bytes, so backend waits for 95 more bytes.
+    var teclBody = "0\r\n\r\n";
+
+    var teclStart = Date.now();
+    var teclResp = helpers.makeHttpRequest("POST", targetURL, teclHeaders, teclBody);
+    var teclTime = Date.now() - teclStart;
+
+    if (teclResp) {
+        callbacks.printOutput("[Request Smuggler] TE.CL probe: HTTP " + teclResp.status + " in " + teclTime + "ms");
+
+        if (teclTime > baselineTime + 5000) {
+            callbacks.printOutput("[Request Smuggler] FINDING: TE.CL desync detected! Response was " + (teclTime - baselineTime) + "ms slower than baseline.");
+            helpers.reportFinding(
+                "HTTP Request Smuggling: TE.CL Desync Detected",
+                "high",
+                "A TE.CL desync was detected at " + targetURL + ". The probe request caused a " +
+                teclTime + "ms response time (baseline: " + baselineTime + "ms), indicating the front-end " +
+                "parsed Transfer-Encoding while the back-end parsed Content-Length.\n" +
+                "Proxy evidence: " + (proxyEvidence.length > 0 ? proxyEvidence.join(", ") : "none detected"),
+                targetURL
+            );
+            findings.push({ name: "TE.CL desync", severity: "high", url: targetURL });
+        }
+    }
+
+    // Step 5: TE.TE obfuscation test
+    callbacks.printOutput("[Request Smuggler] Testing TE.TE obfuscation variants...");
+    var teObfuscations = [
+        { te: "chunked", desc: "Standard chunked" },
+        { te: " chunked", desc: "Leading space" },
+        { te: "chunked, cow", desc: "Extra value after chunked" },
+        { te: "cow, chunked", desc: "Extra value before chunked" },
+        { te: "\tchunked", desc: "Tab prefix" },
+        { te: "Chunked", desc: "Capitalized" }
+    ];
+
+    for (var te = 0; te < teObfuscations.length; te++) {
+        var teVariant = teObfuscations[te];
+        var teHeaders = {};
+        for (var k3 = 0; k3 < hKeys.length; k3++) {
+            teHeaders[hKeys[k3]] = originalHeaders[hKeys[k3]];
+        }
+        teHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+        teHeaders["Transfer-Encoding"] = teVariant.te;
+        teHeaders["Content-Length"] = "5";
+
+        var teResp = helpers.makeHttpRequest("POST", targetURL, teHeaders, "0\r\n\r\n");
+        if (teResp) {
+            if (teResp.status !== baseline.status && teResp.status !== 400 && teResp.status !== 501) {
+                callbacks.printOutput("[Request Smuggler] TE obfuscation '" + teVariant.desc + "' caused different response: HTTP " + teResp.status);
+                findings.push({ name: "TE obfuscation: " + teVariant.desc, severity: "medium", url: targetURL });
+            }
+        }
+    }
+
+    if (findings.length > 0) {
+        callbacks.printOutput("[Request Smuggler] RESULTS: " + findings.length + " potential smuggling vector(s) found.");
+    } else {
+        callbacks.printOutput("[Request Smuggler] No smuggling vectors detected. Server appears to handle TE/CL consistently.");
+    }
+
+    callbacks.printOutput("[Request Smuggler] === Smuggling test complete: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
+callbacks.printOutput("[Request Smuggler] Extension loaded — passive smuggling detection + active CL.TE/TE.CL/TE.TE probing");

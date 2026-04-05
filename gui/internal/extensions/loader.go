@@ -15,6 +15,15 @@ type ContextMenuEntry struct {
 	Action string `json:"action"`
 }
 
+// ExtensionCapabilities tracks what an extension registered, so the UI can
+// decide which actions to surface without probing each extension at runtime.
+type ExtensionCapabilities struct {
+	HasPassiveScanner   bool `json:"has_passive_scanner"`
+	HasActiveScanner    bool `json:"has_active_scanner"` // has context menu actions that test
+	HasContextMenuItems bool `json:"has_context_menu_items"`
+	HasRequestModifier  bool `json:"has_request_modifier"`
+}
+
 // Extension represents a loaded JavaScript extension.
 type Extension struct {
 	ID               string             `json:"id"`
@@ -27,13 +36,15 @@ type Extension struct {
 	Builtin          bool               `json:"builtin"`
 	Path             string             `json:"path"`
 	ContextMenuItems []ContextMenuEntry `json:"context_menu_items"`
+	Capabilities     ExtensionCapabilities `json:"capabilities"`
 
-	vmMu             sync.Mutex // protects all goja Runtime access (goja is not goroutine-safe)
-	runtime          *goja.Runtime
-	proxyListeners   []goja.Value
-	scannerChecks    []goja.Value
-	requestModifiers []goja.Value // JS functions registered via registerRequestModifier
-	api              *ExtensionAPI
+	vmMu                sync.Mutex // protects all goja Runtime access (goja is not goroutine-safe)
+	runtime             *goja.Runtime
+	proxyListeners      []goja.Value
+	scannerChecks       []goja.Value
+	requestModifiers    []goja.Value // JS functions registered via registerRequestModifier
+	contextMenuHandlers map[string]goja.Callable
+	api                 *ExtensionAPI
 }
 
 // LoadExtension loads a JavaScript extension from a file path.
@@ -46,16 +57,18 @@ func LoadExtension(path string, api *ExtensionAPI) (*Extension, error) {
 	}
 
 	ext := &Extension{
-		ID:      path,
-		Name:    filepath.Base(path),
-		Enabled: true,
-		Path:    path,
-		api:     api,
+		ID:                  path,
+		Name:                filepath.Base(path),
+		Enabled:             true,
+		Path:                path,
+		api:                 api,
+		contextMenuHandlers: make(map[string]goja.Callable),
 	}
 
 	if err := setupExtensionRuntime(ext, src, api); err != nil {
 		return ext, err
 	}
+	ext.populateCapabilities()
 	return ext, nil
 }
 
@@ -63,16 +76,18 @@ func LoadExtension(path string, api *ExtensionAPI) (*Extension, error) {
 // Used for loading embedded default extensions.
 func LoadExtensionFromSource(id string, src []byte, api *ExtensionAPI) (*Extension, error) {
 	ext := &Extension{
-		ID:      id,
-		Name:    id,
-		Enabled: true,
-		Builtin: true,
-		api:     api,
+		ID:                  id,
+		Name:                id,
+		Enabled:             true,
+		Builtin:             true,
+		api:                 api,
+		contextMenuHandlers: make(map[string]goja.Callable),
 	}
 
 	if err := setupExtensionRuntime(ext, src, api); err != nil {
 		return ext, err
 	}
+	ext.populateCapabilities()
 	return ext, nil
 }
 
@@ -196,6 +211,36 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		return goja.Undefined()
 	})
 
+	// reportFinding(name, severity, detail, url) — convenience wrapper around createIssue
+	helpers.Set("reportFinding", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 4 {
+			api.AddOutput("reportFinding requires 4 arguments: name, severity, detail, url", "error")
+			return goja.Undefined()
+		}
+		name := call.Arguments[0].String()
+		severity := call.Arguments[1].String()
+		detail := call.Arguments[2].String()
+		findingURL := call.Arguments[3].String()
+		if api.CreateIssue != nil {
+			if err := api.CreateIssue(name, severity, detail, findingURL); err != nil {
+				api.AddOutput(fmt.Sprintf("reportFinding error: %v", err), "error")
+			}
+		} else {
+			api.AddOutput("reportFinding: tracker not connected", "warn")
+		}
+		return goja.Undefined()
+	})
+
+	// getResponseBody(url) -> string — fetches a URL via GET and returns the body
+	helpers.Set("getResponseBody", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 || goja.IsUndefined(call.Arguments[0]) {
+			return vm.ToValue("")
+		}
+		reqURL := call.Arguments[0].String()
+		resp := api.MakeHTTPRequest("GET", reqURL, nil, "")
+		return vm.ToValue(resp.Body)
+	})
+
 	vm.Set("helpers", helpers)
 
 	// Inject registerExtenderCallbacks
@@ -247,6 +292,16 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 			action := call.Arguments[1].String()
 			if label != "" && action != "" {
 				ext.ContextMenuItems = append(ext.ContextMenuItems, ContextMenuEntry{Label: label, Action: action})
+			}
+		}
+		return goja.Undefined()
+	})
+	callbacks.Set("registerContextMenuHandler", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) >= 2 {
+			action := call.Arguments[0].String()
+			fn, ok := goja.AssertFunction(call.Arguments[1])
+			if ok && action != "" {
+				ext.contextMenuHandlers[action] = fn
 			}
 		}
 		return goja.Undefined()
@@ -438,4 +493,37 @@ func (ext *Extension) HasScannerChecks() bool {
 // HasProxyListeners returns true if the extension registered any proxy listener callbacks.
 func (ext *Extension) HasProxyListeners() bool {
 	return len(ext.proxyListeners) > 0
+}
+
+// InvokeContextMenuAction calls a handler registered for the given action string.
+// targetURL is the URL the user right-clicked on; requestData contains optional
+// context such as method, headers, body from proxy history.
+func (ext *Extension) InvokeContextMenuAction(action string, targetURL string, requestData map[string]interface{}) (interface{}, error) {
+	if !ext.Enabled || ext.runtime == nil {
+		return nil, fmt.Errorf("extension %q is disabled or not loaded", ext.ID)
+	}
+
+	ext.vmMu.Lock()
+	defer ext.vmMu.Unlock()
+
+	handler, ok := ext.contextMenuHandlers[action]
+	if !ok {
+		return nil, fmt.Errorf("no handler for action %q", action)
+	}
+	result, err := handler(goja.Undefined(), ext.runtime.ToValue(targetURL), ext.runtime.ToValue(requestData))
+	if err != nil {
+		return nil, err
+	}
+	return result.Export(), nil
+}
+
+// populateCapabilities derives capability flags from the callbacks the extension
+// registered during setup. Called once after setupExtensionRuntime completes.
+func (ext *Extension) populateCapabilities() {
+	ext.Capabilities = ExtensionCapabilities{
+		HasPassiveScanner:   len(ext.scannerChecks) > 0,
+		HasActiveScanner:    len(ext.contextMenuHandlers) > 0,
+		HasContextMenuItems: len(ext.ContextMenuItems) > 0,
+		HasRequestModifier:  len(ext.requestModifiers) > 0,
+	}
 }

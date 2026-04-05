@@ -211,6 +211,17 @@ func (r *ExtensionRegistry) RunPassiveScanChecks(req RequestInfo, resp ResponseI
 	return allIssues
 }
 
+// InvokeContextMenuAction dispatches a context menu action to the named extension.
+func (r *ExtensionRegistry) InvokeContextMenuAction(extID, action, targetURL string, requestData map[string]interface{}) (interface{}, error) {
+	r.mu.RLock()
+	ext, ok := r.extensions[extID]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("extension %q not found", extID)
+	}
+	return ext.InvokeContextMenuAction(action, targetURL, requestData)
+}
+
 // DrainOutputs returns all pending output from extensions.
 func (r *ExtensionRegistry) DrainOutputs() []OutputEntry {
 	return r.api.DrainOutputs()

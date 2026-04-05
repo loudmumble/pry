@@ -1,11 +1,11 @@
-// ViewState Editor — .NET ViewState detection and analysis
-// Detects __VIEWSTATE, __VIEWSTATEGENERATOR, __EVENTVALIDATION in responses,
-// attempts base64 decode, checks MAC validation status.
+// ViewState Editor — .NET ViewState detection, analysis, and active vulnerability testing
+// Passive: Detects __VIEWSTATE, decodes, checks MAC validation.
+// Active: Analyze ViewState contents, test for unprotected deserialization.
 
 registerExtenderCallbacks({
     extensionName: "ViewState Editor",
-    extensionDescription: "Detects and analyzes .NET ViewState: base64 decode, MAC validation check, structure analysis",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects and analyzes .NET ViewState: base64 decode, MAC validation check, deserialization testing",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -33,9 +33,7 @@ function getHeader(headers, name) {
     return null;
 }
 
-// Extract hidden field value from HTML
 function extractHiddenField(body, fieldName) {
-    // Match: <input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="..." />
     var patterns = [
         new RegExp('name="' + fieldName + '"[^>]*value="([^"]*)"', 'i'),
         new RegExp("name='" + fieldName + "'[^>]*value='([^']*)'", 'i'),
@@ -51,7 +49,6 @@ function extractHiddenField(body, fieldName) {
     return null;
 }
 
-// Try to determine if ViewState has MAC protection
 function analyzeViewState(b64Value) {
     var result = {
         size: b64Value.length,
@@ -67,7 +64,6 @@ function analyzeViewState(b64Value) {
         result.decoded = decoded;
         result.decodedSize = decoded.length;
 
-        // ViewState v2 starts with 0xFF 0x01 (or similar markers)
         if (decoded.length > 2) {
             var firstByte = decoded.charCodeAt(0);
             if (firstByte === 255) {
@@ -77,8 +73,6 @@ function analyzeViewState(b64Value) {
             }
         }
 
-        // Check for MAC — ViewState with MAC typically has a 20-byte HMAC-SHA1 or 32-byte HMAC-SHA256 at the end
-        // A rough heuristic: if the decoded data ends with non-printable bytes that look like a hash
         if (decoded.length > 20) {
             var tail = decoded.substring(decoded.length - 20);
             var nonPrintable = 0;
@@ -86,11 +80,9 @@ function analyzeViewState(b64Value) {
                 var code = tail.charCodeAt(t);
                 if (code < 32 || code > 126) nonPrintable++;
             }
-            // If most of the last 20 bytes are non-printable, likely MAC-protected
             result.hasMac = nonPrintable > 14;
         }
 
-        // Extract readable ASCII strings from decoded ViewState
         var readableParts = [];
         var currentStr = "";
         for (var d = 0; d < decoded.length && d < 2000; d++) {
@@ -125,23 +117,19 @@ callbacks.addScannerCheck({
         var body = resp.body;
         var contentType = (getHeader(resp.headers, "Content-Type") || "").toLowerCase();
 
-        // Only check HTML responses
         if (contentType.indexOf("html") === -1) return [];
 
         var viewStateKey = host + ":" + path;
         if (seenViewStates[viewStateKey]) return [];
 
-        // Extract ViewState fields
         var viewState = extractHiddenField(body, "__VIEWSTATE");
-        var viewStateGenerator = extractHiddenField(body, "__VIEWSTATEGENERATOR");
-        var eventValidation = extractHiddenField(body, "__EVENTVALIDATION");
-
         if (!viewState) return [];
 
         seenViewStates[viewStateKey] = true;
         var issues = [];
+        var viewStateGenerator = extractHiddenField(body, "__VIEWSTATEGENERATOR");
+        var eventValidation = extractHiddenField(body, "__EVENTVALIDATION");
 
-        // Analyze the ViewState
         var analysis = analyzeViewState(viewState);
 
         var detailParts = [];
@@ -161,13 +149,12 @@ callbacks.addScannerCheck({
             detailParts.push("Readable strings: " + analysis.readable);
         }
 
-        // Determine severity based on MAC status
         var severity = "info";
         var remediation = "Review ViewState contents for sensitive data. Ensure MAC validation is enabled.";
 
         if (!analysis.hasMac) {
             severity = "medium";
-            remediation = "ViewState MAC validation appears DISABLED. This allows attackers to tamper with ViewState data and potentially achieve remote code execution (CVE-2020-0688). Enable MAC validation in web.config: <pages enableViewStateMac=\"true\" />";
+            remediation = "ViewState MAC validation appears DISABLED. Enable it in web.config: <pages enableViewStateMac=\"true\" />";
             detailParts.push("\nWARNING: ViewState MAC validation appears disabled — potential deserialization vulnerability!");
         }
 
@@ -180,7 +167,7 @@ callbacks.addScannerCheck({
             url: url
         });
 
-        callbacks.printOutput("[ViewState Editor] ViewState found at " + path + " — MAC: " + (analysis.hasMac ? "enabled" : "DISABLED") + ", size: " + analysis.size);
+        callbacks.printOutput("[ViewState Editor] ViewState at " + path + " — MAC: " + (analysis.hasMac ? "enabled" : "DISABLED") + ", size: " + analysis.size);
 
         // Evict cache
         var keys = Object.keys(seenViewStates);
@@ -195,6 +182,205 @@ callbacks.addScannerCheck({
     }
 });
 
-callbacks.addContextMenuItem("Decode / Edit ViewState", "scan");
-callbacks.addContextMenuItem("Test ViewState MAC Bypass", "test-mac");
+// ========== ACTIVE CONTEXT MENU HANDLERS ==========
+
+callbacks.addContextMenuItem("Analyze ViewState", "scan");
+callbacks.registerContextMenuHandler("scan", function(targetURL, requestData) {
+    callbacks.printOutput("\n[ViewState Editor] === Analyzing ViewState at " + targetURL + " ===");
+
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+
+    callbacks.printOutput("[ViewState Editor] Fetching page...");
+    var resp = helpers.makeHttpRequest("GET", targetURL, headers, "");
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[ViewState Editor] Result: No response body.");
+        return null;
+    }
+
+    var viewState = extractHiddenField(resp.body, "__VIEWSTATE");
+    if (!viewState) {
+        callbacks.printOutput("[ViewState Editor] Result: No __VIEWSTATE found in response.");
+        return null;
+    }
+
+    var analysis = analyzeViewState(viewState);
+    var viewStateGenerator = extractHiddenField(resp.body, "__VIEWSTATEGENERATOR");
+    var eventValidation = extractHiddenField(resp.body, "__EVENTVALIDATION");
+
+    callbacks.printOutput("[ViewState Editor] ViewState found:");
+    callbacks.printOutput("  Base64 size: " + analysis.size + " chars");
+    callbacks.printOutput("  Decoded size: " + analysis.decodedSize + " bytes");
+    callbacks.printOutput("  Version: " + analysis.version);
+    callbacks.printOutput("  MAC protection: " + (analysis.hasMac ? "Likely enabled" : "Possibly DISABLED"));
+
+    if (viewStateGenerator) {
+        callbacks.printOutput("  __VIEWSTATEGENERATOR: " + viewStateGenerator);
+    }
+    if (eventValidation) {
+        callbacks.printOutput("  __EVENTVALIDATION: present (" + eventValidation.length + " chars)");
+    }
+
+    if (analysis.readable) {
+        callbacks.printOutput("  Readable strings: " + analysis.readable);
+    }
+
+    // Show first 200 chars of base64
+    callbacks.printOutput("  Raw (first 200): " + viewState.substring(0, 200));
+
+    // Check for sensitive data in readable strings
+    var sensitivePatterns = ["password", "secret", "connection", "server=", "database", "user id", "pwd"];
+    var readableLower = analysis.readable.toLowerCase();
+    for (var s = 0; s < sensitivePatterns.length; s++) {
+        if (readableLower.indexOf(sensitivePatterns[s]) !== -1) {
+            callbacks.printOutput("[ViewState Editor] FINDING: Sensitive data in ViewState: '" + sensitivePatterns[s] + "' found");
+            helpers.reportFinding(
+                "Sensitive Data in ViewState",
+                "medium",
+                "The ViewState at " + targetURL + " contains potentially sensitive data (keyword: '" +
+                sensitivePatterns[s] + "'). Readable strings: " + analysis.readable.substring(0, 300),
+                targetURL
+            );
+        }
+    }
+
+    if (!analysis.hasMac) {
+        callbacks.printOutput("[ViewState Editor] WARNING: MAC appears DISABLED — this is a deserialization risk.");
+        helpers.reportFinding(
+            "ViewState MAC Validation Disabled",
+            "high",
+            "The ViewState at " + targetURL + " appears to lack MAC validation. " +
+            "This allows an attacker to tamper with ViewState data, potentially leading to " +
+            "remote code execution via deserialization attacks (CVE-2020-0688).",
+            targetURL
+        );
+    }
+
+    callbacks.printOutput("[ViewState Editor] === ViewState analysis complete ===\n");
+    return null;
+});
+
+callbacks.addContextMenuItem("Detect ViewState Vulnerabilities", "test-vuln");
+callbacks.registerContextMenuHandler("test-vuln", function(targetURL, requestData) {
+    callbacks.printOutput("\n[ViewState Editor] === Testing ViewState Vulnerabilities at " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "POST";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // First fetch page to get ViewState
+    callbacks.printOutput("[ViewState Editor] Fetching page to extract ViewState...");
+    var pageResp = helpers.makeHttpRequest("GET", targetURL, headers, "");
+    if (!pageResp || !pageResp.body) {
+        callbacks.printOutput("[ViewState Editor] Result: Could not fetch page.");
+        return null;
+    }
+
+    var viewState = extractHiddenField(pageResp.body, "__VIEWSTATE");
+    var eventValidation = extractHiddenField(pageResp.body, "__EVENTVALIDATION");
+    var viewStateGenerator = extractHiddenField(pageResp.body, "__VIEWSTATEGENERATOR");
+
+    if (!viewState) {
+        callbacks.printOutput("[ViewState Editor] Result: No __VIEWSTATE in response.");
+        return null;
+    }
+
+    var analysis = analyzeViewState(viewState);
+    callbacks.printOutput("[ViewState Editor] ViewState: " + analysis.size + " chars, MAC: " + (analysis.hasMac ? "likely" : "DISABLED"));
+
+    var findings = 0;
+
+    // Test 1: Send tampered ViewState — change a few bytes
+    callbacks.printOutput("[ViewState Editor] Test 1: Sending tampered ViewState...");
+    var tamperedVS = viewState;
+    if (tamperedVS.length > 10) {
+        // Modify a character in the middle
+        var mid = Math.floor(tamperedVS.length / 2);
+        var c = tamperedVS.charAt(mid);
+        var replacement = (c === "A") ? "B" : "A";
+        tamperedVS = tamperedVS.substring(0, mid) + replacement + tamperedVS.substring(mid + 1);
+    }
+
+    var tamperedBody = "__VIEWSTATE=" + helpers.urlEncode(tamperedVS);
+    if (eventValidation) {
+        tamperedBody += "&__EVENTVALIDATION=" + helpers.urlEncode(eventValidation);
+    }
+    if (viewStateGenerator) {
+        tamperedBody += "&__VIEWSTATEGENERATOR=" + helpers.urlEncode(viewStateGenerator);
+    }
+
+    var tamperedHeaders = {};
+    var hKeys = Object.keys(headers);
+    for (var hk = 0; hk < hKeys.length; hk++) {
+        tamperedHeaders[hKeys[hk]] = headers[hKeys[hk]];
+    }
+    tamperedHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+
+    var tamperedResp = helpers.makeHttpRequest("POST", targetURL, tamperedHeaders, tamperedBody);
+    if (tamperedResp && tamperedResp.status) {
+        callbacks.printOutput("[ViewState Editor] Tampered ViewState response: HTTP " + tamperedResp.status);
+
+        if (tamperedResp.status >= 200 && tamperedResp.status < 400) {
+            callbacks.printOutput("[ViewState Editor] FINDING: Server accepted tampered ViewState!");
+            helpers.reportFinding(
+                "ViewState Tampering Accepted (No MAC Validation)",
+                "high",
+                "The server at " + targetURL + " accepted a tampered __VIEWSTATE value (HTTP " +
+                tamperedResp.status + "). MAC validation is not enforced, allowing ViewState " +
+                "manipulation and potential deserialization attacks.",
+                targetURL
+            );
+            findings++;
+        } else if (tamperedResp.body && tamperedResp.body.indexOf("validation of viewstate MAC failed") !== -1) {
+            callbacks.printOutput("[ViewState Editor] MAC validation enforced — tampering rejected.");
+        } else {
+            callbacks.printOutput("[ViewState Editor] Rejected (HTTP " + tamperedResp.status + ") — MAC may be enforced.");
+        }
+    }
+
+    // Test 2: Send empty ViewState
+    callbacks.printOutput("[ViewState Editor] Test 2: Sending empty ViewState...");
+    var emptyBody = "__VIEWSTATE=";
+    if (eventValidation) {
+        emptyBody += "&__EVENTVALIDATION=" + helpers.urlEncode(eventValidation);
+    }
+
+    var emptyResp = helpers.makeHttpRequest("POST", targetURL, tamperedHeaders, emptyBody);
+    if (emptyResp && emptyResp.status) {
+        callbacks.printOutput("[ViewState Editor] Empty ViewState response: HTTP " + emptyResp.status);
+        if (emptyResp.status >= 200 && emptyResp.status < 400) {
+            callbacks.printOutput("[ViewState Editor] FINDING: Server accepted empty ViewState!");
+            findings++;
+        }
+    }
+
+    // Test 3: Send ViewState without __EVENTVALIDATION
+    if (eventValidation) {
+        callbacks.printOutput("[ViewState Editor] Test 3: Sending without __EVENTVALIDATION...");
+        var noEVBody = "__VIEWSTATE=" + helpers.urlEncode(viewState);
+        var noEVResp = helpers.makeHttpRequest("POST", targetURL, tamperedHeaders, noEVBody);
+        if (noEVResp && noEVResp.status) {
+            callbacks.printOutput("[ViewState Editor] No EventValidation response: HTTP " + noEVResp.status);
+            if (noEVResp.status >= 200 && noEVResp.status < 400) {
+                callbacks.printOutput("[ViewState Editor] FINDING: Server accepted request without __EVENTVALIDATION!");
+                helpers.reportFinding(
+                    "EventValidation Not Required",
+                    "medium",
+                    "The server at " + targetURL + " accepted a POST without __EVENTVALIDATION (HTTP " +
+                    noEVResp.status + "). Event validation should be enforced to prevent parameter injection.",
+                    targetURL
+                );
+                findings++;
+            }
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[ViewState Editor] Result: ViewState protections appear to be in place.");
+    } else {
+        callbacks.printOutput("[ViewState Editor] Result: " + findings + " ViewState vulnerability(s) found.");
+    }
+    callbacks.printOutput("[ViewState Editor] === ViewState vulnerability test complete ===\n");
+    return null;
+});
+
 callbacks.printOutput("[ViewState Editor] Extension loaded — detecting and analyzing .NET ViewState");

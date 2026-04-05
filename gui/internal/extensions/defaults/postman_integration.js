@@ -1,10 +1,11 @@
-// Postman Integration — Postman Collection v2.1 formatter
-// Formats proxied requests into Postman Collection v2.1 JSON items for import.
+// Postman Integration — Active Postman Collection v2.1 export
+// Passive: Tracks requests flowing through the proxy.
+// Active: Formats a request as a Postman collection JSON item.
 
 registerExtenderCallbacks({
     extensionName: "Postman Integration",
-    extensionDescription: "Formats proxied requests into Postman Collection v2.1 JSON for copy-paste import",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Exports proxied requests as Postman Collection v2.1 JSON items",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -57,7 +58,6 @@ function parseHeaders(headers) {
     var result = [];
     var keys = Object.keys(headers);
     for (var i = 0; i < keys.length; i++) {
-        // Skip pseudo-headers and host (Postman handles these)
         var lower = keys[i].toLowerCase();
         if (lower === "host" || lower === "content-length" || lower.indexOf(":") === 0) continue;
         result.push({
@@ -79,78 +79,109 @@ function getContentType(headers) {
     return "";
 }
 
+function buildPostmanItem(method, url, headers, body) {
+    var host = getHost(url);
+    var path = getPath(url);
+    var protocol = getProtocol(url);
+
+    var pathSegments = path.split("/");
+    var cleanSegments = [];
+    for (var s = 0; s < pathSegments.length; s++) {
+        if (pathSegments[s].length > 0) {
+            cleanSegments.push(pathSegments[s]);
+        }
+    }
+
+    var queryParams = parseQueryParams(url);
+    var headerList = parseHeaders(headers);
+    var contentType = getContentType(headers);
+
+    var postmanItem = {
+        name: method + " " + path,
+        request: {
+            method: method,
+            header: headerList,
+            url: {
+                raw: url,
+                protocol: protocol,
+                host: host.split("."),
+                path: cleanSegments
+            }
+        }
+    };
+
+    if (queryParams.length > 0) {
+        postmanItem.request.url.query = queryParams;
+    }
+
+    if (body && body.length > 0) {
+        var bodyObj = { mode: "raw", raw: body };
+        if (contentType.indexOf("json") !== -1) {
+            bodyObj.options = { raw: { language: "json" } };
+        } else if (contentType.indexOf("xml") !== -1) {
+            bodyObj.options = { raw: { language: "xml" } };
+        }
+        postmanItem.request.body = bodyObj;
+    }
+
+    return postmanItem;
+}
+
+// --- Passive proxy listener ---
 callbacks.addProxyListener({
     requestReceived: function(req, resp) {
         if (!req || !req.url) return;
 
         var method = (req.method || "GET").toUpperCase();
-        var url = req.url;
-        var host = getHost(url);
-        var path = getPath(url);
-        var protocol = getProtocol(url);
+        var path = getPath(req.url);
 
-        // Skip static assets
         if (/\.(css|js|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|map)$/i.test(path)) return;
 
         requestCount++;
 
-        // Parse URL components for Postman format
-        var pathSegments = path.split("/");
-        var cleanSegments = [];
-        for (var s = 0; s < pathSegments.length; s++) {
-            if (pathSegments[s].length > 0) {
-                cleanSegments.push(pathSegments[s]);
-            }
-        }
-
-        var queryParams = parseQueryParams(url);
-        var headerList = parseHeaders(req.headers);
-        var contentType = getContentType(req.headers);
-
-        // Build Postman item
-        var postmanItem = {
-            name: method + " " + path,
-            request: {
-                method: method,
-                header: headerList,
-                url: {
-                    raw: url,
-                    protocol: protocol,
-                    host: host.split("."),
-                    path: cleanSegments
-                }
-            }
-        };
-
-        // Add query params if present
-        if (queryParams.length > 0) {
-            postmanItem.request.url.query = queryParams;
-        }
-
-        // Add body if present
-        if (req.body && req.body.length > 0) {
-            var bodyObj = { mode: "raw", raw: req.body };
-            if (contentType.indexOf("json") !== -1) {
-                bodyObj.options = { raw: { language: "json" } };
-            } else if (contentType.indexOf("xml") !== -1) {
-                bodyObj.options = { raw: { language: "xml" } };
-            }
-            postmanItem.request.body = bodyObj;
-        }
-
-        // Log as Postman item JSON
-        console.log("[Postman Item #" + requestCount + "] " + JSON.stringify(postmanItem));
-
-        // Periodic collection wrapper log
         if (requestCount % 50 === 0) {
-            callbacks.printOutput("[Postman Integration] " + requestCount + " requests captured. Use logged Postman items to build a collection.");
+            callbacks.printOutput("[Postman Integration] " + requestCount + " requests captured.");
         }
     },
 
     responseReceived: function(req, resp) {
-        // Response processing not needed for Postman export
+        // Not needed for Postman export
     }
 });
 
-callbacks.addContextMenuItem("Export Request to Postman", "export");
-callbacks.printOutput("[Postman Integration] Extension loaded — formatting proxied requests as Postman Collection v2.1 items");
+// --- Active context menu handler ---
+
+callbacks.addContextMenuItem("Export Request to Postman", "export-postman");
+callbacks.registerContextMenuHandler("export-postman", function(targetURL, requestData) {
+    callbacks.printOutput("[Postman Integration] Exporting request to Postman format...");
+
+    var method = "GET";
+    var headers = {};
+    var body = "";
+
+    if (requestData) {
+        if (requestData.method) method = requestData.method;
+        if (requestData.headers) headers = requestData.headers;
+        if (requestData.body) body = requestData.body;
+    }
+
+    var item = buildPostmanItem(method, targetURL, headers, body);
+
+    // Wrap as a complete Postman collection
+    var collection = {
+        info: {
+            name: "Pry Export — " + getHost(targetURL),
+            description: "Exported from Pry proxy on " + new Date().toISOString(),
+            schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+        },
+        item: [item]
+    };
+
+    var json = JSON.stringify(collection, null, 2);
+
+    callbacks.printOutput("[Postman Integration] === Postman Collection JSON ===");
+    callbacks.printOutput(json);
+    callbacks.printOutput("[Postman Integration] === End Postman JSON (copy above to import into Postman) ===");
+});
+
+callbacks.printOutput("[Postman Integration] Extension loaded — passive request tracking + 1 active export action");

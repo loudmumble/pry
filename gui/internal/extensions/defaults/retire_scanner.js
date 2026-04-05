@@ -1,10 +1,11 @@
-// Retire Scanner — Passive JS library vulnerability detection
-// Scans HTTP responses for known vulnerable JavaScript library versions.
+// Retire Scanner — Active + Passive vulnerable JS library detection
+// Passive: Scans responses for known vulnerable JavaScript library versions.
+// Active: Fetches a URL, extracts script sources, and checks each for vulnerable versions.
 
 registerExtenderCallbacks({
     extensionName: "Retire Scanner",
-    extensionDescription: "Passive detection of vulnerable JavaScript libraries in HTTP responses",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects vulnerable JavaScript libraries in HTTP responses via passive and active scanning",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -93,9 +94,7 @@ function parseVersion(versionStr) {
 }
 
 function isVulnerable(version, maxSafe) {
-    if (maxSafe === null) {
-        return true;
-    }
+    if (maxSafe === null) return true;
     for (var i = 0; i < 3; i++) {
         var v = version[i] || 0;
         var s = maxSafe[i] || 0;
@@ -110,6 +109,7 @@ function scanBody(body, url) {
     for (var i = 0; i < vulnerableLibs.length; i++) {
         var lib = vulnerableLibs[i];
         for (var p = 0; p < lib.patterns.length; p++) {
+            lib.patterns[p].lastIndex = 0;
             var match = lib.patterns[p].exec(body);
             if (match && match[1]) {
                 var version = parseVersion(match[1]);
@@ -130,6 +130,7 @@ function scanBody(body, url) {
     return findings;
 }
 
+// --- Passive scanner ---
 callbacks.addScannerCheck({
     passiveAuditRequest: function(req, resp) {
         if (!resp || !resp.body) return [];
@@ -151,12 +152,94 @@ callbacks.addScannerCheck({
         if (!isJS && !hasScript) return [];
 
         var issues = scanBody(resp.body, req.url || "");
-        for (var i = 0; i < issues.length; i++) {
-            callbacks.printOutput("[Retire Scanner] " + issues[i].name + " at " + issues[i].url);
+        for (var j = 0; j < issues.length; j++) {
+            callbacks.printOutput("[Retire Scanner] " + issues[j].name + " at " + issues[j].url);
         }
         return issues;
     }
 });
 
-callbacks.addContextMenuItem("Scan for Vulnerable JS Libraries", "scan");
-callbacks.printOutput("[Retire Scanner] Extension loaded — monitoring for vulnerable JS libraries");
+// --- Active context menu handler ---
+
+callbacks.addContextMenuItem("Scan for Vulnerable JS Libraries", "scan-vuln-js");
+callbacks.registerContextMenuHandler("scan-vuln-js", function(targetURL, requestData) {
+    callbacks.printOutput("[Retire Scanner] Fetching " + targetURL + " to scan for vulnerable JS libraries...");
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[Retire Scanner] No response from " + targetURL);
+        return;
+    }
+    callbacks.printOutput("[Retire Scanner] Received " + resp.body.length + " bytes (status " + resp.status + ")");
+
+    var body = resp.body;
+    var allFindings = [];
+
+    // Scan the main page body first
+    var mainFindings = scanBody(body, targetURL);
+    for (var mf = 0; mf < mainFindings.length; mf++) {
+        allFindings.push(mainFindings[mf]);
+    }
+
+    // Extract all <script src="..."> URLs and fetch each
+    var scriptSrcPattern = /<script[^>]+src\s*=\s*["']([^"']+)["']/gi;
+    var scriptMatch;
+    var scriptUrls = [];
+    var seen = {};
+
+    while ((scriptMatch = scriptSrcPattern.exec(body)) !== null && scriptUrls.length < 30) {
+        var src = scriptMatch[1];
+        if (!src || src.indexOf("data:") === 0) continue;
+
+        // Resolve relative URLs
+        if (src.indexOf("//") === 0) {
+            src = "https:" + src;
+        } else if (src.indexOf("/") === 0) {
+            var baseMatch = /^(https?:\/\/[^\/]+)/i.exec(targetURL);
+            if (baseMatch) {
+                src = baseMatch[1] + src;
+            }
+        } else if (src.indexOf("http") !== 0) {
+            var dirMatch = /^(https?:\/\/[^?#]*\/)/i.exec(targetURL);
+            if (dirMatch) {
+                src = dirMatch[1] + src;
+            }
+        }
+
+        if (!seen[src]) {
+            seen[src] = true;
+            scriptUrls.push(src);
+        }
+    }
+
+    callbacks.printOutput("[Retire Scanner] Found " + scriptUrls.length + " external script(s) to check");
+
+    for (var si = 0; si < scriptUrls.length; si++) {
+        var scriptResp = helpers.makeHttpRequest("GET", scriptUrls[si], null, null);
+        if (scriptResp && scriptResp.body) {
+            var scriptFindings = scanBody(scriptResp.body, scriptUrls[si]);
+            for (var sf = 0; sf < scriptFindings.length; sf++) {
+                allFindings.push(scriptFindings[sf]);
+            }
+        }
+    }
+
+    if (allFindings.length === 0) {
+        callbacks.printOutput("[Retire Scanner] No vulnerable JS libraries detected at " + targetURL);
+        return;
+    }
+
+    callbacks.printOutput("[Retire Scanner] === " + allFindings.length + " Vulnerable Library Finding(s) ===");
+    for (var f = 0; f < allFindings.length; f++) {
+        callbacks.printOutput("[Retire Scanner]   " + allFindings[f].name);
+        callbacks.printOutput("[Retire Scanner]     " + allFindings[f].detail);
+        helpers.createIssue(
+            allFindings[f].name,
+            allFindings[f].severity,
+            allFindings[f].detail,
+            allFindings[f].url
+        );
+    }
+    callbacks.printOutput("[Retire Scanner] === End vulnerable library scan ===");
+});
+
+callbacks.printOutput("[Retire Scanner] Extension loaded — passive detection + 1 active context menu action");

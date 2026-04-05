@@ -1,11 +1,11 @@
-// TLS Passthrough — TLS/certificate and transport security detection
-// Detects self-signed cert indicators, mixed content, certificate transparency,
-// and HSTS headers from proxied traffic.
+// TLS Passthrough — TLS/certificate and transport security detection and active analysis
+// Passive: Detects mixed content, HSTS, certificate transparency, SSL downgrade.
+// Active: Probes for TLS configuration issues and missing security headers.
 
 registerExtenderCallbacks({
     extensionName: "TLS Passthrough",
-    extensionDescription: "Detects TLS/certificate issues: mixed content, HSTS, certificate transparency, and transport security problems",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects TLS/certificate issues and actively checks transport security configuration",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -32,7 +32,6 @@ function isHttps(url) {
     return url.indexOf("https://") === 0;
 }
 
-// Patterns for HTTP resource references within HTTPS pages
 var httpResourcePatterns = [
     /src\s*=\s*["']http:\/\/[^"']+["']/gi,
     /href\s*=\s*["']http:\/\/[^"']+["']/gi,
@@ -52,7 +51,7 @@ callbacks.addProxyListener({
         var host = getHost(url);
         var isSecure = isHttps(url);
 
-        // Check for mixed content (HTTP resources loaded from HTTPS page)
+        // Check for mixed content
         if (isSecure && resp.body) {
             var body = resp.body;
             var contentType = (getHeader(resp.headers, "Content-Type") || "").toLowerCase();
@@ -74,8 +73,7 @@ callbacks.addProxyListener({
 
                     if (mixedResources.length > 0) {
                         seenFindings[mixedKey] = true;
-                        var resourceList = mixedResources.slice(0, 10).join("\n  ");
-                        callbacks.printOutput("[TLS Passthrough] Mixed content detected on HTTPS page " + url + ":\n  " + resourceList);
+                        callbacks.printOutput("[TLS Passthrough] Mixed content on " + url + ":\n  " + mixedResources.slice(0, 10).join("\n  "));
                     }
                 }
             }
@@ -88,76 +86,45 @@ callbacks.addProxyListener({
                 var hsts = getHeader(resp.headers, "Strict-Transport-Security");
                 if (!hsts) {
                     seenFindings[hstsKey] = true;
-                    callbacks.printOutput("[TLS Passthrough] HTTPS host " + host + " missing HSTS header — vulnerable to SSL stripping");
+                    callbacks.printOutput("[TLS Passthrough] HTTPS host " + host + " missing HSTS — vulnerable to SSL stripping");
                 } else {
                     var maxAgeMatch = /max-age=(\d+)/i.exec(hsts);
                     if (maxAgeMatch) {
                         var maxAge = parseInt(maxAgeMatch[1], 10);
-                        if (maxAge < 2592000) { // Less than 30 days
+                        if (maxAge < 2592000) {
                             seenFindings[hstsKey] = true;
-                            callbacks.printOutput("[TLS Passthrough] HSTS max-age on " + host + " is only " + maxAge + "s (< 30 days) — consider increasing");
+                            callbacks.printOutput("[TLS Passthrough] HSTS max-age on " + host + " only " + maxAge + "s (< 30 days)");
                         }
                     }
                     if (hsts.toLowerCase().indexOf("includesubdomains") === -1) {
                         var hstsSubKey = host + ":hsts_sub";
                         if (!seenFindings[hstsSubKey]) {
                             seenFindings[hstsSubKey] = true;
-                            callbacks.printOutput("[TLS Passthrough] HSTS on " + host + " lacks includeSubDomains — subdomains not protected");
+                            callbacks.printOutput("[TLS Passthrough] HSTS on " + host + " lacks includeSubDomains");
                         }
                     }
                 }
             }
         }
 
-        // Check for Certificate Transparency headers
-        if (isSecure && resp.headers) {
-            var ctKey = host + ":ct";
-            if (!seenFindings[ctKey]) {
-                var expectCT = getHeader(resp.headers, "Expect-CT");
-                var sctHeader = getHeader(resp.headers, "X-Certificate-Transparency");
-                if (!expectCT && !sctHeader) {
-                    seenFindings[ctKey] = true;
-                    callbacks.printOutput("[TLS Passthrough] No Certificate Transparency headers on " + host + " (Expect-CT / X-Certificate-Transparency)");
-                }
-            }
-        }
-
-        // Check for self-signed cert indicators in headers
-        if (resp.headers) {
-            var selfSignedKey = host + ":selfsigned";
-            if (!seenFindings[selfSignedKey]) {
-                // Some proxies add these headers
-                var sslVerify = getHeader(resp.headers, "X-SSL-Verify");
-                var sslError = getHeader(resp.headers, "X-SSL-Error");
-                if (sslVerify && sslVerify.toLowerCase().indexOf("fail") !== -1) {
-                    seenFindings[selfSignedKey] = true;
-                    callbacks.printOutput("[TLS Passthrough] SSL verification failure indicated for " + host + ": X-SSL-Verify=" + sslVerify);
-                }
-                if (sslError) {
-                    seenFindings[selfSignedKey] = true;
-                    callbacks.printOutput("[TLS Passthrough] SSL error header for " + host + ": " + sslError);
-                }
-            }
-        }
-
-        // Check for HTTP -> HTTPS upgrade indicators
-        if (!isSecure) {
-            var upgradeKey = host + ":no_https";
-            if (!seenFindings[upgradeKey]) {
-                seenFindings[upgradeKey] = true;
-                callbacks.printOutput("[TLS Passthrough] HTTP (non-TLS) traffic detected for " + host + " — check if HTTPS is available");
-            }
-        }
-
-        // Check for insecure redirect (HTTPS -> HTTP)
+        // Check for HTTPS -> HTTP downgrade
         if (isSecure && resp.status >= 300 && resp.status < 400) {
             var location = getHeader(resp.headers, "Location");
             if (location && location.indexOf("http://") === 0) {
                 var downgradeKey = host + ":downgrade";
                 if (!seenFindings[downgradeKey]) {
                     seenFindings[downgradeKey] = true;
-                    callbacks.printOutput("[TLS Passthrough] HTTPS to HTTP downgrade redirect on " + host + ": " + location + " — potential SSL stripping");
+                    callbacks.printOutput("[TLS Passthrough] HTTPS to HTTP downgrade on " + host + ": " + location);
                 }
+            }
+        }
+
+        // Check for plain HTTP traffic
+        if (!isSecure) {
+            var upgradeKey = host + ":no_https";
+            if (!seenFindings[upgradeKey]) {
+                seenFindings[upgradeKey] = true;
+                callbacks.printOutput("[TLS Passthrough] HTTP (non-TLS) traffic for " + host);
             }
         }
 
@@ -172,7 +139,138 @@ callbacks.addProxyListener({
     }
 });
 
-callbacks.addContextMenuItem("Analyze TLS / Certificate", "scan");
-callbacks.addContextMenuItem("Detect Weak Cipher Suites", "test-ciphers");
-callbacks.addContextMenuItem("Check Certificate Validity", "test-cert");
+// ========== ACTIVE CONTEXT MENU HANDLERS ==========
+
+callbacks.addContextMenuItem("Analyze TLS / Transport Security", "scan");
+callbacks.registerContextMenuHandler("scan", function(targetURL, requestData) {
+    callbacks.printOutput("\n[TLS Passthrough] === Analyzing TLS / Transport Security at " + targetURL + " ===");
+
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var host = getHost(targetURL);
+    var findings = 0;
+
+    // Test HTTPS availability
+    var httpsUrl = targetURL.replace(/^http:\/\//, "https://");
+    var httpUrl = targetURL.replace(/^https:\/\//, "http://");
+
+    callbacks.printOutput("[TLS Passthrough] Testing HTTPS...");
+    var httpsResp = helpers.makeHttpRequest("GET", httpsUrl, headers, "");
+    if (httpsResp && httpsResp.status) {
+        callbacks.printOutput("[TLS Passthrough] HTTPS: HTTP " + httpsResp.status);
+
+        // Check HSTS
+        var hsts = httpsResp.headers ? getHeader(httpsResp.headers, "Strict-Transport-Security") : null;
+        if (hsts) {
+            callbacks.printOutput("[TLS Passthrough] HSTS: " + hsts);
+            var maxAgeMatch = /max-age=(\d+)/i.exec(hsts);
+            if (maxAgeMatch) {
+                var maxAge = parseInt(maxAgeMatch[1], 10);
+                if (maxAge < 2592000) {
+                    callbacks.printOutput("[TLS Passthrough] FINDING: HSTS max-age too low (" + maxAge + "s < 30 days)");
+                    findings++;
+                }
+            }
+            if (hsts.toLowerCase().indexOf("includesubdomains") === -1) {
+                callbacks.printOutput("[TLS Passthrough] FINDING: HSTS missing includeSubDomains");
+                findings++;
+            }
+            if (hsts.toLowerCase().indexOf("preload") === -1) {
+                callbacks.printOutput("[TLS Passthrough] Note: HSTS missing preload directive");
+            }
+        } else {
+            callbacks.printOutput("[TLS Passthrough] FINDING: No HSTS header — vulnerable to SSL stripping");
+            helpers.reportFinding(
+                "Missing HSTS Header",
+                "medium",
+                "The HTTPS endpoint at " + targetURL + " does not set the Strict-Transport-Security header. " +
+                "Without HSTS, users are vulnerable to SSL stripping attacks on first visit.",
+                targetURL
+            );
+            findings++;
+        }
+
+        // Check other security headers
+        var secHeaders = [
+            { name: "Content-Security-Policy", desc: "CSP" },
+            { name: "X-Content-Type-Options", desc: "MIME sniffing" },
+            { name: "X-Frame-Options", desc: "Clickjacking" },
+            { name: "Referrer-Policy", desc: "Referrer leakage" },
+            { name: "Permissions-Policy", desc: "Browser features" }
+        ];
+
+        callbacks.printOutput("[TLS Passthrough] Security headers:");
+        for (var sh = 0; sh < secHeaders.length; sh++) {
+            var hVal = httpsResp.headers ? getHeader(httpsResp.headers, secHeaders[sh].name) : null;
+            if (hVal) {
+                callbacks.printOutput("  " + secHeaders[sh].name + ": " + hVal.substring(0, 80));
+            } else {
+                callbacks.printOutput("  " + secHeaders[sh].name + ": MISSING (" + secHeaders[sh].desc + ")");
+            }
+        }
+
+        // Check for mixed content
+        if (httpsResp.body) {
+            var mixedCount = 0;
+            for (var p = 0; p < httpResourcePatterns.length; p++) {
+                var regex = httpResourcePatterns[p];
+                regex.lastIndex = 0;
+                var match;
+                while ((match = regex.exec(httpsResp.body)) !== null) {
+                    mixedCount++;
+                    if (mixedCount <= 3) {
+                        callbacks.printOutput("[TLS Passthrough] Mixed content: " + match[0].substring(0, 80));
+                    }
+                }
+            }
+            if (mixedCount > 0) {
+                callbacks.printOutput("[TLS Passthrough] FINDING: " + mixedCount + " mixed content resource(s)");
+                helpers.reportFinding(
+                    "Mixed Content (" + mixedCount + " resources)",
+                    "medium",
+                    "The HTTPS page at " + targetURL + " loads " + mixedCount + " resource(s) over HTTP. " +
+                    "Mixed content can be intercepted and modified by network attackers.",
+                    targetURL
+                );
+                findings++;
+            }
+        }
+    } else {
+        callbacks.printOutput("[TLS Passthrough] HTTPS: Not available or unreachable");
+    }
+
+    // Test HTTP -> HTTPS redirect
+    callbacks.printOutput("[TLS Passthrough] Testing HTTP redirect behavior...");
+    var httpResp = helpers.makeHttpRequest("GET", httpUrl, headers, "");
+    if (httpResp && httpResp.status) {
+        callbacks.printOutput("[TLS Passthrough] HTTP: HTTP " + httpResp.status);
+        if (httpResp.status >= 300 && httpResp.status < 400) {
+            var location = httpResp.headers ? getHeader(httpResp.headers, "Location") : null;
+            if (location && location.indexOf("https://") === 0) {
+                callbacks.printOutput("[TLS Passthrough] HTTP redirects to HTTPS: " + location);
+            } else if (location) {
+                callbacks.printOutput("[TLS Passthrough] FINDING: HTTP redirects to non-HTTPS: " + location);
+                findings++;
+            }
+        } else if (httpResp.status >= 200 && httpResp.status < 300) {
+            callbacks.printOutput("[TLS Passthrough] FINDING: HTTP serves content without redirect to HTTPS");
+            helpers.reportFinding(
+                "HTTP Available Without Redirect",
+                "medium",
+                "The site at " + httpUrl + " serves content over HTTP (HTTP " + httpResp.status +
+                ") without redirecting to HTTPS. Users connecting over HTTP are vulnerable to MitM attacks.",
+                targetURL
+            );
+            findings++;
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[TLS Passthrough] Result: Transport security looks good.");
+    } else {
+        callbacks.printOutput("[TLS Passthrough] Result: " + findings + " transport security finding(s).");
+    }
+    callbacks.printOutput("[TLS Passthrough] === TLS analysis complete ===\n");
+    return null;
+});
+
 callbacks.printOutput("[TLS Passthrough] Extension loaded — monitoring TLS/certificate and transport security issues");

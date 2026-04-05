@@ -1,10 +1,11 @@
-// JS Miner — Passive JavaScript analysis for secrets and endpoints
-// Analyzes JavaScript response bodies for API endpoints, hardcoded secrets, and sensitive data.
+// JS Miner — Active + Passive JavaScript analysis for secrets and endpoints
+// Passive: Analyzes JavaScript response bodies as they pass through the proxy.
+// Active: Context menu actions fetch URLs and scan for secrets, endpoints, credentials.
 
 registerExtenderCallbacks({
     extensionName: "JS Miner",
     extensionDescription: "Analyzes JavaScript responses for API endpoints, hardcoded secrets, cloud credentials, and sensitive data",
-    extensionVersion: "1.0.0",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -26,14 +27,19 @@ var endpointPatterns = [
     { name: "REST Endpoint", pattern: /["'](\/rest\/[a-zA-Z0-9_\/\-\.]+)["']/g },
     { name: "Admin Path", pattern: /["'](\/admin[a-zA-Z0-9_\/\-\.]*)["']/g },
     { name: "Internal Path", pattern: /["'](\/internal\/[a-zA-Z0-9_\/\-\.]+)["']/g },
-    { name: "WebSocket URL", pattern: /["'](wss?:\/\/[^"'\s]+)["']/g }
+    { name: "WebSocket URL", pattern: /["'](wss?:\/\/[^"'\s]+)["']/g },
+    { name: "Fetch URL", pattern: /fetch\s*\(\s*["']([^"']+)["']/g },
+    { name: "Axios URL", pattern: /axios\.(?:get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']/g },
+    { name: "XHR URL", pattern: /\.open\s*\(\s*["'][A-Z]+["']\s*,\s*["']([^"']+)["']/g }
 ];
 
 var secretPatterns = [
     { name: "Generic API Key", pattern: /['"]?(?:api[_-]?key|apikey|api[_-]?secret)['"]?\s*[:=]\s*['"]([a-zA-Z0-9_\-]{16,64})['"]/gi, severity: "high" },
     { name: "Generic Token", pattern: /['"]?(?:token|access[_-]?token|auth[_-]?token)['"]?\s*[:=]\s*['"]([a-zA-Z0-9_\-\.]{16,200})['"]/gi, severity: "high" },
     { name: "Generic Password", pattern: /['"]?(?:password|passwd|pwd|secret)['"]?\s*[:=]\s*['"]([^'"]{4,64})['"]/gi, severity: "high" },
-    { name: "Authorization Header", pattern: /['"](?:Authorization|Bearer)\s+([a-zA-Z0-9_\-\.=]+)['"]/gi, severity: "high" }
+    { name: "Authorization Header", pattern: /['"](?:Authorization|Bearer)\s+([a-zA-Z0-9_\-\.=]+)['"]/gi, severity: "high" },
+    { name: "Private Key", pattern: /-----BEGIN (?:RSA |EC |DSA )?PRIVATE KEY-----/g, severity: "high" },
+    { name: "JWT Token", pattern: /eyJ[a-zA-Z0-9_-]{10,}\.eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}/g, severity: "high" }
 ];
 
 var cloudPatterns = [
@@ -42,13 +48,22 @@ var cloudPatterns = [
     { name: "S3 Bucket", pattern: /[a-zA-Z0-9_\-\.]+\.s3\.amazonaws\.com/g, severity: "medium" },
     { name: "S3 Bucket Path", pattern: /s3:\/\/[a-zA-Z0-9_\-\.]+/g, severity: "medium" },
     { name: "GCP Service Account", pattern: /[a-zA-Z0-9_\-]+@[a-zA-Z0-9_\-]+\.iam\.gserviceaccount\.com/g, severity: "high" },
-    { name: "Azure Connection", pattern: /DefaultEndpointsProtocol=https?;AccountName=[^;]+;AccountKey=[^;]+/g, severity: "high" }
+    { name: "Azure Connection", pattern: /DefaultEndpointsProtocol=https?;AccountName=[^;]+;AccountKey=[^;]+/g, severity: "high" },
+    { name: "Google API Key", pattern: /AIza[0-9A-Za-z_\-]{35}/g, severity: "high" }
 ];
 
 var infoPatterns = [
     { name: "Internal IP", pattern: /(?:^|[^0-9])((?:10\.\d{1,3}\.\d{1,3}\.\d{1,3})|(?:172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})|(?:192\.168\.\d{1,3}\.\d{1,3}))(?:[^0-9]|$)/g, severity: "low" },
     { name: "Internal Hostname", pattern: /['"]([a-zA-Z0-9_\-]+\.(?:internal|local|corp|intranet|dev|staging|test)(?:\.[a-zA-Z]+)?)["']/gi, severity: "low" },
     { name: "Email Address", pattern: /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g, severity: "info" }
+];
+
+var credentialPatterns = [
+    { name: "password= assignment", pattern: /(?:password|passwd|pwd)\s*=\s*["']([^"']{2,64})["']/gi, severity: "high" },
+    { name: "secret= assignment", pattern: /(?:secret|client_secret|app_secret)\s*=\s*["']([^"']{2,64})["']/gi, severity: "high" },
+    { name: "key= assignment", pattern: /(?:api_key|apikey|private_key|secret_key)\s*=\s*["']([^"']{2,64})["']/gi, severity: "high" },
+    { name: "Basic Auth", pattern: /[Bb]asic\s+[A-Za-z0-9+\/=]{10,}/g, severity: "high" },
+    { name: "Bearer Token", pattern: /[Bb]earer\s+[a-zA-Z0-9_\-\.=]{20,}/g, severity: "high" }
 ];
 
 function findMatches(body, patterns) {
@@ -80,6 +95,14 @@ function findMatches(body, patterns) {
     return results;
 }
 
+function maskSecret(val) {
+    if (val.length > 8) {
+        return val.substring(0, 4) + "..." + val.substring(val.length - 4);
+    }
+    return val.substring(0, 2) + "...";
+}
+
+// --- Passive scanner (unchanged logic) ---
 callbacks.addScannerCheck({
     passiveAuditRequest: function(req, resp) {
         if (!resp || !resp.body) return [];
@@ -111,7 +134,6 @@ callbacks.addScannerCheck({
                 remediation: "Review discovered API endpoints for unauthorized access and proper authentication.",
                 url: url
             });
-            callbacks.printOutput("[JS Miner] Found " + allEndpoints.length + " endpoints at " + url);
         }
 
         var secrets = findMatches(body, secretPatterns);
@@ -119,12 +141,7 @@ callbacks.addScannerCheck({
             for (var s = 0; s < secrets.length; s++) {
                 var masked = [];
                 for (var v = 0; v < secrets[s].values.length; v++) {
-                    var val = secrets[s].values[v];
-                    if (val.length > 8) {
-                        masked.push(val.substring(0, 4) + "..." + val.substring(val.length - 4));
-                    } else {
-                        masked.push(val.substring(0, 2) + "...");
-                    }
+                    masked.push(maskSecret(secrets[s].values[v]));
                 }
                 issues.push({
                     name: "JS Miner: Hardcoded " + secrets[s].name,
@@ -135,7 +152,6 @@ callbacks.addScannerCheck({
                     url: url
                 });
             }
-            callbacks.printOutput("[JS Miner] Found " + secrets.length + " secret pattern(s) at " + url);
         }
 
         var cloud = findMatches(body, cloudPatterns);
@@ -150,7 +166,6 @@ callbacks.addScannerCheck({
                     url: url
                 });
             }
-            callbacks.printOutput("[JS Miner] Found " + cloud.length + " cloud credential pattern(s) at " + url);
         }
 
         var info = findMatches(body, infoPatterns);
@@ -171,7 +186,150 @@ callbacks.addScannerCheck({
     }
 });
 
-callbacks.addContextMenuItem("Mine JavaScript for Secrets", "scan");
+// --- Active context menu handlers ---
+
+callbacks.addContextMenuItem("Mine JavaScript for Secrets", "mine-secrets");
+callbacks.registerContextMenuHandler("mine-secrets", function(targetURL, requestData) {
+    callbacks.printOutput("[JS Miner] Fetching " + targetURL + " to mine for secrets...");
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[JS Miner] No response from " + targetURL);
+        return;
+    }
+    callbacks.printOutput("[JS Miner] Received " + resp.body.length + " bytes (status " + resp.status + ")");
+
+    var body = resp.body;
+    var totalFindings = 0;
+
+    // Scan secrets
+    var secrets = findMatches(body, secretPatterns);
+    for (var i = 0; i < secrets.length; i++) {
+        for (var j = 0; j < secrets[i].values.length; j++) {
+            totalFindings++;
+            var maskedVal = maskSecret(secrets[i].values[j]);
+            callbacks.printOutput("[JS Miner] SECRET: " + secrets[i].name + " = " + maskedVal);
+            helpers.createIssue(
+                "JS Miner: " + secrets[i].name,
+                secrets[i].severity,
+                "Found " + secrets[i].name + " in response from " + targetURL + ": " + maskedVal,
+                targetURL
+            );
+        }
+    }
+
+    // Scan cloud credentials
+    var cloud = findMatches(body, cloudPatterns);
+    for (var ci = 0; ci < cloud.length; ci++) {
+        for (var cj = 0; cj < cloud[ci].values.length; cj++) {
+            totalFindings++;
+            callbacks.printOutput("[JS Miner] CLOUD: " + cloud[ci].name + " = " + cloud[ci].values[cj]);
+            helpers.createIssue(
+                "JS Miner: " + cloud[ci].name,
+                cloud[ci].severity,
+                "Found " + cloud[ci].name + " in response from " + targetURL + ": " + cloud[ci].values[cj],
+                targetURL
+            );
+        }
+    }
+
+    // Scan info patterns
+    var info = findMatches(body, infoPatterns);
+    for (var ni = 0; ni < info.length; ni++) {
+        totalFindings += info[ni].values.length;
+        callbacks.printOutput("[JS Miner] INFO: " + info[ni].name + " — " + info[ni].values.join(", "));
+    }
+
+    if (totalFindings === 0) {
+        callbacks.printOutput("[JS Miner] No secrets found at " + targetURL);
+    } else {
+        callbacks.printOutput("[JS Miner] Mining complete: " + totalFindings + " finding(s) at " + targetURL);
+    }
+});
+
 callbacks.addContextMenuItem("Extract API Endpoints from JS", "extract-endpoints");
-callbacks.addContextMenuItem("Find Hardcoded Credentials", "test-creds");
-callbacks.printOutput("[JS Miner] Extension loaded — analyzing JavaScript for secrets, endpoints, and sensitive data");
+callbacks.registerContextMenuHandler("extract-endpoints", function(targetURL, requestData) {
+    callbacks.printOutput("[JS Miner] Fetching " + targetURL + " to extract API endpoints...");
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[JS Miner] No response from " + targetURL);
+        return;
+    }
+
+    var body = resp.body;
+    var endpoints = findMatches(body, endpointPatterns);
+    var allEndpoints = [];
+    for (var i = 0; i < endpoints.length; i++) {
+        for (var j = 0; j < endpoints[i].values.length; j++) {
+            allEndpoints.push("[" + endpoints[i].name + "] " + endpoints[i].values[j]);
+        }
+    }
+
+    if (allEndpoints.length === 0) {
+        callbacks.printOutput("[JS Miner] No API endpoints found in " + targetURL);
+        return;
+    }
+
+    callbacks.printOutput("[JS Miner] === " + allEndpoints.length + " API Endpoints from " + targetURL + " ===");
+    for (var k = 0; k < allEndpoints.length; k++) {
+        callbacks.printOutput("[JS Miner]   " + allEndpoints[k]);
+    }
+    callbacks.printOutput("[JS Miner] === End of endpoint list ===");
+});
+
+callbacks.addContextMenuItem("Find Hardcoded Credentials", "find-creds");
+callbacks.registerContextMenuHandler("find-creds", function(targetURL, requestData) {
+    callbacks.printOutput("[JS Miner] Fetching " + targetURL + " to find hardcoded credentials...");
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[JS Miner] No response from " + targetURL);
+        return;
+    }
+
+    var body = resp.body;
+    var creds = findMatches(body, credentialPatterns);
+    var totalCreds = 0;
+
+    for (var i = 0; i < creds.length; i++) {
+        for (var j = 0; j < creds[i].values.length; j++) {
+            totalCreds++;
+            var maskedVal = maskSecret(creds[i].values[j]);
+            callbacks.printOutput("[JS Miner] CREDENTIAL: " + creds[i].name + " = " + maskedVal);
+            helpers.createIssue(
+                "Hardcoded Credential: " + creds[i].name,
+                creds[i].severity,
+                "Found hardcoded credential (" + creds[i].name + ") at " + targetURL + ": " + maskedVal,
+                targetURL
+            );
+        }
+    }
+
+    // Also check for common credential patterns in variable assignments
+    var assignPatterns = [
+        { name: "Variable password", pattern: /(?:var|let|const)\s+\w*(?:pass|pwd|password)\w*\s*=\s*["']([^"']+)["']/gi },
+        { name: "Object password", pattern: /(?:pass|pwd|password)\s*:\s*["']([^"']+)["']/gi },
+        { name: "Variable secret", pattern: /(?:var|let|const)\s+\w*secret\w*\s*=\s*["']([^"']+)["']/gi },
+        { name: "Object secret", pattern: /(?:secret|apiSecret)\s*:\s*["']([^"']+)["']/gi }
+    ];
+    var extraCreds = findMatches(body, assignPatterns);
+    for (var ei = 0; ei < extraCreds.length; ei++) {
+        for (var ej = 0; ej < extraCreds[ei].values.length; ej++) {
+            totalCreds++;
+            var extraMasked = maskSecret(extraCreds[ei].values[ej]);
+            callbacks.printOutput("[JS Miner] CREDENTIAL: " + extraCreds[ei].name + " = " + extraMasked);
+            helpers.createIssue(
+                "Hardcoded Credential: " + extraCreds[ei].name,
+                "high",
+                "Found hardcoded credential (" + extraCreds[ei].name + ") at " + targetURL + ": " + extraMasked,
+                targetURL
+            );
+        }
+    }
+
+    if (totalCreds === 0) {
+        callbacks.printOutput("[JS Miner] No hardcoded credentials found at " + targetURL);
+    } else {
+        callbacks.printOutput("[JS Miner] Credential scan complete: " + totalCreds + " finding(s) at " + targetURL);
+    }
+});
+
+callbacks.printOutput("[JS Miner] Extension loaded — passive analysis + 3 active context menu actions");

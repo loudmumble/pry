@@ -1,10 +1,11 @@
-// Collaborator Everywhere — OOB payload header injection
-// Injects unique identifiers into non-standard headers to detect out-of-band interactions.
+// Collaborator Everywhere — Passive OOB payload header injection + Active OOB testing
+// Passive: Injects unique identifiers into non-standard headers.
+// Active: Tests for OOB interactions by injecting collaborator payloads into common injection points.
 
 registerExtenderCallbacks({
     extensionName: "Collaborator Everywhere",
-    extensionDescription: "Injects unique OOB identifiers into HTTP headers to detect SSRF, blind injection, and backend interactions",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Injects unique OOB identifiers into HTTP headers and tests for out-of-band interactions",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -27,11 +28,11 @@ var injectionHeaders = [
     "Origin"
 ];
 
+// --- Passive proxy listener ---
 callbacks.addProxyListener({
     requestReceived: function(req, resp) {
         if (!req || !req.url) return;
 
-        var host = req.host || "unknown";
         var injections = [];
 
         for (var i = 0; i < injectionHeaders.length; i++) {
@@ -92,6 +93,116 @@ callbacks.addProxyListener({
     }
 });
 
-callbacks.addContextMenuItem("Inject Collaborator OOB Payloads", "scan");
-callbacks.addContextMenuItem("Test Out-of-Band Callbacks", "test-oob");
-callbacks.printOutput("[Collaborator Everywhere] Extension loaded — injecting OOB identifiers into " + injectionHeaders.length + " header types");
+// --- Active context menu handler ---
+
+callbacks.addContextMenuItem("Test for OOB Interactions", "test-oob");
+callbacks.registerContextMenuHandler("test-oob", function(targetURL, requestData) {
+    callbacks.printOutput("[Collaborator] Testing for OOB interactions at " + targetURL + "...");
+
+    var canary = generateID();
+    var oobDomain = canary + ".oob.pry.local";
+
+    // Injection points to test
+    var injectionTests = [
+        {
+            name: "X-Forwarded-For header",
+            headers: { "X-Forwarded-For": oobDomain },
+            method: "GET",
+            body: null
+        },
+        {
+            name: "X-Forwarded-Host header",
+            headers: { "X-Forwarded-Host": oobDomain },
+            method: "GET",
+            body: null
+        },
+        {
+            name: "Referer header",
+            headers: { "Referer": "https://" + oobDomain + "/" },
+            method: "GET",
+            body: null
+        },
+        {
+            name: "Origin header",
+            headers: { "Origin": "https://" + oobDomain },
+            method: "GET",
+            body: null
+        },
+        {
+            name: "X-Original-URL header",
+            headers: { "X-Original-URL": "https://" + oobDomain + "/" },
+            method: "GET",
+            body: null
+        },
+        {
+            name: "X-Rewrite-URL header",
+            headers: { "X-Rewrite-URL": "https://" + oobDomain + "/" },
+            method: "GET",
+            body: null
+        },
+        {
+            name: "Host header override",
+            headers: { "Host": oobDomain },
+            method: "GET",
+            body: null
+        },
+        {
+            name: "X-Custom-IP-Authorization",
+            headers: { "X-Custom-IP-Authorization": "127.0.0.1." + canary },
+            method: "GET",
+            body: null
+        }
+    ];
+
+    var reflections = [];
+
+    for (var t = 0; t < injectionTests.length; t++) {
+        var test = injectionTests[t];
+        callbacks.printOutput("[Collaborator]   Testing: " + test.name + "...");
+
+        var resp = helpers.makeHttpRequest(test.method, targetURL, test.headers, test.body);
+
+        if (resp && resp.body) {
+            // Check if our canary or OOB domain appears in the response
+            if (resp.body.indexOf(canary) !== -1 || resp.body.indexOf(oobDomain) !== -1) {
+                reflections.push(test.name);
+                callbacks.printOutput("[Collaborator]   REFLECTED: " + test.name + " — canary found in response body!");
+                helpers.createIssue(
+                    "OOB Reflection: " + test.name,
+                    "medium",
+                    "The injected OOB payload via " + test.name + " was reflected in the response body at " + targetURL + ". Canary: " + canary + ". This may indicate SSRF, header injection, or backend processing of the injected value.",
+                    targetURL
+                );
+            }
+            // Check response headers for reflection
+            if (resp.headers) {
+                var hdrKeys = Object.keys(resp.headers);
+                for (var hk = 0; hk < hdrKeys.length; hk++) {
+                    if (resp.headers[hdrKeys[hk]].indexOf(canary) !== -1 || resp.headers[hdrKeys[hk]].indexOf(oobDomain) !== -1) {
+                        reflections.push(test.name + " (in header: " + hdrKeys[hk] + ")");
+                        callbacks.printOutput("[Collaborator]   REFLECTED in header " + hdrKeys[hk] + ": " + test.name);
+                        helpers.createIssue(
+                            "OOB Header Reflection: " + test.name,
+                            "medium",
+                            "Injected OOB payload via " + test.name + " reflected in response header '" + hdrKeys[hk] + "' at " + targetURL,
+                            targetURL
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    if (reflections.length === 0) {
+        callbacks.printOutput("[Collaborator] No OOB reflections detected. Note: actual OOB callbacks (DNS, HTTP) require a real collaborator server.");
+    } else {
+        callbacks.printOutput("[Collaborator] === " + reflections.length + " OOB reflection(s) found ===");
+        for (var ri = 0; ri < reflections.length; ri++) {
+            callbacks.printOutput("[Collaborator]   " + reflections[ri]);
+        }
+    }
+
+    callbacks.printOutput("[Collaborator] === OOB test complete for " + targetURL + " ===");
+});
+
+callbacks.printOutput("[Collaborator Everywhere] Extension loaded — passive header injection + 1 active OOB test action");

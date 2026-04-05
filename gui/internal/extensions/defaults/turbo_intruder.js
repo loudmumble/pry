@@ -1,10 +1,11 @@
-// Turbo Intruder — Race condition opportunity detection
-// Detects endpoints susceptible to race conditions and suggests parallel request testing.
+// Turbo Intruder — Race condition detection and active high-speed testing
+// Passive: Detects state-changing endpoints susceptible to race conditions.
+// Active: Sends rapid parallel requests to test for race conditions.
 
 registerExtenderCallbacks({
     extensionName: "Turbo Intruder",
-    extensionDescription: "Detects race condition opportunities by identifying state-changing endpoints and rate limiting patterns",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects race condition opportunities and actively sends rapid parallel requests to test them",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -43,19 +44,6 @@ var stateChangingPaths = [
     { pattern: /\/unsubscribe/i, action: "unsubscribe" }
 ];
 
-var rateLimitHeaders = [
-    "X-RateLimit-Limit",
-    "X-RateLimit-Remaining",
-    "X-RateLimit-Reset",
-    "X-Rate-Limit-Limit",
-    "X-Rate-Limit-Remaining",
-    "X-Rate-Limit-Reset",
-    "RateLimit-Limit",
-    "RateLimit-Remaining",
-    "RateLimit-Reset",
-    "Retry-After"
-];
-
 var csrfPatterns = [
     /csrf[_\-]?token/i,
     /xsrf[_\-]?token/i,
@@ -75,13 +63,11 @@ callbacks.addProxyListener({
         var url = req.url;
         var path = req.path || "";
 
-        // Deduplicate by method + path
         var endpointKey = req.method + ":" + path;
         if (seenEndpoints[endpointKey]) return;
 
         var findings = [];
 
-        // Check for state-changing endpoints
         for (var i = 0; i < stateChangingPaths.length; i++) {
             if (stateChangingPaths[i].pattern.test(path)) {
                 seenEndpoints[endpointKey] = true;
@@ -98,7 +84,6 @@ callbacks.addProxyListener({
 
         if (findings.length === 0) return;
 
-        // Check for CSRF tokens in body that might be bypassable with timing
         var hasCsrf = false;
         if (req.body) {
             for (var c = 0; c < csrfPatterns.length; c++) {
@@ -116,7 +101,6 @@ callbacks.addProxyListener({
                 msg += " [CSRF token present - test timing-based bypass]";
             }
             msg += "\n  Suggestion: Send 10-20 parallel requests to test for race conditions.";
-            msg += "\n  Look for: duplicate transactions, balance inconsistencies, or multiple redemptions.";
             callbacks.printOutput(msg);
         }
     },
@@ -125,39 +109,130 @@ callbacks.addProxyListener({
         if (!req || !req.url || !resp) return;
 
         var url = req.url;
-        var path = req.path || "";
 
         // Check for rate limiting headers
-        var rateLimitFound = [];
         if (resp.headers) {
-            for (var r = 0; r < rateLimitHeaders.length; r++) {
-                var value = getHeader(resp.headers, rateLimitHeaders[r]);
-                if (value) {
-                    rateLimitFound.push(rateLimitHeaders[r] + ": " + value);
-                }
-            }
-        }
-
-        if (rateLimitFound.length > 0) {
             var remaining = getHeader(resp.headers, "X-RateLimit-Remaining") ||
                 getHeader(resp.headers, "X-Rate-Limit-Remaining") ||
                 getHeader(resp.headers, "RateLimit-Remaining");
 
             if (remaining && parseInt(remaining, 10) < 10) {
-                callbacks.printOutput("[Turbo Intruder] Rate limit nearly exhausted at " + url +
-                    " (remaining: " + remaining + "). Headers: " + rateLimitFound.join(", "));
+                callbacks.printOutput("[Turbo Intruder] Rate limit low at " + url + " (remaining: " + remaining + ")");
             }
         }
 
-        // Detect 429 Too Many Requests
         if (resp.status === 429) {
             var retryAfter = getHeader(resp.headers, "Retry-After") || "unknown";
-            callbacks.printOutput("[Turbo Intruder] Rate limited (429) at " + url +
-                ". Retry-After: " + retryAfter + ". This endpoint has rate limiting that may be bypassable with race conditions.");
+            callbacks.printOutput("[Turbo Intruder] Rate limited (429) at " + url + ". Retry-After: " + retryAfter);
         }
     }
 });
 
-callbacks.addContextMenuItem("Detect Race Condition Opportunities", "scan");
+// ========== ACTIVE CONTEXT MENU HANDLERS ==========
+
 callbacks.addContextMenuItem("Send High-Speed Attack", "turbo-attack");
+callbacks.registerContextMenuHandler("turbo-attack", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Turbo Intruder] === High-Speed Race Condition Test on " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "POST";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    var PARALLEL_REQUESTS = 15;
+
+    // Send baseline first
+    callbacks.printOutput("[Turbo Intruder] Sending baseline request...");
+    var baseline = helpers.makeHttpRequest(method, targetURL, headers, body);
+    if (!baseline || !baseline.status) {
+        callbacks.printOutput("[Turbo Intruder] Result: Could not reach target.");
+        return null;
+    }
+    var baselineLen = baseline.body ? baseline.body.length : 0;
+    callbacks.printOutput("[Turbo Intruder] Baseline: HTTP " + baseline.status + " (" + baselineLen + " bytes)");
+
+    // Send rapid requests
+    callbacks.printOutput("[Turbo Intruder] Sending " + PARALLEL_REQUESTS + " rapid requests...");
+    var results = [];
+    var statusCounts = {};
+
+    for (var i = 0; i < PARALLEL_REQUESTS; i++) {
+        var resp = helpers.makeHttpRequest(method, targetURL, headers, body);
+        if (resp) {
+            results.push({
+                index: i + 1,
+                status: resp.status,
+                length: resp.body ? resp.body.length : 0
+            });
+
+            var statusKey = String(resp.status);
+            if (!statusCounts[statusKey]) statusCounts[statusKey] = 0;
+            statusCounts[statusKey]++;
+
+            callbacks.printOutput("[Turbo Intruder] Request " + (i + 1) + ": HTTP " + resp.status + " (" + (resp.body ? resp.body.length : 0) + " bytes)");
+        } else {
+            callbacks.printOutput("[Turbo Intruder] Request " + (i + 1) + ": No response");
+        }
+    }
+
+    // Analyze results
+    callbacks.printOutput("\n[Turbo Intruder] === Results Analysis ===");
+    var statusKeys = Object.keys(statusCounts);
+    callbacks.printOutput("[Turbo Intruder] Status distribution:");
+    for (var sk = 0; sk < statusKeys.length; sk++) {
+        callbacks.printOutput("  HTTP " + statusKeys[sk] + ": " + statusCounts[statusKeys[sk]] + " response(s)");
+    }
+
+    // Check for race condition indicators
+    var uniqueStatuses = statusKeys.length;
+    var allSuccess = results.length > 0;
+    for (var r = 0; r < results.length; r++) {
+        if (results[r].status < 200 || results[r].status >= 400) {
+            allSuccess = false;
+            break;
+        }
+    }
+
+    // Check for response length variations (might indicate different outcomes)
+    var lengths = [];
+    for (var rl = 0; rl < results.length; rl++) {
+        lengths.push(results[rl].length);
+    }
+    var uniqueLengths = {};
+    for (var ul = 0; ul < lengths.length; ul++) {
+        uniqueLengths[String(lengths[ul])] = true;
+    }
+    var lengthVariation = Object.keys(uniqueLengths).length;
+
+    if (allSuccess && results.length === PARALLEL_REQUESTS) {
+        callbacks.printOutput("[Turbo Intruder] FINDING: All " + PARALLEL_REQUESTS + " requests returned success status!");
+        callbacks.printOutput("[Turbo Intruder] If this is a state-changing endpoint (payment, coupon, vote), multiple successful responses indicate a race condition.");
+        helpers.reportFinding(
+            "Potential Race Condition",
+            "medium",
+            "Sending " + PARALLEL_REQUESTS + " rapid requests to " + method + " " + targetURL +
+            " all returned success status codes. If this is a state-changing operation " +
+            "(payment, coupon redemption, voting), this may indicate a race condition vulnerability. " +
+            "Status distribution: " + statusKeys.map(function(k) { return "HTTP " + k + ": " + statusCounts[k]; }).join(", ") +
+            ". Response length variations: " + lengthVariation + " unique sizes.",
+            targetURL
+        );
+    }
+
+    if (uniqueStatuses > 1) {
+        callbacks.printOutput("[Turbo Intruder] Multiple status codes seen — possible rate limiting or inconsistent handling.");
+    }
+
+    if (lengthVariation > 2) {
+        callbacks.printOutput("[Turbo Intruder] INTERESTING: " + lengthVariation + " different response sizes — responses differ, investigate manually.");
+    }
+
+    // Check if rate limiting kicked in
+    if (statusCounts["429"]) {
+        callbacks.printOutput("[Turbo Intruder] Rate limiting detected (" + statusCounts["429"] + " x 429 responses).");
+    }
+
+    callbacks.printOutput("[Turbo Intruder] === High-speed attack complete ===\n");
+    return null;
+});
+
 callbacks.printOutput("[Turbo Intruder] Extension loaded — monitoring for race condition opportunities across " + stateChangingPaths.length + " endpoint patterns");

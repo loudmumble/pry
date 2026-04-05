@@ -1,10 +1,10 @@
-// Scan Insertion Point — Custom injection point identification
+// Scan Insertion Point — Custom injection point identification (passive)
 // Identifies reflected parameters, JSON body params, reflected cookies, and reflected headers.
 
 registerExtenderCallbacks({
     extensionName: "Scan Insertion Point",
     extensionDescription: "Identifies custom injection points by finding reflected parameters, JSON body values, cookies, and headers in responses",
-    extensionVersion: "1.0.0",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -48,7 +48,6 @@ function extractBodyParams(body) {
     var params = [];
     if (!body || body.length < 3) return params;
 
-    // Try URL-encoded body
     if (body.indexOf("=") !== -1 && body.indexOf("{") === -1) {
         var pairs = body.split("&");
         for (var i = 0; i < pairs.length; i++) {
@@ -66,7 +65,6 @@ function extractBodyParams(body) {
         }
     }
 
-    // Try JSON body
     if (body.charAt(0) === "{" || body.charAt(0) === "[") {
         try {
             var json = JSON.parse(body);
@@ -150,9 +148,7 @@ function extractRequestHeaders(headers) {
 
 function isReflected(value, body) {
     if (!value || !body || value.length < 3) return false;
-    // Check for exact reflection
     if (body.indexOf(value) !== -1) return true;
-    // Check URL-encoded reflection
     try {
         var encoded = helpers.urlEncode(value);
         if (encoded !== value && body.indexOf(encoded) !== -1) return true;
@@ -169,7 +165,6 @@ callbacks.addScannerCheck({
         var body = resp.body;
         var issues = [];
 
-        // Collect all input sources
         var allInputs = [];
 
         var queryParams = extractQueryParams(url);
@@ -192,7 +187,6 @@ callbacks.addScannerCheck({
             allInputs.push(headers[h]);
         }
 
-        // Check each input for reflection
         var reflectedInputs = [];
         for (var i = 0; i < allInputs.length; i++) {
             if (isReflected(allInputs[i].value, body)) {
@@ -216,8 +210,7 @@ callbacks.addScannerCheck({
                 issues.push({
                     name: "Reflected Input: " + loc2 + " (" + paramNames.length + " params)",
                     detail: "The following " + loc2 + " values are reflected in the response at " + url + ": " +
-                        paramNames.join(", ") + ". These are potential injection point candidates for XSS, " +
-                        "header injection, or template injection testing.",
+                        paramNames.join(", ") + ". These are potential injection points for XSS, header injection, or template injection.",
                     severity: "info",
                     confidence: "certain",
                     remediation: "Test reflected parameters for XSS and injection vulnerabilities. Ensure proper output encoding.",
@@ -226,7 +219,6 @@ callbacks.addScannerCheck({
             }
         }
 
-        // Report JSON body parameters as injection candidates
         var jsonParams = [];
         for (var jp = 0; jp < bodyParams.length; jp++) {
             if (bodyParams[jp].location === "json-body") {
@@ -236,8 +228,8 @@ callbacks.addScannerCheck({
         if (jsonParams.length > 0) {
             issues.push({
                 name: "JSON Body Injection Points (" + jsonParams.length + " params)",
-                detail: "JSON body parameters detected at " + url + ": " + jsonParams.join(", ") +
-                    ". These are candidates for NoSQL injection, type confusion, and prototype pollution testing.",
+                detail: "JSON body parameters at " + url + ": " + jsonParams.join(", ") +
+                    ". Candidates for NoSQL injection, type confusion, and prototype pollution.",
                 severity: "info",
                 confidence: "certain",
                 remediation: "Test JSON parameters for injection vulnerabilities including type juggling and NoSQL injection.",
@@ -252,6 +244,8 @@ callbacks.addScannerCheck({
     }
 });
 
-callbacks.addContextMenuItem("Scan at Custom Insertion Point", "scan");
-callbacks.addContextMenuItem("Identify Injection Candidates", "identify");
+// No context menu items — insertion point identification is purely passive.
+// The reflected parameters and JSON body params are reported through the passive scanner
+// and the user can test them via Repeater or Intruder.
+
 callbacks.printOutput("[Scan Insertion Point] Extension loaded — identifying custom injection points in requests/responses");

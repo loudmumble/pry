@@ -1,11 +1,12 @@
-// Autorize — Authorization pattern detection
-// Identifies Bearer/cookie-based auth, admin/privileged endpoints,
-// and IDOR-susceptible parameters for authorization testing.
+// Autorize — Authorization pattern detection + active bypass testing
+// Passive: Identifies Bearer/cookie-based auth, admin/privileged endpoints,
+// and IDOR-susceptible parameters.
+// Active: Tests authorization bypass, IDOR enumeration, privilege escalation.
 
 registerExtenderCallbacks({
     extensionName: "Autorize",
-    extensionDescription: "Detects authorization patterns: auth headers, privileged endpoints, IDOR-susceptible parameters for auth testing",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects authorization patterns and actively tests for auth bypass, IDOR, and privilege escalation",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -31,6 +32,16 @@ function getHost(url) {
 function getPath(url) {
     var match = /^https?:\/\/[^\/]+(\/[^?#]*)/i.exec(url);
     return match ? match[1] : "/";
+}
+
+function getBaseUrl(url) {
+    var match = /^(https?:\/\/[^\/\?#]+)/i.exec(url);
+    return match ? match[1] : "";
+}
+
+function getScheme(url) {
+    var match = /^(https?):\/\//i.exec(url);
+    return match ? match[1] : "https";
 }
 
 // Privileged path patterns
@@ -85,7 +96,6 @@ function extractParamNames(url) {
 }
 
 function extractPathIds(path) {
-    // Look for numeric or UUID-like segments in path: /users/123, /api/users/abc-def
     var segments = path.split("/");
     var ids = [];
     for (var i = 0; i < segments.length; i++) {
@@ -97,6 +107,51 @@ function extractPathIds(path) {
     }
     return ids;
 }
+
+// Strip auth headers from a headers map
+function stripAuthHeaders(headers) {
+    var stripped = {};
+    if (!headers) return stripped;
+    var keys = Object.keys(headers);
+    for (var i = 0; i < keys.length; i++) {
+        var lower = keys[i].toLowerCase();
+        if (lower === "authorization" || lower === "cookie") continue;
+        stripped[keys[i]] = headers[keys[i]];
+    }
+    return stripped;
+}
+
+// Parse query string into key=value pairs
+function parseQueryParams(url) {
+    var params = [];
+    var qIdx = url.indexOf("?");
+    if (qIdx === -1) return params;
+    var queryStr = url.substring(qIdx + 1);
+    var hashIdx = queryStr.indexOf("#");
+    if (hashIdx !== -1) queryStr = queryStr.substring(0, hashIdx);
+    var pairs = queryStr.split("&");
+    for (var i = 0; i < pairs.length; i++) {
+        var eqIdx = pairs[i].indexOf("=");
+        if (eqIdx > 0) {
+            params.push({ name: pairs[i].substring(0, eqIdx), value: pairs[i].substring(eqIdx + 1) });
+        }
+    }
+    return params;
+}
+
+// Rebuild URL with modified params
+function rebuildUrl(url, params) {
+    var qIdx = url.indexOf("?");
+    var base = qIdx !== -1 ? url.substring(0, qIdx) : url;
+    if (params.length === 0) return base;
+    var pairs = [];
+    for (var i = 0; i < params.length; i++) {
+        pairs.push(params[i].name + "=" + params[i].value);
+    }
+    return base + "?" + pairs.join("&");
+}
+
+// ========== PASSIVE DETECTION ==========
 
 callbacks.addProxyListener({
     requestReceived: function(req, resp) {
@@ -195,8 +250,6 @@ callbacks.addProxyListener({
         var host = getHost(url);
         var path = getPath(url).toLowerCase();
 
-        // Detect endpoints that return different data based on auth
-        // Flag responses to privileged paths that return 200 (potentially missing auth check)
         for (var p = 0; p < privilegedPaths.length; p++) {
             if (path.indexOf(privilegedPaths[p]) !== -1 && resp.status === 200) {
                 var successKey = host + ":priv_success:" + privilegedPaths[p];
@@ -210,7 +263,266 @@ callbacks.addProxyListener({
     }
 });
 
-callbacks.addContextMenuItem("Test Authorization Bypass", "scan");
+// ========== ACTIVE CONTEXT MENU HANDLERS ==========
+
+callbacks.addContextMenuItem("Test Authorization Bypass", "test-auth-bypass");
+callbacks.registerContextMenuHandler("test-auth-bypass", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Autorize] === Testing Authorization Bypass on " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // Step 1: Send authenticated request (baseline)
+    callbacks.printOutput("[Autorize] Sending baseline request with original headers...");
+    var baseline = helpers.makeHttpRequest(method, targetURL, originalHeaders, body);
+    if (!baseline || !baseline.status) {
+        callbacks.printOutput("[Autorize] ERROR: Could not reach target for baseline request.");
+        return null;
+    }
+    callbacks.printOutput("[Autorize] Baseline response: HTTP " + baseline.status + " (" + (baseline.body ? baseline.body.length : 0) + " bytes)");
+
+    // Step 2: Send request with NO auth headers
+    var noAuthHeaders = stripAuthHeaders(originalHeaders);
+    callbacks.printOutput("[Autorize] Sending request WITHOUT Authorization/Cookie headers...");
+    var noAuthResp = helpers.makeHttpRequest(method, targetURL, noAuthHeaders, body);
+    if (!noAuthResp || !noAuthResp.status) {
+        callbacks.printOutput("[Autorize] ERROR: No-auth request failed.");
+        return null;
+    }
+    callbacks.printOutput("[Autorize] No-auth response: HTTP " + noAuthResp.status + " (" + (noAuthResp.body ? noAuthResp.body.length : 0) + " bytes)");
+
+    var findings = [];
+
+    // Compare status codes and body lengths
+    var sameStatus = baseline.status === noAuthResp.status;
+    var baselineLen = baseline.body ? baseline.body.length : 0;
+    var noAuthLen = noAuthResp.body ? noAuthResp.body.length : 0;
+    var lenDiff = Math.abs(baselineLen - noAuthLen);
+    var similarBody = lenDiff < Math.max(50, baselineLen * 0.05); // within 5% or 50 bytes
+
+    if (sameStatus && similarBody && baseline.status >= 200 && baseline.status < 400) {
+        callbacks.printOutput("[Autorize] FINDING: Same status (" + baseline.status + ") and similar body size — authorization bypass likely!");
+        helpers.reportFinding(
+            "Authorization Bypass: Unauthenticated Access",
+            "high",
+            "Removing auth headers from " + method + " " + targetURL + " returned the same status (" +
+            baseline.status + ") and similar response body (baseline: " + baselineLen + " bytes, no-auth: " +
+            noAuthLen + " bytes, diff: " + lenDiff + " bytes). The endpoint may not enforce authentication.",
+            targetURL
+        );
+        findings.push({ name: "Authorization Bypass", severity: "high", url: targetURL });
+    } else if (sameStatus && baseline.status >= 200 && baseline.status < 400) {
+        callbacks.printOutput("[Autorize] WARNING: Same status code (" + baseline.status + ") but different body size (baseline: " + baselineLen + ", no-auth: " + noAuthLen + "). May have partial bypass.");
+        findings.push({ name: "Possible Partial Auth Bypass", severity: "medium", url: targetURL });
+    } else {
+        callbacks.printOutput("[Autorize] Auth enforced: baseline=" + baseline.status + " vs no-auth=" + noAuthResp.status);
+    }
+
+    // Step 3: Try with empty Authorization header
+    var emptyAuthHeaders = {};
+    var hKeys = Object.keys(noAuthHeaders);
+    for (var i = 0; i < hKeys.length; i++) {
+        emptyAuthHeaders[hKeys[i]] = noAuthHeaders[hKeys[i]];
+    }
+    emptyAuthHeaders["Authorization"] = "";
+    callbacks.printOutput("[Autorize] Testing with empty Authorization header...");
+    var emptyAuthResp = helpers.makeHttpRequest(method, targetURL, emptyAuthHeaders, body);
+    if (emptyAuthResp && emptyAuthResp.status >= 200 && emptyAuthResp.status < 400 && emptyAuthResp.status === baseline.status) {
+        var emptyLen = emptyAuthResp.body ? emptyAuthResp.body.length : 0;
+        if (Math.abs(baselineLen - emptyLen) < Math.max(50, baselineLen * 0.05)) {
+            callbacks.printOutput("[Autorize] FINDING: Empty Authorization header accepted!");
+            helpers.reportFinding(
+                "Authorization Bypass: Empty Auth Header Accepted",
+                "high",
+                "Sending an empty Authorization header to " + targetURL + " returned status " +
+                emptyAuthResp.status + " with similar body size. Server may not validate token contents.",
+                targetURL
+            );
+            findings.push({ name: "Empty Auth Header Bypass", severity: "high", url: targetURL });
+        }
+    }
+
+    callbacks.printOutput("[Autorize] === Authorization bypass test complete: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
 callbacks.addContextMenuItem("Detect IDOR Parameters", "test-idor");
+callbacks.registerContextMenuHandler("test-idor", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Autorize] === Detecting IDOR Parameters at " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+    var findings = [];
+
+    // Get baseline
+    var baseline = helpers.makeHttpRequest(method, targetURL, originalHeaders, body);
+    if (!baseline || !baseline.status) {
+        callbacks.printOutput("[Autorize] ERROR: Could not reach target.");
+        return null;
+    }
+    var baselineLen = baseline.body ? baseline.body.length : 0;
+    callbacks.printOutput("[Autorize] Baseline: HTTP " + baseline.status + " (" + baselineLen + " bytes)");
+
+    // Test query string ID params
+    var params = parseQueryParams(targetURL);
+    for (var i = 0; i < params.length; i++) {
+        var paramLower = params[i].name.toLowerCase();
+        var isIdParam = false;
+        for (var id = 0; id < idorParams.length; id++) {
+            if (paramLower === idorParams[id]) { isIdParam = true; break; }
+        }
+        // Also test any numeric-valued parameter
+        if (!isIdParam && /^[0-9]+$/.test(params[i].value)) {
+            isIdParam = true;
+        }
+        if (!isIdParam) continue;
+
+        var origValue = params[i].value;
+        callbacks.printOutput("[Autorize] Testing IDOR on param '" + params[i].name + "' (value: " + origValue + ")");
+
+        // Try incrementing numeric values
+        if (/^[0-9]+$/.test(origValue)) {
+            var numVal = parseInt(origValue, 10);
+            var testValues = [numVal + 1, numVal - 1, numVal + 100, 1, 0];
+            for (var t = 0; t < testValues.length; t++) {
+                if (testValues[t] < 0) continue;
+                if (testValues[t] === numVal) continue;
+                var modParams = [];
+                for (var mp = 0; mp < params.length; mp++) {
+                    if (mp === i) {
+                        modParams.push({ name: params[mp].name, value: String(testValues[t]) });
+                    } else {
+                        modParams.push({ name: params[mp].name, value: params[mp].value });
+                    }
+                }
+                var modUrl = rebuildUrl(targetURL, modParams);
+                var resp = helpers.makeHttpRequest(method, modUrl, originalHeaders, body);
+                if (resp && resp.status >= 200 && resp.status < 400) {
+                    var respLen = resp.body ? resp.body.length : 0;
+                    if (respLen > 0 && resp.body !== baseline.body) {
+                        callbacks.printOutput("[Autorize] FINDING: Different data returned for " + params[i].name + "=" + testValues[t] + " (HTTP " + resp.status + ", " + respLen + " bytes)");
+                        helpers.reportFinding(
+                            "IDOR: Parameter '" + params[i].name + "' Returns Other Users Data",
+                            "high",
+                            "Changing " + params[i].name + " from " + origValue + " to " + testValues[t] +
+                            " returned different data (HTTP " + resp.status + ", " + respLen +
+                            " bytes vs baseline " + baselineLen + " bytes). This indicates an IDOR vulnerability.",
+                            targetURL
+                        );
+                        findings.push({ name: "IDOR on " + params[i].name, severity: "high", url: modUrl });
+                        break; // One finding per param is enough
+                    }
+                }
+            }
+        }
+    }
+
+    // Test path-based IDs
+    var path = getPath(targetURL);
+    var pathIds = extractPathIds(path);
+    for (var pi = 0; pi < pathIds.length; pi++) {
+        var segments = path.split("/");
+        var origId = pathIds[pi].value;
+        callbacks.printOutput("[Autorize] Testing IDOR on path segment /" + pathIds[pi].prev + "/" + origId);
+
+        if (/^[0-9]+$/.test(origId)) {
+            var numId = parseInt(origId, 10);
+            var pathTestValues = [numId + 1, numId - 1, 1];
+            for (var pt = 0; pt < pathTestValues.length; pt++) {
+                if (pathTestValues[pt] < 0 || pathTestValues[pt] === numId) continue;
+                var newSegments = segments.slice();
+                newSegments[pathIds[pi].index] = String(pathTestValues[pt]);
+                var newPath = newSegments.join("/");
+                var newUrl = getBaseUrl(targetURL) + newPath;
+                var qIdx = targetURL.indexOf("?");
+                if (qIdx !== -1) newUrl += targetURL.substring(qIdx);
+
+                var pathResp = helpers.makeHttpRequest(method, newUrl, originalHeaders, body);
+                if (pathResp && pathResp.status >= 200 && pathResp.status < 400) {
+                    var pathRespLen = pathResp.body ? pathResp.body.length : 0;
+                    if (pathRespLen > 0 && pathResp.body !== baseline.body) {
+                        callbacks.printOutput("[Autorize] FINDING: Different data at /" + pathIds[pi].prev + "/" + pathTestValues[pt] + " (HTTP " + pathResp.status + ", " + pathRespLen + " bytes)");
+                        helpers.reportFinding(
+                            "IDOR: Path ID /" + pathIds[pi].prev + "/{id} Returns Other Data",
+                            "high",
+                            "Changing path ID from " + origId + " to " + pathTestValues[pt] +
+                            " returned different data (HTTP " + pathResp.status + "). IDOR vulnerability confirmed.",
+                            newUrl
+                        );
+                        findings.push({ name: "IDOR on path /" + pathIds[pi].prev + "/{id}", severity: "high", url: newUrl });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    callbacks.printOutput("[Autorize] === IDOR detection complete: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
 callbacks.addContextMenuItem("Check Privilege Escalation", "test-privesc");
-callbacks.printOutput("[Autorize] Extension loaded — detecting authorization patterns and IDOR indicators");
+callbacks.registerContextMenuHandler("test-privesc", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Autorize] === Checking Privilege Escalation from " + targetURL + " ===");
+
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var baseUrl = getBaseUrl(targetURL);
+    var findings = [];
+
+    if (!baseUrl) {
+        callbacks.printOutput("[Autorize] ERROR: Could not determine base URL.");
+        return null;
+    }
+
+    var adminPaths = [
+        "/admin", "/admin/", "/admin/dashboard", "/admin/users",
+        "/administrator", "/administrator/",
+        "/manage", "/management",
+        "/panel", "/dashboard",
+        "/console", "/api/admin",
+        "/api/v1/admin", "/api/v2/admin",
+        "/api/users", "/api/admin/users",
+        "/internal", "/internal/",
+        "/superadmin", "/sysadmin",
+        "/backoffice", "/staff",
+        "/api/config", "/api/settings",
+        "/debug", "/debug/vars",
+        "/actuator", "/actuator/env",
+        "/graphql", "/.env",
+        "/wp-admin", "/wp-admin/",
+        "/phpmyadmin", "/server-status"
+    ];
+
+    callbacks.printOutput("[Autorize] Testing " + adminPaths.length + " admin/privileged paths on " + baseUrl);
+
+    for (var i = 0; i < adminPaths.length; i++) {
+        var testUrl = baseUrl + adminPaths[i];
+        var resp = helpers.makeHttpRequest("GET", testUrl, originalHeaders, "");
+        if (!resp) continue;
+
+        if (resp.status >= 200 && resp.status < 400) {
+            var bodyLen = resp.body ? resp.body.length : 0;
+            // Skip very small responses (likely redirects or empty pages)
+            if (bodyLen < 50) continue;
+
+            callbacks.printOutput("[Autorize] FINDING: " + adminPaths[i] + " returned HTTP " + resp.status + " (" + bodyLen + " bytes)");
+            helpers.reportFinding(
+                "Privilege Escalation: Accessible Admin Path " + adminPaths[i],
+                "high",
+                "The admin path " + testUrl + " returned HTTP " + resp.status + " with " + bodyLen +
+                " bytes of content using the current session. This may indicate unauthorized access to admin functionality.",
+                testUrl
+            );
+            findings.push({ name: "Admin path accessible: " + adminPaths[i], severity: "high", url: testUrl });
+        } else if (resp.status === 403 || resp.status === 401) {
+            callbacks.printOutput("[Autorize] " + adminPaths[i] + " exists but is restricted (HTTP " + resp.status + ")");
+        }
+    }
+
+    callbacks.printOutput("[Autorize] === Privilege escalation check complete: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
+callbacks.printOutput("[Autorize] Extension loaded — passive auth detection + 3 active tests (auth bypass, IDOR, privesc)");

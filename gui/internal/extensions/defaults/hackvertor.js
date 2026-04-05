@@ -1,11 +1,11 @@
-// Hackvertor — Encoding opportunity detection
+// Hackvertor — Encoding chain detection (passive)
 // Detects base64-encoded values, URL-encoded values, hex-encoded data,
 // and suggests encoding chain transformations for testing.
 
 registerExtenderCallbacks({
     extensionName: "Hackvertor",
-    extensionDescription: "Detects encoding patterns in requests/responses and suggests encoding chain transformations for testing",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects encoding patterns in requests/responses and identifies multi-layer encoding opportunities",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -33,27 +33,22 @@ function getHeader(headers, name) {
     return null;
 }
 
-// Check if string looks like base64
 function isLikelyBase64(str) {
     if (str.length < 8) return false;
     if (str.length % 4 !== 0 && str.indexOf("=") === -1) {
-        // URL-safe base64 may not be padded
         if (!/^[A-Za-z0-9+\/\-_]+={0,2}$/.test(str)) return false;
     } else {
         if (!/^[A-Za-z0-9+\/\-_]+=*$/.test(str)) return false;
     }
-    // Must have mixed case or digits to reduce false positives
     if (/^[a-z]+$/i.test(str)) return false;
     return true;
 }
 
-// Check if string looks hex-encoded
 function isLikelyHex(str) {
     if (str.length < 8 || str.length % 2 !== 0) return false;
     return /^[0-9a-fA-F]+$/.test(str);
 }
 
-// Extract parameter values from URL
 function extractParamValues(url) {
     var results = [];
     var qIdx = url.indexOf("?");
@@ -84,7 +79,6 @@ callbacks.addProxyListener({
         var host = getHost(url);
         var path = getPath(url);
 
-        // Skip static assets
         if (/\.(css|js|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|map)$/i.test(path)) return;
 
         var params = extractParamValues(url);
@@ -130,7 +124,6 @@ callbacks.addProxyListener({
                 var hexKey = host + ":hex:" + param.name;
                 if (!seenFindings[hexKey]) {
                     seenFindings[hexKey] = true;
-                    // Try to decode hex to ASCII
                     var hexDecoded = "";
                     for (var h = 0; h < decodedValue.length; h += 2) {
                         var charCode = parseInt(decodedValue.substring(h, h + 2), 16);
@@ -156,11 +149,9 @@ callbacks.addProxyListener({
                 var headerVal = req.headers[headerName];
                 if (!headerVal || headerVal.length < 12) continue;
 
-                // Skip standard headers
                 var lowerHeader = headerName.toLowerCase();
                 if (lowerHeader === "host" || lowerHeader === "user-agent" || lowerHeader === "accept" || lowerHeader === "accept-encoding" || lowerHeader === "accept-language" || lowerHeader === "connection") continue;
 
-                // Check for base64 in authorization/custom headers
                 if (lowerHeader === "authorization") {
                     var authParts = headerVal.split(" ");
                     if (authParts.length === 2 && authParts[0].toLowerCase() === "basic") {
@@ -181,7 +172,6 @@ callbacks.addProxyListener({
                     }
                 }
 
-                // Check custom headers for base64
                 if (isLikelyBase64(headerVal) && headerVal.length >= 20) {
                     var hdrB64Key = host + ":hdr_b64:" + headerName;
                     if (!seenFindings[hdrB64Key]) {
@@ -209,6 +199,95 @@ callbacks.addProxyListener({
     }
 });
 
-callbacks.addContextMenuItem("Encode / Decode Selection", "scan");
-callbacks.addContextMenuItem("Detect Encoding Layers", "test-encoding");
+// ========== CONTEXT MENU HANDLERS ==========
+
+callbacks.addContextMenuItem("Detect Encoding Chains", "detect-encoding");
+callbacks.registerContextMenuHandler("detect-encoding", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Hackvertor] === Detecting Encoding Chains on " + targetURL + " ===");
+
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // Analyze URL parameters
+    var params = extractParamValues(targetURL);
+    var encodedParams = 0;
+
+    for (var i = 0; i < params.length; i++) {
+        var param = params[i];
+        var raw = param.value;
+        var layers = [];
+
+        // Layer 1: URL decode
+        var urlDecoded = helpers.urlDecode(raw);
+        if (urlDecoded !== raw) {
+            layers.push("URL-encoded");
+            // Layer 2: Check if URL-decoded value is itself encoded
+            var doubleDecoded = helpers.urlDecode(urlDecoded);
+            if (doubleDecoded !== urlDecoded) {
+                layers.push("Double URL-encoded");
+            }
+        }
+
+        // Check for base64
+        var testValue = urlDecoded || raw;
+        if (isLikelyBase64(testValue) && testValue.length >= 8) {
+            layers.push("Base64");
+            try {
+                var b64Decoded = helpers.base64Decode(testValue.replace(/-/g, "+").replace(/_/g, "/"));
+                // Check if the base64-decoded value is itself encoded
+                if (isLikelyBase64(b64Decoded) && b64Decoded.length >= 8) {
+                    layers.push("Double Base64");
+                }
+                if (b64Decoded.indexOf("%") !== -1) {
+                    layers.push("Base64 -> URL-encoded");
+                }
+                if (isLikelyHex(b64Decoded)) {
+                    layers.push("Base64 -> Hex");
+                }
+            } catch (e) {
+                // ignore decode failures
+            }
+        }
+
+        // Check for hex
+        if (isLikelyHex(testValue) && testValue.length >= 16) {
+            layers.push("Hex-encoded");
+        }
+
+        if (layers.length > 0) {
+            encodedParams++;
+            callbacks.printOutput("[Hackvertor] Parameter '" + param.name + "': " + layers.join(" -> "));
+            callbacks.printOutput("  Raw: " + raw.substring(0, 80));
+            if (layers.length >= 2) {
+                callbacks.printOutput("  Multi-layer encoding detected — good candidate for WAF bypass testing");
+            }
+        }
+    }
+
+    // Analyze body parameters
+    if (body) {
+        var bodyPairs = body.split("&");
+        for (var b = 0; b < bodyPairs.length; b++) {
+            var bEqIdx = bodyPairs[b].indexOf("=");
+            if (bEqIdx > 0) {
+                var bName = bodyPairs[b].substring(0, bEqIdx);
+                var bValue = bodyPairs[b].substring(bEqIdx + 1);
+                var bDecoded = helpers.urlDecode(bValue);
+                if (bDecoded !== bValue || isLikelyBase64(bDecoded)) {
+                    callbacks.printOutput("[Hackvertor] Body param '" + bName + "': encoded value detected");
+                    encodedParams++;
+                }
+            }
+        }
+    }
+
+    if (encodedParams === 0) {
+        callbacks.printOutput("[Hackvertor] Result: No encoded parameters detected.");
+    } else {
+        callbacks.printOutput("[Hackvertor] Result: " + encodedParams + " encoded parameter(s) found.");
+    }
+    callbacks.printOutput("[Hackvertor] === Encoding chain detection complete ===\n");
+    return null;
+});
+
 callbacks.printOutput("[Hackvertor] Extension loaded — detecting encoding opportunities in proxied traffic");

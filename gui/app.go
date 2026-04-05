@@ -123,18 +123,19 @@ type ExtensionContextMenuItem struct {
 
 // ExtensionInfo holds metadata about a loaded extension.
 type ExtensionInfo struct {
-	ID                string                     `json:"id"`
-	Name              string                     `json:"name"`
-	Description       string                     `json:"description"`
-	Version           string                     `json:"version"`
-	Author            string                     `json:"author"`
-	Enabled           bool                       `json:"enabled"`
-	HasErrors         bool                       `json:"has_errors"`
-	Builtin           bool                       `json:"builtin"`
-	Path              string                     `json:"path"`
-	ContextMenuItems  []ExtensionContextMenuItem `json:"context_menu_items"`
-	HasScannerChecks  bool                       `json:"has_scanner_checks"`
-	HasProxyListeners bool                       `json:"has_proxy_listeners"`
+	ID                string                          `json:"id"`
+	Name              string                          `json:"name"`
+	Description       string                          `json:"description"`
+	Version           string                          `json:"version"`
+	Author            string                          `json:"author"`
+	Enabled           bool                            `json:"enabled"`
+	HasErrors         bool                            `json:"has_errors"`
+	Builtin           bool                            `json:"builtin"`
+	Path              string                          `json:"path"`
+	ContextMenuItems  []ExtensionContextMenuItem      `json:"context_menu_items"`
+	HasScannerChecks  bool                            `json:"has_scanner_checks"`
+	HasProxyListeners bool                            `json:"has_proxy_listeners"`
+	Capabilities      extensions.ExtensionCapabilities `json:"capabilities"`
 }
 
 // AppSettings holds user-configurable settings persisted to ~/.pry/settings.json.
@@ -2165,6 +2166,7 @@ func (a *App) GetExtensions() []ExtensionInfo {
 			ContextMenuItems:  items,
 			HasScannerChecks:  ext.HasScannerChecks(),
 			HasProxyListeners: ext.HasProxyListeners(),
+			Capabilities:     ext.Capabilities,
 		}
 	}
 	return infos
@@ -2279,6 +2281,41 @@ func (a *App) UnloadExtension(id string) error {
 // ToggleExtension enables or disables an extension.
 func (a *App) ToggleExtension(id string, enabled bool) error {
 	return a.extRegistry.Toggle(id, enabled)
+}
+
+// RunExtensionContextAction invokes a context menu handler registered by an extension.
+// targetURL is the URL the user right-clicked on. Request data is built from
+// proxy history when available, giving the extension handler full request context.
+func (a *App) RunExtensionContextAction(extID, action, targetURL string) interface{} {
+	// Build request data from proxy history if we have an entry for this URL.
+	requestData := map[string]interface{}{
+		"url": targetURL,
+	}
+	entries := a.GetHistory(500, 0)
+	for _, e := range entries {
+		if e.URL == targetURL {
+			requestData["method"] = e.Method
+			requestData["host"] = e.Host
+			requestData["path"] = e.Path
+			requestData["status"] = e.ResponseStatus
+			requestData["request_body"] = string(e.RequestBody)
+			requestData["response_body"] = string(e.ResponseBody)
+			requestData["request_headers"] = flattenHeaders(e.RequestHeaders)
+			requestData["response_headers"] = flattenHeaders(e.ResponseHeaders)
+			break
+		}
+	}
+
+	result, err := a.extRegistry.InvokeContextMenuAction(extID, action, targetURL, requestData)
+	if err != nil {
+		runtime.EventsEmit(a.ctx, "extension:output", map[string]interface{}{
+			"id":      extID,
+			"message": fmt.Sprintf("Context action %q error: %v", action, err),
+			"level":   "error",
+		})
+		return nil
+	}
+	return result
 }
 
 // GetExtensionProfiles returns all available extension profiles.

@@ -1,10 +1,11 @@
-// IP Rotate — IP-based rate limiting and access control detection
-// Tracks response codes per endpoint and detects when IP rotation might be needed.
+// IP Rotate — IP-based rate limiting detection and active IP spoofing testing
+// Passive: Tracks response codes, detects rate limiting and WAF blocks.
+// Active: Sends requests with X-Forwarded-For variations, detects IP-based rate limiting.
 
 registerExtenderCallbacks({
     extensionName: "IP Rotate",
-    extensionDescription: "Detects IP-based rate limiting and access control by tracking response code changes per endpoint",
-    extensionVersion: "1.0.0",
+    extensionDescription: "Detects IP-based rate limiting and actively tests IP spoofing headers for bypass",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -25,7 +26,6 @@ var maxTrackedEndpoints = 500;
 var endpointCount = 0;
 
 function getEndpointKey(method, host, path) {
-    // Normalize path by removing query params
     var qIdx = path.indexOf("?");
     if (qIdx !== -1) {
         path = path.substring(0, qIdx);
@@ -49,10 +49,8 @@ callbacks.addProxyListener({
 
         var key = getEndpointKey(method, host, path);
 
-        // Initialize tracking for new endpoint
         if (!endpointTracking[key]) {
             if (endpointCount >= maxTrackedEndpoints) {
-                // Evict oldest entry
                 var oldestKey = null;
                 var oldestTime = Infinity;
                 var trackKeys = Object.keys(endpointTracking);
@@ -81,19 +79,16 @@ callbacks.addProxyListener({
         tracker.lastSeen = Date.now();
         tracker.totalRequests++;
 
-        // Keep last 20 status codes
         tracker.statusHistory.push(status);
         if (tracker.statusHistory.length > 20) {
             tracker.statusHistory.shift();
         }
 
-        // Detect transition from success to blocked
         var isBlocked = status === 429 || status === 403 || status === 503;
 
         if (isBlocked) {
             tracker.blockedCount++;
 
-            // Check if previous responses were successful
             var hadSuccess = false;
             for (var h = 0; h < tracker.statusHistory.length - 1; h++) {
                 var prevStatus = tracker.statusHistory[h];
@@ -108,11 +103,9 @@ callbacks.addProxyListener({
 
                 var reason = "";
                 if (status === 429) {
-                    reason = "Rate limited (429 Too Many Requests)";
+                    reason = "Rate limited (429)";
                     var retryAfter = getHeader(resp.headers, "Retry-After");
-                    if (retryAfter) {
-                        reason += ", Retry-After: " + retryAfter;
-                    }
+                    if (retryAfter) reason += ", Retry-After: " + retryAfter;
                 } else if (status === 403) {
                     reason = "Access forbidden (403) — possible IP block";
                 } else if (status === 503) {
@@ -121,20 +114,17 @@ callbacks.addProxyListener({
 
                 callbacks.printOutput("[IP Rotate] Response changed from 200 to " + status + " at " + url +
                     "\n  Reason: " + reason +
-                    "\n  Total requests to endpoint: " + tracker.totalRequests +
-                    "\n  Blocked count: " + tracker.blockedCount +
-                    "\n  Suggestion: IP rotation may be needed for continued testing of this endpoint.");
+                    "\n  Total requests: " + tracker.totalRequests +
+                    "\n  Suggestion: IP rotation may be needed.");
             }
         } else if (status >= 200 && status < 300) {
-            // Reset blocked state if we get a success again
             if (tracker.blocked) {
                 tracker.blocked = false;
-                callbacks.printOutput("[IP Rotate] Endpoint " + method + " " + path + " on " + host +
-                    " is accessible again (status: " + status + ").");
+                callbacks.printOutput("[IP Rotate] Endpoint " + method + " " + path + " accessible again (HTTP " + status + ").");
             }
         }
 
-        // Detect rate limit headers indicating approaching limits
+        // Detect rate limit headers
         if (resp.headers) {
             var remaining = getHeader(resp.headers, "X-RateLimit-Remaining") ||
                 getHeader(resp.headers, "X-Rate-Limit-Remaining") ||
@@ -149,7 +139,7 @@ callbacks.addProxyListener({
 
                 if (remainingNum <= 5) {
                     callbacks.printOutput("[IP Rotate] Rate limit nearly exhausted at " + url +
-                        " (remaining: " + remaining + "/" + (limit || "?") + "). Rotate IP or pause requests.");
+                        " (remaining: " + remaining + "/" + (limit || "?") + ").");
                 } else if (limitNum > 0 && remainingNum < limitNum * 0.1) {
                     callbacks.printOutput("[IP Rotate] Rate limit below 10% at " + url +
                         " (remaining: " + remaining + "/" + limit + ").");
@@ -157,7 +147,7 @@ callbacks.addProxyListener({
             }
         }
 
-        // Check for Cloudflare/WAF block indicators in body
+        // Check for WAF block indicators
         if (isBlocked && resp.body) {
             var bodyLower = resp.body.toLowerCase();
             var wafIndicators = [
@@ -166,15 +156,12 @@ callbacks.addProxyListener({
                 { pattern: "incapsula", name: "Imperva/Incapsula" },
                 { pattern: "sucuri", name: "Sucuri" },
                 { pattern: "ddos-guard", name: "DDoS-Guard" },
-                { pattern: "access denied", name: "Generic WAF" },
-                { pattern: "blocked", name: "Generic Block" },
                 { pattern: "captcha", name: "CAPTCHA Challenge" }
             ];
 
             for (var w = 0; w < wafIndicators.length; w++) {
                 if (bodyLower.indexOf(wafIndicators[w].pattern) !== -1) {
-                    callbacks.printOutput("[IP Rotate] WAF detected: " + wafIndicators[w].name + " at " + url +
-                        ". IP rotation or rate adjustment recommended.");
+                    callbacks.printOutput("[IP Rotate] WAF detected: " + wafIndicators[w].name + " at " + url);
                     break;
                 }
             }
@@ -182,6 +169,170 @@ callbacks.addProxyListener({
     }
 });
 
-callbacks.addContextMenuItem("Detect IP-Based Rate Limiting", "scan");
+// ========== ACTIVE CONTEXT MENU HANDLERS ==========
+
 callbacks.addContextMenuItem("Test IP Spoofing Headers", "test-ip-spoof");
+callbacks.registerContextMenuHandler("test-ip-spoof", function(targetURL, requestData) {
+    callbacks.printOutput("\n[IP Rotate] === Testing IP Spoofing Headers on " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // Send baseline
+    callbacks.printOutput("[IP Rotate] Sending baseline request...");
+    var baseline = helpers.makeHttpRequest(method, targetURL, headers, body);
+    if (!baseline || !baseline.status) {
+        callbacks.printOutput("[IP Rotate] Result: Could not reach target.");
+        return null;
+    }
+
+    var baselineLen = baseline.body ? baseline.body.length : 0;
+    callbacks.printOutput("[IP Rotate] Baseline: HTTP " + baseline.status + " (" + baselineLen + " bytes)");
+
+    var ipHeaders = [
+        "X-Forwarded-For",
+        "X-Real-IP",
+        "X-Originating-IP",
+        "True-Client-IP",
+        "X-Client-IP",
+        "CF-Connecting-IP",
+        "X-Custom-IP-Authorization",
+        "Forwarded"
+    ];
+
+    var testIPs = [
+        "127.0.0.1",
+        "10.0.0.1",
+        "192.168.1.1",
+        "172.16.0.1"
+    ];
+
+    var findings = 0;
+
+    for (var i = 0; i < ipHeaders.length; i++) {
+        for (var j = 0; j < testIPs.length; j++) {
+            var testHeaders = {};
+            var hKeys = Object.keys(headers);
+            for (var hk = 0; hk < hKeys.length; hk++) {
+                testHeaders[hKeys[hk]] = headers[hKeys[hk]];
+            }
+
+            var headerValue = testIPs[j];
+            if (ipHeaders[i] === "Forwarded") {
+                headerValue = "for=" + testIPs[j];
+            }
+            testHeaders[ipHeaders[i]] = headerValue;
+
+            var resp = helpers.makeHttpRequest(method, targetURL, testHeaders, body);
+            if (!resp || !resp.status) continue;
+
+            var respLen = resp.body ? resp.body.length : 0;
+            var statusDiff = resp.status !== baseline.status;
+            var sizeDiff = Math.abs(respLen - baselineLen) > 100;
+            var wasBlocked = baseline.status === 403 || baseline.status === 401 || baseline.status === 429;
+            var nowAllowed = resp.status >= 200 && resp.status < 400;
+
+            if (wasBlocked && nowAllowed) {
+                callbacks.printOutput("[IP Rotate] FINDING: " + ipHeaders[i] + ": " + headerValue + " -> bypass! " + baseline.status + " -> " + resp.status);
+                helpers.reportFinding(
+                    "IP-Based Access Control Bypass via " + ipHeaders[i],
+                    "high",
+                    "Setting '" + ipHeaders[i] + ": " + headerValue + "' changed the response from HTTP " +
+                    baseline.status + " to HTTP " + resp.status + " at " + targetURL + ". " +
+                    "The server trusts client-supplied IP headers for access control.",
+                    targetURL
+                );
+                findings++;
+                break; // Found a bypass for this header, try next header
+            } else if (statusDiff) {
+                callbacks.printOutput("[IP Rotate] INTERESTING: " + ipHeaders[i] + ": " + headerValue + " -> " + resp.status + " (was " + baseline.status + ")");
+                break; // Status changed, report and move to next header
+            }
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[IP Rotate] Result: No IP spoofing bypasses detected.");
+    } else {
+        callbacks.printOutput("[IP Rotate] Result: " + findings + " IP spoofing bypass(es) found.");
+    }
+    callbacks.printOutput("[IP Rotate] === IP spoofing test complete ===\n");
+    return null;
+});
+
+callbacks.addContextMenuItem("Detect IP-Based Rate Limiting", "detect-ratelimit");
+callbacks.registerContextMenuHandler("detect-ratelimit", function(targetURL, requestData) {
+    callbacks.printOutput("\n[IP Rotate] === Detecting IP-Based Rate Limiting on " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    callbacks.printOutput("[IP Rotate] Sending 10 rapid requests to detect rate limiting...");
+
+    var statuses = [];
+    var rateLimitDetected = false;
+    var rateLimitAt = -1;
+
+    for (var i = 0; i < 10; i++) {
+        var resp = helpers.makeHttpRequest(method, targetURL, headers, body);
+        if (!resp) {
+            statuses.push("err");
+            continue;
+        }
+
+        statuses.push(resp.status);
+
+        // Check for rate limit headers
+        if (resp.headers) {
+            var remaining = getHeader(resp.headers, "X-RateLimit-Remaining") ||
+                getHeader(resp.headers, "X-Rate-Limit-Remaining") ||
+                getHeader(resp.headers, "RateLimit-Remaining");
+
+            if (remaining !== null) {
+                callbacks.printOutput("[IP Rotate] Request " + (i + 1) + ": HTTP " + resp.status + " (remaining: " + remaining + ")");
+            } else {
+                callbacks.printOutput("[IP Rotate] Request " + (i + 1) + ": HTTP " + resp.status);
+            }
+        } else {
+            callbacks.printOutput("[IP Rotate] Request " + (i + 1) + ": HTTP " + resp.status);
+        }
+
+        if (resp.status === 429) {
+            rateLimitDetected = true;
+            rateLimitAt = i + 1;
+            var retryAfter = (resp.headers) ? getHeader(resp.headers, "Retry-After") : null;
+            callbacks.printOutput("[IP Rotate] FINDING: Rate limited (429) after " + rateLimitAt + " requests.");
+            if (retryAfter) {
+                callbacks.printOutput("[IP Rotate] Retry-After: " + retryAfter);
+            }
+            helpers.reportFinding(
+                "IP-Based Rate Limiting Detected",
+                "info",
+                "The endpoint " + method + " " + targetURL + " returned HTTP 429 after " + rateLimitAt +
+                " rapid requests." + (retryAfter ? " Retry-After: " + retryAfter + "." : "") +
+                " This rate limiting may be bypassable with IP rotation headers.",
+                targetURL
+            );
+            break;
+        }
+
+        if (resp.status === 503 || resp.status === 403) {
+            if (i > 0 && statuses[i - 1] !== resp.status) {
+                callbacks.printOutput("[IP Rotate] FINDING: Status changed to " + resp.status + " after " + (i + 1) + " requests — possible rate limiting.");
+                rateLimitDetected = true;
+                break;
+            }
+        }
+    }
+
+    callbacks.printOutput("[IP Rotate] Status sequence: " + statuses.join(", "));
+    if (!rateLimitDetected) {
+        callbacks.printOutput("[IP Rotate] Result: No rate limiting detected after 10 rapid requests.");
+    }
+    callbacks.printOutput("[IP Rotate] === Rate limiting detection complete ===\n");
+    return null;
+});
+
 callbacks.printOutput("[IP Rotate] Extension loaded — monitoring for IP-based rate limiting and access control");

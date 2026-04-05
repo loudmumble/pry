@@ -1,11 +1,10 @@
-// Reshaper — Rule-based request/response pattern detection
-// Detects common patterns and suggests modifications: JSON error messages,
-// CORS headers, auth tokens in URLs.
+// Reshaper — Rule-based request/response pattern detection (passive)
+// Detects common patterns: JSON error messages, CORS headers, auth tokens in URLs, debug headers.
 
 registerExtenderCallbacks({
     extensionName: "Reshaper",
     extensionDescription: "Detects common request/response patterns and suggests modifications for security testing",
-    extensionVersion: "1.0.0",
+    extensionVersion: "2.0.0",
     extensionAuthor: "Pry"
 });
 
@@ -34,7 +33,6 @@ callbacks.addProxyListener({
 
         var url = req.url;
         var host = getHost(url);
-        var issues = [];
 
         // Detect auth tokens in URL query parameters
         var tokenPatterns = ["token", "access_token", "api_key", "apikey", "auth", "secret", "password", "session_id", "sessionid", "jwt"];
@@ -70,7 +68,6 @@ callbacks.addProxyListener({
         var url = req.url;
         var host = getHost(url);
         var body = resp.body || "";
-        var bodyLower = body.toLowerCase();
 
         // Detect JSON error responses with verbose messages
         var contentType = getHeader(resp.headers, "Content-Type") || "";
@@ -88,7 +85,7 @@ callbacks.addProxyListener({
                                     var findKey3 = host + ":json_error:" + errorKeys[e];
                                     if (!seenFindings[findKey3]) {
                                         seenFindings[findKey3] = true;
-                                        callbacks.printOutput("[Reshaper] Verbose JSON error response detected at " + url + " — key '" + pKeys[pk] + "' contains detailed error info (" + val.length + " chars). Consider testing with malformed input.");
+                                        callbacks.printOutput("[Reshaper] Verbose JSON error at " + url + " — key '" + pKeys[pk] + "' (" + val.length + " chars). Test with malformed input.");
                                     }
                                 }
                                 break;
@@ -101,20 +98,18 @@ callbacks.addProxyListener({
             }
         }
 
-        // Detect CORS headers — especially permissive ones
+        // Detect CORS headers
         var acao = getHeader(resp.headers, "Access-Control-Allow-Origin");
         if (acao) {
             var findKeyCors = host + ":cors";
             if (!seenFindings[findKeyCors]) {
                 seenFindings[findKeyCors] = true;
                 if (acao === "*") {
-                    callbacks.printOutput("[Reshaper] CORS: Wildcard Access-Control-Allow-Origin (*) at " + url + " — test for credential inclusion with withCredentials");
+                    callbacks.printOutput("[Reshaper] CORS: Wildcard (*) at " + url + " — test for credential inclusion");
                 } else if (acao !== "null") {
                     var acac = getHeader(resp.headers, "Access-Control-Allow-Credentials");
                     if (acac && acac.toLowerCase() === "true") {
-                        callbacks.printOutput("[Reshaper] CORS: Origin '" + acao + "' with Allow-Credentials=true at " + url + " — test origin reflection and subdomain trust");
-                    } else {
-                        callbacks.printOutput("[Reshaper] CORS: Specific origin '" + acao + "' allowed at " + url + " — test for origin reflection bypass");
+                        callbacks.printOutput("[Reshaper] CORS: Origin '" + acao + "' with Credentials=true at " + url + " — test origin reflection");
                     }
                 }
             }
@@ -127,7 +122,7 @@ callbacks.addProxyListener({
             if (!seenFindings[findKeyServer]) {
                 if (/[0-9]+\.[0-9]+/.test(server)) {
                     seenFindings[findKeyServer] = true;
-                    callbacks.printOutput("[Reshaper] Server version disclosed: '" + server + "' at " + url + " — check for known CVEs for this version");
+                    callbacks.printOutput("[Reshaper] Server version: '" + server + "' at " + url + " — check for known CVEs");
                 }
             }
         }
@@ -140,7 +135,7 @@ callbacks.addProxyListener({
                 var findKeyDebug = host + ":debug:" + debugIndicators[d];
                 if (!seenFindings[findKeyDebug]) {
                     seenFindings[findKeyDebug] = true;
-                    callbacks.printOutput("[Reshaper] Debug header detected: " + debugIndicators[d] + "=" + debugVal + " at " + url + " — application may be in debug/development mode");
+                    callbacks.printOutput("[Reshaper] Debug header: " + debugIndicators[d] + "=" + debugVal + " at " + url + " — may be in debug mode");
                 }
             }
         }
@@ -156,6 +151,8 @@ callbacks.addProxyListener({
     }
 });
 
-callbacks.addContextMenuItem("Apply Reshaper Rules", "scan");
-callbacks.addContextMenuItem("Suggest Request Modifications", "suggest");
+// No context menu items — Reshaper is purely passive pattern detection.
+// The patterns it flags (CORS, debug headers, tokens in URLs) are informational
+// and best addressed by reviewing the passive output.
+
 callbacks.printOutput("[Reshaper] Extension loaded — detecting patterns and suggesting request/response modifications");
