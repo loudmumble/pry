@@ -1,5 +1,18 @@
 # pry
 
+## Verification Protocol
+When I say 'verify' or 'run a loop', systematically: 1) Build the project first, 2) Test each feature end-to-end, 3) Only claim 'done' after actual verification with evidence. NEVER claim something works without running it.
+
+## Environment
+- Primary language: Go. Ensure `go` is on PATH before starting work.
+- Always check for existing tokens/credentials in environment variables before asking the user.
+- Build ALL targets in Makefile, not a subset.
+
+## Communication Rules
+- Do NOT speculate about causes (VPN, routing, etc.) — investigate actual code first.
+- Do NOT add licenses, co-author attributions, or other metadata without explicit permission.
+- When asked to make a simple change, make the change immediately. Do not explore the codebase first.
+
 Web testing proxy with intercept, repeat, and analysis — CLI + GUI desktop app.
 
 ## Architecture
@@ -20,7 +33,7 @@ pry/
   Makefile                      # Build targets (see below)
   cmd/pry/cmd/                  # Cobra commands (proxy, repeat, encode, scan, crawl, macro, tracker, report, etc.)
   internal/proxy/               # Proxy engine, repeater, intruder, encoder, comparer, HTTP/2 MITM, WebSocket editing
-  internal/scanner/             # Active/passive vulnerability scanner (111 checks + 5 scan profiles + GraphQL + OOB/blind + timing + external tools)
+  internal/scanner/             # Active/passive vulnerability scanner (114 checks + 5 scan profiles + GraphQL + OOB/blind + timing + external tools)
   internal/toolbridge/          # External tool bridges: sqlmap, ghauri, commix, trufflehog, arjun
   internal/sequencer/           # Token randomness analysis (FIPS 140-2, Shannon entropy)
   internal/project/             # .pry project file save/load (SQLite)
@@ -143,7 +156,7 @@ Bottom status bar includes: proxy address, request count, Passive Scan toggle, A
 
 ## Testing
 
-541 tests across 16 packages. All pass without external dependencies.
+682 tests across 16 packages. All pass without external dependencies.
 
 ## Hard Rules
 
