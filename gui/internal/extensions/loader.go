@@ -157,7 +157,6 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		if api.GetProxyHistory != nil {
 			return vm.ToValue(api.GetProxyHistory(limit))
 		}
-		// TODO: Wire to App proxy history provider
 		return vm.ToValue([]map[string]interface{}{})
 	})
 
@@ -166,7 +165,6 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		if api.GetScanIssues != nil {
 			return vm.ToValue(api.GetScanIssues())
 		}
-		// TODO: Wire to App scanner/tracker provider
 		return vm.ToValue([]map[string]interface{}{})
 	})
 
@@ -185,7 +183,7 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 				api.AddOutput(fmt.Sprintf("createIssue error: %v", err), "error")
 			}
 		} else {
-			api.AddOutput("createIssue: tracker not connected (TODO: wire App.tracker)", "warn")
+			api.AddOutput("createIssue: tracker not connected", "warn")
 		}
 		return goja.Undefined()
 	})
@@ -263,7 +261,7 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 	// registerRequestModifier(fn) stores a JS callback for request modification.
 	// ext.requestModifiers ([]goja.Value) stores the raw JS functions.
 	// api.RegisterRequestModifier wraps them as Go RequestModifierFunc callbacks.
-	// TODO(sprint-9): Wire stored callbacks into the proxy request pipeline.
+	// Wired to proxy via Proxy.SetRequestModHandler in gui/app.go StartProxy.
 	callbacks.Set("registerRequestModifier", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
 			return goja.Undefined()

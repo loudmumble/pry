@@ -47,7 +47,7 @@ type HTTPResponse struct {
 }
 
 // RequestModifierFunc is a callback that receives request bytes and returns modified bytes.
-// Wiring to the proxy pipeline requires Sprint 9; callbacks are stored but not yet invoked.
+// Wired into the proxy pipeline via Proxy.SetRequestModHandler in gui/app.go StartProxy.
 type RequestModifierFunc func([]byte) []byte
 
 // ProxyHistoryProvider returns recent proxy history entries.
@@ -137,7 +137,7 @@ func (api *ExtensionAPI) MakeHTTPRequest(method, reqURL string, headers map[stri
 }
 
 // RegisterRequestModifier stores a request modifier callback.
-// TODO(sprint-9): Wire these callbacks into the proxy request pipeline.
+// Wired into the proxy pipeline via Proxy.SetRequestModHandler in gui/app.go StartProxy.
 func (api *ExtensionAPI) RegisterRequestModifier(fn RequestModifierFunc) {
 	api.requestModifiersMu.Lock()
 	defer api.requestModifiersMu.Unlock()

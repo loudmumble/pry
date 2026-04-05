@@ -35,7 +35,7 @@ const serverVersion = "0.3.0"
 // toolTimeout is the maximum duration a single tool invocation may run.
 const toolTimeout = 5 * time.Minute
 
-// Serve runs the MCP stdio server.
+// Serve runs the MCP stdio server. It opens its own historydb for history-search.
 func Serve(in io.Reader, out io.Writer) error {
 	s := &server{
 		comparer:     proxy.NewComparerStore(),
@@ -43,7 +43,25 @@ func Serve(in io.Reader, out io.Writer) error {
 		matchReplace: proxy.NewMatchReplaceEngine(),
 		out:          out,
 	}
+	return s.run(in)
+}
 
+// ServeWithHistoryDB runs the MCP stdio server using the provided proxy history
+// database instead of opening its own. This ensures the MCP server reads from
+// the same database that the proxy writes to.
+func ServeWithHistoryDB(in io.Reader, out io.Writer, db *proxy.HistoryDB) error {
+	s := &server{
+		comparer:     proxy.NewComparerStore(),
+		scope:        proxy.NewScope(),
+		matchReplace: proxy.NewMatchReplaceEngine(),
+		out:          out,
+		historyDB:    db,
+	}
+	return s.run(in)
+}
+
+func (s *server) run(in io.Reader) error {
+	out := s.out
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 
@@ -109,6 +127,7 @@ type server struct {
 	scope        *proxy.Scope
 	matchReplace *proxy.MatchReplaceEngine
 	out          io.Writer
+	historyDB    *proxy.HistoryDB // optional: injected proxy history DB
 }
 
 // resourceList returns MCP resource descriptors exposed by pry.
@@ -1166,6 +1185,11 @@ func (s *server) toolHistorySearch(args map[string]interface{}) map[string]inter
 		limit = int(l)
 	}
 
+	// Use the shared proxy HistoryDB when available; fall back to historydb.
+	if s.historyDB != nil {
+		return s.searchProxyHistory(query, limit)
+	}
+
 	db, err := historydb.Open("")
 	if err != nil {
 		return toolError(fmt.Sprintf("open history db: %s", err))
@@ -1188,6 +1212,43 @@ func (s *server) toolHistorySearch(args map[string]interface{}) map[string]inter
 			"content_type":  r.ContentType,
 			"response_size": r.ResponseSize,
 			"duration_ms":   r.DurationMS,
+		}
+	}
+
+	return toolResult(map[string]interface{}{
+		"query":   query,
+		"total":   len(items),
+		"results": items,
+	})
+}
+
+
+// searchProxyHistory uses the shared proxy.HistoryDB to search entries.
+func (s *server) searchProxyHistory(query string, limit int) map[string]interface{} {
+	var entries []*proxy.RequestEntry
+	var err error
+
+	if query == "" {
+		entries, err = s.historyDB.GetEntries(limit, 0)
+	} else {
+		entries, err = s.historyDB.SearchEntries(query, limit)
+	}
+	if err != nil {
+		return toolError(fmt.Sprintf("search failed: %s", err))
+	}
+
+	items := make([]map[string]interface{}, len(entries))
+	for i, e := range entries {
+		items[i] = map[string]interface{}{
+			"id":          e.ID,
+			"method":      e.Method,
+			"host":        e.Host,
+			"path":        e.Path,
+			"url":         e.URL,
+			"status_code": e.ResponseStatus,
+			"duration_ms": e.DurationMs,
+			"highlight":   e.Highlight,
+			"comment":     e.Comment,
 		}
 	}
 

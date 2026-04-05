@@ -55,6 +55,8 @@ type RequestEntry struct {
 	Timestamp       time.Time           `json:"timestamp"`
 	IsIntercepted   bool                `json:"is_intercepted"`
 	WasModified     bool                `json:"was_modified"`
+	Highlight       string              `json:"highlight,omitempty"`
+	Comment         string              `json:"comment,omitempty"`
 }
 
 // InterceptAction represents what to do with an intercepted request or response.
@@ -88,6 +90,11 @@ type ResponseInterceptHandler func(entry *RequestEntry) ResponseInterceptDecisio
 type HistoryHandler func(entry *RequestEntry)
 type FindingsHandler func(findings []scanner.Finding, source string)
 type DomRulesHandler func(url string, body []byte) []byte
+
+// RequestModHandler is called before a request is forwarded to the target
+// server.  It receives the RequestEntry and may mutate it in place (e.g.
+// headers, body).  Return true if any modification was made.
+type RequestModHandler func(entry *RequestEntry) bool
 
 // Proxy is an HTTP/HTTPS intercepting proxy server.
 type Proxy struct {
@@ -137,7 +144,8 @@ type Proxy struct {
 	// Response modifications applied automatically to HTML responses.
 	responseMods ResponseModifications
 
-	domRulesHandler DomRulesHandler
+	domRulesHandler   DomRulesHandler
+	requestModHandler RequestModHandler // extension request modifiers (see api.go RequestModifierFunc)
 
 	responseInterceptEnabled bool
 	responseInterceptHandler ResponseInterceptHandler
@@ -509,6 +517,15 @@ func (p *Proxy) SetDomRulesHandler(h DomRulesHandler) {
 	p.domRulesHandler = h
 }
 
+// SetRequestModHandler sets a callback invoked before every request is
+// forwarded to the target server.  The handler may mutate the entry in place.
+// This completes the wiring described in extensions/api.go (RequestModifierFunc).
+func (p *Proxy) SetRequestModHandler(h RequestModHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requestModHandler = h
+}
+
 func (p *Proxy) applyDomRules(entry *RequestEntry) {
 	p.mu.RLock()
 	handler := p.domRulesHandler
@@ -851,6 +868,41 @@ func (p *Proxy) HistoryCount() int {
 	p.historyMu.RLock()
 	defer p.historyMu.RUnlock()
 	return len(p.history)
+}
+
+// SetEntryHighlight sets a color highlight on a history entry by ID.
+// Valid colors: "red", "orange", "yellow", "green", "blue", "purple", or "" to clear.
+// Updates both the in-memory entry and the SQLite database.
+func (p *Proxy) SetEntryHighlight(id, color string) error {
+	p.historyMu.Lock()
+	defer p.historyMu.Unlock()
+	for _, e := range p.history {
+		if e.ID == id {
+			e.Highlight = color
+			if p.historyDB != nil {
+				return p.historyDB.SetHighlight(id, color)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("entry not found: %s", id)
+}
+
+// SetEntryComment sets a comment on a history entry by ID.
+// Updates both the in-memory entry and the SQLite database.
+func (p *Proxy) SetEntryComment(id, comment string) error {
+	p.historyMu.Lock()
+	defer p.historyMu.Unlock()
+	for _, e := range p.history {
+		if e.ID == id {
+			e.Comment = comment
+			if p.historyDB != nil {
+				return p.historyDB.SetComment(id, comment)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("entry not found: %s", id)
 }
 
 // RequestCount returns total requests seen.
@@ -1238,6 +1290,16 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			}
 		}
 
+		// Apply extension request modifiers (wires api.go RequestModifierFunc)
+		p.mu.RLock()
+		reqModH := p.requestModHandler
+		p.mu.RUnlock()
+		if reqModH != nil {
+			if reqModH(entry) {
+				entry.WasModified = true
+			}
+		}
+
 		// Forward request to real server
 		proxyReq, err := http.NewRequest(entry.Method, entry.URL, strings.NewReader(string(entry.RequestBody)))
 		if err != nil {
@@ -1259,46 +1321,63 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		if readErr != nil {
 			p.logger.Printf("error reading response body: %v", readErr)
 		}
-		// TODO(sprint-5.4): Stream oversized response bodies to the client instead
-		// of discarding. Currently the body is fully read (up to MaxBodyCaptureSize)
-		// for processing (decompression, match/replace, DOM rules, response intercept),
-		// then the remainder is discarded. To stream, we would need to: write the
-		// processed captured portion first, then io.Copy the raw remainder from
-		// resp.Body to tlsClientConn — but that conflicts with resp.Write() which
-		// serialises headers+body atomically. A chunked-transfer approach with a
-		// custom writer is needed to split the write.
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
 
-		if ce := resp.Header.Get("Content-Encoding"); ce != "" {
-			respBody = decompressBody(respBody, ce)
-			resp.Header.Del("Content-Encoding")
-			resp.Header.Del("Content-Length")
-		}
+		// Probe for remaining data beyond MaxBodyCaptureSize.
+		probe := make([]byte, 1)
+		probeN, _ := resp.Body.Read(probe)
+		oversized := probeN > 0
 
-		entry.ResponseStatus = resp.StatusCode
-		entry.ResponseHeaders = resp.Header
-		entry.ResponseBody = respBody
-		entry.DurationMs = time.Since(start).Milliseconds()
+		if oversized {
+			// Response exceeds capture limit — skip all processing
+			// (decompression, match/replace, DOM rules, intercept) and
+			// stream the original response straight through to the client.
+			// Only metadata is saved to history (no body).
+			entry.ResponseStatus = resp.StatusCode
+			entry.ResponseHeaders = resp.Header.Clone()
+			entry.ResponseBody = nil
+			entry.DurationMs = time.Since(start).Milliseconds()
+			p.addHistory(entry)
 
-		if p.matchReplace != nil {
-			if p.matchReplace.ApplyResponseRules(entry) {
-				entry.WasModified = true
+			// Reassemble body: captured portion + probe byte + remainder
+			resp.Body = io.NopCloser(io.MultiReader(
+				bytes.NewReader(respBody),
+				bytes.NewReader(probe[:probeN]),
+				resp.Body,
+			))
+			resp.Write(tlsClientConn)
+		} else {
+			resp.Body.Close()
+
+			if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+				respBody = decompressBody(respBody, ce)
+				resp.Header.Del("Content-Encoding")
+				resp.Header.Del("Content-Length")
 			}
+
+			entry.ResponseStatus = resp.StatusCode
+			entry.ResponseHeaders = resp.Header
+			entry.ResponseBody = respBody
+			entry.DurationMs = time.Since(start).Milliseconds()
+
+			if p.matchReplace != nil {
+				if p.matchReplace.ApplyResponseRules(entry) {
+					entry.WasModified = true
+				}
+			}
+
+			p.stripHeaders(entry)
+			p.applyResponseMods(entry)
+			p.applyDomRules(entry)
+			p.applyResponseIntercept(entry)
+
+			p.addHistory(entry)
+
+			// Write response back to client over TLS
+			resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
+			resp.ContentLength = int64(len(entry.ResponseBody))
+			resp.Header = http.Header(entry.ResponseHeaders)
+			resp.Write(tlsClientConn)
 		}
-
-		p.stripHeaders(entry)
-		p.applyResponseMods(entry)
-		p.applyDomRules(entry)
-		p.applyResponseIntercept(entry)
-
-		p.addHistory(entry)
-
-		// Write response back to client over TLS
-		resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
-		resp.ContentLength = int64(len(entry.ResponseBody))
-		resp.Header = http.Header(entry.ResponseHeaders)
-		resp.Write(tlsClientConn)
 	}
 }
 
@@ -1428,6 +1507,16 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		}
 	}
 
+	// Apply extension request modifiers (wires api.go RequestModifierFunc)
+	p.mu.RLock()
+	reqModH := p.requestModHandler
+	p.mu.RUnlock()
+	if reqModH != nil {
+		if reqModH(entry) {
+			entry.WasModified = true
+		}
+	}
+
 	// Forward the request
 	transport := p.getTransport()
 	proxyReq, err := http.NewRequest(entry.Method, entry.URL, strings.NewReader(string(entry.RequestBody)))
@@ -1449,40 +1538,62 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	if readErr != nil {
 		p.logger.Printf("error reading response body: %v", readErr)
 	}
-	// TODO(sprint-5.4): Stream oversized response bodies to the client instead
-	// of discarding — see matching TODO in handleMITM for design notes.
-	io.Copy(io.Discard, resp.Body)
 
-	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
-		respBody = decompressBody(respBody, ce)
-		resp.Header.Del("Content-Encoding")
-		resp.Header.Del("Content-Length")
-	}
+	// Probe for remaining data beyond MaxBodyCaptureSize.
+	probe := make([]byte, 1)
+	probeN, _ := resp.Body.Read(probe)
+	oversized := probeN > 0
 
-	entry.ResponseStatus = resp.StatusCode
-	entry.ResponseHeaders = resp.Header
-	entry.ResponseBody = respBody
-	entry.DurationMs = time.Since(start).Milliseconds()
+	if oversized {
+		// Response exceeds capture limit — skip all processing
+		// (decompression, match/replace, DOM rules, intercept) and
+		// stream the original response straight through to the client.
+		// Only metadata is saved to history (no body).
+		entry.ResponseStatus = resp.StatusCode
+		entry.ResponseHeaders = resp.Header.Clone()
+		entry.ResponseBody = nil
+		entry.DurationMs = time.Since(start).Milliseconds()
+		p.addHistory(entry)
 
-	// Apply match/replace response rules
-	if p.matchReplace != nil {
-		if p.matchReplace.ApplyResponseRules(entry) {
-			entry.WasModified = true
+		// Reassemble body: captured portion + probe byte + remainder
+		resp.Body = io.NopCloser(io.MultiReader(
+			bytes.NewReader(respBody),
+			bytes.NewReader(probe[:probeN]),
+			resp.Body,
+		))
+		resp.Write(clientConn)
+	} else {
+		if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+			respBody = decompressBody(respBody, ce)
+			resp.Header.Del("Content-Encoding")
+			resp.Header.Del("Content-Length")
 		}
+
+		entry.ResponseStatus = resp.StatusCode
+		entry.ResponseHeaders = resp.Header
+		entry.ResponseBody = respBody
+		entry.DurationMs = time.Since(start).Milliseconds()
+
+		// Apply match/replace response rules
+		if p.matchReplace != nil {
+			if p.matchReplace.ApplyResponseRules(entry) {
+				entry.WasModified = true
+			}
+		}
+
+		p.stripHeaders(entry)
+		p.applyResponseMods(entry)
+		p.applyDomRules(entry)
+		p.applyResponseIntercept(entry)
+
+		p.addHistory(entry)
+
+		// Write response back to client
+		resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
+		resp.ContentLength = int64(len(entry.ResponseBody))
+		resp.Header = http.Header(entry.ResponseHeaders)
+		resp.Write(clientConn)
 	}
-
-	p.stripHeaders(entry)
-	p.applyResponseMods(entry)
-	p.applyDomRules(entry)
-	p.applyResponseIntercept(entry)
-
-	p.addHistory(entry)
-
-	// Write response back to client
-	resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
-	resp.ContentLength = int64(len(entry.ResponseBody))
-	resp.Header = http.Header(entry.ResponseHeaders)
-	resp.Write(clientConn)
 }
 
 func (p *Proxy) shouldIntercept(targetURL string) bool {
@@ -1670,6 +1781,16 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				}
 			}
 
+			// Apply extension request modifiers (wires api.go RequestModifierFunc)
+			p.mu.RLock()
+			reqModH := p.requestModHandler
+			p.mu.RUnlock()
+			if reqModH != nil {
+				if reqModH(entry) {
+					entry.WasModified = true
+				}
+			}
+
 			outReq, err := http.NewRequestWithContext(req.Context(), entry.Method, entry.URL, strings.NewReader(string(entry.RequestBody)))
 			if err != nil {
 				p.addHistory(entry)
@@ -1691,41 +1812,70 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 			if readErr != nil {
 				p.logger.Printf("error reading response body: %v", readErr)
 			}
-			// TODO(sprint-5.4): Stream oversized response bodies — see handleMITM TODO.
-			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
 
-			if ce := resp.Header.Get("Content-Encoding"); ce != "" {
-				respBody = decompressBody(respBody, ce)
-				resp.Header.Del("Content-Encoding")
-				resp.Header.Del("Content-Length")
-			}
+			// Probe for remaining data beyond MaxBodyCaptureSize.
+			probe := make([]byte, 1)
+			probeN, _ := resp.Body.Read(probe)
+			oversized := probeN > 0
 
-			entry.ResponseStatus = resp.StatusCode
-			entry.ResponseHeaders = resp.Header
-			entry.ResponseBody = respBody
-			entry.DurationMs = time.Since(start).Milliseconds()
+			if oversized {
+				// Response exceeds capture limit — skip all processing
+				// and stream the original response straight through.
+				// Only metadata is saved to history (no body).
+				entry.ResponseStatus = resp.StatusCode
+				entry.ResponseHeaders = resp.Header.Clone()
+				entry.ResponseBody = nil
+				entry.DurationMs = time.Since(start).Milliseconds()
+				p.addHistory(entry)
 
-			if p.matchReplace != nil {
-				if p.matchReplace.ApplyResponseRules(entry) {
-					entry.WasModified = true
+				for k, vs := range resp.Header {
+					for _, v := range vs {
+						w.Header().Add(k, v)
+					}
 				}
-			}
-
-			p.stripHeaders(entry)
-			p.applyResponseMods(entry)
-			p.applyDomRules(entry)
-			p.applyResponseIntercept(entry)
-
-			p.addHistory(entry)
-
-			for k, vs := range entry.ResponseHeaders {
-				for _, v := range vs {
-					w.Header().Add(k, v)
+				w.WriteHeader(resp.StatusCode)
+				w.Write(respBody)
+				w.Write(probe[:probeN])
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
 				}
+				io.Copy(w, resp.Body)
+				resp.Body.Close()
+			} else {
+				resp.Body.Close()
+
+				if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+					respBody = decompressBody(respBody, ce)
+					resp.Header.Del("Content-Encoding")
+					resp.Header.Del("Content-Length")
+				}
+
+				entry.ResponseStatus = resp.StatusCode
+				entry.ResponseHeaders = resp.Header
+				entry.ResponseBody = respBody
+				entry.DurationMs = time.Since(start).Milliseconds()
+
+				if p.matchReplace != nil {
+					if p.matchReplace.ApplyResponseRules(entry) {
+						entry.WasModified = true
+					}
+				}
+
+				p.stripHeaders(entry)
+				p.applyResponseMods(entry)
+				p.applyDomRules(entry)
+				p.applyResponseIntercept(entry)
+
+				p.addHistory(entry)
+
+				for k, vs := range entry.ResponseHeaders {
+					for _, v := range vs {
+						w.Header().Add(k, v)
+					}
+				}
+				w.WriteHeader(entry.ResponseStatus)
+				w.Write(entry.ResponseBody)
 			}
-			w.WriteHeader(entry.ResponseStatus)
-			w.Write(entry.ResponseBody)
 		}),
 	})
 }

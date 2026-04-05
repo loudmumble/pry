@@ -394,6 +394,27 @@ func (s *Scanner) Scan(targetURL string) []Finding {
 	return s.runChecks(targetURL, s.CheckNames(), s.Concurrency, s.client)
 }
 
+// ScanWithHeaders runs all checks against the target URL using the provided
+// headers for authentication. This allows scanning a specific history item
+// with its original headers (cookies, auth tokens, etc.) rather than
+// constructing fresh unauthenticated requests.
+func (s *Scanner) ScanWithHeaders(targetURL string, headers map[string]string) ([]Finding, error) {
+	if targetURL == "" {
+		return nil, fmt.Errorf("target URL is required")
+	}
+	if _, err := url.Parse(targetURL); err != nil {
+		return nil, fmt.Errorf("invalid target URL: %w", err)
+	}
+
+	// Temporarily set auth headers, run the scan, then restore previous state.
+	prevAuth := s.Auth
+	s.SetAuth(&AuthConfig{Headers: headers})
+	findings := s.Scan(targetURL)
+	s.Auth = prevAuth
+
+	return findings, nil
+}
+
 // runChecks runs the specified checks with given concurrency and client.
 func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency int, client *http.Client) []Finding {
 	nameSet := make(map[string]bool)

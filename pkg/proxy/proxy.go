@@ -67,6 +67,7 @@ type (
 	ResponseInterceptDecision = internal.ResponseInterceptDecision
 	ResponseInterceptHandler  = internal.ResponseInterceptHandler
 	DomRulesHandler           = internal.DomRulesHandler
+	RequestModHandler         = internal.RequestModHandler
 	ResponseModifications     = internal.ResponseModifications
 	EngagementFinding         = internal.EngagementFinding
 	TurboEngine               = internal.TurboEngine

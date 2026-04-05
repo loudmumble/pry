@@ -326,6 +326,71 @@ func (a *App) startup(ctx context.Context) {
 		runtime.LogDebugf(ctx, "No previous extension state found or failed to load: %v", err)
 	}
 
+
+	// Wire extension state callbacks so JS extensions can access proxy
+	// history, scan issues, and create tracker issues.
+	extAPI := a.extRegistry.API()
+	extAPI.GetProxyHistory = func(limit int) []map[string]interface{} {
+		entries := a.GetHistory(limit, 0)
+		result := make([]map[string]interface{}, 0, len(entries))
+		for _, e := range entries {
+			result = append(result, map[string]interface{}{
+				"id":              e.ID,
+				"method":          e.Method,
+				"url":             e.URL,
+				"host":            e.Host,
+				"path":            e.Path,
+				"status":          e.ResponseStatus,
+				"duration_ms":     e.DurationMs,
+				"request_body":    string(e.RequestBody),
+				"response_body":   string(e.ResponseBody),
+				"request_headers": flattenHeaders(e.RequestHeaders),
+				"response_headers": flattenHeaders(e.ResponseHeaders),
+			})
+		}
+		return result
+	}
+	extAPI.GetScanIssues = func() []map[string]interface{} {
+		a.trackerMu.Lock()
+		t := a.tracker
+		a.trackerMu.Unlock()
+		if t == nil {
+			return []map[string]interface{}{}
+		}
+		issues, err := t.ListIssues(tracker.IssueFilter{}, 500, 0)
+		if err != nil {
+			return []map[string]interface{}{}
+		}
+		result := make([]map[string]interface{}, 0, len(issues))
+		for _, iss := range issues {
+			result = append(result, map[string]interface{}{
+				"id":          iss.ID,
+				"name":        iss.CheckName,
+				"severity":    iss.Severity,
+				"confidence":  iss.Confidence,
+				"url":         iss.URL,
+				"description": iss.Description,
+				"status":      string(iss.Status),
+			})
+		}
+		return result
+	}
+	extAPI.CreateIssue = func(title, severity, description, issueURL string) error {
+		a.trackerMu.Lock()
+		t := a.tracker
+		a.trackerMu.Unlock()
+		if t == nil {
+			return fmt.Errorf("no tracker open")
+		}
+		return t.CreateIssue(tracker.Issue{
+			CheckName:   title,
+			Severity:    severity,
+			Description: description,
+			URL:         issueURL,
+			Confidence:  "certain",
+		})
+	}
+
 	// Load BChecks
 	bcheckDir := filepath.Join(pryDir, "bchecks")
 	bchecks, err := bcheck.ParseDir(bcheckDir)
@@ -543,6 +608,24 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 		return body
 	})
 
+	// Wire extension request modifiers so JS extensions can mutate
+	// requests before they are forwarded (see api.go RequestModifierFunc).
+	p.SetRequestModHandler(func(entry *proxy.RequestEntry) bool {
+		modifiers := a.extRegistry.API().RequestModifiers()
+		if len(modifiers) == 0 {
+			return false
+		}
+		modified := false
+		for _, modFn := range modifiers {
+			original := entry.RequestBody
+			entry.RequestBody = modFn(entry.RequestBody)
+			if !modified && !bytes.Equal(original, entry.RequestBody) {
+				modified = true
+			}
+		}
+		return modified
+	})
+
 	// Wire intercept handler
 	p.SetInterceptHandler(a.handleIntercept)
 
@@ -586,6 +669,34 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 			RespBody:    entry.ResponseBody,
 			Timestamp:   entry.Timestamp,
 		})
+		// Notify extension proxy listeners for every proxied request
+		// (registered via callbacks.addProxyListener in JS extensions).
+		go func(e *proxy.RequestEntry) {
+			reqInfo := extensions.RequestInfo{
+				Method:  e.Method,
+				URL:     e.URL,
+				Host:    e.Host,
+				Path:    e.Path,
+				Headers: flattenHeaders(e.RequestHeaders),
+				Body:    string(e.RequestBody),
+			}
+			respInfo := extensions.ResponseInfo{
+				Status:  e.ResponseStatus,
+				Headers: flattenHeaders(e.ResponseHeaders),
+				Body:    string(e.ResponseBody),
+			}
+			issues := a.extRegistry.NotifyProxyListeners(reqInfo, respInfo)
+			for _, issue := range issues {
+				f := scanner.Finding{
+					CheckName:   issue.Name,
+					Severity:    scanner.Severity(issue.Severity),
+					URL:         e.URL,
+					Description: issue.Detail,
+				}
+				runtime.EventsEmit(a.ctx, "scanner:finding", f)
+				a.importFindingToTracker(f)
+			}
+		}(entry)
 
 		a.mu.RLock()
 		passiveScan := a.passiveScan

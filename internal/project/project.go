@@ -970,3 +970,134 @@ func scanHistoryRows(rows *sql.Rows) ([]*proxy.RequestEntry, error) {
 	}
 	return entries, rows.Err()
 }
+
+// Merge copies data from the src project file into the dst project file.
+// It skips duplicate history entries (by ID), findings (by check_name+url+parameter),
+// tracker issues (by ID), and macros (by name).
+func Merge(dst, src string) error {
+	dstPF, err := OpenProject(dst)
+	if err != nil {
+		return fmt.Errorf("open destination project: %w", err)
+	}
+	defer dstPF.Close()
+
+	srcPF, err := OpenProject(src)
+	if err != nil {
+		return fmt.Errorf("open source project: %w", err)
+	}
+	defer srcPF.Close()
+
+	// --- Merge history entries (skip duplicates by ID) ---
+	srcHistory, err := srcPF.LoadHistory(1000000, 0)
+	if err != nil {
+		return fmt.Errorf("load source history: %w", err)
+	}
+	if len(srcHistory) > 0 {
+		dstHistory, err := dstPF.LoadHistory(1000000, 0)
+		if err != nil {
+			return fmt.Errorf("load destination history: %w", err)
+		}
+		existingIDs := make(map[string]bool, len(dstHistory))
+		for _, e := range dstHistory {
+			existingIDs[e.ID] = true
+		}
+		var newEntries []*proxy.RequestEntry
+		for _, e := range srcHistory {
+			if !existingIDs[e.ID] {
+				newEntries = append(newEntries, e)
+			}
+		}
+		if len(newEntries) > 0 {
+			if err := dstPF.SaveHistory(newEntries); err != nil {
+				return fmt.Errorf("save merged history: %w", err)
+			}
+		}
+	}
+
+	// --- Merge findings (skip duplicates by check_name+url+parameter) ---
+	srcFindings, err := srcPF.LoadFindings()
+	if err != nil {
+		return fmt.Errorf("load source findings: %w", err)
+	}
+	if len(srcFindings) > 0 {
+		dstFindings, err := dstPF.LoadFindings()
+		if err != nil {
+			return fmt.Errorf("load destination findings: %w", err)
+		}
+		existingFindings := make(map[string]bool, len(dstFindings))
+		for _, f := range dstFindings {
+			key := f.CheckName + "|" + f.URL + "|" + f.Parameter
+			existingFindings[key] = true
+		}
+		var newFindings []scanner.Finding
+		for _, f := range srcFindings {
+			key := f.CheckName + "|" + f.URL + "|" + f.Parameter
+			if !existingFindings[key] {
+				newFindings = append(newFindings, f)
+			}
+		}
+		if len(newFindings) > 0 {
+			if err := dstPF.SaveFindings(newFindings); err != nil {
+				return fmt.Errorf("save merged findings: %w", err)
+			}
+		}
+	}
+
+	// --- Merge tracker issues (skip duplicates by ID) ---
+	srcIssues, err := srcPF.LoadTrackerIssues()
+	if err != nil {
+		return fmt.Errorf("load source tracker issues: %w", err)
+	}
+	if len(srcIssues) > 0 {
+		dstIssues, err := dstPF.LoadTrackerIssues()
+		if err != nil {
+			return fmt.Errorf("load destination tracker issues: %w", err)
+		}
+		existingIssueIDs := make(map[string]bool, len(dstIssues))
+		for _, iss := range dstIssues {
+			existingIssueIDs[iss.ID] = true
+		}
+		var newIssues []tracker.Issue
+		for _, iss := range srcIssues {
+			if !existingIssueIDs[iss.ID] {
+				newIssues = append(newIssues, iss)
+			}
+		}
+		if len(newIssues) > 0 {
+			allIssues := append(dstIssues, newIssues...)
+			if err := dstPF.SaveTrackerIssues(allIssues); err != nil {
+				return fmt.Errorf("save merged tracker issues: %w", err)
+			}
+		}
+	}
+
+	// --- Merge macros (skip duplicates by name) ---
+	srcMacros, err := srcPF.LoadMacros()
+	if err != nil {
+		return fmt.Errorf("load source macros: %w", err)
+	}
+	if len(srcMacros) > 0 {
+		dstMacros, err := dstPF.LoadMacros()
+		if err != nil {
+			return fmt.Errorf("load destination macros: %w", err)
+		}
+		existingNames := make(map[string]bool, len(dstMacros))
+		for _, m := range dstMacros {
+			existingNames[m.Name] = true
+		}
+		var newMacros []macro.Macro
+		for _, m := range srcMacros {
+			if !existingNames[m.Name] {
+				newMacros = append(newMacros, m)
+			}
+		}
+		if len(newMacros) > 0 {
+			allMacros := append(dstMacros, newMacros...)
+			if err := dstPF.SaveMacros(allMacros); err != nil {
+				return fmt.Errorf("save merged macros: %w", err)
+			}
+		}
+	}
+
+	return nil
+}

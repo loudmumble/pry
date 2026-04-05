@@ -81,6 +81,8 @@ CREATE INDEX IF NOT EXISTS idx_findings_timestamp ON findings(timestamp);
 `
 
 const migrateAnnotations = `ALTER TABLE requests ADD COLUMN annotations TEXT DEFAULT ''`
+const migrateHighlight = `ALTER TABLE requests ADD COLUMN highlight TEXT DEFAULT ''`
+const migrateComment = `ALTER TABLE requests ADD COLUMN comment TEXT DEFAULT ''`
 
 // OpenHistoryDB opens or creates the SQLite history database at the default path.
 func OpenHistoryDB() (*HistoryDB, error) {
@@ -121,8 +123,10 @@ func OpenHistoryDBAt(dbPath string) (*HistoryDB, error) {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 
-	// Migrate: add annotations column if missing (idempotent)
+	// Migrate: add columns if missing (idempotent)
 	db.Exec(migrateAnnotations) //nolint:errcheck // column may already exist
+	db.Exec(migrateHighlight)   //nolint:errcheck // column may already exist
+	db.Exec(migrateComment)     //nolint:errcheck // column may already exist
 
 	return &HistoryDB{db: db}, nil
 }
@@ -136,8 +140,8 @@ func (h *HistoryDB) SaveEntry(entry *RequestEntry) error {
 		INSERT OR REPLACE INTO requests
 			(id, method, url, host, path, protocol, req_headers, req_body,
 			 resp_status, resp_headers, resp_body, duration_ms, timestamp,
-			 is_intercepted, was_modified)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 is_intercepted, was_modified, highlight, comment)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.ID,
 		entry.Method,
 		entry.URL,
@@ -153,6 +157,8 @@ func (h *HistoryDB) SaveEntry(entry *RequestEntry) error {
 		entry.Timestamp.Format(time.RFC3339Nano),
 		boolToInt(entry.IsIntercepted),
 		boolToInt(entry.WasModified),
+		entry.Highlight,
+		entry.Comment,
 	)
 	return err
 }
@@ -163,7 +169,7 @@ func (h *HistoryDB) GetEntries(limit, offset int) ([]*RequestEntry, error) {
 	rows, err := h.db.Query(`
 		SELECT id, method, url, host, path, protocol, req_headers, req_body,
 		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
-		       is_intercepted, was_modified
+		       is_intercepted, was_modified, highlight, comment
 		FROM requests
 		ORDER BY timestamp DESC
 		LIMIT ? OFFSET ?`, limit, offset)
@@ -180,7 +186,7 @@ func (h *HistoryDB) GetEntryByID(id string) (*RequestEntry, error) {
 	rows, err := h.db.Query(`
 		SELECT id, method, url, host, path, protocol, req_headers, req_body,
 		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
-		       is_intercepted, was_modified
+		       is_intercepted, was_modified, highlight, comment
 		FROM requests
 		WHERE id = ?`, id)
 	if err != nil {
@@ -204,7 +210,7 @@ func (h *HistoryDB) SearchEntries(query string, limit int) ([]*RequestEntry, err
 	rows, err := h.db.Query(`
 		SELECT id, method, url, host, path, protocol, req_headers, req_body,
 		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
-		       is_intercepted, was_modified
+		       is_intercepted, was_modified, highlight, comment
 		FROM requests
 		WHERE url LIKE ? OR host LIKE ? OR path LIKE ?
 		ORDER BY timestamp DESC
@@ -295,7 +301,7 @@ func (h *HistoryDB) FilterEntries(f HistoryFilter) ([]*RequestEntry, error) {
 	query := fmt.Sprintf(`
 		SELECT id, method, url, host, path, protocol, req_headers, req_body,
 		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
-		       is_intercepted, was_modified
+		       is_intercepted, was_modified, highlight, comment
 		FROM requests
 		%s
 		ORDER BY timestamp DESC
@@ -309,6 +315,18 @@ func (h *HistoryDB) FilterEntries(f HistoryFilter) ([]*RequestEntry, error) {
 	defer rows.Close()
 
 	return scanEntries(rows)
+}
+
+// SetHighlight updates the highlight color for a history entry.
+func (h *HistoryDB) SetHighlight(id, color string) error {
+	_, err := h.db.Exec(`UPDATE requests SET highlight = ? WHERE id = ?`, color, id)
+	return err
+}
+
+// SetComment updates the comment for a history entry.
+func (h *HistoryDB) SetComment(id, comment string) error {
+	_, err := h.db.Exec(`UPDATE requests SET comment = ? WHERE id = ?`, comment, id)
+	return err
 }
 
 // Close closes the database connection.
@@ -329,6 +347,8 @@ func scanEntries(rows *sql.Rows) ([]*RequestEntry, error) {
 			timestampStr    string
 			isIntercepted   int
 			wasModified     int
+			highlight       sql.NullString
+			comment         sql.NullString
 		)
 
 		err := rows.Scan(
@@ -347,6 +367,8 @@ func scanEntries(rows *sql.Rows) ([]*RequestEntry, error) {
 			&timestampStr,
 			&isIntercepted,
 			&wasModified,
+			&highlight,
+			&comment,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan row: %w", err)
@@ -354,6 +376,12 @@ func scanEntries(rows *sql.Rows) ([]*RequestEntry, error) {
 
 		entry.IsIntercepted = isIntercepted == 1
 		entry.WasModified = wasModified == 1
+		if highlight.Valid {
+			entry.Highlight = highlight.String
+		}
+		if comment.Valid {
+			entry.Comment = comment.String
+		}
 
 		if t, err := time.Parse(time.RFC3339Nano, timestampStr); err == nil {
 			entry.Timestamp = t
@@ -414,7 +442,7 @@ func (h *HistoryDB) SearchBody(query string, limit int) ([]*RequestEntry, error)
 	rows, err := h.db.Query(`
 		SELECT r.id, r.method, r.url, r.host, r.path, r.protocol, r.req_headers, r.req_body,
 		       r.resp_status, r.resp_headers, r.resp_body, r.duration_ms, r.timestamp,
-		       r.is_intercepted, r.was_modified
+		       r.is_intercepted, r.was_modified, r.highlight, r.comment
 		FROM requests r
 		JOIN history_fts f ON f.rowid = r.rowid
 		WHERE history_fts MATCH ?
@@ -433,7 +461,7 @@ func (h *HistoryDB) SearchBody(query string, limit int) ([]*RequestEntry, error)
 	rows2, err := h.db.Query(`
 		SELECT id, method, url, host, path, protocol, req_headers, req_body,
 		       resp_status, resp_headers, resp_body, duration_ms, timestamp,
-		       is_intercepted, was_modified
+		       is_intercepted, was_modified, highlight, comment
 		FROM requests
 		WHERE CAST(resp_body AS TEXT) LIKE ?
 		ORDER BY timestamp DESC
