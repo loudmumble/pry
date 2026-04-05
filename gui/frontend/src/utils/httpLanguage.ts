@@ -37,7 +37,7 @@ export function registerHttpLanguage(monaco: Monaco) {
 
       body: [
         [/[{[]/, 'delimiter.bracket', '@jsonBody'],
-        [/<[!?/]?\w+/, 'tag', '@xmlBody'],
+        [/<[!?/]?\w+/, 'tag', '@htmlBody'],
         [/./, 'string'],
       ],
 
@@ -50,13 +50,54 @@ export function registerHttpLanguage(monaco: Monaco) {
         [/./, 'string'],
       ],
 
-      xmlBody: [
-        [/<[!?/]?\w+/, 'tag'],
-        [/\w+\s*=/, 'attribute.name'],
+      htmlBody: [
+        // Tags
+        [/<\/?[\w-]+/, 'tag'],
+        [/\/?>/, 'tag'],
+        // Attributes
+        [/[\w-]+(?=\s*=)/, 'attribute.name'],
+        [/=/, 'delimiter'],
         [/"[^"]*"/, 'attribute.value'],
         [/'[^']*'/, 'attribute.value'],
-        [/\/?>/, 'tag'],
-        [/[^<]+/, 'string'],
+        // Embedded CSS
+        [/<style[\s>]/, 'tag', '@cssBlock'],
+        // Embedded JS
+        [/<script[\s>]/, 'tag', '@jsBlock'],
+        // Comments
+        [/<!--/, 'comment', '@htmlComment'],
+        // Entities
+        [/&[\w#]+;/, 'string.escape'],
+        // Text content
+        [/[^<&]+/, 'string'],
+      ],
+
+      htmlComment: [
+        [/-->/, 'comment', '@pop'],
+        [/./, 'comment'],
+      ],
+
+      cssBlock: [
+        [/<\/style>/, 'tag', '@pop'],
+        [/[\w-]+(?=\s*:)/, 'attribute.name'],
+        [/:/, 'delimiter'],
+        [/#[\da-fA-F]+/, 'number.hex'],
+        [/\d+(\.\d+)?(px|em|rem|%|vh|vw)?/, 'number'],
+        [/"[^"]*"/, 'string'],
+        [/'[^']*'/, 'string'],
+        [/[{}();,]/, 'delimiter'],
+        [/./, ''],
+      ],
+
+      jsBlock: [
+        [/<\/script>/, 'tag', '@pop'],
+        [/"(?:[^"\\]|\\.)*"/, 'string'],
+        [/'(?:[^'\\]|\\.)*'/, 'string'],
+        [/`(?:[^`\\]|\\.)*`/, 'string'],
+        [/\/\/.*$/, 'comment'],
+        [/\b(function|var|let|const|return|if|else|for|while|class|new|this|true|false|null|undefined)\b/, 'keyword'],
+        [/\d+(\.\d+)?/, 'number'],
+        [/[{}()\[\];,.]/, 'delimiter'],
+        [/./, ''],
       ],
     },
   })
