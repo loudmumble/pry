@@ -225,7 +225,7 @@ type App struct {
 	scannerMu       sync.Mutex
 	scanCancelMu    sync.Mutex
 
-	// MCP server (coming soon — fields reserved for future implementation)
+	// MCP server — TCP transport on 127.0.0.1:9876 via ServeTCP()
 	mcpMu      sync.Mutex
 	mcpCancel  context.CancelFunc
 	mcpRunning bool

@@ -1177,8 +1177,8 @@ export function ScannerTool() {
           title="Stop scan"
           onClick={async () => {
             try {
-              const { PauseScan } = await import('../../../wailsjs/go/main/App')
-              await PauseScan()
+              const { StopScan } = await import('../../../wailsjs/go/main/App')
+              await StopScan()
             } catch (e) {
               console.error('Stop scan failed:', e)
             }

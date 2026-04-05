@@ -36,7 +36,7 @@ pry/
     ws_intruder.go              # WebSocket message fuzzing
     sse.go                      # SSE interception and parsing
     grpc.go                     # gRPC/protobuf decoding
-  internal/scanner/             # Active/passive vulnerability scanner (115 checks + 5 scan profiles + GraphQL + OOB/blind + timing + external tools)
+  internal/scanner/             # Active/passive vulnerability scanner (128 checks + 5 scan profiles + GraphQL + OOB/blind + timing + external tools)
     queue.go                    # Scan queue with pause/resume/stop
     authz.go                    # BOLA/AuthZ testing engine
     diff.go                     # Differential scanning
@@ -176,7 +176,7 @@ Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb),
 
 ## Scanner Features
 
-- 115 checks + 5 scan profiles (quick, standard, deep, api, passive)
+- 128 checks + 5 scan profiles (quick, standard, deep, api, passive)
 - Authenticated scanning (AuthConfig with static headers)
 - Scan queue with pause/resume/stop and max concurrent scans (`queue.go`)
 - Progress callback (per-check progress events via ProgressCallback)
@@ -277,7 +277,7 @@ Bottom status bar includes: proxy address, request count, Passive Scan toggle, A
 
 ## Testing
 
-797 tests across 18 packages. All pass without external dependencies.
+854 tests across 21 packages. All pass without external dependencies.
 
 ## Hard Rules
 

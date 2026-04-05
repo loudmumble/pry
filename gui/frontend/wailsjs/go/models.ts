@@ -94,61 +94,6 @@ export namespace ai {
 
 }
 
-export namespace crawler {
-	
-	export class FormField {
-	    name: string;
-	    type: string;
-	    value: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new FormField(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.name = source["name"];
-	        this.type = source["type"];
-	        this.value = source["value"];
-	    }
-	}
-	export class FormInfo {
-	    action: string;
-	    method: string;
-	    fields: FormField[];
-	
-	    static createFrom(source: any = {}) {
-	        return new FormInfo(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.action = source["action"];
-	        this.method = source["method"];
-	        this.fields = this.convertValues(source["fields"], FormField);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-
-}
-
 export namespace dom {
 	
 	export class Modification {
@@ -275,6 +220,24 @@ export namespace dom {
 
 export namespace extensions {
 	
+	export class ExtensionCapabilities {
+	    has_passive_scanner: boolean;
+	    has_active_scanner: boolean;
+	    has_context_menu_items: boolean;
+	    has_request_modifier: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionCapabilities(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.has_passive_scanner = source["has_passive_scanner"];
+	        this.has_active_scanner = source["has_active_scanner"];
+	        this.has_context_menu_items = source["has_context_menu_items"];
+	        this.has_request_modifier = source["has_request_modifier"];
+	    }
+	}
 	export class ExtensionProfile {
 	    id: string;
 	    name: string;
@@ -403,6 +366,7 @@ export namespace macro {
 	    source: string;
 	    pattern: string;
 	    group: number;
+	    apply_as?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Extraction(source);
@@ -414,6 +378,23 @@ export namespace macro {
 	        this.source = source["source"];
 	        this.pattern = source["pattern"];
 	        this.group = source["group"];
+	        this.apply_as = source["apply_as"];
+	    }
+	}
+	export class StepCondition {
+	    type: string;
+	    value: string;
+	    on_false: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StepCondition(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.value = source["value"];
+	        this.on_false = source["on_false"];
 	    }
 	}
 	export class Validation {
@@ -442,6 +423,7 @@ export namespace macro {
 	    extractions: Extraction[];
 	    validations: Validation[];
 	    timeout: number;
+	    condition?: StepCondition;
 	
 	    static createFrom(source: any = {}) {
 	        return new MacroStep(source);
@@ -456,6 +438,7 @@ export namespace macro {
 	        this.extractions = this.convertValues(source["extractions"], Extraction);
 	        this.validations = this.convertValues(source["validations"], Validation);
 	        this.timeout = source["timeout"];
+	        this.condition = this.convertValues(source["condition"], StepCondition);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -649,6 +632,7 @@ export namespace macro {
 	    Macros: Macro[];
 	    CookieJar: any;
 	    Rules: SessionRule[];
+	    RetryOn401: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SessionHandler(source);
@@ -659,6 +643,7 @@ export namespace macro {
 	        this.Macros = this.convertValues(source["Macros"], Macro);
 	        this.CookieJar = source["CookieJar"];
 	        this.Rules = this.convertValues(source["Rules"], SessionRule);
+	        this.RetryOn401 = source["RetryOn401"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -679,6 +664,7 @@ export namespace macro {
 		    return a;
 		}
 	}
+	
 	
 	
 	
@@ -882,6 +868,7 @@ export namespace main {
 	    context_menu_items: ExtensionContextMenuItem[];
 	    has_scanner_checks: boolean;
 	    has_proxy_listeners: boolean;
+	    capabilities: extensions.ExtensionCapabilities;
 	
 	    static createFrom(source: any = {}) {
 	        return new ExtensionInfo(source);
@@ -901,6 +888,7 @@ export namespace main {
 	        this.context_menu_items = this.convertValues(source["context_menu_items"], ExtensionContextMenuItem);
 	        this.has_scanner_checks = source["has_scanner_checks"];
 	        this.has_proxy_listeners = source["has_proxy_listeners"];
+	        this.capabilities = this.convertValues(source["capabilities"], extensions.ExtensionCapabilities);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -921,102 +909,6 @@ export namespace main {
 		    return a;
 		}
 	}
-	export class GUICrawlLink {
-	    From: string;
-	    To: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new GUICrawlLink(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.From = source["From"];
-	        this.To = source["To"];
-	    }
-	}
-	export class GUICrawlResult {
-	    URL: string;
-	    StatusCode: number;
-	    ContentType: string;
-	    Title: string;
-	    Depth: number;
-	    Forms: crawler.FormInfo[];
-	    Links: string[];
-	    ExternalLinks: string[];
-	
-	    static createFrom(source: any = {}) {
-	        return new GUICrawlResult(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.URL = source["URL"];
-	        this.StatusCode = source["StatusCode"];
-	        this.ContentType = source["ContentType"];
-	        this.Title = source["Title"];
-	        this.Depth = source["Depth"];
-	        this.Forms = this.convertValues(source["Forms"], crawler.FormInfo);
-	        this.Links = source["Links"];
-	        this.ExternalLinks = source["ExternalLinks"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class GUICrawlGraph {
-	    Pages: GUICrawlResult[];
-	    Links: GUICrawlLink[];
-	    FormCount: number;
-	    TotalURLs: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new GUICrawlGraph(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.Pages = this.convertValues(source["Pages"], GUICrawlResult);
-	        this.Links = this.convertValues(source["Links"], GUICrawlLink);
-	        this.FormCount = source["FormCount"];
-	        this.TotalURLs = source["TotalURLs"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	
-	
 	export class HistorySearchFilter {
 	    query: string;
 	    method: string;
@@ -1130,26 +1022,6 @@ export namespace main {
 	        this.headers = source["headers"];
 	        this.body = source["body"];
 	        this.timeout = source["timeout"];
-	    }
-	}
-	export class RepeatResponse {
-	    status: number;
-	    headers: Record<string, Array<string>>;
-	    body: string;
-	    duration_ms: number;
-	    size: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new RepeatResponse(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.status = source["status"];
-	        this.headers = source["headers"];
-	        this.body = source["body"];
-	        this.duration_ms = source["duration_ms"];
-	        this.size = source["size"];
 	    }
 	}
 	export class ResponseInterceptQueueItem {
@@ -1412,24 +1284,6 @@ export namespace proxy {
 		    return a;
 		}
 	}
-	export class EngagementFinding {
-	    type: string;
-	    url: string;
-	    evidence: string;
-	    context?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new EngagementFinding(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.type = source["type"];
-	        this.url = source["url"];
-	        this.evidence = source["evidence"];
-	        this.context = source["context"];
-	    }
-	}
 	export class GrepExtract {
 	    name: string;
 	    pattern: string;
@@ -1662,6 +1516,8 @@ export namespace proxy {
 	    timestamp: any;
 	    is_intercepted: boolean;
 	    was_modified: boolean;
+	    highlight?: string;
+	    comment?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RequestEntry(source);
@@ -1684,6 +1540,8 @@ export namespace proxy {
 	        this.timestamp = this.convertValues(source["timestamp"], null);
 	        this.is_intercepted = source["is_intercepted"];
 	        this.was_modified = source["was_modified"];
+	        this.highlight = source["highlight"];
+	        this.comment = source["comment"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2106,6 +1964,12 @@ export namespace tracker {
 	    payload?: string;
 	    evidence?: string;
 	    description: string;
+	    cvss?: number;
+	    remediation?: string;
+	    poc?: string;
+	    exploit_steps?: string;
+	    cves?: string;
+	    references?: string;
 	    status: string;
 	    notes?: string;
 	    tags?: string[];
@@ -2130,6 +1994,12 @@ export namespace tracker {
 	        this.payload = source["payload"];
 	        this.evidence = source["evidence"];
 	        this.description = source["description"];
+	        this.cvss = source["cvss"];
+	        this.remediation = source["remediation"];
+	        this.poc = source["poc"];
+	        this.exploit_steps = source["exploit_steps"];
+	        this.cves = source["cves"];
+	        this.references = source["references"];
 	        this.status = source["status"];
 	        this.notes = source["notes"];
 	        this.tags = source["tags"];

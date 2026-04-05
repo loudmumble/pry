@@ -70,8 +70,24 @@ export function ApplyExtensionProfile(arg1) {
   return window['go']['main']['App']['ApplyExtensionProfile'](arg1);
 }
 
+export function AthenaGetStats() {
+  return window['go']['main']['App']['AthenaGetStats']();
+}
+
 export function AthenaGetTechnique(arg1) {
   return window['go']['main']['App']['AthenaGetTechnique'](arg1);
+}
+
+export function AthenaHealth() {
+  return window['go']['main']['App']['AthenaHealth']();
+}
+
+export function AthenaListSources() {
+  return window['go']['main']['App']['AthenaListSources']();
+}
+
+export function AthenaLoadPresets() {
+  return window['go']['main']['App']['AthenaLoadPresets']();
 }
 
 export function AthenaSearch(arg1) {
@@ -502,6 +518,10 @@ export function RunEngagementByType(arg1) {
   return window['go']['main']['App']['RunEngagementByType'](arg1);
 }
 
+export function RunExtensionContextAction(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RunExtensionContextAction'](arg1, arg2, arg3);
+}
+
 export function RunExtensionScansOnURL(arg1) {
   return window['go']['main']['App']['RunExtensionScansOnURL'](arg1);
 }
@@ -628,6 +648,10 @@ export function StopIntruderAttack(arg1) {
 
 export function StopProxy() {
   return window['go']['main']['App']['StopProxy']();
+}
+
+export function StopScan() {
+  return window['go']['main']['App']['StopScan']();
 }
 
 export function SysReptorHealthCheck() {

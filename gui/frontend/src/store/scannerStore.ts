@@ -185,7 +185,9 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
           findings = (await app.ScanWithProfile(url, profile)) || []
         }
       } else {
-        findings = (await ScanURL(url)) || []
+        const result = await ScanURL(url)
+        // ScanURL now returns an opID string; findings arrive via scanner:complete event
+        findings = Array.isArray(result) ? result : []
       }
 
       clearInterval(interval)
@@ -245,8 +247,14 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
     if (!isWailsReady()) return
     try {
       set({ scanning: true, error: null })
-      const findings = (await ScanURL(url)) || []
-      set((state) => ({ findings: [...findings, ...(state.findings || [])], scanning: false }))
+      const result = await ScanURL(url)
+      // ScanURL now returns opID string; findings arrive via scanner:complete/scanner:finding events
+      const findings = Array.isArray(result) ? result : []
+      if (findings.length > 0) {
+        set((state) => ({ findings: [...findings, ...(state.findings || [])], scanning: false }))
+      } else {
+        set({ scanning: false })
+      }
     } catch (e) {
       set({ error: String(e), scanning: false })
     }

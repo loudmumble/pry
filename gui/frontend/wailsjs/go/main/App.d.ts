@@ -49,7 +49,15 @@ export function AiTraceStats():Promise<Record<string, any>>;
 
 export function ApplyExtensionProfile(arg1:string):Promise<void>;
 
+export function AthenaGetStats():Promise<string>;
+
 export function AthenaGetTechnique(arg1:string):Promise<string>;
+
+export function AthenaHealth():Promise<void>;
+
+export function AthenaListSources():Promise<string>;
+
+export function AthenaLoadPresets():Promise<string>;
 
 export function AthenaSearch(arg1:string):Promise<string>;
 
@@ -83,7 +91,7 @@ export function CompareBytes(arg1:string,arg2:string):Promise<proxy.ByteDiffResu
 
 export function CompareText(arg1:string,arg2:string):Promise<Array<main.DiffChunk>>;
 
-export function CrawlerStart(arg1:Array<string>,arg2:number,arg3:number,arg4:number,arg5:Array<string>,arg6:Array<string>):Promise<main.GUICrawlGraph>;
+export function CrawlerStart(arg1:Array<string>,arg2:number,arg3:number,arg4:number,arg5:Array<string>,arg6:Array<string>):Promise<string>;
 
 export function CrawlerStartHeadless(arg1:Array<string>,arg2:number,arg3:number,arg4:Array<string>):Promise<void>;
 
@@ -261,13 +269,15 @@ export function ReportGenerateEx(arg1:string,arg2:string):Promise<string>;
 
 export function ResumeScan():Promise<void>;
 
-export function RunEngagementAnalysis():Promise<Array<proxy.EngagementFinding>>;
+export function RunEngagementAnalysis():Promise<string>;
 
-export function RunEngagementByType(arg1:string):Promise<Array<proxy.EngagementFinding>>;
+export function RunEngagementByType(arg1:string):Promise<string>;
+
+export function RunExtensionContextAction(arg1:string,arg2:string,arg3:string):Promise<any>;
 
 export function RunExtensionScansOnURL(arg1:string):Promise<Array<main.ExtensionFinding>>;
 
-export function RunExternalTools(arg1:string):Promise<Array<scanner.Finding>>;
+export function RunExternalTools(arg1:string):Promise<string>;
 
 export function RunSingleExtensionOnURL(arg1:string,arg2:string):Promise<Array<main.ExtensionFinding>>;
 
@@ -275,9 +285,9 @@ export function SaveBCheck(arg1:string,arg2:string):Promise<void>;
 
 export function SaveSettings(arg1:main.AppSettings):Promise<void>;
 
-export function ScanURL(arg1:string):Promise<Array<scanner.Finding>>;
+export function ScanURL(arg1:string):Promise<string>;
 
-export function ScanURLWithConfig(arg1:string,arg2:main.ScanConfig):Promise<Array<scanner.Finding>>;
+export function ScanURLWithConfig(arg1:string,arg2:main.ScanConfig):Promise<string>;
 
 export function ScanWithProfile(arg1:string,arg2:string):Promise<Array<scanner.Finding>>;
 
@@ -289,9 +299,9 @@ export function SendHistoryToIntruder(arg1:string):Promise<proxy.IntruderConfig>
 
 export function SendHistoryToRepeater(arg1:string):Promise<main.RepeatRequest>;
 
-export function SendRepeat(arg1:main.RepeatRequest):Promise<main.RepeatResponse>;
+export function SendRepeat(arg1:main.RepeatRequest):Promise<string>;
 
-export function SendURLToScanner(arg1:string):Promise<Array<scanner.Finding>>;
+export function SendURLToScanner(arg1:string):Promise<string>;
 
 export function SequencerAnalyze(arg1:Array<string>):Promise<sequencer.AnalysisResult>;
 
@@ -328,6 +338,8 @@ export function StartProxy(arg1:string,arg2:number,arg3:string):Promise<void>;
 export function StopIntruderAttack(arg1:string):Promise<void>;
 
 export function StopProxy():Promise<void>;
+
+export function StopScan():Promise<void>;
 
 export function SysReptorHealthCheck():Promise<Record<string, any>>;
 

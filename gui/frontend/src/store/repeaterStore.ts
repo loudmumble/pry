@@ -3,6 +3,16 @@ import { main } from '../../wailsjs/go/models'
 import { SendRepeat } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
 
+// RepeatResponse — local type since SendRepeat now returns opID string,
+// with the actual response delivered via repeater:complete Wails event.
+export interface RepeatResponse {
+  status: number
+  headers: Record<string, string[]>
+  body: string
+  duration_ms: number
+  size: number
+}
+
 export interface VariableExtraction {
   name: string
   type: 'regex' | 'jsonpath'
@@ -17,7 +27,7 @@ export interface SequenceStep {
   url: string
   delayMs: number
   extractions: VariableExtraction[]
-  response: main.RepeatResponse | null
+  response: RepeatResponse | null
   error: string | null
 }
 
@@ -29,8 +39,8 @@ export interface RepeaterTab {
   method: string
   url: string
   rawRequest: string
-  response: main.RepeatResponse | null
-  history: Array<{ request: string; response: main.RepeatResponse }>
+  response: RepeatResponse | null
+  history: Array<{ request: string; response: RepeatResponse }>
   historyIndex: number
   loading: boolean
   error: string | null
@@ -310,15 +320,21 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
         timeout: tab.timeout,
       })
 
-      const response = await SendRepeat(req)
+      const result = await SendRepeat(req)
 
-      const historyEntry = { request: tab.rawRequest, response }
-      updateTab(id, {
-        response,
-        loading: false,
-        history: [...tab.history, historyEntry],
-        historyIndex: tab.history.length,
-      })
+      // SendRepeat may return RepeatResponse directly (legacy) or opID string (async).
+      // When async, the response arrives via repeater:complete Wails event.
+      if (typeof result === 'object' && result !== null && 'status' in result) {
+        const response = result as RepeatResponse
+        const historyEntry = { request: tab.rawRequest, response }
+        updateTab(id, {
+          response,
+          loading: false,
+          history: [...tab.history, historyEntry],
+          historyIndex: tab.history.length,
+        })
+      }
+      // If string (opID), the repeater:complete event handler will update the tab
     } catch (e) {
       updateTab(id, { loading: false, error: String(e) })
     }
@@ -354,10 +370,15 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
           timeout: currentTab?.timeout ?? 30,
         })
 
-        const response = await SendRepeat(req)
-        updateSequenceStep(tabId, step.id, { response })
+        const result = await SendRepeat(req)
+        const response = (typeof result === 'object' && result !== null && 'status' in result)
+          ? result as RepeatResponse
+          : null
+        if (response) {
+          updateSequenceStep(tabId, step.id, { response })
+        }
 
-        if (step.extractions.length > 0 && response.body) {
+        if (response && step.extractions.length > 0 && response.body) {
           const extracted = extractVariables(response.body, step.extractions)
           variables = { ...variables, ...extracted }
           updateTab(tabId, { extractedVariables: { ...variables } })
