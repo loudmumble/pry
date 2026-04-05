@@ -469,7 +469,7 @@ func TestGraphQLChecksRegisteredInScanner(t *testing.T) {
 	for _, n := range s.CheckNames() {
 		names[n] = true
 	}
-	gqlChecks := []string{"graphql-introspection", "graphql-batching", "graphql-depth-limit", "graphql-field-suggestions"}
+	gqlChecks := []string{"graphql-introspection", "graphql-batching", "graphql-depth-limit", "graphql-field-suggestions", "graphql-schema-fuzz"}
 	for _, c := range gqlChecks {
 		if !names[c] {
 			t.Errorf("GraphQL check %q not registered in scanner", c)

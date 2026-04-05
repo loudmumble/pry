@@ -3,6 +3,7 @@ package scanner
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -314,5 +315,229 @@ func (s *Scanner) checkGraphQLFieldSuggestions(target string, client *http.Clien
 			}}
 		}
 	}
+	return nil
+}
+
+// maxSchemaFuzzTests limits the number of mutation fuzz requests per scan.
+const maxSchemaFuzzTests = 50
+
+// graphqlFuzzPayload holds a fuzz value and detection metadata.
+type graphqlFuzzPayload struct {
+	value   string
+	pattern string // response pattern indicating vulnerability (pipe-separated alternatives)
+	desc    string
+}
+
+// graphqlFuzzPayloads maps argument type categories to injection payloads.
+var graphqlFuzzPayloads = map[string][]graphqlFuzzPayload{
+	"string": {
+		// XSS
+		{`<script>alert(1)</script>`, `<script>alert(1)</script>`, "XSS: script tag reflected in response"},
+		{`"><img src=x onerror=alert(1)>`, `onerror=alert`, "XSS: event handler reflected in response"},
+		// SQLi
+		{`' OR '1'='1`, "syntax error", "SQLi: SQL error in response"},
+		{`1' AND SLEEP(0)--`, "syntax error", "SQLi: SQL syntax error revealed"},
+		{`'; DROP TABLE--`, "syntax error", "SQLi: SQL error on DROP attempt"},
+	},
+	"int": {
+		{`-1`, "", "negative integer accepted"},
+		{fmt.Sprintf("%d", math.MaxInt32), "", "MAX_INT32 accepted"},
+		{`0`, "", "zero value accepted"},
+	},
+	"id": {
+		{`1`, "", "IDOR: sequential ID 1"},
+		{`2`, "", "IDOR: sequential ID 2"},
+		{`999999`, "", "IDOR: large sequential ID"},
+	},
+}
+
+// checkGraphQLSchemaFuzz performs schema-aware fuzzing on GraphQL mutations.
+// It introspects the schema, extracts mutation arguments, and injects type-
+// appropriate payloads to detect injection vulnerabilities.
+func (s *Scanner) checkGraphQLSchemaFuzz(target string, client *http.Client) []Finding {
+	gqlURL := s.findGraphQLEndpoint(target, client)
+	if gqlURL == "" {
+		return nil
+	}
+
+	// Fetch introspection schema
+	body, resp, err := doPost(client, gqlURL, "application/json", introspectionQuery)
+	if err != nil || resp == nil || resp.StatusCode != 200 {
+		return nil
+	}
+
+	var intrResp introspectionResponse
+	if err := json.Unmarshal([]byte(body), &intrResp); err != nil {
+		return nil
+	}
+	if len(intrResp.Data.Schema.Types) == 0 {
+		return nil
+	}
+
+	schema := parseSchema(&intrResp)
+	if schema == nil || schema.MutationType == "" {
+		return nil
+	}
+
+	// Find the mutation type object in the schema
+	var mutationType *GraphQLType
+	for i := range schema.Types {
+		if schema.Types[i].Name == schema.MutationType {
+			mutationType = &schema.Types[i]
+			break
+		}
+	}
+	if mutationType == nil || len(mutationType.Fields) == 0 {
+		return nil
+	}
+
+	var findings []Finding
+	testCount := 0
+
+	for _, mutation := range mutationType.Fields {
+		if testCount >= maxSchemaFuzzTests {
+			break
+		}
+		for _, arg := range mutation.Args {
+			if testCount >= maxSchemaFuzzTests {
+				break
+			}
+
+			argCategory := classifyArgType(arg.Type)
+			payloads, ok := graphqlFuzzPayloads[argCategory]
+			if !ok {
+				continue
+			}
+
+			for _, p := range payloads {
+				if testCount >= maxSchemaFuzzTests {
+					break
+				}
+				testCount++
+
+				// Build the fuzzed mutation query
+				var query string
+				if argCategory == "int" {
+					query = fmt.Sprintf(`{"query":"mutation { %s(%s: %s) { __typename } }"}`, mutation.Name, arg.Name, p.value)
+				} else {
+					escaped := strings.ReplaceAll(p.value, `"`, `\"`)
+					escaped = strings.ReplaceAll(escaped, "\n", `\n`)
+					query = fmt.Sprintf(`{"query":"mutation { %s(%s: \"%s\") { __typename } }"}`, mutation.Name, arg.Name, escaped)
+				}
+
+				fuzzBody, fuzzResp, err := doPost(client, gqlURL, "application/json", query)
+				if err != nil || fuzzResp == nil {
+					continue
+				}
+
+				finding := analyzeSchemaFuzzResponse(gqlURL, mutation.Name, arg.Name, arg.Type, p, fuzzBody, fuzzResp)
+				if finding != nil {
+					findings = append(findings, *finding)
+				}
+			}
+		}
+	}
+
+	return findings
+}
+
+// classifyArgType maps a GraphQL type name to a fuzz payload category.
+func classifyArgType(typeName string) string {
+	lower := strings.ToLower(typeName)
+	switch {
+	case lower == "int" || lower == "integer" || lower == "float" || lower == "number":
+		return "int"
+	case lower == "id":
+		return "id"
+	case lower == "string" || lower == "text" || lower == "email" || lower == "url":
+		return "string"
+	default:
+		return "string"
+	}
+}
+
+// analyzeSchemaFuzzResponse checks the response from a fuzzed GraphQL mutation
+// for error patterns that indicate an injection vulnerability.
+func analyzeSchemaFuzzResponse(gqlURL, mutationName, argName, argType string, payload graphqlFuzzPayload, body string, resp *http.Response) *Finding {
+	if resp.StatusCode != 200 && resp.StatusCode != 400 {
+		return nil
+	}
+
+	lower := strings.ToLower(body)
+
+	// Check for SQL error patterns
+	sqlErrors := []string{
+		"syntax error", "mysql", "postgresql", "sqlite", "oracle",
+		"sql server", "odbc", "jdbc", "unclosed quotation", "unterminated",
+		"pg_query", "pg_exec", "sqlstate",
+	}
+	for _, pattern := range sqlErrors {
+		if strings.Contains(lower, pattern) {
+			// Exclude GraphQL's own "syntax error" messages about query parsing
+			if pattern == "syntax error" && strings.Contains(lower, "graphql") {
+				continue
+			}
+			return &Finding{
+				CheckName:   "graphql-schema-fuzz",
+				Severity:    SeverityHigh,
+				CVSS:        8.6,
+				Confidence:  ConfidenceMedium,
+				URL:         gqlURL,
+				Parameter:   fmt.Sprintf("mutation %s(%s: %s)", mutationName, argName, argType),
+				Payload:     payload.value,
+				Evidence:    truncate(body, 400),
+				Description: fmt.Sprintf("SQL injection via GraphQL mutation %s argument %s: database error pattern detected in response", mutationName, argName),
+				Remediation: "Use parameterized queries in GraphQL resolvers. Validate and sanitize all mutation arguments before passing to database queries.",
+				PoC:         fmt.Sprintf("curl -s -X POST '%s' -H 'Content-Type: application/json' -d '{\"query\":\"mutation { %s(%s: \\\"%s\\\") { __typename } }\"}'", gqlURL, mutationName, argName, payload.value),
+				References:  []string{"https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection"},
+			}
+		}
+	}
+
+	// Check for XSS reflection (payload appears unescaped in response)
+	if payload.pattern != "" && resp.StatusCode == 200 {
+		patterns := strings.Split(payload.pattern, "|")
+		for _, p := range patterns {
+			if strings.Contains(body, p) {
+				return &Finding{
+					CheckName:   "graphql-schema-fuzz",
+					Severity:    SeverityMedium,
+					CVSS:        6.1,
+					Confidence:  ConfidenceLow,
+					URL:         gqlURL,
+					Parameter:   fmt.Sprintf("mutation %s(%s: %s)", mutationName, argName, argType),
+					Payload:     payload.value,
+					Evidence:    truncate(body, 400),
+					Description: fmt.Sprintf("Potential XSS via GraphQL mutation %s argument %s: injected payload reflected in response without encoding", mutationName, argName),
+					Remediation: "Encode all output from GraphQL resolvers. Implement input validation on mutation arguments.",
+					References:  []string{"https://owasp.org/www-community/attacks/xss/"},
+				}
+			}
+		}
+	}
+
+	// Check for verbose error messages that leak internal details
+	internalLeaks := []string{
+		"stack trace", "traceback", "at line", "file \"", "/usr/", "/home/",
+		"/var/", "node_modules", "internal server error",
+	}
+	for _, leak := range internalLeaks {
+		if strings.Contains(lower, leak) {
+			return &Finding{
+				CheckName:   "graphql-schema-fuzz",
+				Severity:    SeverityLow,
+				CVSS:        3.7,
+				Confidence:  ConfidenceMedium,
+				URL:         gqlURL,
+				Parameter:   fmt.Sprintf("mutation %s(%s: %s)", mutationName, argName, argType),
+				Payload:     payload.value,
+				Evidence:    truncate(body, 400),
+				Description: fmt.Sprintf("GraphQL mutation %s leaks internal details: error response reveals stack traces or file paths when argument %s receives unexpected input", mutationName, argName),
+				Remediation: "Implement custom error handling in GraphQL resolvers. Never expose stack traces or internal paths in production error responses.",
+				References:  []string{"https://owasp.org/www-project-web-security-testing-guide/"},
+			}
+		}
+	}
+
 	return nil
 }

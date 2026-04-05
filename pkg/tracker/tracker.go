@@ -7,13 +7,16 @@ import (
 
 // Type aliases — identical to the internal types.
 type (
-	Tracker       = internal.Tracker
-	Issue         = internal.Issue
-	IssueFilter   = internal.IssueFilter
-	IssueStatus   = internal.IssueStatus
-	AuditLogEntry = internal.AuditLogEntry
-	JiraConfig    = internal.JiraConfig
-	GitLabConfig  = internal.GitLabConfig
+	Tracker         = internal.Tracker
+	Issue           = internal.Issue
+	IssueFilter     = internal.IssueFilter
+	IssueStatus     = internal.IssueStatus
+	AuditLogEntry   = internal.AuditLogEntry
+	JiraConfig      = internal.JiraConfig
+	GitLabConfig    = internal.GitLabConfig
+	DefectDojoConfig = internal.DefectDojoConfig
+	FaradayConfig   = internal.FaradayConfig
+	PlexTracConfig  = internal.PlexTracConfig
 )
 
 // Status constants.
@@ -36,4 +39,11 @@ var ValidTransition = internal.ValidTransition
 var (
 	ExportToJira   = internal.ExportToJira
 	ExportToGitLab = internal.ExportToGitLab
+)
+
+// Export functions for DefectDojo, Faraday, and PlexTrac integrations.
+var (
+	ExportToDefectDojo = internal.ExportToDefectDojo
+	ExportToFaraday    = internal.ExportToFaraday
+	ExportToPlexTrac   = internal.ExportToPlexTrac
 )

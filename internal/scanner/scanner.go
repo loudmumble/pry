@@ -743,6 +743,23 @@ func (s *Scanner) registerChecks() {
 
 		// BFLA (Sprint 5)
 		{Name: "bfla", Category: "authz", Run: s.checkBFLA},
+
+		// Cloud (Sprint 15)
+		{Name: "aws-imds-v1-accessible", Category: "cloud", Run: s.checkAWSIMDSv1},
+		{Name: "aws-imds-v2-fallback", Category: "cloud", Run: s.checkAWSIMDSv2Fallback},
+		{Name: "azure-metadata-endpoint", Category: "cloud", Run: s.checkAzureMetadata},
+		{Name: "gcp-metadata-endpoint", Category: "cloud", Run: s.checkGCPMetadata},
+		{Name: "k8s-api-exposed", Category: "cloud", Run: s.checkK8sAPIExposed},
+		{Name: "docker-api-exposed", Category: "cloud", Run: s.checkDockerAPIExposed},
+		{Name: "firebase-misconfigured", Category: "cloud", Run: s.checkFirebaseMisconfigured},
+		{Name: "aws-s3-bucket-public", Category: "cloud", Run: s.checkAWSS3BucketPublic},
+		{Name: "azure-storage-public", Category: "cloud", Run: s.checkAzureStoragePublic},
+		{Name: "gcp-bucket-public", Category: "cloud", Run: s.checkGCPBucketPublic},
+		{Name: "exposed-env-vars", Category: "cloud", Run: s.checkExposedEnvVars},
+		{Name: "exposed-debug-endpoints", Category: "cloud", Run: s.checkExposedDebugEndpoints},
+
+		// GraphQL Schema Fuzz (Sprint 15)
+		{Name: "graphql-schema-fuzz", Category: "graphql", Run: s.checkGraphQLSchemaFuzz},
 	}
 }
 

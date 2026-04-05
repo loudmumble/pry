@@ -40,8 +40,8 @@ func TestCheckNamesNotEmpty(t *testing.T) {
 func TestCheckNamesCount(t *testing.T) {
 	s := New(1, 5*time.Second)
 	names := s.CheckNames()
-	if len(names) != 114 {
-		t.Errorf("CheckNames returned %d, want 114", len(names))
+	if len(names) != 127 {
+		t.Errorf("CheckNames returned %d, want 127", len(names))
 	}
 }
 
@@ -192,6 +192,8 @@ func TestCheckCategories(t *testing.T) {
 		"upload": true, "transform": true,
 		// Sprint 10 categories
 		"oauth": true, "logic": true,
+		// Sprint 15 categories
+		"cloud": true,
 	}
 	for _, c := range s.Checks {
 		if !validCategories[c.Category] {

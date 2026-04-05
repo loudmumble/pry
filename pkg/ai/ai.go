@@ -22,6 +22,14 @@ type (
 	InvestigationResult  = internal.InvestigationResult
 	InvestigationStatus  = internal.InvestigationStatus
 	StepCallback         = internal.StepCallback
+	TriageContext        = internal.TriageContext
+	TriageResult         = internal.TriageResult
+	ChainContext         = internal.ChainContext
+	AttackChain          = internal.AttackChain
+	RemediationContext   = internal.RemediationContext
+	RemediationCode      = internal.RemediationCode
+	WAFBypassContext     = internal.WAFBypassContext
+	WAFBypass            = internal.WAFBypass
 )
 
 type (
@@ -30,10 +38,14 @@ type (
 )
 
 var (
-	NewRegistry    = internal.NewRegistry
-	DefaultConfig  = internal.DefaultConfig
-	NewAgent       = internal.NewAgent
+	NewRegistry        = internal.NewRegistry
+	DefaultConfig      = internal.DefaultConfig
+	NewAgent           = internal.NewAgent
 	BuildTools         = internal.BuildTools
 	NewTraceLogger     = internal.NewTraceLogger
 	GeneratePayloads   = internal.GeneratePayloads
+	TriageFinding      = internal.TriageFinding
+	DiscoverChains     = internal.DiscoverChains
+	GenerateRemediation = internal.GenerateRemediation
+	GenerateWAFBypasses = internal.GenerateWAFBypasses
 )

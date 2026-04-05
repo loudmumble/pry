@@ -54,6 +54,7 @@ func All() []Bridge {
 		NewCommixBridge(),
 		NewTrufflehogBridge(),
 		NewArjunBridge(),
+		NewNucleiBridge(),
 	}
 }
 
