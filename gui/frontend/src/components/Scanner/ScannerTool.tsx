@@ -1153,7 +1153,20 @@ export function ScannerTool() {
         <button
           disabled={activeScanCount === 0}
           className="burp-btn flex items-center gap-1 text-xs py-1 disabled:opacity-40"
-          title="Pause (not yet implemented)"
+          title="Pause / Resume scan"
+          onClick={async () => {
+            try {
+              const { PauseScan, ResumeScan } = await import('../../../wailsjs/go/main/App')
+              const hasPaused = scanQueue.some((t: ScanTask) => t.status === 'paused')
+              if (hasPaused) {
+                await ResumeScan()
+              } else {
+                await PauseScan()
+              }
+            } catch (e) {
+              console.error('Pause/Resume failed:', e)
+            }
+          }}
         >
           <Pause size={12} />
         </button>
@@ -1161,7 +1174,15 @@ export function ScannerTool() {
         <button
           disabled={activeScanCount === 0}
           className="burp-btn flex items-center gap-1 text-xs py-1 disabled:opacity-40"
-          title="Stop (not yet implemented)"
+          title="Stop scan"
+          onClick={async () => {
+            try {
+              const { PauseScan } = await import('../../../wailsjs/go/main/App')
+              await PauseScan()
+            } catch (e) {
+              console.error('Stop scan failed:', e)
+            }
+          }}
         >
           <Square size={12} />
         </button>
