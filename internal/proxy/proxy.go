@@ -978,6 +978,8 @@ func (p *Proxy) handleConnection(conn net.Conn) {
 		relay := NewWebSocketRelay(p.logger)
 		relay.HistoryDB = p.historyDB
 		relay.RequestURL = "ws://" + targetHost + req.URL.String()
+		relay.UpstreamProxy = p.upstreamProxy
+		relay.UpstreamProxyType = p.upstreamProxyType
 		p.mu.RLock()
 		relay.InterceptEnabled = p.wsInterceptEnabled
 		relay.InterceptHandler = p.wsInterceptHandler
@@ -1206,6 +1208,8 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			relay := NewWebSocketRelay(p.logger)
 			relay.HistoryDB = p.historyDB
 			relay.RequestURL = "wss://" + hostOnly + req.URL.String()
+			relay.UpstreamProxy = p.upstreamProxy
+			relay.UpstreamProxyType = p.upstreamProxyType
 			p.mu.RLock()
 			relay.InterceptEnabled = p.wsInterceptEnabled
 			relay.InterceptHandler = p.wsInterceptHandler

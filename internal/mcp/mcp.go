@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -120,6 +121,40 @@ func (s *server) run(in io.Reader) error {
 // ServeStdio runs the MCP server on stdin/stdout.
 func ServeStdio() error {
 	return Serve(os.Stdin, os.Stdout)
+}
+
+// ServeTCP starts a TCP-based MCP server on the given address (e.g. "127.0.0.1:9876").
+// Each accepted connection gets its own MCP server instance. The context controls
+// the listener lifetime; cancel it to stop accepting new connections.
+func ServeTCP(ctx context.Context, addr string, historyDB *proxy.HistoryDB) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return // listener closed
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				if historyDB != nil {
+					ServeWithHistoryDB(c, c, historyDB)
+				} else {
+					Serve(c, c)
+				}
+			}(conn)
+		}
+	}()
+
+	return ln, nil
 }
 
 type server struct {

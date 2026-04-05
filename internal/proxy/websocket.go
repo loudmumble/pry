@@ -10,12 +10,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/loudmumble/pry/internal/config"
+	proxydialer "golang.org/x/net/proxy"
 )
 
 const websocketGUID = "258EAFA5-E914-47DA-95CA-5AB5DF11C855"
@@ -64,6 +66,10 @@ type WebSocketRelay struct {
 	InterceptEnabled bool
 	InterceptHandler WSInterceptHandler
 	FrameRecorder    func(frame *WSFrame)
+
+	// UpstreamProxy is an optional upstream proxy URL (HTTP CONNECT or SOCKS5).
+	UpstreamProxy     string
+	UpstreamProxyType string // "http", "socks5"
 }
 
 // NewWebSocketRelay creates a new WebSocket relay.
@@ -73,13 +79,70 @@ func NewWebSocketRelay(logger interface {
 	return &WebSocketRelay{logger: logger}
 }
 
+// dialTarget connects to the WebSocket target, routing through the upstream proxy if configured.
+func (ws *WebSocketRelay) dialTarget(targetHost string) (net.Conn, error) {
+	if ws.UpstreamProxy == "" {
+		return net.DialTimeout("tcp", targetHost, 30*time.Second)
+	}
+
+	proxyURL, err := url.Parse(ws.UpstreamProxy)
+	if err != nil {
+		return nil, fmt.Errorf("parse upstream proxy URL: %w", err)
+	}
+
+	proxyType := ws.UpstreamProxyType
+	if proxyType == "" {
+		proxyType = "http"
+	}
+
+	switch proxyType {
+	case "socks5", "socks4":
+		auth := &proxydialer.Auth{}
+		if proxyURL.User != nil {
+			auth.User = proxyURL.User.Username()
+			auth.Password, _ = proxyURL.User.Password()
+		}
+		dialer, err := proxydialer.SOCKS5("tcp", proxyURL.Host, auth, &net.Dialer{Timeout: 30 * time.Second})
+		if err != nil {
+			return nil, fmt.Errorf("create SOCKS5 dialer: %w", err)
+		}
+		return dialer.Dial("tcp", targetHost)
+
+	default: // HTTP CONNECT
+		proxyConn, err := net.DialTimeout("tcp", proxyURL.Host, 30*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("connect to HTTP proxy %s: %w", proxyURL.Host, err)
+		}
+		connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", targetHost, targetHost)
+		if proxyURL.User != nil {
+			creds := proxyURL.User.String()
+			connectReq += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(creds)) + "\r\n"
+		}
+		connectReq += "\r\n"
+		if _, err := proxyConn.Write([]byte(connectReq)); err != nil {
+			proxyConn.Close()
+			return nil, fmt.Errorf("send CONNECT to proxy: %w", err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(proxyConn), nil)
+		if err != nil {
+			proxyConn.Close()
+			return nil, fmt.Errorf("read CONNECT response: %w", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			proxyConn.Close()
+			return nil, fmt.Errorf("proxy CONNECT returned %d", resp.StatusCode)
+		}
+		return proxyConn, nil
+	}
+}
+
 // Relay performs a WebSocket proxy between client and target.
 // It forwards the upgrade request to the target, relays the 101 back to client,
 // then does bidirectional frame relay until either side closes.
 func (ws *WebSocketRelay) Relay(clientConn net.Conn, req *http.Request, targetHost string) error {
-	// Connect to target
-	// TODO(sprint5): route through upstream proxy when configured
-	targetConn, err := net.DialTimeout("tcp", targetHost, 30*time.Second)
+	// Connect to target (route through upstream proxy if configured)
+	targetConn, err := ws.dialTarget(targetHost)
 	if err != nil {
 		return fmt.Errorf("connect to target %s: %w", targetHost, err)
 	}

@@ -10,3 +10,6 @@ var Serve = internal.Serve
 
 // ServeStdio runs the MCP server on os.Stdin / os.Stdout.
 var ServeStdio = internal.ServeStdio
+
+// ServeTCP starts a TCP-based MCP server on the given address.
+var ServeTCP = internal.ServeTCP

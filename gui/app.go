@@ -31,6 +31,7 @@ import (
 	"github.com/loudmumble/pry/pkg/proxy"
 	"github.com/loudmumble/pry/pkg/report"
 	"github.com/loudmumble/pry/pkg/scanner"
+	"github.com/loudmumble/pry/pkg/mcp"
 	"github.com/loudmumble/pry/pkg/toolbridge"
 	"github.com/loudmumble/pry/pkg/sequencer"
 	"github.com/loudmumble/pry/pkg/toolchain"
@@ -4087,11 +4088,6 @@ func (a *App) DiscoverContent(targetURL string) error {
 }
 
 // ========== MCP SERVER TOGGLE ==========
-// TODO: The MCP server (internal/mcp) is a stdio-based JSON-RPC server that
-// reads from io.Reader and writes to io.Writer. For full GUI integration it
-// needs a network transport (TCP/WebSocket listener) so external MCP clients
-// can connect. For now, McpServerRunning tracks state correctly but Start/Stop
-// are no-ops. The CLI `pry mcp` command remains the recommended way to use MCP.
 
 // McpServerRunning returns whether the MCP server is active.
 func (a *App) McpServerRunning() bool {
@@ -4100,11 +4096,29 @@ func (a *App) McpServerRunning() bool {
 	return a.mcpRunning
 }
 
-// McpServerStart is a placeholder. The MCP server currently only supports stdio
-// transport which requires an external process to drive it. A network transport
-// (TCP or WebSocket) is needed for GUI integration.
+// McpServerStart starts the MCP server on TCP port 9876 for external MCP clients.
 func (a *App) McpServerStart() error {
-	return fmt.Errorf("MCP server requires stdio transport; use the CLI command 'pry mcp' instead. Network transport for GUI is planned")
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	if a.mcpRunning {
+		return fmt.Errorf("MCP server already running")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var histDB *proxy.HistoryDB
+	if a.historyDB != nil {
+		histDB = a.historyDB
+	}
+	ln, err := mcp.ServeTCP(ctx, "127.0.0.1:9876", histDB)
+	if err != nil {
+		cancel()
+		return err
+	}
+
+	a.mcpCancel = cancel
+	a.mcpRunning = true
+	_ = ln // listener managed by context cancellation
+	return nil
 }
 
 // McpServerStop cancels the MCP server context if running.
