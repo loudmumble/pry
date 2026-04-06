@@ -31,7 +31,7 @@ pry/
   main.go                       # CLI entry point
   go.mod / go.work              # Module + workspace config
   Makefile                      # Build targets (see below)
-  cmd/pry/cmd/                  # Cobra commands (28 total: proxy, repeat, encode, scan, crawl, macro, tracker, report, ci, etc.)
+  cmd/pry/cmd/                  # Cobra commands (31 total: proxy, repeat, encode, scan, crawl, macro, tracker, report, ci, recon, serve, notebook, etc.)
   internal/proxy/               # Proxy engine, repeater, intruder, encoder, comparer, HTTP/2 MITM, WebSocket editing
     ws_intruder.go              # WebSocket message fuzzing
     sse.go                      # SSE interception and parsing
@@ -42,7 +42,7 @@ pry/
     diff.go                     # Differential scanning
     domxss.go                   # DOM XSS verification stub
   internal/pipeline/            # Crawl->Scan->Report pipeline engine
-  internal/toolbridge/          # External tool bridges: sqlmap, ghauri, commix, trufflehog, arjun
+  internal/toolbridge/          # External tool bridges: sqlmap, ghauri, commix, trufflehog, arjun, nuclei
   internal/sequencer/           # Token randomness analysis (FIPS 140-2, Shannon entropy)
   internal/project/             # .pry project file save/load (SQLite)
   internal/logger/              # Cross-tool traffic capture with ring buffer + filtering
@@ -56,6 +56,14 @@ pry/
     templates/                  # Embeddable report templates
   internal/ai/                  # AI assistant integration
     payloads.go                 # AI-powered payload generation
+    triage.go                   # AI auto-triage and severity re-scoring
+    chains.go                   # AI attack chain discovery
+    remediation.go              # AI remediation code generation
+    wafbypass.go                # AI WAF bypass payload generation
+    intelligence.go             # Passive traffic intelligence engine
+  internal/apiserver/           # REST API server (`pry serve`)
+  internal/recon/               # Pre-scan reconnaissance (subdomain enum, tech fingerprinting)
+  internal/notebook/            # Engagement notebook (markdown notes with finding/request links)
   internal/burp/                # Burp/ZAP/SARIF import/export
   internal/config/              # Default configuration constants
     file.go                     # Config file + env var loading
@@ -189,6 +197,14 @@ Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb),
 - BFLA (Broken Function Level Authorization) check
 - DOM XSS verification stub for headless browser in GUI (`domxss.go`)
 - AI-powered context-aware payload generation (`internal/ai/payloads.go`)
+- AI auto-triage: context-aware severity re-scoring with false-positive detection (`triage.go`)
+- AI attack chain discovery: identifies multi-step exploit paths from findings (`chains.go`)
+- AI remediation code generator: framework-specific fix code (Django, Express, Spring, etc.) (`remediation.go`)
+- AI WAF bypass generator: WAF-specific evasion payloads (`wafbypass.go`)
+- Cloud scanner module: 12 checks (AWS IMDS, Azure/GCP metadata, K8s, Docker, Firebase, S3/Blob/GCS, env vars, debug endpoints)
+- GraphQL schema-aware fuzzing: type-aware payload generation from introspection
+- Nuclei template runner via toolbridge (`nuclei.go`)
+- Findings panel: full response in Monaco with Ctrl+F search, dismiss per-finding and per-check-type
 
 ## Report Features
 
@@ -268,8 +284,39 @@ Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb),
 ## Extensions
 
 - goja JS runtime with 43 default embedded extensions + 7 preset profiles
-- API helpers: `makeHttpRequest()`, `registerRequestModifier()`, `getProxyHistory()`, `getScanIssues()`, `getSiteMap()`, `createIssue()`
+- All 43 extensions have real active testing via `registerContextMenuHandler` + `makeHttpRequest()`
+- API helpers: `makeHttpRequest()`, `registerRequestModifier()`, `getProxyHistory()`, `getScanIssues()`, `getSiteMap()`, `createIssue()`, `reportFinding()`, `getResponseBody()`
+- Extension capabilities flags: HasPassiveScanner, HasActiveScanner, HasContextMenuItems, HasRequestModifier
 - BCheck YAML runner with operators: `or`, `not contains`, `<`, `>`, `<=`, `contains`
+
+## REST API Server
+
+- `pry serve --port 8899` exposes all capabilities via JSON API
+- Endpoints: proxy control, repeat, scan, crawl, history, tracker, encode/decode, report
+- CORS headers for browser/script access
+
+## Recon
+
+- `pry recon <domain>` for pre-scan reconnaissance
+- Subdomain enumeration via subfinder (if installed)
+- Live host probing with concurrent HTTP checks
+- Technology fingerprinting: 20+ frameworks (WordPress, Django, Express, React, Angular, Next.js, Laravel, Spring, Flask, etc.)
+- JSON output for pipeline integration
+
+## Notebook
+
+- `pry notebook` CLI with add/list/view/search/export subcommands
+- SQLite-backed with FTS5 full-text search
+- Markdown content with tags
+- Finding and request cross-references
+- Export to markdown or JSON
+
+## Vulnerability Management Integrations
+
+- DefectDojo export via SARIF import endpoint
+- Faraday export via REST API
+- PlexTrac export via REST API
+- SysReptor integration (in GUI)
 
 ## Status Bar
 
