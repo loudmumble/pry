@@ -54,6 +54,10 @@ interface ScannerStore {
   error: string | null
   severityFilter: string
 
+  // Dismiss tracking
+  dismissedIds: Set<string>
+  dismissedCheckTypes: Set<string>
+
   profiles: ScanProfile[]
   selectedProfile: string | null
 
@@ -65,6 +69,11 @@ interface ScannerStore {
   setSeverityFilter: (filter: string) => void
   setError: (error: string | null) => void
   setSelectedProfile: (name: string | null) => void
+
+  // Dismiss actions
+  dismissFinding: (finding: scanner.Finding) => void
+  dismissCheckType: (checkName: string) => void
+  restoreDismissed: () => void
 
   addScanTask: (task: ScanTask) => void
   updateScanTask: (id: string, updates: Partial<ScanTask>) => void
@@ -83,10 +92,17 @@ interface ScannerStore {
   scanWithProfile: (url: string, profileName: string) => Promise<void>
 }
 
+/** Generate a unique ID for a finding based on its key fields */
+function findingId(f: scanner.Finding): string {
+  return `${f.check_name}:${f.url}:${f.parameter || ''}:${f.payload || ''}`
+}
+
 export const useScannerStore = create<ScannerStore>((set, get) => ({
   findings: [],
   passiveScanEnabled: false,
   autoFuzzEnabled: false,
+  dismissedIds: new Set<string>(),
+  dismissedCheckTypes: new Set<string>(),
   selectedFinding: null,
   scanning: false,
   error: null,
@@ -131,11 +147,32 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
       ),
     })),
 
+  dismissFinding: (finding) => {
+    const id = findingId(finding)
+    set((state) => {
+      const next = new Set(state.dismissedIds)
+      next.add(id)
+      return { dismissedIds: next, selectedFinding: state.selectedFinding === finding ? null : state.selectedFinding }
+    })
+  },
+
+  dismissCheckType: (checkName) => {
+    set((state) => {
+      const next = new Set(state.dismissedCheckTypes)
+      next.add(checkName)
+      return { dismissedCheckTypes: next, selectedFinding: null }
+    })
+  },
+
+  restoreDismissed: () => {
+    set({ dismissedIds: new Set(), dismissedCheckTypes: new Set() })
+  },
+
   clearFindings: async () => {
     if (!isWailsReady()) return
     try {
       await ClearFindingsAPI()
-      set({ findings: [], selectedFinding: null })
+      set({ findings: [], selectedFinding: null, dismissedIds: new Set(), dismissedCheckTypes: new Set() })
     } catch (e) {
       console.error('[pry] ClearFindings failed:', e)
     }

@@ -1638,9 +1638,13 @@ export namespace scanner {
 	    cvss?: number;
 	    confidence?: string;
 	    url: string;
+	    host?: string;
+	    path?: string;
 	    parameter?: string;
 	    payload?: string;
 	    evidence?: string;
+	    raw_request?: string;
+	    raw_response?: string;
 	    description: string;
 	    remediation?: string;
 	    poc?: string;
@@ -1659,9 +1663,13 @@ export namespace scanner {
 	        this.cvss = source["cvss"];
 	        this.confidence = source["confidence"];
 	        this.url = source["url"];
+	        this.host = source["host"];
+	        this.path = source["path"];
 	        this.parameter = source["parameter"];
 	        this.payload = source["payload"];
 	        this.evidence = source["evidence"];
+	        this.raw_request = source["raw_request"];
+	        this.raw_response = source["raw_response"];
 	        this.description = source["description"];
 	        this.remediation = source["remediation"];
 	        this.poc = source["poc"];

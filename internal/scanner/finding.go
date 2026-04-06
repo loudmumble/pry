@@ -37,9 +37,13 @@ type Finding struct {
 	CVSS         float64    `json:"cvss,omitempty"`
 	Confidence   Confidence `json:"confidence,omitempty"`
 	URL          string     `json:"url"`
+	Host         string     `json:"host,omitempty"`
+	Path         string     `json:"path,omitempty"`
 	Parameter    string     `json:"parameter,omitempty"`
 	Payload      string     `json:"payload,omitempty"`
 	Evidence     string     `json:"evidence,omitempty"`
+	RawRequest   string     `json:"raw_request,omitempty"`
+	RawResponse  string     `json:"raw_response,omitempty"`
 	Description  string     `json:"description"`
 	Remediation  string     `json:"remediation,omitempty"`
 	PoC          string     `json:"poc,omitempty"`

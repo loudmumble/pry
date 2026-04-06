@@ -15,6 +15,7 @@ import { useAiStore } from '../../store/aiStore'
 import { useInvestigationStore } from '../../store/investigationStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
+import { MonacoEditor } from '../Common/MonacoEditor'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu } from '../Common/ContextMenu'
@@ -738,7 +739,7 @@ function FindingsTree({ findings, selectedFinding, onSelect }: {
   )
 }
 
-function FindingDetail({ finding }: { finding: scanner.Finding }) {
+function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner.Finding; onDismiss?: (f: scanner.Finding) => void; onDismissType?: (checkName: string) => void }) {
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
 
@@ -831,6 +832,23 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
           <span className={clsx('font-medium', confidenceColor[confidence])}>
             {confidence}
           </span>
+        </div>
+        {/* Dismiss actions */}
+        <div className="flex items-center gap-2 mt-2 pt-2 border-t border-white/10">
+          <button
+            onClick={() => onDismiss?.(finding)}
+            className="px-2 py-1 text-[10px] rounded bg-burp-bg border border-burp-border text-burp-text-muted hover:text-red-400 hover:border-red-800 transition-colors"
+            title="Dismiss this specific finding"
+          >
+            Dismiss
+          </button>
+          <button
+            onClick={() => onDismissType?.(finding.check_name)}
+            className="px-2 py-1 text-[10px] rounded bg-burp-bg border border-burp-border text-burp-text-muted hover:text-red-400 hover:border-red-800 transition-colors"
+            title={`Dismiss all "${finding.check_name}" findings`}
+          >
+            Dismiss all {finding.check_name}
+          </button>
         </div>
       </div>
 
@@ -972,27 +990,44 @@ function FindingDetail({ finding }: { finding: scanner.Finding }) {
         </button>
       </div>
 
-      {/* Request / Response — always visible side-by-side framed panels */}
+      {/* Request / Response — full content with evidence highlighting */}
       <div className="border border-burp-border rounded overflow-hidden">
         <div className="px-3 py-1.5 bg-burp-sidebar text-xs font-semibold text-burp-text-bright border-b border-burp-border">
           Request / Response
         </div>
-        <div className="grid grid-cols-2 gap-0 min-h-[160px]">
+        <div className="grid grid-cols-2 gap-0" style={{ minHeight: '300px' }}>
           <div className="border-r border-burp-border flex flex-col">
             <div className="px-2 py-1 text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider bg-burp-bg border-b border-burp-border">
               Request
             </div>
-            <pre className="text-xs font-mono text-burp-text p-2 whitespace-pre-wrap break-all flex-1 overflow-auto max-h-64">
-              {rawRequest}
-            </pre>
+            <div className="flex-1 min-h-0">
+              <MonacoEditor
+                value={rawRequest}
+                language="http"
+                readOnly
+                height="300px"
+              />
+            </div>
           </div>
           <div className="flex flex-col">
-            <div className="px-2 py-1 text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider bg-burp-bg border-b border-burp-border">
-              Response
+            <div className="flex items-center justify-between px-2 py-1 bg-burp-bg border-b border-burp-border">
+              <span className="text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider">
+                Response {finding.evidence ? `— evidence: "${finding.evidence.slice(0, 60)}${finding.evidence.length > 60 ? '...' : ''}"` : ''}
+              </span>
+              {finding.evidence && (
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-900/30 text-yellow-400 border border-yellow-800/40">
+                  Use Ctrl+F to find evidence in response
+                </span>
+              )}
             </div>
-            <pre className="text-xs font-mono text-burp-text p-2 whitespace-pre-wrap break-all flex-1 overflow-auto max-h-64">
-              {finding.evidence || 'No response data captured for this finding.'}
-            </pre>
+            <div className="flex-1 min-h-0">
+              <MonacoEditor
+                value={finding.raw_response || finding.evidence || 'No response data captured. Use Ctrl+F in proxy history to locate this finding.'}
+                language="http"
+                readOnly
+                height="300px"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -1055,6 +1090,11 @@ export function ScannerTool() {
     severityFilter,
     setSeverityFilter,
     scanning,
+    dismissedIds,
+    dismissedCheckTypes,
+    dismissFinding,
+    dismissCheckType,
+    restoreDismissed,
     profiles,
     selectedProfile,
     setSelectedProfile,
@@ -1106,12 +1146,18 @@ export function ScannerTool() {
     return () => clearInterval(timer)
   }, [scanQueue])
 
-  const filteredFindings = useMemo(() =>
-    severityFilter === 'all'
-      ? findings
-      : findings.filter((f) => f.severity.toLowerCase() === severityFilter),
-    [findings, severityFilter]
-  )
+  const filteredFindings = useMemo(() => {
+    return findings.filter((f) => {
+      // Severity filter
+      if (severityFilter !== 'all' && f.severity.toLowerCase() !== severityFilter) return false
+      // Dismissed individual findings
+      const id = `${f.check_name}:${f.url}:${f.parameter || ''}:${f.payload || ''}`
+      if (dismissedIds.has(id)) return false
+      // Dismissed check types
+      if (dismissedCheckTypes.has(f.check_name)) return false
+      return true
+    })
+  }, [findings, severityFilter, dismissedIds, dismissedCheckTypes])
 
   const countBySeverity = useCallback(
     (sev: string) => findings.filter((f) => f.severity.toLowerCase() === sev).length,
@@ -1265,10 +1311,15 @@ export function ScannerTool() {
         <div className="flex items-center gap-2 text-[10px] text-burp-text-muted">
           <span>Active Scans: <span className="text-burp-text font-mono">{activeScanCount}</span></span>
           <span className="text-burp-border">│</span>
-          <span>Findings: <span className="text-burp-text font-mono">{findings.length}</span></span>
-          {findings.length > 0 && (
-            <button onClick={clearFindings} className="text-red-400 hover:text-red-300 text-[10px]">Clear</button>
-          )}
+          <span>Findings: <span className="text-burp-text font-mono">{filteredFindings.length}</span>{(dismissedIds.size > 0 || dismissedCheckTypes.size > 0) ? <span className="text-burp-text-muted"> ({findings.length - filteredFindings.length} dismissed)</span> : ''}</span>
+          <div className="flex items-center gap-2">
+            {(dismissedIds.size > 0 || dismissedCheckTypes.size > 0) && (
+              <button onClick={restoreDismissed} className="text-yellow-400 hover:text-yellow-300 text-[10px]">Restore dismissed</button>
+            )}
+            {findings.length > 0 && (
+              <button onClick={clearFindings} className="text-red-400 hover:text-red-300 text-[10px]">Clear</button>
+            )}
+          </div>
         </div>
 
         {/* Severity filter chips */}
@@ -1315,7 +1366,7 @@ export function ScannerTool() {
 
           <div className="h-full flex flex-col">
             {selectedFinding ? (
-              <FindingDetail finding={selectedFinding} />
+              <FindingDetail finding={selectedFinding} onDismiss={dismissFinding} onDismissType={dismissCheckType} />
             ) : (
               <div className="flex flex-col items-center justify-center h-full text-burp-text-muted text-xs gap-2">
                 <ScanSearch size={32} className="opacity-20" />
