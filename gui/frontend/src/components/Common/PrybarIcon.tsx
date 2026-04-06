@@ -18,6 +18,11 @@ export function PrybarIcon({ size = 18, className }: PrybarIconProps) {
           <stop offset="100%" stopColor="#ff7a42" />
         </linearGradient>
       </defs>
+      {/* < > angle brackets framing the prybar */}
+      <g opacity="0.55">
+        <text x="80" y="640" fontFamily="'Courier New', Courier, monospace" fontSize="380" fontWeight="bold" fill={`url(#${gradId})`} letterSpacing="-10">&lt;</text>
+        <text x="720" y="640" fontFamily="'Courier New', Courier, monospace" fontSize="380" fontWeight="bold" fill={`url(#${gradId})`} letterSpacing="-10">&gt;</text>
+      </g>
       {/* Main shaft */}
       <path d="M240 780 L600 340 L680 340 L320 780Z" fill={`url(#${gradId})`} />
       {/* Chisel/wedge end */}
