@@ -19,6 +19,7 @@ import {
   FileBarChart,
   Radio,
   Brain,
+  Trophy,
 } from 'lucide-react'
 import { PrybarIcon } from '../Common/PrybarIcon'
 import { useAlertStore } from '../../store/alertStore'
@@ -45,6 +46,7 @@ export type ToolId =
   | 'logger'
   | 'report'
   | 'ai'
+  | 'bounty'
   | 'dataflow'
   | 'settings'
 
@@ -73,6 +75,7 @@ const tools: Tool[] = [
   { id: 'logger', label: 'Logger', icon: <ScrollText size={18} /> },
   { id: 'report', label: 'Report', icon: <FileBarChart size={18} /> },
   { id: 'ai', label: 'AI', icon: <Brain size={18} /> },
+  { id: 'bounty', label: 'Bounty', icon: <Trophy size={18} /> },
   { id: 'dataflow', label: 'Data Flow', icon: <Radio size={18} /> },
   { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
 ]

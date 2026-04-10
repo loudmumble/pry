@@ -1,0 +1,218 @@
+import { create } from 'zustand'
+import { isWailsReady } from './wailsEnv'
+
+// ─── Types ───────────────────────────────────────────────────────────
+
+export interface BountyTarget {
+  id: string
+  name: string
+  type: string
+  urls: string[]
+  platform: string
+  program: string
+  notes: string
+}
+
+export interface BountyHuntStep {
+  phase: string
+  message: string
+  time: string
+}
+
+export interface BountyHuntSummary {
+  status: string
+  duration: string
+  crawled_urls: number
+  raw_findings: number
+  validated_findings: number
+  critiqued_findings: number
+  reports: number
+  submissions: number
+}
+
+export interface BountyValidationResult {
+  validated: boolean
+  validator_id: string
+  evidence: string
+  confidence: number
+  metadata?: Record<string, string>
+}
+
+export interface BountyPlatform {
+  name: string
+  enabled: boolean
+  has_key: boolean
+  is_default: boolean
+}
+
+// ─── Go App Interface ────────────────────────────────────────────────
+
+interface BountyGoApp {
+  GetBountyTargets?: () => Promise<BountyTarget[]>
+  AddBountyTarget?: (name: string, type: string, platform: string, program: string, notes: string, urls: string[]) => Promise<void>
+  DeleteBountyTarget?: (id: string) => Promise<void>
+  StartBountyHunt?: (targetID: string, critique: boolean, scanProfile: string) => Promise<void>
+  StopBountyHunt?: () => Promise<void>
+  GetBountyHuntStatus?: () => Promise<string>
+  GetBountyResult?: () => Promise<BountyHuntSummary | null>
+  ValidateFinding?: (findingJSON: string) => Promise<BountyValidationResult[]>
+  GetBountyPlatforms?: () => Promise<BountyPlatform[]>
+  GetBountyConfig?: () => Promise<Record<string, unknown>>
+  SetBountyConfig?: (cfg: Record<string, unknown>) => Promise<void>
+}
+
+function getApp(): BountyGoApp {
+  if (!isWailsReady()) return {}
+  const w = window as unknown as { go: { main: { App: unknown } } }
+  return w.go.main.App as BountyGoApp
+}
+
+type WailsRuntime = {
+  EventsOn: (event: string, callback: (...args: unknown[]) => void) => () => void
+}
+function getRuntime(): WailsRuntime | null {
+  if (typeof window === 'undefined' || !('runtime' in window)) return null
+  return (window as unknown as { runtime: WailsRuntime }).runtime
+}
+
+// ─── Store ───────────────────────────────────────────────────────────
+
+export type BountyTab = 'targets' | 'hunt' | 'validation' | 'platforms'
+
+interface BountyStore {
+  // UI state
+  activeTab: BountyTab
+  setActiveTab: (tab: BountyTab) => void
+
+  // Targets
+  targets: BountyTarget[]
+  selectedTarget: BountyTarget | null
+  loadTargets: () => Promise<void>
+  addTarget: (name: string, type: string, platform: string, program: string, notes: string, urls: string[]) => Promise<void>
+  deleteTarget: (id: string) => Promise<void>
+  selectTarget: (t: BountyTarget | null) => void
+
+  // Hunt
+  huntRunning: boolean
+  huntSteps: BountyHuntStep[]
+  huntSummary: BountyHuntSummary | null
+  startHunt: (targetID: string, critique: boolean, scanProfile: string) => Promise<void>
+  stopHunt: () => void
+  clearHunt: () => void
+
+  // Validation
+  validationResults: BountyValidationResult[]
+  validateFinding: (findingJSON: string) => Promise<void>
+
+  // Platforms
+  platforms: BountyPlatform[]
+  loadPlatforms: () => Promise<void>
+
+  // Event subscription
+  subscribe: () => () => void
+}
+
+export const useBountyStore = create<BountyStore>((set, get) => ({
+  activeTab: 'targets',
+  setActiveTab: (tab) => set({ activeTab: tab }),
+
+  // ─── Targets ─────────────────────────────────────────────────────
+  targets: [],
+  selectedTarget: null,
+
+  loadTargets: async () => {
+    const app = getApp()
+    if (!app.GetBountyTargets) return
+    try {
+      const targets = await app.GetBountyTargets()
+      set({ targets: targets || [] })
+    } catch { /* ignore */ }
+  },
+
+  addTarget: async (name, type, platform, program, notes, urls) => {
+    const app = getApp()
+    if (!app.AddBountyTarget) return
+    await app.AddBountyTarget(name, type, platform, program, notes, urls)
+    await get().loadTargets()
+  },
+
+  deleteTarget: async (id) => {
+    const app = getApp()
+    if (!app.DeleteBountyTarget) return
+    await app.DeleteBountyTarget(id)
+    set((s) => ({
+      targets: s.targets.filter((t) => t.id !== id),
+      selectedTarget: s.selectedTarget?.id === id ? null : s.selectedTarget,
+    }))
+  },
+
+  selectTarget: (t) => set({ selectedTarget: t }),
+
+  // ─── Hunt ────────────────────────────────────────────────────────
+  huntRunning: false,
+  huntSteps: [],
+  huntSummary: null,
+
+  startHunt: async (targetID, critique, scanProfile) => {
+    const app = getApp()
+    if (!app.StartBountyHunt) return
+    set({ huntRunning: true, huntSteps: [], huntSummary: null, activeTab: 'hunt' })
+    try {
+      await app.StartBountyHunt(targetID, critique, scanProfile)
+    } catch (err) {
+      set({ huntRunning: false })
+    }
+  },
+
+  stopHunt: () => {
+    const app = getApp()
+    app.StopBountyHunt?.()
+    set({ huntRunning: false })
+  },
+
+  clearHunt: () => set({ huntSteps: [], huntSummary: null }),
+
+  // ─── Validation ──────────────────────────────────────────────────
+  validationResults: [],
+
+  validateFinding: async (findingJSON) => {
+    const app = getApp()
+    if (!app.ValidateFinding) return
+    try {
+      const results = await app.ValidateFinding(findingJSON)
+      set({ validationResults: results || [] })
+    } catch { /* ignore */ }
+  },
+
+  // ─── Platforms ───────────────────────────────────────────────────
+  platforms: [],
+
+  loadPlatforms: async () => {
+    const app = getApp()
+    if (!app.GetBountyPlatforms) return
+    try {
+      const platforms = await app.GetBountyPlatforms()
+      set({ platforms: platforms || [] })
+    } catch { /* ignore */ }
+  },
+
+  // ─── Event subscription ──────────────────────────────────────────
+  subscribe: () => {
+    const rt = getRuntime()
+    if (!rt) return () => {}
+    const unsubs: (() => void)[] = []
+
+    unsubs.push(rt.EventsOn('bounty:step', (data: unknown) => {
+      const step = data as BountyHuntStep | null
+      if (!step) return
+      set((s) => ({ huntSteps: [...s.huntSteps, step] }))
+    }))
+
+    unsubs.push(rt.EventsOn('bounty:done', (data: unknown) => {
+      const summary = data as BountyHuntSummary | null
+      set({ huntRunning: false, huntSummary: summary })
+    }))
+
+    return () => unsubs.forEach((fn) => fn())
+  },
+}))

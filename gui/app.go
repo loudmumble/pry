@@ -32,10 +32,14 @@ import (
 	"github.com/loudmumble/pry/pkg/report"
 	"github.com/loudmumble/pry/pkg/scanner"
 	"github.com/loudmumble/pry/pkg/mcp"
+	"github.com/loudmumble/pry/pkg/bounty"
+	"github.com/loudmumble/pry/pkg/bountyagent"
+	"github.com/loudmumble/pry/pkg/targets"
 	"github.com/loudmumble/pry/pkg/toolbridge"
 	"github.com/loudmumble/pry/pkg/sequencer"
 	"github.com/loudmumble/pry/pkg/toolchain"
 	"github.com/loudmumble/pry/pkg/tracker"
+	"github.com/loudmumble/pry/pkg/validator"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"pry-gui/internal/bcheck"
@@ -242,6 +246,12 @@ type App struct {
 	// Toolchain integrations (Burrow, Jedi-Mindtricks, Secret-Handshake)
 	toolchainMu     sync.RWMutex
 	toolchainConfig toolchain.ToolchainConfig
+
+	// Bug bounty platform
+	bountyTargets *targets.TargetStore
+	bountyAgent   *bountyagent.BountyAgent
+	bountyMu      sync.Mutex
+	bountyResult  *bountyagent.HuntResult
 }
 
 // NewApp creates a new App application struct.
@@ -2465,6 +2475,294 @@ func (a *App) SetExtensionConfig(extID, key, value string) error {
 		return fmt.Errorf("extension config storage not initialized")
 	}
 	return api.SetStorage(extID, key, value)
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// Bug Bounty Platform — Wails bindings
+// ═══════════════════════════════════════════════════════════════════════
+
+// BountyTarget is the frontend-facing target type.
+type BountyTarget struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	URLs     []string `json:"urls"`
+	Platform string   `json:"platform"`
+	Program  string   `json:"program"`
+	Notes    string   `json:"notes"`
+}
+
+// BountyHuntStep is a single step emitted during a hunt.
+type BountyHuntStep struct {
+	Phase   string `json:"phase"`
+	Message string `json:"message"`
+	Time    string `json:"time"`
+}
+
+// BountyHuntSummary is the result summary returned after a hunt.
+type BountyHuntSummary struct {
+	Status            string `json:"status"`
+	Duration          string `json:"duration"`
+	CrawledURLs       int    `json:"crawled_urls"`
+	RawFindings       int    `json:"raw_findings"`
+	ValidatedFindings int    `json:"validated_findings"`
+	CritiquedFindings int    `json:"critiqued_findings"`
+	Reports           int    `json:"reports"`
+	Submissions       int    `json:"submissions"`
+}
+
+// BountyValidationResult is a frontend-facing validation result.
+type BountyValidationResult struct {
+	Validated   bool              `json:"validated"`
+	ValidatorID string            `json:"validator_id"`
+	Evidence    string            `json:"evidence"`
+	Confidence  float64           `json:"confidence"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+}
+
+func (a *App) ensureBountyTargets() *targets.TargetStore {
+	a.bountyMu.Lock()
+	defer a.bountyMu.Unlock()
+	if a.bountyTargets != nil {
+		return a.bountyTargets
+	}
+	home, _ := os.UserHomeDir()
+	store, err := targets.OpenStore(filepath.Join(home, ".pry", "targets.db"))
+	if err != nil {
+		return nil
+	}
+	a.bountyTargets = store
+	return store
+}
+
+// GetBountyTargets returns all configured bounty targets.
+func (a *App) GetBountyTargets() []BountyTarget {
+	store := a.ensureBountyTargets()
+	if store == nil {
+		return nil
+	}
+	tgts, err := store.List()
+	if err != nil {
+		return nil
+	}
+	result := make([]BountyTarget, len(tgts))
+	for i, t := range tgts {
+		result[i] = BountyTarget{
+			ID:       t.ID,
+			Name:     t.Name,
+			Type:     string(t.Type),
+			URLs:     t.URLs,
+			Platform: t.Platform.Platform,
+			Program:  t.Platform.ProgramID,
+			Notes:    t.Notes,
+		}
+	}
+	return result
+}
+
+// AddBountyTarget adds a new bounty target.
+func (a *App) AddBountyTarget(name, targetType, platform, program, notes string, urls []string) error {
+	store := a.ensureBountyTargets()
+	if store == nil {
+		return fmt.Errorf("target store not available")
+	}
+	t := targets.Target{
+		Name:  name,
+		Type:  targets.TargetType(targetType),
+		URLs:  urls,
+		Notes: notes,
+		Platform: targets.PlatformInfo{
+			Platform:  platform,
+			ProgramID: program,
+		},
+	}
+	return store.Add(t)
+}
+
+// DeleteBountyTarget removes a target.
+func (a *App) DeleteBountyTarget(id string) error {
+	store := a.ensureBountyTargets()
+	if store == nil {
+		return fmt.Errorf("target store not available")
+	}
+	return store.Delete(id)
+}
+
+// StartBountyHunt starts an autonomous bounty hunt against a target.
+// Hunt progress is streamed via "bounty:step" events. Completion via "bounty:done".
+func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string) error {
+	store := a.ensureBountyTargets()
+	if store == nil {
+		return fmt.Errorf("target store not available")
+	}
+	target, err := store.Get(targetID)
+	if err != nil {
+		return fmt.Errorf("target not found: %w", err)
+	}
+
+	// Build validator registry
+	a.collaboratorMu.Lock()
+	oob := a.collaborator
+	a.collaboratorMu.Unlock()
+
+	var opts []validator.RegistryOption
+	if oob != nil && oob.Registered() {
+		opts = append(opts, validator.WithInteractsh(oob))
+	}
+	vals := validator.NewRegistry(opts...)
+
+	// Build scanner
+	scan := scanner.New(5, 10*time.Second)
+	if oob != nil {
+		scan.OOBClient = oob
+	}
+
+	// Build platform registry
+	bountyCfg := bounty.LoadConfig()
+	platforms := bounty.NewRegistry(bountyCfg)
+
+	// Agent config
+	cfg := bountyagent.DefaultConfig()
+	cfg.CritiqueEnabled = critique
+	if scanProfile != "" {
+		cfg.ScanProfile = scanProfile
+	}
+
+	agent := bountyagent.New(a.aiRegistry, scan, vals, platforms, store, oob, cfg)
+
+	a.bountyMu.Lock()
+	a.bountyAgent = agent
+	a.bountyMu.Unlock()
+
+	// Run in background goroutine, stream steps via events
+	go func() {
+		result, huntErr := agent.Hunt(context.Background(), *target, func(step bountyagent.HuntStep) {
+			runtime.EventsEmit(a.ctx, "bounty:step", BountyHuntStep{
+				Phase:   string(step.Phase),
+				Message: step.Message,
+				Time:    step.Timestamp.Format("15:04:05"),
+			})
+		})
+
+		a.bountyMu.Lock()
+		a.bountyResult = result
+		a.bountyAgent = nil
+		a.bountyMu.Unlock()
+
+		summary := BountyHuntSummary{Status: "error"}
+		if result != nil {
+			summary = BountyHuntSummary{
+				Status:            string(result.Status),
+				Duration:          result.Duration.Round(time.Second).String(),
+				CrawledURLs:       len(result.CrawledURLs),
+				RawFindings:       len(result.RawFindings),
+				ValidatedFindings: len(result.ValidatedFindings),
+				CritiquedFindings: len(result.CritiquedFindings),
+				Reports:           len(result.Reports),
+				Submissions:       len(result.Submissions),
+			}
+		}
+		if huntErr != nil {
+			summary.Status = "error"
+		}
+		runtime.EventsEmit(a.ctx, "bounty:done", summary)
+	}()
+
+	return nil
+}
+
+// StopBountyHunt cancels a running bounty hunt.
+func (a *App) StopBountyHunt() {
+	a.bountyMu.Lock()
+	defer a.bountyMu.Unlock()
+	if a.bountyAgent != nil {
+		a.bountyAgent.Stop()
+	}
+}
+
+// GetBountyHuntStatus returns whether a hunt is running.
+func (a *App) GetBountyHuntStatus() string {
+	a.bountyMu.Lock()
+	defer a.bountyMu.Unlock()
+	if a.bountyAgent != nil {
+		return string(a.bountyAgent.Status())
+	}
+	return "idle"
+}
+
+// GetBountyResult returns the last hunt result summary.
+func (a *App) GetBountyResult() *BountyHuntSummary {
+	a.bountyMu.Lock()
+	defer a.bountyMu.Unlock()
+	if a.bountyResult == nil {
+		return nil
+	}
+	return &BountyHuntSummary{
+		Status:            string(a.bountyResult.Status),
+		Duration:          a.bountyResult.Duration.Round(time.Second).String(),
+		CrawledURLs:       len(a.bountyResult.CrawledURLs),
+		RawFindings:       len(a.bountyResult.RawFindings),
+		ValidatedFindings: len(a.bountyResult.ValidatedFindings),
+		CritiquedFindings: len(a.bountyResult.CritiquedFindings),
+		Reports:           len(a.bountyResult.Reports),
+		Submissions:       len(a.bountyResult.Submissions),
+	}
+}
+
+// ValidateFinding runs deterministic validators against a finding.
+func (a *App) ValidateFinding(findingJSON string) []BountyValidationResult {
+	var finding scanner.Finding
+	if err := json.Unmarshal([]byte(findingJSON), &finding); err != nil {
+		return nil
+	}
+
+	a.collaboratorMu.Lock()
+	oob := a.collaborator
+	a.collaboratorMu.Unlock()
+
+	var opts []validator.RegistryOption
+	if oob != nil && oob.Registered() {
+		opts = append(opts, validator.WithInteractsh(oob))
+	}
+	vals := validator.NewRegistry(opts...)
+
+	results := vals.ValidateAll(context.Background(), finding)
+	out := make([]BountyValidationResult, len(results))
+	for i, r := range results {
+		out[i] = BountyValidationResult{
+			Validated:   r.Validated,
+			ValidatorID: string(r.ValidatorID),
+			Evidence:    r.Evidence,
+			Confidence:  r.Confidence,
+			Metadata:    r.Metadata,
+		}
+	}
+	return out
+}
+
+// GetBountyConfig returns the current bounty platform configuration.
+func (a *App) GetBountyConfig() bounty.Config {
+	return bounty.LoadConfig()
+}
+
+// SetBountyConfig saves bounty platform configuration.
+func (a *App) SetBountyConfig(cfg bounty.Config) error {
+	return bounty.SaveConfig(cfg)
+}
+
+// GetBountyPlatforms returns configured platform names and their status.
+func (a *App) GetBountyPlatforms() []map[string]interface{} {
+	cfg := bounty.LoadConfig()
+	var platforms []map[string]interface{}
+	for name, pc := range cfg.Platforms {
+		platforms = append(platforms, map[string]interface{}{
+			"name":      name,
+			"enabled":   pc.Enabled,
+			"has_key":   pc.APIKey != "",
+			"is_default": name == cfg.DefaultPlatform,
+		})
+	}
+	return platforms
 }
 
 // GetMarketplace returns all available extensions (built-in catalog).

@@ -28,6 +28,7 @@ import { MacroTool } from '../Macro/MacroTool'
 import { TrackerTool } from '../Tracker/TrackerTool'
 import { ReportTool } from '../Report/ReportTool'
 import { AiTool } from '../AI/AiTool'
+import { BountyTool } from '../Bounty/BountyTool'
 import { AlertsPanel } from '../Dashboard/AlertsPanel'
 import { DataFlowPanel } from '../Dashboard/DataFlowPanel'
 
@@ -52,6 +53,7 @@ const toolNames: Record<ToolId, string> = {
   logger: 'Logger',
   report: 'Report',
   ai: 'AI',
+  bounty: 'Bounty Hunt',
   dataflow: 'Data Flow',
   settings: 'Settings',
 }
@@ -133,6 +135,7 @@ export function AppShell() {
       case 'project': component = <Dashboard onNavigate={(t: string) => handleSetActiveTool(t as ToolId)} />; break
       case 'report': component = <ReportTool />; break
       case 'ai': component = <AiTool />; break
+      case 'bounty': component = <BountyTool />; break
       case 'dataflow': component = <DataFlowPanel />; break
       case 'settings': component = <SettingsTool />; break
       default: component = <Dashboard onNavigate={(t: string) => handleSetActiveTool(t as ToolId)} />; break
