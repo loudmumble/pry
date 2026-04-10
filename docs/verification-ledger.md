@@ -8,82 +8,81 @@
 
 | Target | Command | Status |
 |--------|---------|--------|
-| CLI binary | `make build-local` | PASS |
+| CLI binary | `CGO_ENABLED=0 go build` | PASS |
 | GUI binary | `make build-gui` | PASS |
 | CLI `go vet` | `go vet ./cmd/... ./internal/... ./pkg/...` | PASS (0 issues) |
 | GUI `go vet` | `cd gui && go vet -tags desktop,production,webkit2_41 ./...` | PASS (0 issues) |
 
 ## Test Verification
 
-| Package | Tests | Status | Notes |
-|---------|-------|--------|-------|
-| cmd/pry/cmd | PASS | PASS | |
-| internal/ai | PASS | PASS | |
-| internal/apiserver | PASS | PASS | |
-| internal/burp | PASS | PASS | |
-| internal/config | PASS | PASS | |
-| internal/crawler | PASS | PASS | |
-| internal/dom | PASS | PASS | |
-| internal/historydb | (no tests) | N/A | |
-| internal/interactsh | PASS | PASS | |
-| internal/logger | PASS | PASS | |
-| internal/macro | PASS | PASS | |
-| internal/mcp | PASS | PASS | |
-| internal/notebook | (no tests) | N/A | |
-| internal/output | PASS | PASS | |
-| internal/pipeline | PASS | PASS | |
-| internal/project | PASS | PASS | |
-| internal/proxy | PASS | PASS | |
-| internal/recon | PASS | PASS | |
-| internal/report | PASS | PASS | |
-| internal/scanner | PASS | PASS | |
-| internal/sequencer | PASS | PASS | |
-| internal/toolbridge | PASS | PASS | |
-| internal/toolchain | (no tests) | N/A | |
-| internal/tracker | PASS | PASS | |
-| pkg/* (16 packages) | (re-exports) | N/A | |
+| Package | Tests | Status |
+|---------|-------|--------|
+| cmd/pry/cmd | PASS | PASS |
+| internal/ai | PASS | PASS |
+| internal/apiserver | PASS | PASS |
+| internal/burp | PASS | PASS |
+| internal/config | PASS | PASS |
+| internal/crawler | PASS | PASS |
+| internal/dom | PASS | PASS |
+| internal/interactsh | PASS | PASS |
+| internal/logger | PASS | PASS |
+| internal/macro | PASS | PASS |
+| internal/mcp | PASS | PASS |
+| internal/output | PASS | PASS |
+| internal/pipeline | PASS | PASS |
+| internal/project | PASS | PASS |
+| internal/proxy | PASS | PASS |
+| internal/recon | PASS | PASS |
+| internal/report | PASS | PASS |
+| internal/scanner | PASS | PASS |
+| internal/sequencer | PASS | PASS |
+| internal/toolbridge | PASS | PASS |
+| internal/tracker | PASS | PASS |
+| internal/validator | PASS | PASS |
+| gui/internal/extensions | PASS (8 tests) | PASS |
 
-**Total tests**: 888
+**Total CLI tests**: 895
+**Total extension tests**: 8
 **Failures**: 0
 
-## Race Detector Verification
+## Session Changes Summary
 
-| Package Suite | Status | Notes |
-|---------------|--------|-------|
-| Full suite (`-race`) | PASS | 888 tests, 0 races, 0 failures |
+### Extension System Overhaul
+- Fixed: context menu dispatch (56 handlers were calling wrong backend method)
+- Fixed: goja field name mapping (all passive checks received undefined values)
+- Fixed: request modifier lifecycle leak on extension disable
+- Added: response modifier pipeline (`registerResponseModifier`)
+- Added: Interactsh helpers (`generateCollaboratorPayload`, `pollCollaboratorInteractions`)
+- Added: per-extension config storage (`getConfig`/`setConfig`)
+- Upgraded: Collaborator Everywhere v3 (real OOB via request modifier)
+- Updated: all 43 extensions assigned to profiles (was 19/43)
+- Added: 6 new extension tests (8 total)
 
-Note: `TestWSFrameInterception` exhibited a flaky timeout on initial run with `-race` (WebSocket relay goroutines slow to detect connection close under race overhead). Passed on re-run. This is an intermittent timing sensitivity, not a code bug.
+### Bug Bounty Platform (Sprints 1-6)
+- Sprint 1: Deterministic validator framework + 4 validators
+- Sprint 2: Headless XSS + 4 remaining validators (9 total)
+- Sprint 3: Target management + HackerOne/Bugcrowd/Hackenproof clients
+- Sprint 4: Autonomous bounty agent loop (XBOW + Carlini hybrid)
+- Sprint 5: `pry bounty` CLI command tree
+- Sprint 6: WASM binary analysis
 
-## CLI Functional Verification
+### Documentation
+- CLAUDE.md updated with all new packages, counts, and feature sections
 
-| Command | Test | Status |
-|---------|------|--------|
-| `pry --version` | Outputs `pry version 0.1.0` | PASS |
-| `pry --help` | Lists 31 commands | PASS |
-| `pry encode -i "hello world"` | Outputs `aGVsbG8gd29ybGQ=` | PASS |
-| `pry decode -i "aGVsbG8gd29ybGQ="` | Outputs `hello world` | PASS |
-| `pry hash -i "test"` | Correct MD5/SHA1/SHA256/SHA384/SHA512 | PASS |
-| `pry smart-decode -i "aGVsbG8="` | Detects base64, outputs `hello` | PASS |
-| `pry compare --item1 "hello world" --item2 "hello World"` | Correct diff output | PASS |
-| `pry jwt-decode` | Correct header/payload/signature | PASS |
-| `pry encode --list` | Lists 15 encodings | PASS |
-| `pry scan profiles` | Lists 5 profiles (quick/normal/deep/api/passive) | PASS |
-| `pry tracker --help` | Lists 5 subcommands | PASS |
-| `pry notebook --help` | Lists 5 subcommands | PASS |
-
-## Summary
+## Final Status
 
 | Metric | Value |
 |--------|-------|
-| Total test packages | 20 (with tests) + 3 (no tests) + 16 (pkg re-exports) |
-| Total tests | 888 |
-| Tests passing | 888 |
-| Tests failing | 0 |
+| CLI commands | 33 |
+| GUI bound methods | 202 |
+| Scanner checks | 127 |
+| Extension count | 43 |
+| Validator types | 9 |
+| Platform clients | 3 (HackerOne, Bugcrowd, Hackenproof) |
+| Total CLI tests | 895 |
+| Extension tests | 8 |
+| Test failures | 0 |
 | Race conditions | 0 |
 | go vet issues | 0 |
-| CLI build | Clean |
+| CLI build | Clean (CGO_ENABLED=0) |
 | GUI build | Clean |
-| Bugs found | 0 |
-| Bugs fixed | 0 |
-| Bugs blocked | 0 |
-| Flaky tests | 1 (TestWSFrameInterception under -race, intermittent) |

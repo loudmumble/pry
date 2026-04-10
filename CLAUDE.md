@@ -21,7 +21,7 @@ Web testing proxy with intercept, repeat, and analysis — CLI + GUI desktop app
 - **CLI Module**: `github.com/loudmumble/pry`
 - **GUI Module**: `pry-gui` (separate module in `gui/`, Wails v2 desktop app)
 - **Go Workspace**: `go.work` links both modules (`use . ./gui`)
-- **CLI**: Cobra command framework (32 commands)
+- **CLI**: Cobra command framework (33 commands)
 - **GUI**: Wails v2 + React/TypeScript (Burp Suite Pro-equivalent desktop app)
 
 ## Project Structure
@@ -31,7 +31,7 @@ pry/
   main.go                       # CLI entry point
   go.mod / go.work              # Module + workspace config
   Makefile                      # Build targets (see below)
-  cmd/pry/cmd/                  # Cobra commands (32 total: proxy, repeat, encode, scan, crawl, macro, tracker, report, ci, recon, serve, notebook, etc.)
+  cmd/pry/cmd/                  # Cobra commands (33 total: proxy, repeat, encode, scan, crawl, macro, tracker, report, ci, recon, serve, notebook, bounty, etc.)
   internal/proxy/               # Proxy engine, repeater, intruder, encoder, comparer, HTTP/2 MITM, WebSocket editing
     ws_intruder.go              # WebSocket message fuzzing
     sse.go                      # SSE interception and parsing
@@ -74,6 +74,29 @@ pry/
   internal/output/              # CLI output formatting
     table.go                    # Shared table formatter
   internal/toolchain/           # External tool detection and management
+  internal/validator/           # Deterministic finding validators (XBOW-style zero-FP proof)
+    sqli_timing.go              # SQL injection timing oracle (MySQL/PG/MSSQL/Oracle/SQLite)
+    xss_headless.go             # Headless browser XSS confirmation via go-rod
+    ssrf_callback.go            # SSRF via Interactsh OOB callbacks
+    rce_canary.go               # RCE via DNS callback (Interactsh)
+    lfi_canary.go               # LFI via canary file or known-content markers
+    authz_canary.go             # Authorization bypass via cross-user comparison
+    idor_canary.go              # IDOR via numeric ID manipulation
+    cache_poison.go             # Cache poisoning via clean-session verification
+    open_redirect.go            # Redirect chain follower
+  internal/targets/             # Bug bounty target management (SQLite-backed)
+    docker.go                   # Docker container lifecycle, canary planting, exec
+  internal/bounty/              # Bug bounty platform integration
+    hackerone.go                # HackerOne API v1 client
+    bugcrowd.go                 # Bugcrowd REST API client
+    hackenproof.go              # Hackenproof API client
+    config.go                   # ~/.pry/bounty.json + PRY_* env var loading
+    registry.go                 # Platform registry (load from config)
+  internal/bountyagent/         # Autonomous bounty hunting agent (XBOW + Carlini hybrid)
+    bountyagent.go              # 8-step hunt loop: recon->hypothesis->explore->scan->validate->critique->report->submit
+    critique.go                 # Carlini-style independent reproduction on clean session
+    phantom.go                  # Phantom static analysis bridge (subprocess)
+  internal/wasm/                # WebAssembly binary analysis
   pkg/proxy/                    # Public re-export of internal/proxy (for GUI)
   pkg/scanner/                  # Public re-export of internal/scanner (for GUI)
   pkg/toolbridge/               # Public re-export of internal/toolbridge (for GUI)
@@ -89,8 +112,12 @@ pry/
   pkg/interactsh/               # Public re-export of internal/interactsh (for GUI)
   pkg/mcp/                      # Public re-export of internal/mcp (for GUI)
   pkg/toolchain/                # Public re-export of internal/toolchain (for GUI)
+  pkg/validator/                # Public re-export of internal/validator (for GUI)
+  pkg/targets/                  # Public re-export of internal/targets (for GUI)
+  pkg/bounty/                   # Public re-export of internal/bounty (for GUI)
+  pkg/bountyagent/              # Public re-export of internal/bountyagent (for GUI)
   gui/                          # Wails v2 desktop app (separate Go module: pry-gui)
-    main.go / app.go            # Wails entry + 200 bound backend methods
+    main.go / app.go            # Wails entry + 202 bound backend methods
     go.mod                      # module: pry-gui
     frontend/src/               # React 18 + TypeScript components
     frontend/dist/              # Built frontend (embedded into binary via go:embed)
@@ -144,7 +171,7 @@ make clean
 
 ## GUI Details
 
-- 200 Go methods bound to frontend via Wails (`gui/app.go`)
+- 202 Go methods bound to frontend via Wails (`gui/app.go`)
 - Wails events: `proxy:request`, `proxy:status`, `intercept:queued`, `intercept:cleared`, `intercept:response:queued`, `intercept:response:cleared`, `scanner:finding`, `scanner:complete`, `intruder:result:{id}`, `extension:output`, `repeater:complete`, `tools:complete`, `crawler:complete`, `crawler:page`, `engagement:complete`, `logger:entry`, `sequencer:capture:token`, `sequencer:capture:done`, `turbo:result`, `turbo:done`, `ai:chunk`, `ai:investigate:step`
 - GUI imports all `pkg/*` re-exports (`proxy`, `scanner`, `toolbridge`, `sequencer`, `logger`, `project`, `crawler`, `macro`, `tracker`, `report`, `ai`, `dom`, `interactsh`, `mcp`, `toolchain`) -- NOT `internal/` directly (Go internal pkg rule)
 - `gui/frontend/wailsjs/` is AUTO-GENERATED by Wails -- manual additions (e.g. GetAutoFuzzEnabled, SetAutoFuzzEnabled) must match Go method signatures in `gui/app.go`
@@ -180,6 +207,7 @@ Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb),
 - SSE (Server-Sent Events) detection and event parsing (`sse.go`)
 - gRPC/protobuf raw wire format decoding without .proto files (`grpc.go`)
 - Extension request modifier pipeline (extensions can modify requests in-flight via `registerRequestModifier()`)
+- Extension response modifier pipeline (extensions can modify responses via `registerResponseModifier()`)
 - Graceful shutdown with 30s connection drain
 
 ## Scanner Features
@@ -283,10 +311,16 @@ Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb),
 
 ## Extensions
 
-- goja JS runtime with 43 default embedded extensions + 7 preset profiles
+- goja JS runtime with 43 default embedded extensions + 7 preset profiles (all 43 in profiles)
+- `TagFieldNameMapper("json")` on goja VM — Go struct fields accessible as lowercase `req.url`, `resp.status`, etc.
 - All 43 extensions have real active testing via `registerContextMenuHandler` + `makeHttpRequest()`
-- API helpers: `makeHttpRequest()`, `registerRequestModifier()`, `getProxyHistory()`, `getScanIssues()`, `getSiteMap()`, `createIssue()`, `reportFinding()`, `getResponseBody()`
-- Extension capabilities flags: HasPassiveScanner, HasActiveScanner, HasContextMenuItems, HasRequestModifier
+- Context menu actions dispatch to `RunExtensionContextAction` (not `RunSingleExtensionOnURL`)
+- Request modifiers tracked per-extension ID, filtered by enabled state on every request
+- Response modifiers: `registerResponseModifier()` for modifying responses in proxy pipeline
+- API helpers: `makeHttpRequest()`, `registerRequestModifier()`, `registerResponseModifier()`, `getProxyHistory()`, `getScanIssues()`, `getSiteMap()`, `createIssue()`, `reportFinding()`, `getResponseBody()`, `generateCollaboratorPayload()`, `pollCollaboratorInteractions()`, `getConfig()`, `setConfig()`
+- Per-extension persistent config storage at `~/.pry/extension_config.json`
+- Extension capabilities flags: HasPassiveScanner, HasActiveScanner, HasContextMenuItems, HasRequestModifier, HasResponseModifier
+- Collaborator Everywhere v3: real Interactsh OOB payload injection via request modifier + interaction polling
 - BCheck YAML runner with operators: `or`, `not contains`, `<`, `>`, `<=`, `contains`
 
 ## REST API Server
@@ -318,13 +352,61 @@ Attack options: 4 attack types (Sniper, Battering Ram, Pitchfork, Cluster Bomb),
 - PlexTrac export via REST API
 - SysReptor integration (in GUI)
 
+## Autonomous Bug Bounty Platform
+
+XBOW-style deterministic validation + Carlini-style multi-agent critique for zero-false-positive autonomous bug bounty hunting.
+
+### Deterministic Validators (`internal/validator/`)
+- 9 validator types: SQLi timing oracle, XSS headless (go-rod), SSRF callback (Interactsh), RCE canary (DNS callback), LFI canary (file content), AuthZ canary (cross-user), IDOR canary (ID manipulation), cache poisoning (clean session), open redirect (chain follower)
+- `Validator` interface with `CanValidate(Finding)` + `Validate(ctx, Finding)`
+- `Registry` with `ValidateAll()` and `ValidateFirst()` dispatch
+- `ValidationResult` with Validated bool, Evidence, Confidence float64, RawProof, Metadata
+
+### Target Management (`internal/targets/`)
+- `Target` struct with scope, auth profiles, platform info, Docker support
+- `TargetStore` (SQLite-backed CRUD with list/filter/export/import)
+- `ScopeConfig` with regex-based `IsInScope()` enforcement
+- `DockerManager` for container lifecycle, canary planting, command exec
+- `AuthProfile` supporting bearer, cookie, basic, oauth2, api_key types
+
+### Bug Bounty Platforms (`internal/bounty/`)
+- `Platform` interface: ListPrograms, GetScope, SubmitReport, GetReport, ListReports, GetReputation
+- HackerOne API v1, Bugcrowd REST API, Hackenproof API clients
+- Config at `~/.pry/bounty.json` + `PRY_*` env var overrides
+- Registry pattern with auto-registration from config
+- Human review by default (`auto_submit: false`)
+
+### Autonomous Agent (`internal/bountyagent/`)
+- 8-step autonomous loop: Recon → Hypothesis → Explore → Scan → Validate → Critique → Report → Submit
+- `BountyAgent.Hunt(ctx, target, onStep)` with real-time step callbacks
+- Carlini-style critique: independent reproduction on clean HTTP session
+- Phantom bridge for static analysis via subprocess
+- Configurable: max steps, scan profile, critique provider/model, auto-submit
+
+### Bounty CLI Commands
+```bash
+pry bounty hunt <target-id> [--critique] [--auto-submit] [--profile deep] [--json]
+pry bounty target add <url> --name "..." --platform hackerone --program "..."
+pry bounty target list
+pry bounty validate '<finding-json>'
+pry bounty platforms list
+pry bounty config show
+pry bounty config set <key> <value>
+```
+
+### WASM Analysis (`internal/wasm/`)
+- WASM binary format parser (sections, imports, exports, memory)
+- String extraction and sensitive pattern detection (passwords, API keys, private keys)
+- Dangerous import detection (eval, fetch, DOM, crypto)
+- Unbounded memory analysis
+
 ## Status Bar
 
 Bottom status bar includes: proxy address, request count, Passive Scan toggle, Auto Fuzz toggle.
 
 ## Testing
 
-888 tests across 21 packages. All pass without external dependencies.
+895 tests across 22 packages. All pass without external dependencies.
 
 ## Hard Rules
 
