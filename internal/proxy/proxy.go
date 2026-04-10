@@ -96,6 +96,11 @@ type DomRulesHandler func(url string, body []byte) []byte
 // headers, body).  Return true if any modification was made.
 type RequestModHandler func(entry *RequestEntry) bool
 
+// ResponseModHandler is called after a response is received from the target
+// server but before it is forwarded to the client.  It may mutate the entry's
+// response headers and body in place.  Return true if any modification was made.
+type ResponseModHandler func(entry *RequestEntry) bool
+
 // Proxy is an HTTP/HTTPS intercepting proxy server.
 type Proxy struct {
 	mu               sync.RWMutex
@@ -144,8 +149,9 @@ type Proxy struct {
 	// Response modifications applied automatically to HTML responses.
 	responseMods ResponseModifications
 
-	domRulesHandler   DomRulesHandler
-	requestModHandler RequestModHandler // extension request modifiers (see api.go RequestModifierFunc)
+	domRulesHandler    DomRulesHandler
+	requestModHandler  RequestModHandler  // extension request modifiers (see api.go RequestModifierFunc)
+	responseModHandler ResponseModHandler // extension response modifiers
 
 	responseInterceptEnabled bool
 	responseInterceptHandler ResponseInterceptHandler
@@ -524,6 +530,28 @@ func (p *Proxy) SetRequestModHandler(h RequestModHandler) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requestModHandler = h
+}
+
+// SetResponseModHandler sets a callback invoked after every response is
+// received from the target but before it is forwarded to the client.
+// The handler may mutate ResponseBody and ResponseHeaders in place.
+func (p *Proxy) SetResponseModHandler(h ResponseModHandler) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.responseModHandler = h
+}
+
+// applyExtResponseMods calls the extension response modifier handler if set.
+func (p *Proxy) applyExtResponseMods(entry *RequestEntry) {
+	p.mu.RLock()
+	handler := p.responseModHandler
+	p.mu.RUnlock()
+	if handler == nil {
+		return
+	}
+	if handler(entry) {
+		entry.WasModified = true
+	}
 }
 
 func (p *Proxy) applyDomRules(entry *RequestEntry) {
@@ -1371,6 +1399,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 
 			p.stripHeaders(entry)
 			p.applyResponseMods(entry)
+		p.applyExtResponseMods(entry)
 			p.applyDomRules(entry)
 			p.applyResponseIntercept(entry)
 			annotateSSEEntry(entry)
@@ -1589,6 +1618,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 
 		p.stripHeaders(entry)
 		p.applyResponseMods(entry)
+		p.applyExtResponseMods(entry)
 		p.applyDomRules(entry)
 		p.applyResponseIntercept(entry)
 
@@ -1874,6 +1904,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 
 				p.stripHeaders(entry)
 				p.applyResponseMods(entry)
+		p.applyExtResponseMods(entry)
 				p.applyDomRules(entry)
 				p.applyResponseIntercept(entry)
 

@@ -14,13 +14,11 @@ func TestModifierLifecycle(t *testing.T) {
 
 	// Register modifiers for two fake extensions
 	called := map[string]int{}
-	api.RegisterRequestModifier("ext-a", func(data []byte) []byte {
+	api.RegisterRequestModifier("ext-a", func(entry *RequestModEntry) {
 		called["ext-a"]++
-		return data
 	})
-	api.RegisterRequestModifier("ext-b", func(data []byte) []byte {
+	api.RegisterRequestModifier("ext-b", func(entry *RequestModEntry) {
 		called["ext-b"]++
-		return data
 	})
 
 	// Both enabled — both should be returned
@@ -36,8 +34,9 @@ func TestModifierLifecycle(t *testing.T) {
 	if len(mods) != 1 {
 		t.Fatalf("expected 1 modifier after disabling ext-b, got %d", len(mods))
 	}
+	dummy := &RequestModEntry{Body: []byte("test")}
 	for _, fn := range mods {
-		fn(nil)
+		fn(dummy)
 	}
 	if called["ext-b"] != 0 {
 		t.Error("ext-b modifier should not have been called when disabled")
@@ -207,6 +206,73 @@ func TestCollaboratorPayloadHelper(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected output containing OOB payload, not found")
+	}
+}
+
+// TestExtensionConfigStorage verifies that the getConfig/setConfig helpers
+// work with the storage provider callbacks.
+func TestExtensionConfigStorage(t *testing.T) {
+	api := NewExtensionAPI()
+
+	// In-memory config store for testing
+	store := make(map[string]map[string]string)
+	api.GetStorage = func(extID, key string) string {
+		if m, ok := store[extID]; ok {
+			return m[key]
+		}
+		return ""
+	}
+	api.SetStorage = func(extID, key, value string) error {
+		if store[extID] == nil {
+			store[extID] = make(map[string]string)
+		}
+		store[extID][key] = value
+		return nil
+	}
+
+	src := []byte(`
+		registerExtenderCallbacks({ extensionName: "Config Test" });
+
+		// Set a value
+		helpers.setConfig("api_key", "secret123");
+
+		// Read it back
+		var val = helpers.getConfig("api_key");
+		if (val !== "secret123") {
+			throw new Error("expected 'secret123', got '" + val + "'");
+		}
+
+		// Read non-existent key
+		var missing = helpers.getConfig("nonexistent");
+		if (missing !== "") {
+			throw new Error("expected empty string for missing key, got '" + missing + "'");
+		}
+
+		callbacks.printOutput("Config storage works: " + val);
+	`)
+
+	ext, err := LoadExtensionFromSource("config_test.js", src, api)
+	if err != nil {
+		t.Fatalf("load config test extension: %v", err)
+	}
+	if ext.HasErrors {
+		t.Error("extension loaded with errors")
+	}
+
+	// Verify the store was populated
+	if store["config_test.js"] == nil || store["config_test.js"]["api_key"] != "secret123" {
+		t.Errorf("expected store[config_test.js][api_key] = 'secret123', got %v", store)
+	}
+
+	outputs := api.DrainOutputs()
+	found := false
+	for _, o := range outputs {
+		if strings.Contains(o.Message, "Config storage works: secret123") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected output confirming config storage, not found")
 	}
 }
 

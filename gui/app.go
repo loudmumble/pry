@@ -423,6 +423,47 @@ func (a *App) startup(ctx context.Context) {
 		})
 	}
 
+	// Per-extension persistent config backed by ~/.pry/extension_config.json
+	extConfigPath := filepath.Join(pryDir, "extension_config.json")
+	extConfigMu := &sync.Mutex{}
+	loadExtConfig := func() map[string]map[string]string {
+		data, err := os.ReadFile(extConfigPath)
+		if err != nil {
+			return make(map[string]map[string]string)
+		}
+		var cfg map[string]map[string]string
+		if json.Unmarshal(data, &cfg) != nil {
+			return make(map[string]map[string]string)
+		}
+		return cfg
+	}
+	saveExtConfig := func(cfg map[string]map[string]string) error {
+		data, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(extConfigPath, data, 0644)
+	}
+	extAPI.GetStorage = func(extID, key string) string {
+		extConfigMu.Lock()
+		defer extConfigMu.Unlock()
+		cfg := loadExtConfig()
+		if m, ok := cfg[extID]; ok {
+			return m[key]
+		}
+		return ""
+	}
+	extAPI.SetStorage = func(extID, key, value string) error {
+		extConfigMu.Lock()
+		defer extConfigMu.Unlock()
+		cfg := loadExtConfig()
+		if cfg[extID] == nil {
+			cfg[extID] = make(map[string]string)
+		}
+		cfg[extID][key] = value
+		return saveExtConfig(cfg)
+	}
+
 	// Load BChecks
 	bcheckDir := filepath.Join(pryDir, "bchecks")
 	bchecks, err := bcheck.ParseDir(bcheckDir)
@@ -641,8 +682,7 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	})
 
 	// Wire extension request modifiers so JS extensions can mutate
-	// requests before they are forwarded (see api.go RequestModifierFunc).
-	// Only modifiers from enabled extensions are applied.
+	// request headers and/or body before forwarding. Only enabled extensions run.
 	p.SetRequestModHandler(func(entry *proxy.RequestEntry) bool {
 		enabledIDs := make(map[string]bool)
 		for _, ext := range a.extRegistry.List() {
@@ -654,15 +694,46 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 		if len(modifiers) == 0 {
 			return false
 		}
-		modified := false
+		modEntry := &extensions.RequestModEntry{
+			Headers: entry.RequestHeaders,
+			Body:    entry.RequestBody,
+		}
+		origBody := make([]byte, len(entry.RequestBody))
+		copy(origBody, entry.RequestBody)
+		origHdrCount := len(entry.RequestHeaders)
 		for _, modFn := range modifiers {
-			original := entry.RequestBody
-			entry.RequestBody = modFn(entry.RequestBody)
-			if !modified && !bytes.Equal(original, entry.RequestBody) {
-				modified = true
+			modFn(modEntry)
+		}
+		entry.RequestHeaders = modEntry.Headers
+		entry.RequestBody = modEntry.Body
+		modified := !bytes.Equal(origBody, modEntry.Body) || len(modEntry.Headers) != origHdrCount
+		return modified
+	})
+
+	// Wire extension response modifiers — same pattern as request modifiers.
+	p.SetResponseModHandler(func(entry *proxy.RequestEntry) bool {
+		enabledIDs := make(map[string]bool)
+		for _, ext := range a.extRegistry.List() {
+			if ext.Enabled {
+				enabledIDs[ext.ID] = true
 			}
 		}
-		return modified
+		modifiers := a.extRegistry.API().ResponseModifiersForEnabled(enabledIDs)
+		if len(modifiers) == 0 {
+			return false
+		}
+		modEntry := &extensions.ResponseModEntry{
+			Headers: entry.ResponseHeaders,
+			Body:    entry.ResponseBody,
+		}
+		origBody := make([]byte, len(entry.ResponseBody))
+		copy(origBody, entry.ResponseBody)
+		for _, modFn := range modifiers {
+			modFn(modEntry)
+		}
+		entry.ResponseHeaders = modEntry.Headers
+		entry.ResponseBody = modEntry.Body
+		return !bytes.Equal(origBody, modEntry.Body)
 	})
 
 	// Wire intercept handler
@@ -2367,6 +2438,34 @@ func (a *App) ApplyExtensionProfile(profileID string) error {
 	return fmt.Errorf("profile %q not found", profileID)
 }
 
+// GetExtensionConfig returns all config key-value pairs for an extension.
+func (a *App) GetExtensionConfig(extID string) map[string]string {
+	api := a.extRegistry.API()
+	if api.GetStorage == nil {
+		return nil
+	}
+	// Read all keys — the storage is a flat key-value map per extension.
+	// We read the full config file to get all keys for this extension.
+	home, _ := os.UserHomeDir()
+	data, err := os.ReadFile(filepath.Join(home, ".pry", "extension_config.json"))
+	if err != nil {
+		return nil
+	}
+	var cfg map[string]map[string]string
+	if json.Unmarshal(data, &cfg) != nil {
+		return nil
+	}
+	return cfg[extID]
+}
+
+// SetExtensionConfig sets a config value for an extension.
+func (a *App) SetExtensionConfig(extID, key, value string) error {
+	api := a.extRegistry.API()
+	if api.SetStorage == nil {
+		return fmt.Errorf("extension config storage not initialized")
+	}
+	return api.SetStorage(extID, key, value)
+}
 
 // GetMarketplace returns all available extensions (built-in catalog).
 // This is self-contained — no external registry required.

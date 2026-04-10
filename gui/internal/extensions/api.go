@@ -46,9 +46,26 @@ type HTTPResponse struct {
 	Headers map[string]string `json:"headers"`
 }
 
-// RequestModifierFunc is a callback that receives request bytes and returns modified bytes.
+// RequestModEntry carries both headers and body for request modification.
+// Extensions can modify headers (add/remove/change) and body content.
+type RequestModEntry struct {
+	Headers map[string][]string
+	Body    []byte
+}
+
+// RequestModifierFunc is a callback that mutates request headers and/or body in-place.
 // Wired into the proxy pipeline via Proxy.SetRequestModHandler in gui/app.go StartProxy.
-type RequestModifierFunc func([]byte) []byte
+type RequestModifierFunc func(entry *RequestModEntry)
+
+// ResponseModEntry carries response headers and body for response modification.
+type ResponseModEntry struct {
+	Headers map[string][]string
+	Body    []byte
+}
+
+// ResponseModifierFunc is a callback that mutates response headers and/or body in-place.
+// Wired into the proxy pipeline via Proxy.SetResponseModHandler in gui/app.go StartProxy.
+type ResponseModifierFunc func(entry *ResponseModEntry)
 
 // ProxyHistoryProvider returns recent proxy history entries.
 // Set by the App layer to bridge extension API to proxy data.
@@ -79,11 +96,19 @@ type ExtensionAPI struct {
 	requestModifiersMu sync.RWMutex
 	requestModifiers   map[string][]RequestModifierFunc
 
+	// Response modifier callbacks, same pattern as request modifiers.
+	responseModifiersMu sync.RWMutex
+	responseModifiers   map[string][]ResponseModifierFunc
+
 	// Providers set by the App layer for state access
 	GetProxyHistory ProxyHistoryProvider
 	GetScanIssues   ScanIssuesProvider
 	GetSiteMap      SiteMapProvider
 	CreateIssue     IssueCreator
+
+	// Per-extension persistent configuration storage
+	GetStorage func(extID, key string) string
+	SetStorage func(extID, key, value string) error
 }
 
 func (api *ExtensionAPI) GenerateCollaboratorPayload(protocol string) string {
@@ -170,8 +195,34 @@ func (api *ExtensionAPI) RequestModifiersForEnabled(enabledIDs map[string]bool) 
 // RemoveModifiers removes all modifier callbacks for an extension (used on Unload).
 func (api *ExtensionAPI) RemoveModifiers(extID string) {
 	api.requestModifiersMu.Lock()
-	defer api.requestModifiersMu.Unlock()
 	delete(api.requestModifiers, extID)
+	api.requestModifiersMu.Unlock()
+	api.responseModifiersMu.Lock()
+	delete(api.responseModifiers, extID)
+	api.responseModifiersMu.Unlock()
+}
+
+// RegisterResponseModifier stores a response modifier callback associated with an extension.
+func (api *ExtensionAPI) RegisterResponseModifier(extID string, fn ResponseModifierFunc) {
+	api.responseModifiersMu.Lock()
+	defer api.responseModifiersMu.Unlock()
+	if api.responseModifiers == nil {
+		api.responseModifiers = make(map[string][]ResponseModifierFunc)
+	}
+	api.responseModifiers[extID] = append(api.responseModifiers[extID], fn)
+}
+
+// ResponseModifiersForEnabled returns modifier callbacks only from enabled extensions.
+func (api *ExtensionAPI) ResponseModifiersForEnabled(enabledIDs map[string]bool) []ResponseModifierFunc {
+	api.responseModifiersMu.RLock()
+	defer api.responseModifiersMu.RUnlock()
+	var result []ResponseModifierFunc
+	for extID, fns := range api.responseModifiers {
+		if enabledIDs[extID] {
+			result = append(result, fns...)
+		}
+	}
+	return result
 }
 
 // RequestModifiers returns all registered request modifier callbacks (all extensions).

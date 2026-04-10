@@ -22,6 +22,7 @@ type ExtensionCapabilities struct {
 	HasActiveScanner    bool `json:"has_active_scanner"` // has context menu actions that test
 	HasContextMenuItems bool `json:"has_context_menu_items"`
 	HasRequestModifier  bool `json:"has_request_modifier"`
+	HasResponseModifier bool `json:"has_response_modifier"`
 }
 
 // Extension represents a loaded JavaScript extension.
@@ -43,6 +44,7 @@ type Extension struct {
 	proxyListeners      []goja.Value
 	scannerChecks       []goja.Value
 	requestModifiers    []goja.Value // JS functions registered via registerRequestModifier
+	responseModifiers   []goja.Value // JS functions registered via registerResponseModifier
 	contextMenuHandlers map[string]goja.Callable
 	api                 *ExtensionAPI
 }
@@ -265,6 +267,26 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		return vm.ToValue(interactions)
 	})
 
+	// Per-extension persistent config: getConfig(key) / setConfig(key, value)
+	helpers.Set("getConfig", func(call goja.FunctionCall) goja.Value {
+		if api.GetStorage == nil || len(call.Arguments) < 1 {
+			return vm.ToValue("")
+		}
+		key := call.Arguments[0].String()
+		return vm.ToValue(api.GetStorage(ext.ID, key))
+	})
+	helpers.Set("setConfig", func(call goja.FunctionCall) goja.Value {
+		if api.SetStorage == nil || len(call.Arguments) < 2 {
+			return goja.Undefined()
+		}
+		key := call.Arguments[0].String()
+		value := call.Arguments[1].String()
+		if err := api.SetStorage(ext.ID, key, value); err != nil {
+			api.AddOutput(fmt.Sprintf("[%s] setConfig error: %v", ext.Name, err), "error")
+		}
+		return goja.Undefined()
+	})
+
 	vm.Set("helpers", helpers)
 
 	// Inject registerExtenderCallbacks
@@ -346,8 +368,8 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		return goja.Undefined()
 	})
 	// registerRequestModifier(fn) stores a JS callback for request modification.
-	// ext.requestModifiers ([]goja.Value) stores the raw JS functions.
-	// api.RegisterRequestModifier wraps them as Go RequestModifierFunc callbacks.
+	// The JS function receives {headers: {name: [values]}, body: string} and can
+	// modify both headers and body. Return the modified object or undefined to skip.
 	// Wired to proxy via Proxy.SetRequestModHandler in gui/app.go StartProxy.
 	callbacks.Set("registerRequestModifier", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
@@ -359,19 +381,102 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 			return goja.Undefined()
 		}
 		ext.requestModifiers = append(ext.requestModifiers, jsFn)
-		api.RegisterRequestModifier(ext.ID, func(data []byte) []byte {
+		api.RegisterRequestModifier(ext.ID, func(entry *RequestModEntry) {
 			ext.vmMu.Lock()
 			defer ext.vmMu.Unlock()
 			fn, _ := goja.AssertFunction(jsFn)
-			result, err := fn(goja.Undefined(), vm.ToValue(string(data)))
+			// Convert headers to flat map for JS (name -> first value)
+			jsHeaders := make(map[string]string)
+			for k, vals := range entry.Headers {
+				if len(vals) > 0 {
+					jsHeaders[k] = vals[0]
+				}
+			}
+			reqObj := map[string]interface{}{
+				"headers": jsHeaders,
+				"body":    string(entry.Body),
+			}
+			result, err := fn(goja.Undefined(), vm.ToValue(reqObj))
 			if err != nil {
 				api.AddOutput(fmt.Sprintf("[%s] requestModifier error: %v", ext.Name, err), "error")
-				return data
+				return
 			}
 			if result == nil || goja.IsUndefined(result) {
-				return data
+				return
 			}
-			return []byte(result.String())
+			// Read back modifications from JS object
+			obj := result.ToObject(vm)
+			if obj == nil {
+				return
+			}
+			// Read modified headers
+			hdrVal := obj.Get("headers")
+			if hdrVal != nil && !goja.IsUndefined(hdrVal) {
+				exported := hdrVal.Export()
+				if hdrMap, ok := exported.(map[string]interface{}); ok {
+					for k, v := range hdrMap {
+						entry.Headers[k] = []string{fmt.Sprintf("%v", v)}
+					}
+				}
+			}
+			// Read modified body
+			bodyVal := obj.Get("body")
+			if bodyVal != nil && !goja.IsUndefined(bodyVal) {
+				entry.Body = []byte(bodyVal.String())
+			}
+		})
+		return goja.Undefined()
+	})
+	// registerResponseModifier(fn) — same pattern as request modifier but for responses.
+	callbacks.Set("registerResponseModifier", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			return goja.Undefined()
+		}
+		jsFn := call.Arguments[0]
+		if _, ok := goja.AssertFunction(jsFn); !ok {
+			api.AddOutput("registerResponseModifier: argument must be a function", "error")
+			return goja.Undefined()
+		}
+		ext.responseModifiers = append(ext.responseModifiers, jsFn)
+		api.RegisterResponseModifier(ext.ID, func(entry *ResponseModEntry) {
+			ext.vmMu.Lock()
+			defer ext.vmMu.Unlock()
+			fn, _ := goja.AssertFunction(jsFn)
+			jsHeaders := make(map[string]string)
+			for k, vals := range entry.Headers {
+				if len(vals) > 0 {
+					jsHeaders[k] = vals[0]
+				}
+			}
+			respObj := map[string]interface{}{
+				"headers": jsHeaders,
+				"body":    string(entry.Body),
+			}
+			result, err := fn(goja.Undefined(), vm.ToValue(respObj))
+			if err != nil {
+				api.AddOutput(fmt.Sprintf("[%s] responseModifier error: %v", ext.Name, err), "error")
+				return
+			}
+			if result == nil || goja.IsUndefined(result) {
+				return
+			}
+			obj := result.ToObject(vm)
+			if obj == nil {
+				return
+			}
+			hdrVal := obj.Get("headers")
+			if hdrVal != nil && !goja.IsUndefined(hdrVal) {
+				exported := hdrVal.Export()
+				if hdrMap, ok := exported.(map[string]interface{}); ok {
+					for k, v := range hdrMap {
+						entry.Headers[k] = []string{fmt.Sprintf("%v", v)}
+					}
+				}
+			}
+			bodyVal := obj.Get("body")
+			if bodyVal != nil && !goja.IsUndefined(bodyVal) {
+				entry.Body = []byte(bodyVal.String())
+			}
 		})
 		return goja.Undefined()
 	})
@@ -549,5 +654,6 @@ func (ext *Extension) populateCapabilities() {
 		HasActiveScanner:    len(ext.contextMenuHandlers) > 0,
 		HasContextMenuItems: len(ext.ContextMenuItems) > 0,
 		HasRequestModifier:  len(ext.requestModifiers) > 0,
+		HasResponseModifier: len(ext.responseModifiers) > 0,
 	}
 }
