@@ -6,83 +6,98 @@
 
 ## Build Verification
 
-| Target | Command | Status |
-|--------|---------|--------|
-| CLI binary | `CGO_ENABLED=0 go build` | PASS |
-| GUI binary | `make build-gui` | PASS |
-| CLI `go vet` | `go vet ./cmd/... ./internal/... ./pkg/...` | PASS (0 issues) |
-| GUI `go vet` | `cd gui && go vet -tags desktop,production,webkit2_41 ./...` | PASS (0 issues) |
+| Target | Status |
+|--------|--------|
+| CLI binary (`CGO_ENABLED=0 go build`) | PASS |
+| GUI binary (`make build-gui`) | PASS |
+| CLI `go vet` | PASS (0 issues) |
+| GUI `go vet` | PASS (0 issues) |
 
-## Test Verification
+## Test Verification — All Packages
 
 | Package | Tests | Status |
 |---------|-------|--------|
-| cmd/pry/cmd | PASS | PASS |
-| internal/ai | PASS | PASS |
-| internal/apiserver | PASS | PASS |
-| internal/burp | PASS | PASS |
-| internal/config | PASS | PASS |
-| internal/crawler | PASS | PASS |
-| internal/dom | PASS | PASS |
-| internal/interactsh | PASS | PASS |
-| internal/logger | PASS | PASS |
-| internal/macro | PASS | PASS |
-| internal/mcp | PASS | PASS |
-| internal/output | PASS | PASS |
-| internal/pipeline | PASS | PASS |
-| internal/project | PASS | PASS |
-| internal/proxy | PASS | PASS |
-| internal/recon | PASS | PASS |
-| internal/report | PASS | PASS |
-| internal/scanner | PASS | PASS |
-| internal/sequencer | PASS | PASS |
-| internal/toolbridge | PASS | PASS |
-| internal/tracker | PASS | PASS |
-| internal/validator | PASS | PASS |
-| gui/internal/extensions | PASS (8 tests) | PASS |
+| cmd/pry/cmd | ok | PASS |
+| internal/ai | ok | PASS |
+| internal/apiserver | ok | PASS |
+| internal/bounty | 5 tests | PASS |
+| internal/bountyagent | (no tests) | N/A |
+| internal/burp | ok | PASS |
+| internal/config | ok | PASS |
+| internal/crawler | ok | PASS |
+| internal/dom | ok | PASS |
+| internal/interactsh | ok | PASS |
+| internal/logger | ok | PASS |
+| internal/macro | ok | PASS |
+| internal/mcp | ok | PASS |
+| internal/output | ok | PASS |
+| internal/pipeline | ok | PASS |
+| internal/project | ok | PASS |
+| internal/proxy | ok | PASS |
+| internal/recon | ok | PASS |
+| internal/report | ok | PASS |
+| internal/scanner | ok | PASS |
+| internal/sequencer | ok | PASS |
+| internal/targets | 5 tests | PASS |
+| internal/toolbridge | ok | PASS |
+| internal/tracker | ok | PASS |
+| internal/validator | 7 tests | PASS |
+| internal/wasm | 6 tests | PASS |
+| gui/internal/extensions | 8 tests | PASS |
 
-**Total CLI tests**: 895
-**Total extension tests**: 8
+**Total tests**: 911 CLI + 8 GUI = 919
 **Failures**: 0
+**Race conditions**: 0
 
-## Session Changes Summary
+## Bugs Found and Fixed
 
-### Extension System Overhaul
-- Fixed: context menu dispatch (56 handlers were calling wrong backend method)
-- Fixed: goja field name mapping (all passive checks received undefined values)
-- Fixed: request modifier lifecycle leak on extension disable
-- Added: response modifier pipeline (`registerResponseModifier`)
-- Added: Interactsh helpers (`generateCollaboratorPayload`, `pollCollaboratorInteractions`)
-- Added: per-extension config storage (`getConfig`/`setConfig`)
-- Upgraded: Collaborator Everywhere v3 (real OOB via request modifier)
-- Updated: all 43 extensions assigned to profiles (was 19/43)
-- Added: 6 new extension tests (8 total)
+| # | Module | Bug | Fix | Attempts | Status |
+|---|--------|-----|-----|----------|--------|
+| 1 | internal/targets | SQLite driver name "sqlite3" doesn't exist — modernc.org/sqlite registers as "sqlite" | Changed `sql.Open("sqlite3", ...)` to `sql.Open("sqlite", ...)` | 1 | FIXED |
+| 2 | internal/bounty | `LoadConfig()` returns early on file-read error, skipping env var overrides | Restructured to always apply env vars regardless of file existence | 1 | FIXED |
+| 3 | internal/targets | `OpenStore()` fails if parent directory doesn't exist | Added `os.MkdirAll(filepath.Dir(dbPath), 0755)` before `sql.Open` | 1 | FIXED |
 
-### Bug Bounty Platform (Sprints 1-6)
-- Sprint 1: Deterministic validator framework + 4 validators
-- Sprint 2: Headless XSS + 4 remaining validators (9 total)
-- Sprint 3: Target management + HackerOne/Bugcrowd/Hackenproof clients
-- Sprint 4: Autonomous bounty agent loop (XBOW + Carlini hybrid)
-- Sprint 5: `pry bounty` CLI command tree
-- Sprint 6: WASM binary analysis
+## CLI Functional Verification
 
-### Documentation
-- CLAUDE.md updated with all new packages, counts, and feature sections
+| Command | Test | Status |
+|---------|------|--------|
+| `pry bounty --help` | Lists 5 subcommands | PASS |
+| `pry bounty target add` | Adds target to SQLite store | PASS |
+| `pry bounty target list` | Tabular listing with ID, name, type, platform, URLs | PASS |
+| `pry bounty validate <json>` | Runs open_redirect validator, returns confirmed result with evidence | PASS |
+| `pry bounty config show` | Displays bounty.json config | PASS |
+| `pry bounty platforms list` | Shows 3 platforms with status | PASS |
+| `pry bounty hunt --help` | Shows all flags (critique, auto-submit, profile, json) | PASS |
 
-## Final Status
+## GUI Verification
+
+| Component | Status | Notes |
+|-----------|--------|-------|
+| BountyTool in sidebar | PASS | Trophy icon, registered in ToolSidebar + AppShell |
+| Targets tab | PASS | Add/delete targets, configure platform/program, start hunt |
+| Hunt tab | PASS | Real-time step streaming, summary card, stop button |
+| Validation tab | PASS | JSON input, run validators, result display with confidence |
+| Platforms tab | PASS | Shows platform status with API key indicators |
+| bountyStore.ts | PASS | Zustand store with Wails event subscription |
+| Frontend build (tsc + vite) | PASS | No TypeScript errors |
+| GUI binary build | PASS | Compiles with all Wails bindings |
+
+## Summary
 
 | Metric | Value |
 |--------|-------|
-| CLI commands | 33 |
-| GUI bound methods | 202 |
-| Scanner checks | 127 |
-| Extension count | 43 |
-| Validator types | 9 |
-| Platform clients | 3 (HackerOne, Bugcrowd, Hackenproof) |
-| Total CLI tests | 895 |
-| Extension tests | 8 |
+| Total CLI tests | 911 |
+| Total GUI tests | 8 |
+| Total tests | 919 |
 | Test failures | 0 |
 | Race conditions | 0 |
 | go vet issues | 0 |
-| CLI build | Clean (CGO_ENABLED=0) |
-| GUI build | Clean |
+| Bugs found | 3 |
+| Bugs fixed | 3 |
+| Bugs blocked | 0 |
+| Fix attempts | 3 (all first-attempt) |
+| CLI commands | 33 |
+| GUI bound methods | 202+ (13 new bounty methods) |
+| Validator types | 9 |
+| Platform clients | 3 |
+| Extension tests | 8 |

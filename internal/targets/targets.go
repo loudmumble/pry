@@ -6,11 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	_ "modernc.org/sqlite" // registers "sqlite" driver
 )
 
 // TargetType identifies the kind of target.
@@ -110,7 +112,8 @@ type TargetStore struct {
 
 // OpenStore opens or creates a target store at the given path.
 func OpenStore(dbPath string) (*TargetStore, error) {
-	db, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
+	os.MkdirAll(filepath.Dir(dbPath), 0755)
+	db, err := sql.Open("sqlite", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
 	if err != nil {
 		return nil, fmt.Errorf("open target store: %w", err)
 	}

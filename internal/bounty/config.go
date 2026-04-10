@@ -42,21 +42,19 @@ func DefaultConfig() Config {
 }
 
 // LoadConfig reads bounty config from ~/.pry/bounty.json with env var overrides.
+// Env vars ALWAYS apply, even if the JSON file doesn't exist.
 func LoadConfig() Config {
 	cfg := DefaultConfig()
 
 	home, err := os.UserHomeDir()
-	if err != nil {
-		return cfg
+	if err == nil {
+		data, readErr := os.ReadFile(filepath.Join(home, ".pry", "bounty.json"))
+		if readErr == nil {
+			json.Unmarshal(data, &cfg)
+		}
 	}
 
-	data, err := os.ReadFile(filepath.Join(home, ".pry", "bounty.json"))
-	if err != nil {
-		return cfg
-	}
-	json.Unmarshal(data, &cfg)
-
-	// Environment variable overrides
+	// Environment variable overrides (always run, even without config file)
 	envOverrides := map[string]struct {
 		platform string
 		field    string
