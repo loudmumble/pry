@@ -335,6 +335,24 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
     } catch (e) { toast(`${extName} failed: ${e}`, 'error') }
   }
 
+  // Run a registered context menu action (active testing handler).
+  // Unlike runSingle which runs scanner checks, this dispatches to the
+  // extension's registerContextMenuHandler callback for active testing
+  // (e.g., auth bypass, IDOR, JWT forgery, param mining).
+  const runContextAction = async (extID: string, extName: string, actionKey: string, label: string) => {
+    const app = getApp()
+    toast(`${extName}: ${label}\u2026`, 'info')
+    if (!app.RunExtensionContextAction) {
+      toast(`${extName}: context actions not available`, 'warn')
+      return
+    }
+    try {
+      await app.RunExtensionContextAction(extID, actionKey, url)
+      highlight('extensions')
+      toast(`${extName}: ${label} complete`, 'success')
+    } catch (e) { toast(`${extName} failed: ${e}`, 'error') }
+  }
+
   // Filter to extensions that have actionable capabilities:
   // - registered context menu items, OR
   // - registered scanner checks (auto-generate "Run Scanner Check" action)
@@ -378,7 +396,7 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
     const extChildren: ContextMenuItem[] = menuItems.map((item: { label: string; action: string }) => ({
       label: item.label,
       icon: <Zap size={12} />,
-      action: () => { void runSingle(ext.id, ext.name, item.label) },
+      action: () => { void runContextAction(ext.id, ext.name, item.action, item.label) },
     }))
 
     // Auto-add "Run Scanner Check" if extension has scanner capability but no explicit menu items

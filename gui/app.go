@@ -308,6 +308,30 @@ func (a *App) startup(ctx context.Context) {
 		}
 		return c.GeneratePayload(protocol), nil
 	}
+	a.extRegistry.API().PollCollaborator = func() ([]map[string]interface{}, error) {
+		a.collaboratorMu.Lock()
+		c := a.collaborator
+		a.collaboratorMu.Unlock()
+		if c == nil || !c.Registered() {
+			return nil, fmt.Errorf("collaborator not registered")
+		}
+		interactions, err := c.Poll()
+		if err != nil {
+			return nil, err
+		}
+		result := make([]map[string]interface{}, 0, len(interactions))
+		for _, ix := range interactions {
+			result = append(result, map[string]interface{}{
+				"protocol":       ix.Protocol,
+				"full_id":        ix.FullID,
+				"unique_id":      ix.UniqueID,
+				"raw_request":    ix.RawRequest,
+				"remote_address": ix.RemoteAddress,
+				"timestamp":      ix.Timestamp.Format("2006-01-02T15:04:05Z07:00"),
+			})
+		}
+		return result, nil
+	}
 
 	if err := a.extRegistry.LoadDefaults(); err != nil {
 		runtime.LogWarningf(ctx, "Failed to load default extensions: %v", err)
@@ -618,8 +642,15 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 
 	// Wire extension request modifiers so JS extensions can mutate
 	// requests before they are forwarded (see api.go RequestModifierFunc).
+	// Only modifiers from enabled extensions are applied.
 	p.SetRequestModHandler(func(entry *proxy.RequestEntry) bool {
-		modifiers := a.extRegistry.API().RequestModifiers()
+		enabledIDs := make(map[string]bool)
+		for _, ext := range a.extRegistry.List() {
+			if ext.Enabled {
+				enabledIDs[ext.ID] = true
+			}
+		}
+		modifiers := a.extRegistry.API().RequestModifiersForEnabled(enabledIDs)
 		if len(modifiers) == 0 {
 			return false
 		}

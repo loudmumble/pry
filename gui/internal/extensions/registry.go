@@ -135,6 +135,7 @@ func (r *ExtensionRegistry) Unload(id string) error {
 		return fmt.Errorf("extension %s not found", id)
 	}
 	delete(r.extensions, id)
+	r.api.RemoveModifiers(id)
 	return nil
 }
 

@@ -71,11 +71,13 @@ type ExtensionAPI struct {
 	mu                  sync.RWMutex
 	outputs             []OutputEntry
 	CollaboratorPayload func(protocol string) (string, error)
+	PollCollaborator    func() ([]map[string]interface{}, error)
 	httpClient          *http.Client
 
-	// Request modifier callbacks registered by extensions (Sprint 9 wiring)
+	// Request modifier callbacks registered by extensions, keyed by extension ID.
+	// Filtered by enabled state when retrieved via RequestModifiersForEnabled.
 	requestModifiersMu sync.RWMutex
-	requestModifiers   []RequestModifierFunc
+	requestModifiers   map[string][]RequestModifierFunc
 
 	// Providers set by the App layer for state access
 	GetProxyHistory ProxyHistoryProvider
@@ -141,20 +143,46 @@ func (api *ExtensionAPI) MakeHTTPRequest(method, reqURL string, headers map[stri
 	}
 }
 
-// RegisterRequestModifier stores a request modifier callback.
+// RegisterRequestModifier stores a request modifier callback associated with an extension.
 // Wired into the proxy pipeline via Proxy.SetRequestModHandler in gui/app.go StartProxy.
-func (api *ExtensionAPI) RegisterRequestModifier(fn RequestModifierFunc) {
+func (api *ExtensionAPI) RegisterRequestModifier(extID string, fn RequestModifierFunc) {
 	api.requestModifiersMu.Lock()
 	defer api.requestModifiersMu.Unlock()
-	api.requestModifiers = append(api.requestModifiers, fn)
+	if api.requestModifiers == nil {
+		api.requestModifiers = make(map[string][]RequestModifierFunc)
+	}
+	api.requestModifiers[extID] = append(api.requestModifiers[extID], fn)
 }
 
-// RequestModifiers returns all registered request modifier callbacks.
+// RequestModifiersForEnabled returns modifier callbacks only from enabled extensions.
+func (api *ExtensionAPI) RequestModifiersForEnabled(enabledIDs map[string]bool) []RequestModifierFunc {
+	api.requestModifiersMu.RLock()
+	defer api.requestModifiersMu.RUnlock()
+	var result []RequestModifierFunc
+	for extID, fns := range api.requestModifiers {
+		if enabledIDs[extID] {
+			result = append(result, fns...)
+		}
+	}
+	return result
+}
+
+// RemoveModifiers removes all modifier callbacks for an extension (used on Unload).
+func (api *ExtensionAPI) RemoveModifiers(extID string) {
+	api.requestModifiersMu.Lock()
+	defer api.requestModifiersMu.Unlock()
+	delete(api.requestModifiers, extID)
+}
+
+// RequestModifiers returns all registered request modifier callbacks (all extensions).
+// Deprecated: prefer RequestModifiersForEnabled for proper lifecycle management.
 func (api *ExtensionAPI) RequestModifiers() []RequestModifierFunc {
 	api.requestModifiersMu.RLock()
 	defer api.requestModifiersMu.RUnlock()
-	result := make([]RequestModifierFunc, len(api.requestModifiers))
-	copy(result, api.requestModifiers)
+	var result []RequestModifierFunc
+	for _, fns := range api.requestModifiers {
+		result = append(result, fns...)
+	}
 	return result
 }
 

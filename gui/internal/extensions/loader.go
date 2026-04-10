@@ -96,6 +96,9 @@ func LoadExtensionFromSource(id string, src []byte, api *ExtensionAPI) (*Extensi
 // extension source code. Shared by LoadExtension and LoadExtensionFromSource.
 func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error {
 	vm := goja.New()
+	// Use json tags for Go struct field names so extensions can access
+	// RequestInfo.URL as req.url, ResponseInfo.Status as resp.status, etc.
+	vm.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
 	ext.runtime = vm
 
 	// Inject console object
@@ -241,6 +244,27 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		return vm.ToValue(resp.Body)
 	})
 
+	// OOB/Collaborator helpers — generate real Interactsh payloads and poll for interactions.
+	helpers.Set("generateCollaboratorPayload", func(call goja.FunctionCall) goja.Value {
+		protocol := "dns"
+		if len(call.Arguments) > 0 && !goja.IsUndefined(call.Arguments[0]) {
+			protocol = call.Arguments[0].String()
+		}
+		payload := api.GenerateCollaboratorPayload(protocol)
+		return vm.ToValue(payload)
+	})
+	helpers.Set("pollCollaboratorInteractions", func(call goja.FunctionCall) goja.Value {
+		if api.PollCollaborator == nil {
+			return vm.ToValue([]map[string]interface{}{})
+		}
+		interactions, err := api.PollCollaborator()
+		if err != nil {
+			api.AddOutput("pollCollaboratorInteractions: "+err.Error(), "error")
+			return vm.ToValue([]map[string]interface{}{})
+		}
+		return vm.ToValue(interactions)
+	})
+
 	vm.Set("helpers", helpers)
 
 	// Inject registerExtenderCallbacks
@@ -335,7 +359,7 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 			return goja.Undefined()
 		}
 		ext.requestModifiers = append(ext.requestModifiers, jsFn)
-		api.RegisterRequestModifier(func(data []byte) []byte {
+		api.RegisterRequestModifier(ext.ID, func(data []byte) []byte {
 			ext.vmMu.Lock()
 			defer ext.vmMu.Unlock()
 			fn, _ := goja.AssertFunction(jsFn)
