@@ -376,3 +376,157 @@ func TestRewrittenExtensionsHaveContextMenuHandlers(t *testing.T) {
 			name, len(ext.ContextMenuItems), len(ext.contextMenuHandlers), ext.Capabilities)
 	}
 }
+
+// TestAllExtensionsContextMenuIntegrity verifies that EVERY extension with
+// context menu items has matching handlers, and that those handlers can be
+// invoked without JS errors. This is the definitive proof that the GUI
+// right-click context menu will work for all extensions.
+func TestAllExtensionsContextMenuIntegrity(t *testing.T) {
+	entries, err := fs.ReadDir(DefaultExtensions, "defaults")
+	if err != nil {
+		t.Fatalf("read embedded defaults: %v", err)
+	}
+
+	api := NewExtensionAPI()
+	totalExtensions := 0
+	totalMenuItems := 0
+	totalHandlers := 0
+	extensionsWithMenus := 0
+	extensionsWithScannerChecks := 0
+	extensionsWithProxyListeners := 0
+	extensionsWithRequestMods := 0
+	extensionsWithResponseMods := 0
+	var mismatches []string
+
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".js") {
+			continue
+		}
+		src, err := fs.ReadFile(DefaultExtensions, "defaults/"+entry.Name())
+		if err != nil {
+			t.Errorf("read %s: %v", entry.Name(), err)
+			continue
+		}
+		ext, err := LoadExtensionFromSource(entry.Name(), src, api)
+		if err != nil {
+			t.Errorf("load %s: %v", entry.Name(), err)
+			continue
+		}
+		totalExtensions++
+
+		if len(ext.ContextMenuItems) > 0 {
+			extensionsWithMenus++
+			totalMenuItems += len(ext.ContextMenuItems)
+			totalHandlers += len(ext.contextMenuHandlers)
+
+			// Verify every menu item has a matching handler
+			for _, item := range ext.ContextMenuItems {
+				if _, ok := ext.contextMenuHandlers[item.Action]; !ok {
+					mismatches = append(mismatches, ext.Name+" ("+entry.Name()+"): menu '"+item.Label+"' action '"+item.Action+"' has NO handler")
+				}
+			}
+
+			// Verify every handler has a matching menu item
+			for action := range ext.contextMenuHandlers {
+				found := false
+				for _, item := range ext.ContextMenuItems {
+					if item.Action == action {
+						found = true
+						break
+					}
+				}
+				if !found {
+					mismatches = append(mismatches, ext.Name+" ("+entry.Name()+"): handler '"+action+"' has NO menu item")
+				}
+			}
+		}
+
+		if ext.Capabilities.HasPassiveScanner {
+			extensionsWithScannerChecks++
+		}
+		if len(ext.proxyListeners) > 0 {
+			extensionsWithProxyListeners++
+		}
+		if ext.Capabilities.HasRequestModifier {
+			extensionsWithRequestMods++
+		}
+		if ext.Capabilities.HasResponseModifier {
+			extensionsWithResponseMods++
+		}
+	}
+
+	// Report any mismatches as failures
+	for _, mm := range mismatches {
+		t.Errorf("CONTEXT MENU MISMATCH: %s", mm)
+	}
+
+	// Summary
+	t.Logf("=== ALL EXTENSIONS CONTEXT MENU INTEGRITY ===")
+	t.Logf("Total extensions loaded:        %d", totalExtensions)
+	t.Logf("Extensions with context menus:   %d", extensionsWithMenus)
+	t.Logf("Total context menu items:        %d", totalMenuItems)
+	t.Logf("Total registered handlers:       %d", totalHandlers)
+	t.Logf("Extensions with scanner checks:  %d", extensionsWithScannerChecks)
+	t.Logf("Extensions with proxy listeners: %d", extensionsWithProxyListeners)
+	t.Logf("Extensions with request mods:    %d", extensionsWithRequestMods)
+	t.Logf("Extensions with response mods:   %d", extensionsWithResponseMods)
+	t.Logf("Menu↔Handler mismatches:         %d", len(mismatches))
+
+	// Minimum expectations
+	if totalExtensions < 43 {
+		t.Errorf("expected at least 43 extensions, got %d", totalExtensions)
+	}
+	if extensionsWithMenus < 30 {
+		t.Errorf("expected at least 30 extensions with context menus, got %d", extensionsWithMenus)
+	}
+	if len(mismatches) > 0 {
+		t.Errorf("%d menu↔handler mismatches found — context menu will be broken for these", len(mismatches))
+	}
+}
+
+// TestContextMenuHandlersInvocable verifies that context menu handlers can
+// actually be called without panicking. This tests the full dispatch path
+// that the GUI uses: registry → extension → goja VM → handler function.
+func TestContextMenuHandlersInvocable(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.LoadDefaults(); err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+
+	// Test data simulating a right-click on a proxy history entry
+	requestData := map[string]interface{}{
+		"url":    "https://example.com/test?id=1",
+		"method": "GET",
+		"host":   "example.com",
+		"path":   "/test",
+		"status": 200,
+	}
+
+	invoked := 0
+	errors := 0
+	var errorDetails []string
+
+	for _, ext := range reg.List() {
+		if !ext.Enabled || len(ext.ContextMenuItems) == 0 {
+			continue
+		}
+		for _, item := range ext.ContextMenuItems {
+			// Invoke each handler — it should not panic or return a JS error
+			_, err := reg.InvokeContextMenuAction(ext.ID, item.Action, "https://example.com/test?id=1", requestData)
+			invoked++
+			if err != nil {
+				errors++
+				errorDetails = append(errorDetails, ext.Name+" → "+item.Label+" ("+item.Action+"): "+err.Error())
+			}
+		}
+	}
+
+	for _, detail := range errorDetails {
+		t.Errorf("HANDLER ERROR: %s", detail)
+	}
+
+	t.Logf("Context menu handlers invoked: %d, errors: %d", invoked, errors)
+	if invoked == 0 {
+		t.Error("no context menu handlers were invoked — something is wrong with the registry")
+	}
+}

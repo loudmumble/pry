@@ -31,6 +31,15 @@ function getScheme(url) {
     return match ? match[1] : "https";
 }
 
+function copyHeaders(src) {
+    var dst = {};
+    var ks = Object.keys(src);
+    for (var i = 0; i < ks.length; i++) {
+        dst[ks[i]] = src[ks[i]];
+    }
+    return dst;
+}
+
 // ========== PASSIVE DETECTION ==========
 
 callbacks.addScannerCheck({
@@ -340,4 +349,330 @@ callbacks.registerContextMenuHandler("test-cors", function(targetURL, requestDat
     return findings.length > 0 ? findings : null;
 });
 
-callbacks.printOutput("[CORS Additional] Extension loaded — passive CORS analysis + active origin testing");
+// ========== NEW: Preflight Bypass ==========
+
+callbacks.addContextMenuItem("CORS Preflight Bypass", "cors-preflight-bypass");
+callbacks.registerContextMenuHandler("cors-preflight-bypass", function(targetURL, requestData) {
+    callbacks.printOutput("\n[CORS Additional] === Preflight Bypass Test at " + targetURL + " ===");
+
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var host = getHost(targetURL);
+    var scheme = getScheme(targetURL);
+    var findings = 0;
+
+    // Simple requests that do NOT trigger preflight:
+    // GET/HEAD/POST with only simple headers (Accept, Accept-Language, Content-Language, Content-Type with form-data/text/urlencoded)
+    // If server returns CORS headers for these without preflight, the policy may be bypassable
+
+    var simpleHeaders = copyHeaders(originalHeaders);
+    simpleHeaders["Origin"] = "https://evil.com";
+    // Remove any non-simple headers
+    var nonSimple = ["authorization", "x-csrf-token", "x-api-key", "x-custom-header"];
+    var sKeys = Object.keys(simpleHeaders);
+    for (var si = 0; si < sKeys.length; si++) {
+        for (var ns = 0; ns < nonSimple.length; ns++) {
+            if (sKeys[si].toLowerCase() === nonSimple[ns]) {
+                delete simpleHeaders[sKeys[si]];
+            }
+        }
+    }
+
+    // Test 1: Simple GET with evil origin (no preflight triggered)
+    callbacks.printOutput("[CORS Additional] Sending simple GET with Origin: https://evil.com (no preflight)...");
+    var getResp = helpers.makeHttpRequest("GET", targetURL, simpleHeaders, "");
+    if (getResp && getResp.headers) {
+        var getAcao = getHeader(getResp.headers, "Access-Control-Allow-Origin");
+        var getAcac = getHeader(getResp.headers, "Access-Control-Allow-Credentials");
+        if (getAcao && (getAcao === "https://evil.com" || getAcao === "*")) {
+            callbacks.printOutput("[CORS Additional] FINDING: Simple GET accepted evil origin (ACAO: " + getAcao + ")");
+            helpers.reportFinding(
+                "CORS Preflight Bypass: Simple GET Allows Evil Origin",
+                getAcac && getAcac.toLowerCase() === "true" ? "high" : "medium",
+                "The server at " + targetURL + " returns ACAO: " + getAcao + " for a simple GET request with Origin: https://evil.com. " +
+                "Since simple GET requests do not trigger a preflight check, any website can read responses cross-origin" +
+                (getAcac && getAcac.toLowerCase() === "true" ? " with credentials." : "."),
+                targetURL
+            );
+            findings++;
+        }
+    }
+
+    // Test 2: Simple POST with form content-type (no preflight)
+    var postHeaders = copyHeaders(simpleHeaders);
+    postHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+    callbacks.printOutput("[CORS Additional] Sending simple POST (form-urlencoded) with evil origin...");
+    var postResp = helpers.makeHttpRequest("POST", targetURL, postHeaders, "test=1");
+    if (postResp && postResp.headers) {
+        var postAcao = getHeader(postResp.headers, "Access-Control-Allow-Origin");
+        var postAcac = getHeader(postResp.headers, "Access-Control-Allow-Credentials");
+        if (postAcao && (postAcao === "https://evil.com" || postAcao === "*")) {
+            callbacks.printOutput("[CORS Additional] FINDING: Simple POST accepted evil origin (ACAO: " + postAcao + ")");
+            helpers.reportFinding(
+                "CORS Preflight Bypass: Simple POST Allows Evil Origin",
+                postAcac && postAcac.toLowerCase() === "true" ? "high" : "medium",
+                "The server at " + targetURL + " returns ACAO: " + postAcao + " for a simple POST request with Content-Type: application/x-www-form-urlencoded. " +
+                "No preflight is triggered for this combination, so any website can submit forms and read responses cross-origin.",
+                targetURL
+            );
+            findings++;
+        }
+    }
+
+    // Test 3: POST with text/plain (also simple, no preflight)
+    var textHeaders = copyHeaders(simpleHeaders);
+    textHeaders["Content-Type"] = "text/plain";
+    callbacks.printOutput("[CORS Additional] Sending POST with Content-Type: text/plain...");
+    var textResp = helpers.makeHttpRequest("POST", targetURL, textHeaders, '{"action":"test"}');
+    if (textResp && textResp.headers) {
+        var textAcao = getHeader(textResp.headers, "Access-Control-Allow-Origin");
+        if (textAcao && (textAcao === "https://evil.com" || textAcao === "*")) {
+            callbacks.printOutput("[CORS Additional] FINDING: text/plain POST accepted (ACAO: " + textAcao + "). Can smuggle JSON in text/plain body.");
+            helpers.reportFinding(
+                "CORS Preflight Bypass: text/plain POST Allows JSON Smuggling",
+                "high",
+                "The server at " + targetURL + " accepts POST with Content-Type: text/plain from evil origin and returns ACAO: " + textAcao + ". " +
+                "Attackers can send JSON payloads disguised as text/plain to bypass preflight checks.",
+                targetURL
+            );
+            findings++;
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[CORS Additional] No preflight bypass issues found.");
+    } else {
+        callbacks.printOutput("[CORS Additional] RESULT: " + findings + " preflight bypass issue(s) found.");
+    }
+
+    callbacks.printOutput("[CORS Additional] === Preflight bypass test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Credentialed CORS ==========
+
+callbacks.addContextMenuItem("CORS Credentialed Test", "cors-credentialed");
+callbacks.registerContextMenuHandler("cors-credentialed", function(targetURL, requestData) {
+    callbacks.printOutput("\n[CORS Additional] === Credentialed CORS Test at " + targetURL + " ===");
+
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var host = getHost(targetURL);
+    var scheme = getScheme(targetURL);
+    var findings = 0;
+
+    var origins = [
+        "https://evil.com",
+        "null",
+        scheme + "://" + host + ".evil.com",
+        scheme + "://sub." + host
+    ];
+
+    for (var i = 0; i < origins.length; i++) {
+        var testHeaders = copyHeaders(originalHeaders);
+        testHeaders["Origin"] = origins[i];
+        // Cookie header simulates credentials: include behavior
+        if (!testHeaders["Cookie"]) {
+            testHeaders["Cookie"] = "test=1";
+        }
+
+        callbacks.printOutput("[CORS Additional] Testing credentialed request with Origin: " + origins[i]);
+        var resp = helpers.makeHttpRequest("GET", targetURL, testHeaders, "");
+        if (!resp || !resp.headers) continue;
+
+        var acao = getHeader(resp.headers, "Access-Control-Allow-Origin");
+        var acac = getHeader(resp.headers, "Access-Control-Allow-Credentials");
+
+        if (!acao) continue;
+
+        var reflected = acao === origins[i] || acao.toLowerCase() === origins[i].toLowerCase();
+        var credEnabled = acac && acac.toLowerCase() === "true";
+
+        if (reflected && credEnabled) {
+            callbacks.printOutput("[CORS Additional] FINDING: Credentialed CORS with " + origins[i] + " (ACAO: " + acao + ", Credentials: true)");
+            helpers.reportFinding(
+                "CORS Credentialed Access from " + origins[i],
+                "high",
+                "The server at " + targetURL + " reflects Origin: " + origins[i] + " with Access-Control-Allow-Credentials: true. " +
+                "An attacker can use fetch(..., {credentials: 'include'}) from " + origins[i] + " to read authenticated cross-origin responses, " +
+                "stealing session data, CSRF tokens, or private user information.",
+                targetURL
+            );
+            findings++;
+        } else if (reflected) {
+            callbacks.printOutput("[CORS Additional] Origin " + origins[i] + " reflected but credentials NOT enabled.");
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[CORS Additional] No credentialed CORS issues found.");
+    } else {
+        callbacks.printOutput("[CORS Additional] RESULT: " + findings + " credentialed CORS issue(s).");
+    }
+
+    callbacks.printOutput("[CORS Additional] === Credentialed CORS test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Internal Network CORS Probe ==========
+
+callbacks.addContextMenuItem("CORS Internal Network Probe", "cors-internal-probe");
+callbacks.registerContextMenuHandler("cors-internal-probe", function(targetURL, requestData) {
+    callbacks.printOutput("\n[CORS Additional] === Internal Network CORS Probe at " + targetURL + " ===");
+
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var findings = 0;
+
+    var internalOrigins = [
+        "http://127.0.0.1",
+        "http://localhost",
+        "http://10.0.0.1",
+        "http://10.0.0.100",
+        "http://192.168.1.1",
+        "http://192.168.0.1",
+        "http://192.168.1.100",
+        "http://172.16.0.1",
+        "http://169.254.169.254",
+        "http://[::1]",
+        "http://0.0.0.0",
+        "http://internal",
+        "http://intranet",
+        "http://corp"
+    ];
+
+    var baseHeaders = copyHeaders(originalHeaders);
+    // Remove existing origin
+    var bKeys = Object.keys(baseHeaders);
+    for (var bk = 0; bk < bKeys.length; bk++) {
+        if (bKeys[bk].toLowerCase() === "origin") {
+            delete baseHeaders[bKeys[bk]];
+        }
+    }
+
+    callbacks.printOutput("[CORS Additional] Testing " + internalOrigins.length + " internal network origins...");
+
+    for (var i = 0; i < internalOrigins.length; i++) {
+        var testHeaders = copyHeaders(baseHeaders);
+        testHeaders["Origin"] = internalOrigins[i];
+
+        var resp = helpers.makeHttpRequest("GET", targetURL, testHeaders, "");
+        if (!resp || !resp.headers) continue;
+
+        var acao = getHeader(resp.headers, "Access-Control-Allow-Origin");
+        var acac = getHeader(resp.headers, "Access-Control-Allow-Credentials");
+
+        if (!acao) continue;
+
+        var reflected = acao === internalOrigins[i] || acao.toLowerCase() === internalOrigins[i].toLowerCase();
+        var credEnabled = acac && acac.toLowerCase() === "true";
+
+        if (reflected) {
+            callbacks.printOutput("[CORS Additional] FINDING: Internal origin accepted: " + internalOrigins[i] + " (ACAO: " + acao + ", Credentials: " + (credEnabled ? "true" : "false") + ")");
+            helpers.reportFinding(
+                "CORS Allows Internal Network Origin: " + internalOrigins[i],
+                credEnabled ? "high" : "medium",
+                "The server at " + targetURL + " reflects Origin: " + internalOrigins[i] + " in Access-Control-Allow-Origin" +
+                (credEnabled ? " with credentials enabled" : "") + ". " +
+                "If an attacker achieves code execution on the internal network (e.g., via SSRF or XSS on an internal app), " +
+                "they can read cross-origin responses from this endpoint.",
+                targetURL
+            );
+            findings++;
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[CORS Additional] No internal network origins accepted.");
+    } else {
+        callbacks.printOutput("[CORS Additional] RESULT: " + findings + " internal origin(s) accepted.");
+    }
+
+    callbacks.printOutput("[CORS Additional] === Internal network CORS probe complete ===\n");
+    return null;
+});
+
+// ========== NEW: Subdomain Wildcard CORS ==========
+
+callbacks.addContextMenuItem("CORS Subdomain Wildcard Test", "cors-subdomain-wildcard");
+callbacks.registerContextMenuHandler("cors-subdomain-wildcard", function(targetURL, requestData) {
+    callbacks.printOutput("\n[CORS Additional] === Subdomain Wildcard CORS Test at " + targetURL + " ===");
+
+    var originalHeaders = (requestData && requestData.headers) ? requestData.headers : {};
+    var host = getHost(targetURL);
+    var scheme = getScheme(targetURL);
+    var findings = 0;
+
+    if (!host) {
+        callbacks.printOutput("[CORS Additional] Could not determine host.");
+        return null;
+    }
+
+    // Generate subdomain test origins
+    var parts = host.split(".");
+    var domain = parts.length >= 2 ? parts[parts.length - 2] + "." + parts[parts.length - 1] : host;
+
+    var subdomainOrigins = [
+        scheme + "://evil." + domain,
+        scheme + "://test." + domain,
+        scheme + "://staging." + domain,
+        scheme + "://dev." + domain,
+        scheme + "://admin." + domain,
+        scheme + "://api." + domain,
+        scheme + "://cdn." + domain,
+        scheme + "://xss." + domain,
+        scheme + "://a.b.c." + domain,
+        scheme + "://anything-here." + domain,
+        scheme + "://" + domain + ".evil.com",
+        scheme + "://evil" + domain
+    ];
+
+    var baseHeaders = copyHeaders(originalHeaders);
+    var bKeys = Object.keys(baseHeaders);
+    for (var bk = 0; bk < bKeys.length; bk++) {
+        if (bKeys[bk].toLowerCase() === "origin") {
+            delete baseHeaders[bKeys[bk]];
+        }
+    }
+
+    callbacks.printOutput("[CORS Additional] Testing " + subdomainOrigins.length + " subdomain origins for " + domain + "...");
+
+    for (var i = 0; i < subdomainOrigins.length; i++) {
+        var testHeaders = copyHeaders(baseHeaders);
+        testHeaders["Origin"] = subdomainOrigins[i];
+
+        var resp = helpers.makeHttpRequest("GET", targetURL, testHeaders, "");
+        if (!resp || !resp.headers) continue;
+
+        var acao = getHeader(resp.headers, "Access-Control-Allow-Origin");
+        var acac = getHeader(resp.headers, "Access-Control-Allow-Credentials");
+
+        if (!acao) continue;
+
+        var reflected = acao === subdomainOrigins[i] || acao.toLowerCase() === subdomainOrigins[i].toLowerCase();
+        var credEnabled = acac && acac.toLowerCase() === "true";
+
+        if (reflected) {
+            callbacks.printOutput("[CORS Additional] FINDING: Subdomain origin accepted: " + subdomainOrigins[i] + " (Credentials: " + (credEnabled ? "true" : "false") + ")");
+            helpers.reportFinding(
+                "CORS Subdomain Wildcard: " + subdomainOrigins[i],
+                credEnabled ? "high" : "medium",
+                "The server at " + targetURL + " reflects Origin: " + subdomainOrigins[i] + " in ACAO" +
+                (credEnabled ? " with credentials" : "") + ". " +
+                "The CORS configuration appears to use a wildcard pattern for subdomains of " + domain + ". " +
+                "If any subdomain is compromised (via XSS, subdomain takeover, etc.), " +
+                "an attacker can steal cross-origin data" + (credEnabled ? " including authenticated content." : "."),
+                targetURL
+            );
+            findings++;
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[CORS Additional] No subdomain wildcard CORS issues found.");
+    } else {
+        callbacks.printOutput("[CORS Additional] RESULT: " + findings + " subdomain origin(s) accepted.");
+    }
+
+    callbacks.printOutput("[CORS Additional] === Subdomain wildcard test complete ===\n");
+    return null;
+});
+
+callbacks.printOutput("[CORS Additional] Extension loaded — passive CORS analysis + 5 active tests (config, preflight bypass, credentialed, internal network, subdomain wildcard)");

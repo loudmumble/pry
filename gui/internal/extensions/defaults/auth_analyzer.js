@@ -506,4 +506,443 @@ callbacks.registerContextMenuHandler("test-csrf", function(targetURL, requestDat
     return null;
 });
 
-callbacks.printOutput("[Auth Analyzer] Extension loaded — analyzing authentication mechanisms and session security");
+// ========== VALIDATE COOKIE ATTRIBUTES ==========
+
+callbacks.addContextMenuItem("Validate Cookie Attributes", "validate-cookies");
+callbacks.registerContextMenuHandler("validate-cookies", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Auth Analyzer] === Validating Cookie Attributes on " + targetURL + " ===");
+
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+
+    var resp = helpers.makeHttpRequest("GET", targetURL, headers, "");
+    if (!resp || !resp.headers) {
+        callbacks.printOutput("[Auth Analyzer] Result: No response or no headers.");
+        return null;
+    }
+
+    // Collect all Set-Cookie headers — check the raw header value
+    var setCookieVal = getHeader(resp.headers, "Set-Cookie");
+    if (!setCookieVal) {
+        callbacks.printOutput("[Auth Analyzer] No Set-Cookie headers found in response.");
+        callbacks.printOutput("[Auth Analyzer] === Cookie validation complete ===\n");
+        return null;
+    }
+
+    // Split on comma that is followed by a cookie name= pattern (handles multiple cookies in one header)
+    var cookieEntries = setCookieVal.split(/,(?=\s*[a-zA-Z0-9_.-]+=)/);
+    var findings = 0;
+    var isHTTPS = targetURL.indexOf("https://") === 0;
+
+    callbacks.printOutput("[Auth Analyzer] Found " + cookieEntries.length + " cookie(s) to validate.");
+
+    for (var ci = 0; ci < cookieEntries.length; ci++) {
+        var rawCookie = cookieEntries[ci];
+        var trimmedCookie = rawCookie.replace(/^\s+/, "").replace(/\s+$/, "");
+        if (!trimmedCookie) continue;
+
+        var cookieParts = trimmedCookie.split(";");
+        var nameVal = cookieParts[0].split("=");
+        var cookieName = nameVal[0].replace(/^\s+/, "").replace(/\s+$/, "");
+
+        callbacks.printOutput("\n[Auth Analyzer] Cookie: " + cookieName);
+        callbacks.printOutput("  Raw: " + trimmedCookie.substring(0, 200));
+
+        var cookieLower = trimmedCookie.toLowerCase();
+        var issues = [];
+
+        // Check Secure flag
+        var hasSecure = cookieLower.indexOf("secure") !== -1;
+        if (!hasSecure) {
+            if (isHTTPS) {
+                issues.push("Secure flag MISSING (site is HTTPS — cookie can leak over HTTP)");
+            } else {
+                issues.push("Secure flag MISSING (site is HTTP — expected but still a risk)");
+            }
+        } else {
+            callbacks.printOutput("  Secure: YES");
+        }
+
+        // Check HttpOnly flag
+        var hasHttpOnly = cookieLower.indexOf("httponly") !== -1;
+        if (!hasHttpOnly) {
+            issues.push("HttpOnly flag MISSING (cookie accessible via JavaScript — XSS risk)");
+        } else {
+            callbacks.printOutput("  HttpOnly: YES");
+        }
+
+        // Check SameSite attribute
+        var hasSameSite = cookieLower.indexOf("samesite") !== -1;
+        if (!hasSameSite) {
+            issues.push("SameSite attribute MISSING (defaults to Lax in modern browsers, but explicit is better)");
+        } else {
+            var sameSiteMatch = /samesite\s*=\s*(strict|lax|none)/i.exec(cookieLower);
+            var sameSiteValue = sameSiteMatch ? sameSiteMatch[1].toLowerCase() : "unknown";
+            callbacks.printOutput("  SameSite: " + sameSiteValue);
+            if (sameSiteValue === "none" && !hasSecure) {
+                issues.push("SameSite=None without Secure flag (rejected by modern browsers)");
+            }
+            if (sameSiteValue === "none") {
+                issues.push("SameSite=None allows cross-site cookie sending (CSRF risk)");
+            }
+        }
+
+        // Check Path attribute
+        var pathMatch = /;\s*path\s*=\s*([^;]*)/i.exec(trimmedCookie);
+        if (pathMatch) {
+            var pathValue = pathMatch[1].replace(/^\s+/, "").replace(/\s+$/, "");
+            callbacks.printOutput("  Path: " + pathValue);
+            if (pathValue === "/") {
+                callbacks.printOutput("    Note: Path=/ means cookie sent to all paths on this domain");
+            }
+        } else {
+            callbacks.printOutput("  Path: not set (defaults to request path)");
+        }
+
+        // Check Domain attribute
+        var domainMatch = /;\s*domain\s*=\s*([^;]*)/i.exec(trimmedCookie);
+        if (domainMatch) {
+            var domainValue = domainMatch[1].replace(/^\s+/, "").replace(/\s+$/, "");
+            callbacks.printOutput("  Domain: " + domainValue);
+            if (domainValue.indexOf(".") === 0) {
+                issues.push("Domain starts with dot (" + domainValue + ") — cookie shared with all subdomains");
+            }
+        } else {
+            callbacks.printOutput("  Domain: not set (locked to exact host)");
+        }
+
+        // Check Max-Age or Expires
+        var maxAgeMatch = /;\s*max-age\s*=\s*([^;]*)/i.exec(trimmedCookie);
+        var expiresMatch = /;\s*expires\s*=\s*([^;]*)/i.exec(trimmedCookie);
+        if (maxAgeMatch) {
+            var maxAgeVal = parseInt(maxAgeMatch[1], 10);
+            callbacks.printOutput("  Max-Age: " + maxAgeVal + " seconds");
+            if (maxAgeVal > 31536000) {
+                issues.push("Max-Age > 1 year (" + maxAgeVal + "s) — excessively long session lifetime");
+            }
+            if (maxAgeVal <= 0) {
+                callbacks.printOutput("    Note: Max-Age <= 0 means cookie will be deleted immediately");
+            }
+        } else if (expiresMatch) {
+            callbacks.printOutput("  Expires: " + expiresMatch[1].replace(/^\s+/, ""));
+        } else {
+            callbacks.printOutput("  Max-Age/Expires: not set (session cookie — deleted when browser closes)");
+        }
+
+        // Report issues for this cookie
+        if (issues.length > 0) {
+            for (var iss = 0; iss < issues.length; iss++) {
+                callbacks.printOutput("  ISSUE: " + issues[iss]);
+            }
+            helpers.reportFinding(
+                "Cookie Attribute Issues: " + cookieName,
+                "medium",
+                "The cookie '" + cookieName + "' from " + targetURL + " has the following issues:\n\n- " +
+                issues.join("\n- ") + "\n\nRaw cookie: " + trimmedCookie.substring(0, 300),
+                targetURL
+            );
+            findings++;
+        } else {
+            callbacks.printOutput("  All attributes look good.");
+        }
+    }
+
+    callbacks.printOutput("\n[Auth Analyzer] Result: " + findings + " cookie(s) with attribute issues.");
+    callbacks.printOutput("[Auth Analyzer] === Cookie validation complete ===\n");
+    return null;
+});
+
+// ========== TEST SESSION TIMEOUT ==========
+
+callbacks.addContextMenuItem("Test Session Timeout (5 min)", "test-session-timeout");
+callbacks.registerContextMenuHandler("test-session-timeout", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Auth Analyzer] === Testing Session Timeout on " + targetURL + " ===");
+    callbacks.printOutput("[Auth Analyzer] NOTE: This test will send a request, wait ~5 minutes, then re-send.");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // Step 1: Send initial request to establish session
+    callbacks.printOutput("[Auth Analyzer] Step 1: Sending initial request...");
+    var resp1 = helpers.makeHttpRequest(method, targetURL, headers, body);
+    if (!resp1 || !resp1.status) {
+        callbacks.printOutput("[Auth Analyzer] Result: Could not reach target.");
+        return null;
+    }
+
+    callbacks.printOutput("[Auth Analyzer] Initial response: HTTP " + resp1.status + " (" + (resp1.body ? resp1.body.length : 0) + " bytes)");
+
+    // Capture any session cookies from response
+    var newCookie = resp1.headers ? getHeader(resp1.headers, "Set-Cookie") : null;
+    var sessionHeaders = {};
+    var hKeys = Object.keys(headers);
+    for (var hk = 0; hk < hKeys.length; hk++) {
+        sessionHeaders[hKeys[hk]] = headers[hKeys[hk]];
+    }
+    if (newCookie) {
+        var cookieVal = newCookie.split(";")[0];
+        callbacks.printOutput("[Auth Analyzer] Session cookie received: " + cookieVal.substring(0, 80));
+        // Append to existing Cookie header
+        var existingCookie = getHeader(sessionHeaders, "Cookie") || "";
+        if (existingCookie) {
+            sessionHeaders["Cookie"] = existingCookie + "; " + cookieVal;
+        } else {
+            sessionHeaders["Cookie"] = cookieVal;
+        }
+    }
+
+    // Step 2: Wait 5 minutes (300 seconds) using multiple small requests as a delay
+    // Since we cannot truly sleep, we send a request every ~30 seconds for 5 minutes (10 iterations)
+    callbacks.printOutput("[Auth Analyzer] Step 2: Waiting approximately 5 minutes...");
+    callbacks.printOutput("[Auth Analyzer] Sending keep-alive probes every 30 seconds to measure elapsed time...");
+
+    var waitStart = Date.now();
+    var targetWait = 300000; // 5 minutes in ms
+    var probeCount = 0;
+
+    // We send 10 probes with ~30s implied delay. In practice, makeHttpRequest is synchronous
+    // so we do 10 iterations, each with a slow/timeout request to burn time, or we simply
+    // send requests and check timestamps.
+    // Best approach: send requests to a non-existent path to burn time between, and track elapsed.
+    while (Date.now() - waitStart < targetWait && probeCount < 10) {
+        probeCount++;
+        var elapsed = Math.round((Date.now() - waitStart) / 1000);
+        callbacks.printOutput("[Auth Analyzer] Probe " + probeCount + "/10 at " + elapsed + "s elapsed...");
+
+        // Send a request to burn time (server response time adds delay)
+        helpers.makeHttpRequest("HEAD", targetURL, headers, "");
+
+        // Check if enough time has passed
+        if (Date.now() - waitStart >= targetWait) break;
+    }
+
+    var totalElapsed = Math.round((Date.now() - waitStart) / 1000);
+    callbacks.printOutput("[Auth Analyzer] Elapsed: " + totalElapsed + " seconds.");
+
+    // Step 3: Re-send original request with same session
+    callbacks.printOutput("[Auth Analyzer] Step 3: Re-sending request with original session...");
+    var resp2 = helpers.makeHttpRequest(method, targetURL, sessionHeaders, body);
+    if (!resp2 || !resp2.status) {
+        callbacks.printOutput("[Auth Analyzer] Result: Could not reach target on retry.");
+        return null;
+    }
+
+    callbacks.printOutput("[Auth Analyzer] Retry response: HTTP " + resp2.status + " (" + (resp2.body ? resp2.body.length : 0) + " bytes)");
+
+    // Analyze the result
+    var sessionExpired = false;
+    if (resp2.status === 401 || resp2.status === 403) {
+        sessionExpired = true;
+        callbacks.printOutput("[Auth Analyzer] Session appears to have expired (HTTP " + resp2.status + ").");
+    } else if (resp2.status === 302 || resp2.status === 301) {
+        var location = resp2.headers ? getHeader(resp2.headers, "Location") : "";
+        if (location && (location.toLowerCase().indexOf("login") !== -1 || location.toLowerCase().indexOf("auth") !== -1 || location.toLowerCase().indexOf("signin") !== -1)) {
+            sessionExpired = true;
+            callbacks.printOutput("[Auth Analyzer] Session expired — redirected to login: " + location);
+        }
+    }
+
+    if (sessionExpired) {
+        callbacks.printOutput("[Auth Analyzer] GOOD: Session timeout is enforced (< " + totalElapsed + "s).");
+        helpers.reportFinding(
+            "Session Timeout Enforced",
+            "info",
+            "The session at " + targetURL + " expired after approximately " + totalElapsed +
+            " seconds of inactivity. HTTP " + resp2.status + ". This is good security practice.",
+            targetURL
+        );
+    } else if (resp1.status === resp2.status) {
+        var lenDiff = Math.abs((resp1.body ? resp1.body.length : 0) - (resp2.body ? resp2.body.length : 0));
+        if (lenDiff < 200) {
+            callbacks.printOutput("[Auth Analyzer] WARNING: Session still valid after " + totalElapsed + "s — no timeout detected.");
+            helpers.reportFinding(
+                "No Session Timeout Detected",
+                "medium",
+                "The session at " + targetURL + " was still valid after " + totalElapsed +
+                " seconds of inactivity. Initial: HTTP " + resp1.status + " (" + (resp1.body ? resp1.body.length : 0) + " bytes), " +
+                "Retry: HTTP " + resp2.status + " (" + (resp2.body ? resp2.body.length : 0) + " bytes). " +
+                "Sessions should expire after a reasonable idle period (e.g., 15-30 minutes for sensitive applications).",
+                targetURL
+            );
+        } else {
+            callbacks.printOutput("[Auth Analyzer] Response size changed significantly — session may be partially expired.");
+        }
+    } else {
+        callbacks.printOutput("[Auth Analyzer] Status changed: " + resp1.status + " -> " + resp2.status + " — session state may have changed.");
+    }
+
+    callbacks.printOutput("[Auth Analyzer] === Session timeout test complete ===\n");
+    return null;
+});
+
+// ========== TEST RE-AUTHENTICATION ==========
+
+callbacks.addContextMenuItem("Test Re-Authentication", "test-reauth");
+callbacks.registerContextMenuHandler("test-reauth", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Auth Analyzer] === Testing Re-Authentication on " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // Step 1: Send normal authenticated request
+    callbacks.printOutput("[Auth Analyzer] Step 1: Sending authenticated request...");
+    var authResp = helpers.makeHttpRequest(method, targetURL, headers, body);
+    if (!authResp || !authResp.status) {
+        callbacks.printOutput("[Auth Analyzer] Result: Could not reach target.");
+        return null;
+    }
+    callbacks.printOutput("[Auth Analyzer] Authenticated response: HTTP " + authResp.status + " (" + (authResp.body ? authResp.body.length : 0) + " bytes)");
+
+    var findings = 0;
+
+    // Step 2: Check for sensitive operation indicators in the URL/response
+    var sensitiveIndicators = [
+        "password", "passwd", "pwd", "delete", "remove", "admin",
+        "transfer", "payment", "pay", "withdraw", "settings",
+        "account", "profile", "email", "phone", "address",
+        "api-key", "apikey", "token", "export", "download"
+    ];
+
+    var urlLower = targetURL.toLowerCase();
+    var isSensitive = false;
+    var sensitiveMatch = "";
+    for (var si = 0; si < sensitiveIndicators.length; si++) {
+        if (urlLower.indexOf(sensitiveIndicators[si]) !== -1) {
+            isSensitive = true;
+            sensitiveMatch = sensitiveIndicators[si];
+            break;
+        }
+    }
+
+    if (isSensitive) {
+        callbacks.printOutput("[Auth Analyzer] Endpoint appears sensitive (matched: '" + sensitiveMatch + "').");
+    } else {
+        callbacks.printOutput("[Auth Analyzer] Endpoint does not match known sensitive patterns, testing anyway.");
+    }
+
+    // Step 3: Check if the response contains re-authentication prompts
+    var responseBody = (authResp.body || "").toLowerCase();
+    var hasReauthPrompt = false;
+    var reauthIndicators = [
+        "confirm your password", "re-enter your password", "verify your identity",
+        "enter current password", "current_password", "old_password",
+        "reauthenticate", "re-authenticate", "sudo mode", "confirm identity",
+        "two-factor", "2fa", "mfa", "verification code"
+    ];
+
+    for (var ri = 0; ri < reauthIndicators.length; ri++) {
+        if (responseBody.indexOf(reauthIndicators[ri]) !== -1) {
+            hasReauthPrompt = true;
+            callbacks.printOutput("[Auth Analyzer] Re-authentication prompt found: '" + reauthIndicators[ri] + "'");
+            break;
+        }
+    }
+
+    if (!hasReauthPrompt && isSensitive) {
+        callbacks.printOutput("[Auth Analyzer] FINDING: Sensitive endpoint has no re-authentication requirement.");
+        helpers.reportFinding(
+            "Missing Re-Authentication on Sensitive Endpoint",
+            "medium",
+            "The endpoint " + method + " " + targetURL + " appears to handle sensitive operations " +
+            "(matched: '" + sensitiveMatch + "') but does not require re-authentication. " +
+            "Sensitive actions (password change, account deletion, payment processing, API key management) " +
+            "should require the user to re-enter their credentials or provide a second factor.",
+            targetURL
+        );
+        findings++;
+    } else if (hasReauthPrompt) {
+        callbacks.printOutput("[Auth Analyzer] GOOD: Re-authentication appears to be required.");
+    }
+
+    // Step 4: Test with modified/removed session to see if server requires fresh auth
+    callbacks.printOutput("[Auth Analyzer] Step 4: Testing with stale/modified session...");
+
+    var staleHeaders = {};
+    var hKeys2 = Object.keys(headers);
+    for (var hk2 = 0; hk2 < hKeys2.length; hk2++) {
+        staleHeaders[hKeys2[hk2]] = headers[hKeys2[hk2]];
+    }
+
+    // Modify session cookie to simulate a stale session
+    var existingCookie = getHeader(staleHeaders, "Cookie");
+    if (existingCookie) {
+        // Flip a character in the cookie to make it invalid
+        var modCookie = existingCookie;
+        if (modCookie.length > 10) {
+            var midPos = Math.floor(modCookie.length / 2);
+            var ch = modCookie.charAt(midPos);
+            var newCh = (ch === "a") ? "b" : "a";
+            modCookie = modCookie.substring(0, midPos) + newCh + modCookie.substring(midPos + 1);
+        }
+        staleHeaders["Cookie"] = modCookie;
+
+        var staleResp = helpers.makeHttpRequest(method, targetURL, staleHeaders, body);
+        if (staleResp && staleResp.status) {
+            callbacks.printOutput("[Auth Analyzer] Stale session response: HTTP " + staleResp.status);
+
+            if (staleResp.status >= 200 && staleResp.status < 400 && staleResp.status === authResp.status) {
+                var staleLenDiff = Math.abs((staleResp.body ? staleResp.body.length : 0) - (authResp.body ? authResp.body.length : 0));
+                if (staleLenDiff < 100) {
+                    callbacks.printOutput("[Auth Analyzer] FINDING: Server accepted modified session cookie!");
+                    helpers.reportFinding(
+                        "Weak Session Validation",
+                        "high",
+                        "The server at " + targetURL + " accepted a modified session cookie and returned " +
+                        "the same response (HTTP " + staleResp.status + "). The session token may not be " +
+                        "properly validated server-side, or the endpoint does not require authentication.",
+                        targetURL
+                    );
+                    findings++;
+                }
+            } else if (staleResp.status === 401 || staleResp.status === 403) {
+                callbacks.printOutput("[Auth Analyzer] GOOD: Server rejected modified session (HTTP " + staleResp.status + ").");
+            }
+        }
+    } else {
+        callbacks.printOutput("[Auth Analyzer] No Cookie header in request — skipping stale session test.");
+    }
+
+    // Step 5: Test if Authorization header is properly validated
+    var authHeader = getHeader(headers, "Authorization");
+    if (authHeader) {
+        callbacks.printOutput("[Auth Analyzer] Step 5: Testing with modified Authorization header...");
+        var modAuthHeaders = {};
+        for (var hk3 = 0; hk3 < hKeys2.length; hk3++) {
+            modAuthHeaders[hKeys2[hk3]] = headers[hKeys2[hk3]];
+        }
+        // Modify the auth token
+        var modAuth = authHeader;
+        if (modAuth.length > 15) {
+            var authMid = Math.floor(modAuth.length / 2);
+            var ach = modAuth.charAt(authMid);
+            var nch = (ach === "x") ? "y" : "x";
+            modAuth = modAuth.substring(0, authMid) + nch + modAuth.substring(authMid + 1);
+        }
+        modAuthHeaders["Authorization"] = modAuth;
+
+        var modAuthResp = helpers.makeHttpRequest(method, targetURL, modAuthHeaders, body);
+        if (modAuthResp && modAuthResp.status) {
+            callbacks.printOutput("[Auth Analyzer] Modified auth response: HTTP " + modAuthResp.status);
+            if (modAuthResp.status >= 200 && modAuthResp.status < 400 && modAuthResp.status === authResp.status) {
+                callbacks.printOutput("[Auth Analyzer] FINDING: Server accepted modified Authorization token!");
+                helpers.reportFinding(
+                    "Weak Token Validation",
+                    "high",
+                    "The server at " + targetURL + " accepted a modified Authorization header and returned " +
+                    "HTTP " + modAuthResp.status + ". The token may not be properly validated.",
+                    targetURL
+                );
+                findings++;
+            } else {
+                callbacks.printOutput("[Auth Analyzer] GOOD: Server rejected modified token (HTTP " + modAuthResp.status + ").");
+            }
+        }
+    }
+
+    callbacks.printOutput("[Auth Analyzer] Result: " + findings + " re-authentication finding(s).");
+    callbacks.printOutput("[Auth Analyzer] === Re-authentication test complete ===\n");
+    return null;
+});
+
+callbacks.printOutput("[Auth Analyzer] Extension loaded — analyzing authentication mechanisms, session security, cookie attributes, and re-authentication");

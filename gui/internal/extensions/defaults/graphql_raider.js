@@ -494,4 +494,294 @@ callbacks.registerContextMenuHandler("discover-mutations", function(targetURL, r
     }
 });
 
-callbacks.printOutput("[GraphQL Raider] Extension loaded — passive analysis + 3 active context menu actions");
+// --- Execute Introspection (full schema parse) ---
+
+callbacks.addContextMenuItem("Execute Introspection (Full Schema)", "execute-introspection");
+callbacks.registerContextMenuHandler("execute-introspection", function(targetURL, requestData) {
+    callbacks.printOutput("\n[GraphQL Raider] === Execute Introspection — Full Schema Parse at " + targetURL + " ===");
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    var resp = helpers.makeHttpRequest("POST", targetURL, headers, INTROSPECTION_QUERY);
+
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[GraphQL Raider] No response from " + targetURL);
+        return;
+    }
+
+    var parsed = safeJsonParse(resp.body);
+    if (!parsed) {
+        callbacks.printOutput("[GraphQL Raider] Failed to parse response as JSON (status " + resp.status + ")");
+        return;
+    }
+
+    if (parsed.errors && !parsed.data) {
+        var errMsgs = [];
+        for (var ei = 0; ei < parsed.errors.length; ei++) {
+            errMsgs.push(parsed.errors[ei].message || "unknown error");
+        }
+        callbacks.printOutput("[GraphQL Raider] Introspection DENIED: " + errMsgs.join("; "));
+        helpers.reportFinding(
+            "GraphQL Introspection Disabled",
+            "info",
+            "Introspection query was rejected at " + targetURL + ": " + errMsgs.join("; ") + ". The schema is not directly enumerable.",
+            targetURL
+        );
+        return;
+    }
+
+    if (!parsed.data || !parsed.data.__schema) {
+        callbacks.printOutput("[GraphQL Raider] Unexpected response format — no __schema in data");
+        return;
+    }
+
+    var schema = parsed.data.__schema;
+    var types = schema.types || [];
+    var queryTypeName = schema.queryType ? schema.queryType.name : null;
+    var mutationTypeName = schema.mutationType ? schema.mutationType.name : null;
+    var subscriptionTypeName = schema.subscriptionType ? schema.subscriptionType.name : null;
+
+    callbacks.printOutput("[GraphQL Raider] Introspection ENABLED — parsing full schema...");
+    callbacks.printOutput("[GraphQL Raider] Query type: " + (queryTypeName || "none"));
+    callbacks.printOutput("[GraphQL Raider] Mutation type: " + (mutationTypeName || "none"));
+    callbacks.printOutput("[GraphQL Raider] Subscription type: " + (subscriptionTypeName || "none"));
+    callbacks.printOutput("[GraphQL Raider] Total types: " + types.length);
+
+    var objectTypes = [];
+    var inputTypes = [];
+    var enumTypes = [];
+    var scalarTypes = [];
+    var interfaceTypes = [];
+    var unionTypes = [];
+
+    for (var ti = 0; ti < types.length; ti++) {
+        var tn = types[ti].name || "";
+        if (tn.indexOf("__") === 0) continue;
+        var tk = types[ti].kind || "";
+        if (tk === "OBJECT") objectTypes.push(types[ti]);
+        else if (tk === "INPUT_OBJECT") inputTypes.push(types[ti]);
+        else if (tk === "ENUM") enumTypes.push(types[ti]);
+        else if (tk === "SCALAR") scalarTypes.push(types[ti]);
+        else if (tk === "INTERFACE") interfaceTypes.push(types[ti]);
+        else if (tk === "UNION") unionTypes.push(types[ti]);
+    }
+
+    callbacks.printOutput("[GraphQL Raider] Objects: " + objectTypes.length + " | Inputs: " + inputTypes.length + " | Enums: " + enumTypes.length + " | Scalars: " + scalarTypes.length + " | Interfaces: " + interfaceTypes.length + " | Unions: " + unionTypes.length);
+
+    // Print all object types with their fields
+    for (var oi = 0; oi < objectTypes.length; oi++) {
+        var obj = objectTypes[oi];
+        var fieldNames = [];
+        if (obj.fields) {
+            for (var fi = 0; fi < obj.fields.length; fi++) {
+                var f = obj.fields[fi];
+                var fType = "Unknown";
+                if (f.type) {
+                    fType = f.type.name || (f.type.ofType ? f.type.ofType.name || "Unknown" : "Unknown");
+                }
+                fieldNames.push(f.name + ":" + fType);
+            }
+        }
+        callbacks.printOutput("[GraphQL Raider]   [OBJECT] " + obj.name + " { " + fieldNames.join(", ") + " }");
+    }
+
+    // Print enum values
+    for (var eni = 0; eni < enumTypes.length; eni++) {
+        var en = enumTypes[eni];
+        var vals = [];
+        if (en.enumValues) {
+            for (var evi = 0; evi < en.enumValues.length; evi++) {
+                vals.push(en.enumValues[evi].name);
+            }
+        }
+        callbacks.printOutput("[GraphQL Raider]   [ENUM] " + en.name + " = " + vals.join(" | "));
+    }
+
+    helpers.reportFinding(
+        "GraphQL Full Schema Extracted via Introspection",
+        "medium",
+        "Full introspection is enabled at " + targetURL + ". Schema contains " + types.length + " types (" + objectTypes.length + " objects, " + inputTypes.length + " inputs, " + enumTypes.length + " enums, " + scalarTypes.length + " scalars). This allows complete schema enumeration by attackers.",
+        targetURL
+    );
+
+    callbacks.printOutput("[GraphQL Raider] === Full introspection complete ===\n");
+});
+
+// --- Query Depth Test ---
+
+callbacks.addContextMenuItem("Query Depth Test (10 levels)", "query-depth-test");
+callbacks.registerContextMenuHandler("query-depth-test", function(targetURL, requestData) {
+    callbacks.printOutput("\n[GraphQL Raider] === Query Depth Test at " + targetURL + " ===");
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+
+    // First do introspection to find a recursive type
+    callbacks.printOutput("[GraphQL Raider] Sending introspection to discover a nestable field...");
+    var introResp = helpers.makeHttpRequest("POST", targetURL, headers, INTROSPECTION_QUERY);
+    var nestableField = "__typename";
+
+    if (introResp && introResp.body) {
+        var introParsed = safeJsonParse(introResp.body);
+        if (introParsed && introParsed.data && introParsed.data.__schema) {
+            var schemaTypes = introParsed.data.__schema.types || [];
+            var qType = introParsed.data.__schema.queryType ? introParsed.data.__schema.queryType.name : null;
+            if (qType) {
+                for (var st = 0; st < schemaTypes.length; st++) {
+                    if (schemaTypes[st].name === qType && schemaTypes[st].fields) {
+                        // Find a field that returns an object type (potential recursion)
+                        for (var sf = 0; sf < schemaTypes[st].fields.length; sf++) {
+                            var fld = schemaTypes[st].fields[sf];
+                            if (fld.type && (fld.type.kind === "OBJECT" || (fld.type.ofType && fld.type.ofType.kind === "OBJECT"))) {
+                                nestableField = fld.name;
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Build a deeply nested query (10 levels)
+    var depth = 10;
+    var innerMost = "__typename";
+    var deepQuery = innerMost;
+    for (var d = 0; d < depth; d++) {
+        deepQuery = nestableField + " { " + deepQuery + " }";
+    }
+    deepQuery = "{ " + deepQuery + " }";
+
+    var payload = JSON.stringify({ query: deepQuery });
+    callbacks.printOutput("[GraphQL Raider] Sending query with " + depth + " nesting levels (field: " + nestableField + ")...");
+
+    var resp = helpers.makeHttpRequest("POST", targetURL, headers, payload);
+
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[GraphQL Raider] No response — server may have timed out (good sign of depth limiting)");
+        helpers.reportFinding(
+            "GraphQL Server Timed Out on Deep Query",
+            "medium",
+            "A deeply nested GraphQL query (" + depth + " levels) sent to " + targetURL + " caused no response or timeout. The server may lack proper depth limiting, leading to resource exhaustion.",
+            targetURL
+        );
+        return;
+    }
+
+    callbacks.printOutput("[GraphQL Raider] Response: HTTP " + resp.status + " (" + resp.body.length + " bytes)");
+    var respParsed = safeJsonParse(resp.body);
+
+    if (respParsed && respParsed.errors) {
+        var errorMessages = [];
+        for (var re = 0; re < respParsed.errors.length; re++) {
+            errorMessages.push(respParsed.errors[re].message || "unknown");
+        }
+        var errText = errorMessages.join("; ");
+        var hasDepthError = errText.toLowerCase().indexOf("depth") !== -1 || errText.toLowerCase().indexOf("complex") !== -1 || errText.toLowerCase().indexOf("too many") !== -1;
+
+        if (hasDepthError) {
+            callbacks.printOutput("[GraphQL Raider] GOOD: Server rejected deep query — depth limiting is in place: " + errText);
+            helpers.reportFinding(
+                "GraphQL Query Depth Limiting Active",
+                "info",
+                "The GraphQL endpoint at " + targetURL + " rejected a " + depth + "-level deep query with error: " + errText + ". Depth limiting is properly configured.",
+                targetURL
+            );
+        } else {
+            callbacks.printOutput("[GraphQL Raider] Query rejected with errors: " + errText);
+        }
+    } else if (respParsed && respParsed.data) {
+        callbacks.printOutput("[GraphQL Raider] FINDING: Server accepted " + depth + "-level deep query without rejection!");
+        helpers.reportFinding(
+            "GraphQL No Query Depth Limit",
+            "high",
+            "The GraphQL endpoint at " + targetURL + " accepted a query with " + depth + " levels of nesting without any depth or complexity limit. An attacker can craft exponentially expensive queries to cause denial of service.",
+            targetURL
+        );
+    }
+
+    callbacks.printOutput("[GraphQL Raider] === Query depth test complete ===\n");
+});
+
+// --- Alias Batching DoS ---
+
+callbacks.addContextMenuItem("Alias Batching DoS (100 aliases)", "alias-dos");
+callbacks.registerContextMenuHandler("alias-dos", function(targetURL, requestData) {
+    callbacks.printOutput("\n[GraphQL Raider] === Alias Batching DoS Test at " + targetURL + " ===");
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+
+    // Build a query with 100 aliases of the same field
+    var aliasCount = 100;
+    var aliasParts = [];
+    for (var i = 0; i < aliasCount; i++) {
+        aliasParts.push("a" + i + ": __typename");
+    }
+    var aliasQuery = "{ " + aliasParts.join(" ") + " }";
+    var payload = JSON.stringify({ query: aliasQuery });
+
+    callbacks.printOutput("[GraphQL Raider] Sending query with " + aliasCount + " aliases of __typename...");
+    callbacks.printOutput("[GraphQL Raider] Payload size: " + payload.length + " bytes");
+
+    var startTime = Date.now();
+    var resp = helpers.makeHttpRequest("POST", targetURL, headers, payload);
+    var elapsed = Date.now() - startTime;
+
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[GraphQL Raider] No response — server may have crashed or timed out (" + elapsed + "ms)");
+        helpers.reportFinding(
+            "GraphQL Alias Batching Causes Timeout/Crash",
+            "high",
+            "Sending " + aliasCount + " aliases to " + targetURL + " resulted in no response after " + elapsed + "ms. The server may not limit alias count, allowing denial of service via alias batching.",
+            targetURL
+        );
+        return;
+    }
+
+    callbacks.printOutput("[GraphQL Raider] Response: HTTP " + resp.status + " (" + resp.body.length + " bytes, " + elapsed + "ms)");
+    var respParsed = safeJsonParse(resp.body);
+
+    if (respParsed && respParsed.errors) {
+        var errMsgs = [];
+        for (var ei = 0; ei < respParsed.errors.length; ei++) {
+            errMsgs.push(respParsed.errors[ei].message || "unknown");
+        }
+        var errStr = errMsgs.join("; ");
+        var hasLimit = errStr.toLowerCase().indexOf("alias") !== -1 || errStr.toLowerCase().indexOf("complex") !== -1 || errStr.toLowerCase().indexOf("limit") !== -1 || errStr.toLowerCase().indexOf("too many") !== -1;
+
+        if (hasLimit) {
+            callbacks.printOutput("[GraphQL Raider] GOOD: Server rejected " + aliasCount + " aliases — limit in place: " + errStr);
+            helpers.reportFinding(
+                "GraphQL Alias Limit Active",
+                "info",
+                "The GraphQL endpoint at " + targetURL + " rejected a query with " + aliasCount + " aliases: " + errStr + ". Alias limiting is configured.",
+                targetURL
+            );
+        } else {
+            callbacks.printOutput("[GraphQL Raider] Query rejected with errors (may not be alias-specific): " + errStr);
+        }
+    } else if (respParsed && respParsed.data) {
+        var resolvedKeys = Object.keys(respParsed.data);
+        callbacks.printOutput("[GraphQL Raider] FINDING: Server resolved " + resolvedKeys.length + " aliases in " + elapsed + "ms!");
+
+        var severity = "medium";
+        if (resolvedKeys.length >= 100) {
+            severity = "high";
+        }
+        if (elapsed > 5000) {
+            severity = "high";
+        }
+
+        helpers.reportFinding(
+            "GraphQL Alias Batching DoS — " + resolvedKeys.length + " Aliases Accepted",
+            severity,
+            "The GraphQL endpoint at " + targetURL + " accepted and resolved " + resolvedKeys.length + " aliases in a single query (" + elapsed + "ms response time). An attacker can use alias batching to amplify expensive queries, bypass rate limiting, or cause denial of service. No alias count limit is enforced.",
+            targetURL
+        );
+    } else {
+        callbacks.printOutput("[GraphQL Raider] Unexpected response format (status " + resp.status + ")");
+    }
+
+    callbacks.printOutput("[GraphQL Raider] === Alias batching DoS test complete ===\n");
+});
+
+callbacks.printOutput("[GraphQL Raider] Extension loaded — passive analysis + 6 active context menu actions");

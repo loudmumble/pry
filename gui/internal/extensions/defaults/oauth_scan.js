@@ -51,6 +51,11 @@ function getBaseUrl(url) {
     return match ? match[1] : "";
 }
 
+function getHost(url) {
+    var match = /^https?:\/\/([^\/\?#:]+)/i.exec(url);
+    return match ? match[1] : "";
+}
+
 var authEndpointPatterns = [
     /\/oauth\/authorize/i,
     /\/oauth2\/authorize/i,
@@ -502,4 +507,327 @@ callbacks.registerContextMenuHandler("test-misconfig", function(targetURL, reque
     return null;
 });
 
-callbacks.printOutput("[OAuth Scanner] Extension loaded — monitoring for OAuth authorization flows");
+// ========== NEW: Test PKCE Downgrade ==========
+
+callbacks.addContextMenuItem("Test PKCE Downgrade", "test-pkce-downgrade");
+callbacks.registerContextMenuHandler("test-pkce-downgrade", function(targetURL, requestData) {
+    callbacks.printOutput("\n[OAuth Scanner] === Testing PKCE Downgrade on " + targetURL + " ===");
+
+    var params = getQueryParams(targetURL);
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+
+    // Build auth request without code_challenge
+    var urlWithoutPKCE = targetURL
+        .replace(/[&?]code_challenge=[^&]*/g, "")
+        .replace(/[&?]code_challenge_method=[^&]*/g, "");
+
+    // Ensure response_type=code is present for auth code flow
+    if (urlWithoutPKCE.indexOf("response_type") === -1) {
+        urlWithoutPKCE += (urlWithoutPKCE.indexOf("?") !== -1 ? "&" : "?") + "response_type=code";
+    }
+
+    callbacks.printOutput("[OAuth Scanner] Sending auth request WITHOUT code_challenge...");
+    callbacks.printOutput("[OAuth Scanner] URL: " + urlWithoutPKCE.substring(0, 120) + (urlWithoutPKCE.length > 120 ? "..." : ""));
+
+    var resp = helpers.makeHttpRequest(method, urlWithoutPKCE, headers, "");
+
+    if (!resp) {
+        callbacks.printOutput("[OAuth Scanner] No response from server.");
+        return null;
+    }
+
+    callbacks.printOutput("[OAuth Scanner] Response: HTTP " + resp.status);
+
+    var locationHeader = resp.headers ? getHeader(resp.headers, "Location") : null;
+    var accepted = resp.status >= 200 && resp.status < 400;
+    var hasError = false;
+
+    if (resp.body) {
+        hasError = resp.body.indexOf("code_challenge") !== -1 || resp.body.indexOf("pkce") !== -1 || resp.body.indexOf("PKCE") !== -1;
+    }
+    if (locationHeader) {
+        hasError = hasError || locationHeader.indexOf("error") !== -1;
+    }
+
+    if (accepted && !hasError) {
+        callbacks.printOutput("[OAuth Scanner] FINDING: Server accepted auth request without PKCE code_challenge!");
+        helpers.reportFinding(
+            "OAuth PKCE Downgrade Possible",
+            "high",
+            "The OAuth authorization endpoint at " + targetURL + " accepted an authorization request without " +
+            "code_challenge and code_challenge_method parameters (HTTP " + resp.status + "). " +
+            "An attacker can intercept the authorization code and exchange it at the token endpoint " +
+            "without needing the code_verifier, defeating PKCE protection.",
+            targetURL
+        );
+    } else if (hasError) {
+        callbacks.printOutput("[OAuth Scanner] GOOD: Server requires PKCE — rejected request without code_challenge.");
+        helpers.reportFinding(
+            "OAuth PKCE Enforcement Active",
+            "info",
+            "The OAuth endpoint at " + targetURL + " rejected the authorization request when code_challenge was removed. PKCE is properly enforced.",
+            targetURL
+        );
+    } else {
+        callbacks.printOutput("[OAuth Scanner] HTTP " + resp.status + " — unclear if PKCE is enforced. Manual review recommended.");
+    }
+
+    callbacks.printOutput("[OAuth Scanner] === PKCE downgrade test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Test Scope Escalation ==========
+
+callbacks.addContextMenuItem("Test Scope Escalation", "test-scope-escalation");
+callbacks.registerContextMenuHandler("test-scope-escalation", function(targetURL, requestData) {
+    callbacks.printOutput("\n[OAuth Scanner] === Testing Scope Escalation on " + targetURL + " ===");
+
+    var params = getQueryParams(targetURL);
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var originalScope = params["scope"] || "";
+
+    callbacks.printOutput("[OAuth Scanner] Original scope: " + (originalScope || "(none)"));
+
+    // Broad / privileged scopes to try adding
+    var escalatedScopes = [
+        "admin", "write", "read:all", "user:admin", "openid profile email",
+        "offline_access", "read write delete", "api:full", "scope:all",
+        "manage", "super_admin", "root", "accounts:read", "accounts:write"
+    ];
+
+    var findings = 0;
+    for (var i = 0; i < escalatedScopes.length; i++) {
+        var testScope = originalScope ? originalScope + " " + escalatedScopes[i] : escalatedScopes[i];
+        var testUrl = targetURL;
+
+        // Replace or add scope param
+        if (params["scope"] !== undefined) {
+            testUrl = targetURL.replace(
+                /scope=[^&]*/,
+                "scope=" + helpers.urlEncode(testScope)
+            );
+        } else {
+            testUrl = targetURL + (targetURL.indexOf("?") !== -1 ? "&" : "?") + "scope=" + helpers.urlEncode(testScope);
+        }
+
+        var resp = helpers.makeHttpRequest(method, testUrl, headers, "");
+        if (!resp) continue;
+
+        var locationHeader = resp.headers ? getHeader(resp.headers, "Location") : null;
+        var accepted = resp.status >= 200 && resp.status < 400;
+        var hasInvalidScope = false;
+
+        if (resp.body) {
+            hasInvalidScope = resp.body.indexOf("invalid_scope") !== -1 || resp.body.indexOf("Invalid scope") !== -1;
+        }
+        if (locationHeader) {
+            hasInvalidScope = hasInvalidScope || locationHeader.indexOf("invalid_scope") !== -1;
+        }
+
+        if (accepted && !hasInvalidScope) {
+            callbacks.printOutput("[OAuth Scanner] FINDING: Escalated scope accepted: " + testScope);
+            helpers.reportFinding(
+                "OAuth Scope Escalation: " + escalatedScopes[i],
+                "high",
+                "The OAuth authorization endpoint at " + targetURL + " accepted an escalated scope request. " +
+                "Original scope: '" + originalScope + "'. Escalated scope: '" + testScope + "' (HTTP " + resp.status + "). " +
+                "The server does not properly validate requested scopes against client-authorized scopes.",
+                targetURL
+            );
+            findings++;
+        } else {
+            callbacks.printOutput("[OAuth Scanner] Scope '" + escalatedScopes[i] + "' " + (hasInvalidScope ? "rejected (invalid_scope)" : "HTTP " + resp.status));
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[OAuth Scanner] No scope escalation possible — server validates scopes correctly.");
+    } else {
+        callbacks.printOutput("[OAuth Scanner] RESULT: " + findings + " scope escalation(s) accepted.");
+    }
+
+    callbacks.printOutput("[OAuth Scanner] === Scope escalation test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Test Token Endpoint CORS ==========
+
+callbacks.addContextMenuItem("Test Token Endpoint CORS", "test-token-cors");
+callbacks.registerContextMenuHandler("test-token-cors", function(targetURL, requestData) {
+    callbacks.printOutput("\n[OAuth Scanner] === Testing Token Endpoint CORS on " + targetURL + " ===");
+
+    var baseUrl = getBaseUrl(targetURL);
+    var tokenPaths = ["/oauth/token", "/oauth2/token", "/token", "/connect/token", "/as/token"];
+    var findings = 0;
+
+    // Also try the URL itself if it looks like a token endpoint
+    if (isTokenEndpoint(targetURL)) {
+        tokenPaths = [targetURL.replace(baseUrl, "")];
+    }
+
+    var testOrigins = [
+        "https://evil.com",
+        "https://attacker.com",
+        "null"
+    ];
+
+    for (var tp = 0; tp < tokenPaths.length; tp++) {
+        var tokenUrl = baseUrl + tokenPaths[tp];
+
+        for (var oi = 0; oi < testOrigins.length; oi++) {
+            var testOrigin = testOrigins[oi];
+            callbacks.printOutput("[OAuth Scanner] Sending OPTIONS to " + tokenUrl + " with Origin: " + testOrigin);
+
+            var preflightHeaders = {
+                "Origin": testOrigin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type, Authorization"
+            };
+
+            var resp = helpers.makeHttpRequest("OPTIONS", tokenUrl, preflightHeaders, "");
+            if (!resp || !resp.headers) continue;
+
+            var acao = getHeader(resp.headers, "Access-Control-Allow-Origin");
+            var acac = getHeader(resp.headers, "Access-Control-Allow-Credentials");
+
+            if (!acao) {
+                callbacks.printOutput("[OAuth Scanner]   No ACAO header (Origin: " + testOrigin + ")");
+                continue;
+            }
+
+            var reflected = acao === testOrigin || acao.toLowerCase() === testOrigin.toLowerCase();
+            var isWildcard = acao === "*";
+            var credEnabled = acac && acac.toLowerCase() === "true";
+
+            if (reflected || isWildcard) {
+                var severity = credEnabled ? "high" : "medium";
+                callbacks.printOutput("[OAuth Scanner] FINDING: Token endpoint CORS allows " + testOrigin + " (ACAO: " + acao + ", Credentials: " + (credEnabled ? "true" : "false") + ")");
+                helpers.reportFinding(
+                    "OAuth Token Endpoint CORS Misconfiguration",
+                    severity,
+                    "The OAuth token endpoint at " + tokenUrl + " responds to preflight requests with " +
+                    "Access-Control-Allow-Origin: " + acao +
+                    (credEnabled ? " and Access-Control-Allow-Credentials: true" : "") +
+                    " for Origin: " + testOrigin + ". " +
+                    "A malicious website can make cross-origin requests to the token endpoint" +
+                    (credEnabled ? " with credentials, enabling token theft." : "."),
+                    targetURL
+                );
+                findings++;
+            } else {
+                callbacks.printOutput("[OAuth Scanner]   ACAO: " + acao + " (Origin: " + testOrigin + " not reflected)");
+            }
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[OAuth Scanner] No CORS issues found on token endpoints.");
+    } else {
+        callbacks.printOutput("[OAuth Scanner] RESULT: " + findings + " token endpoint CORS issue(s) found.");
+    }
+
+    callbacks.printOutput("[OAuth Scanner] === Token endpoint CORS test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Test redirect_uri Advanced Manipulation ==========
+
+callbacks.addContextMenuItem("Test redirect_uri Advanced", "test-redirect-advanced");
+callbacks.registerContextMenuHandler("test-redirect-advanced", function(targetURL, requestData) {
+    callbacks.printOutput("\n[OAuth Scanner] === Testing Advanced redirect_uri Manipulation on " + targetURL + " ===");
+
+    var params = getQueryParams(targetURL);
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var originalRedirectUri = params["redirect_uri"];
+
+    if (!originalRedirectUri) {
+        callbacks.printOutput("[OAuth Scanner] No redirect_uri parameter found. Cannot test.");
+        return null;
+    }
+
+    var redirectHost = getHost(originalRedirectUri);
+    var redirectBase = getBaseUrl(originalRedirectUri);
+
+    callbacks.printOutput("[OAuth Scanner] Original redirect_uri: " + originalRedirectUri);
+    callbacks.printOutput("[OAuth Scanner] Redirect host: " + redirectHost);
+
+    // Advanced manipulation payloads
+    var manipulations = [
+        // Subdomain variants
+        { name: "Subdomain: evil.target", value: "https://evil." + redirectHost + "/callback" },
+        { name: "Subdomain: target.evil", value: "https://" + redirectHost + ".evil.com/callback" },
+        { name: "Subdomain: any.target", value: "https://anything." + redirectHost + "/callback" },
+        // Path traversal variants
+        { name: "Path traversal /..", value: originalRedirectUri + "/../../evil" },
+        { name: "Path traversal %2f..", value: originalRedirectUri + "%2f..%2f..%2fevil" },
+        { name: "Path traversal ..;", value: originalRedirectUri + "/..;/evil" },
+        // Parameter injection
+        { name: "Param injection @", value: redirectBase + "/@evil.com" },
+        { name: "Param injection ?redirect", value: originalRedirectUri + "?redirect=https://evil.com" },
+        { name: "Param injection #", value: originalRedirectUri + "#@evil.com" },
+        { name: "Param injection %23", value: originalRedirectUri + "%23@evil.com" },
+        // Scheme manipulation
+        { name: "HTTP downgrade", value: originalRedirectUri.replace(/^https:/, "http:") },
+        { name: "Data URI", value: "data:text/html,<script>alert(1)</script>" },
+        { name: "JavaScript URI", value: "javascript:alert(1)" },
+        // URL confusion
+        { name: "Backslash confusion", value: "https://evil.com\\" + redirectHost },
+        { name: "CRLF injection", value: originalRedirectUri + "%0d%0aLocation:%20https://evil.com" },
+        { name: "Unicode confusable", value: originalRedirectUri.replace(/o/g, "%u006f") },
+        // Wildcard abuse
+        { name: "Localhost redirect", value: "http://localhost/callback" },
+        { name: "127.0.0.1 redirect", value: "http://127.0.0.1/callback" }
+    ];
+
+    var findings = 0;
+    for (var i = 0; i < manipulations.length; i++) {
+        var manip = manipulations[i];
+        var testUrl = targetURL;
+
+        // Replace redirect_uri
+        if (params["redirect_uri"] !== undefined) {
+            testUrl = targetURL.replace(
+                /redirect_uri=[^&]*/,
+                "redirect_uri=" + helpers.urlEncode(manip.value)
+            );
+        }
+
+        var resp = helpers.makeHttpRequest(method, testUrl, headers, "");
+        if (!resp) continue;
+
+        var locationHeader = resp.headers ? getHeader(resp.headers, "Location") : null;
+        var accepted = resp.status >= 200 && resp.status < 400;
+        var redirectsToPayload = locationHeader && (locationHeader.indexOf("evil") !== -1 || locationHeader.indexOf("localhost") !== -1 || locationHeader.indexOf("127.0.0.1") !== -1);
+
+        if (accepted && redirectsToPayload) {
+            callbacks.printOutput("[OAuth Scanner] FINDING: " + manip.name + " => redirected! (HTTP " + resp.status + ", Location: " + (locationHeader || "").substring(0, 80) + ")");
+            helpers.reportFinding(
+                "OAuth redirect_uri Advanced Bypass: " + manip.name,
+                "high",
+                "The OAuth endpoint at " + targetURL + " accepted a manipulated redirect_uri (" +
+                manip.name + ": " + manip.value + ") and redirected to it (HTTP " + resp.status +
+                "). An attacker can steal authorization codes or tokens via redirect_uri manipulation.",
+                targetURL
+            );
+            findings++;
+        } else if (accepted) {
+            callbacks.printOutput("[OAuth Scanner] " + manip.name + ": HTTP " + resp.status + " (accepted, no redirect to payload)");
+        } else {
+            callbacks.printOutput("[OAuth Scanner] " + manip.name + ": HTTP " + resp.status + " (rejected)");
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("[OAuth Scanner] No advanced redirect_uri bypasses found.");
+    } else {
+        callbacks.printOutput("[OAuth Scanner] RESULT: " + findings + " advanced redirect_uri bypass(es) found.");
+    }
+
+    callbacks.printOutput("[OAuth Scanner] === Advanced redirect_uri test complete ===\n");
+    return null;
+});
+
+callbacks.printOutput("[OAuth Scanner] Extension loaded — monitoring for OAuth authorization flows + 7 active tests");

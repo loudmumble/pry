@@ -335,4 +335,381 @@ callbacks.registerContextMenuHandler("detect-ratelimit", function(targetURL, req
     return null;
 });
 
-callbacks.printOutput("[IP Rotate] Extension loaded — monitoring for IP-based rate limiting and access control");
+// ========== PARSE RATE LIMIT HEADERS ==========
+
+callbacks.addContextMenuItem("Display Rate Limit Details", "show-ratelimit");
+callbacks.registerContextMenuHandler("show-ratelimit", function(targetURL, requestData) {
+    callbacks.printOutput("\n[IP Rotate] === Rate Limit Header Analysis for " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    var resp = helpers.makeHttpRequest(method, targetURL, headers, body);
+    if (!resp || !resp.headers) {
+        callbacks.printOutput("[IP Rotate] Result: No response or no headers.");
+        return null;
+    }
+
+    callbacks.printOutput("[IP Rotate] Response: HTTP " + resp.status);
+
+    // Standard rate limit headers (IETF draft + common implementations)
+    var rateLimitHeaders = [
+        { name: "RateLimit-Limit", desc: "Maximum requests allowed in window" },
+        { name: "RateLimit-Remaining", desc: "Requests remaining in current window" },
+        { name: "RateLimit-Reset", desc: "Seconds until rate limit resets" },
+        { name: "RateLimit-Policy", desc: "Rate limit policy definition" },
+        { name: "X-RateLimit-Limit", desc: "Maximum requests allowed (non-standard)" },
+        { name: "X-RateLimit-Remaining", desc: "Requests remaining (non-standard)" },
+        { name: "X-RateLimit-Reset", desc: "Reset time (non-standard)" },
+        { name: "X-Rate-Limit-Limit", desc: "Maximum requests (hyphenated variant)" },
+        { name: "X-Rate-Limit-Remaining", desc: "Remaining requests (hyphenated variant)" },
+        { name: "X-Rate-Limit-Reset", desc: "Reset time (hyphenated variant)" },
+        { name: "Retry-After", desc: "Seconds (or date) to wait before retrying" },
+        { name: "X-Retry-After", desc: "Custom retry-after header" },
+        { name: "X-Rate-Limit-Request-Forwarded-For", desc: "Rate limit based on forwarded IP" },
+        { name: "X-Rate-Limit-Request-Remote-Addr", desc: "Rate limit based on remote address" }
+    ];
+
+    var foundHeaders = [];
+    for (var rh = 0; rh < rateLimitHeaders.length; rh++) {
+        var val = getHeader(resp.headers, rateLimitHeaders[rh].name);
+        if (val !== null) {
+            callbacks.printOutput("[IP Rotate]   " + rateLimitHeaders[rh].name + ": " + val);
+            callbacks.printOutput("    (" + rateLimitHeaders[rh].desc + ")");
+            foundHeaders.push(rateLimitHeaders[rh].name + ": " + val);
+        }
+    }
+
+    // Parse and interpret the values
+    var limit = getHeader(resp.headers, "RateLimit-Limit") ||
+                getHeader(resp.headers, "X-RateLimit-Limit") ||
+                getHeader(resp.headers, "X-Rate-Limit-Limit");
+    var remaining = getHeader(resp.headers, "RateLimit-Remaining") ||
+                    getHeader(resp.headers, "X-RateLimit-Remaining") ||
+                    getHeader(resp.headers, "X-Rate-Limit-Remaining");
+    var reset = getHeader(resp.headers, "RateLimit-Reset") ||
+                getHeader(resp.headers, "X-RateLimit-Reset") ||
+                getHeader(resp.headers, "X-Rate-Limit-Reset");
+    var retryAfter = getHeader(resp.headers, "Retry-After");
+
+    if (limit && remaining) {
+        var limitNum = parseInt(limit, 10);
+        var remainingNum = parseInt(remaining, 10);
+        var usedNum = limitNum - remainingNum;
+        var percentUsed = Math.round((usedNum / limitNum) * 100);
+
+        callbacks.printOutput("\n[IP Rotate] Rate Limit Summary:");
+        callbacks.printOutput("  Limit: " + limitNum + " requests per window");
+        callbacks.printOutput("  Used: " + usedNum + " (" + percentUsed + "%)");
+        callbacks.printOutput("  Remaining: " + remainingNum);
+
+        if (reset) {
+            var resetNum = parseInt(reset, 10);
+            if (resetNum > 1000000000) {
+                // Unix timestamp
+                var resetDate = new Date(resetNum * 1000);
+                callbacks.printOutput("  Resets at: " + resetDate.toISOString());
+                var nowSec = Math.floor(Date.now() / 1000);
+                var secsUntilReset = resetNum - nowSec;
+                if (secsUntilReset > 0) {
+                    callbacks.printOutput("  Time until reset: " + secsUntilReset + " seconds");
+                }
+            } else {
+                callbacks.printOutput("  Resets in: " + resetNum + " seconds");
+            }
+        }
+
+        // Calculate safe request rate
+        if (reset) {
+            var windowSec = parseInt(reset, 10);
+            if (windowSec <= 0 || windowSec > 1000000000) windowSec = 60;
+            var safeRate = Math.floor(remainingNum / Math.max(windowSec, 1));
+            callbacks.printOutput("  Safe request rate: ~" + safeRate + " requests/second");
+            callbacks.printOutput("  Recommended delay: " + (safeRate > 0 ? Math.ceil(1000 / safeRate) : "N/A") + "ms between requests");
+        }
+    }
+
+    if (retryAfter) {
+        callbacks.printOutput("\n[IP Rotate] Retry-After: " + retryAfter);
+        var retryNum = parseInt(retryAfter, 10);
+        if (!isNaN(retryNum)) {
+            callbacks.printOutput("  Wait " + retryNum + " seconds before next request.");
+        } else {
+            callbacks.printOutput("  Wait until: " + retryAfter);
+        }
+    }
+
+    if (foundHeaders.length === 0) {
+        callbacks.printOutput("[IP Rotate] No rate limit headers found in response.");
+        callbacks.printOutput("[IP Rotate] The endpoint may use rate limiting without advertising it in headers,");
+        callbacks.printOutput("[IP Rotate] or may not have rate limiting at all.");
+    } else {
+        helpers.reportFinding(
+            "Rate Limit Headers Detected",
+            "info",
+            "Rate limit headers found at " + targetURL + ":\n\n" + foundHeaders.join("\n") +
+            (limit && remaining ? "\n\nLimit: " + limit + ", Remaining: " + remaining + ", Reset: " + (reset || "unknown") : ""),
+            targetURL
+        );
+    }
+
+    callbacks.printOutput("[IP Rotate] === Rate limit header analysis complete ===\n");
+    return null;
+});
+
+// ========== ADAPTIVE DELAY RATE LIMIT BYPASS ==========
+
+callbacks.addContextMenuItem("Adaptive Delay Test (429 Recovery)", "adaptive-delay");
+callbacks.registerContextMenuHandler("adaptive-delay", function(targetURL, requestData) {
+    callbacks.printOutput("\n[IP Rotate] === Adaptive Delay Test on " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // Phase 1: Send rapid requests until we hit 429
+    callbacks.printOutput("[IP Rotate] Phase 1: Rapid requests to trigger rate limiting...");
+
+    var hitRateLimit = false;
+    var requestCount = 0;
+    var maxRequests = 20;
+    var lastStatus = 0;
+
+    for (var i = 0; i < maxRequests; i++) {
+        var resp = helpers.makeHttpRequest(method, targetURL, headers, body);
+        requestCount++;
+        if (!resp) continue;
+        lastStatus = resp.status;
+
+        if (resp.status === 429) {
+            hitRateLimit = true;
+            callbacks.printOutput("[IP Rotate] Rate limited after " + requestCount + " requests (HTTP 429).");
+
+            // Parse Retry-After
+            var retryAfter = resp.headers ? getHeader(resp.headers, "Retry-After") : null;
+            if (retryAfter) {
+                callbacks.printOutput("[IP Rotate] Retry-After: " + retryAfter);
+            }
+
+            // Parse all RateLimit-* headers
+            var rlHeaders = ["RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset",
+                            "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"];
+            for (var rl = 0; rl < rlHeaders.length; rl++) {
+                var rlVal = resp.headers ? getHeader(resp.headers, rlHeaders[rl]) : null;
+                if (rlVal !== null) {
+                    callbacks.printOutput("[IP Rotate]   " + rlHeaders[rl] + ": " + rlVal);
+                }
+            }
+            break;
+        }
+
+        callbacks.printOutput("[IP Rotate] Request " + requestCount + ": HTTP " + resp.status);
+    }
+
+    if (!hitRateLimit) {
+        callbacks.printOutput("[IP Rotate] No rate limiting triggered after " + requestCount + " requests.");
+        callbacks.printOutput("[IP Rotate] Result: Endpoint does not appear to enforce rate limiting.");
+        callbacks.printOutput("[IP Rotate] === Adaptive delay test complete ===\n");
+        return null;
+    }
+
+    // Phase 2: Adaptive recovery — send requests with increasing delay
+    callbacks.printOutput("\n[IP Rotate] Phase 2: Adaptive delay recovery...");
+    callbacks.printOutput("[IP Rotate] Sending requests with increasing intervals to find minimum safe delay...");
+
+    var recovered = false;
+    var recoveryAttempt = 0;
+    var maxRecoveryAttempts = 5;
+
+    // Each attempt we wait progressively longer by making more HEAD requests as delay
+    for (var attempt = 0; attempt < maxRecoveryAttempts; attempt++) {
+        recoveryAttempt++;
+
+        // Use HEAD requests as a time delay mechanism (each takes network round-trip time)
+        var delayRequests = (attempt + 1) * 2; // 2, 4, 6, 8, 10 head requests as delay
+        for (var dr = 0; dr < delayRequests; dr++) {
+            helpers.makeHttpRequest("HEAD", targetURL, headers, "");
+        }
+
+        var recoveryResp = helpers.makeHttpRequest(method, targetURL, headers, body);
+        if (recoveryResp && recoveryResp.status !== 429) {
+            recovered = true;
+            callbacks.printOutput("[IP Rotate] Recovered after ~" + (delayRequests * 2) + " delay iterations: HTTP " + recoveryResp.status);
+            callbacks.printOutput("[IP Rotate] Minimum delay that works: approximately " + delayRequests + " round-trips between requests.");
+            break;
+        } else {
+            callbacks.printOutput("[IP Rotate] Attempt " + recoveryAttempt + ": Still rate limited after " + delayRequests + " delay iterations.");
+        }
+    }
+
+    if (recovered) {
+        helpers.reportFinding(
+            "Rate Limit Recovery Profile",
+            "info",
+            "Rate limiting at " + targetURL + " triggered after " + requestCount + " rapid requests. " +
+            "Recovery achieved after adaptive delay of approximately " + (recoveryAttempt * 2) + " round-trip intervals. " +
+            "This profile can be used to calibrate intruder/scanner throttling.",
+            targetURL
+        );
+    } else {
+        callbacks.printOutput("[IP Rotate] Could not recover within " + maxRecoveryAttempts + " attempts.");
+        callbacks.printOutput("[IP Rotate] Rate limit window may be longer — consider waiting several minutes.");
+    }
+
+    callbacks.printOutput("[IP Rotate] === Adaptive delay test complete ===\n");
+    return null;
+});
+
+// ========== SIMULTANEOUS MULTI-HEADER IP SPOOFING ==========
+
+callbacks.addContextMenuItem("Test Combined IP Headers", "test-combined-ip");
+callbacks.registerContextMenuHandler("test-combined-ip", function(targetURL, requestData) {
+    callbacks.printOutput("\n[IP Rotate] === Testing Combined IP Header Spoofing on " + targetURL + " ===");
+
+    var method = (requestData && requestData.method) ? requestData.method : "GET";
+    var headers = (requestData && requestData.headers) ? requestData.headers : {};
+    var body = (requestData && requestData.body) ? requestData.body : "";
+
+    // Baseline
+    callbacks.printOutput("[IP Rotate] Sending baseline request...");
+    var baseline = helpers.makeHttpRequest(method, targetURL, headers, body);
+    if (!baseline || !baseline.status) {
+        callbacks.printOutput("[IP Rotate] Result: Could not reach target.");
+        return null;
+    }
+    var baselineLen = baseline.body ? baseline.body.length : 0;
+    callbacks.printOutput("[IP Rotate] Baseline: HTTP " + baseline.status + " (" + baselineLen + " bytes)");
+
+    var findings = 0;
+
+    // Test combining multiple IP headers simultaneously
+    var testCombinations = [
+        {
+            name: "Localhost (127.0.0.1) — all headers",
+            ip: "127.0.0.1",
+            forwarded: "for=127.0.0.1"
+        },
+        {
+            name: "Internal 10.x (10.0.0.1) — all headers",
+            ip: "10.0.0.1",
+            forwarded: "for=10.0.0.1"
+        },
+        {
+            name: "Internal 192.168.x (192.168.1.1) — all headers",
+            ip: "192.168.1.1",
+            forwarded: "for=192.168.1.1"
+        },
+        {
+            name: "IPv6 loopback (::1) — all headers",
+            ip: "::1",
+            forwarded: "for=\"[::1]\""
+        },
+        {
+            name: "Localhost variations (127.0.0.2) — all headers",
+            ip: "127.0.0.2",
+            forwarded: "for=127.0.0.2"
+        },
+        {
+            name: "0.0.0.0 — all headers",
+            ip: "0.0.0.0",
+            forwarded: "for=0.0.0.0"
+        }
+    ];
+
+    var allIpHeaders = [
+        "X-Forwarded-For",
+        "X-Real-IP",
+        "True-Client-IP",
+        "X-Client-IP",
+        "X-Originating-IP",
+        "CF-Connecting-IP",
+        "X-Custom-IP-Authorization",
+        "X-Azure-ClientIP",
+        "Fastly-Client-IP",
+        "X-Cluster-Client-IP"
+    ];
+
+    for (var tc = 0; tc < testCombinations.length; tc++) {
+        var combo = testCombinations[tc];
+        callbacks.printOutput("\n[IP Rotate] Testing: " + combo.name);
+
+        // Build headers with ALL IP headers set simultaneously
+        var testHeaders = {};
+        var hKeys = Object.keys(headers);
+        for (var hk = 0; hk < hKeys.length; hk++) {
+            testHeaders[hKeys[hk]] = headers[hKeys[hk]];
+        }
+
+        for (var ih = 0; ih < allIpHeaders.length; ih++) {
+            testHeaders[allIpHeaders[ih]] = combo.ip;
+        }
+        testHeaders["Forwarded"] = combo.forwarded;
+
+        var resp = helpers.makeHttpRequest(method, targetURL, testHeaders, body);
+        if (!resp || !resp.status) {
+            callbacks.printOutput("[IP Rotate]   No response.");
+            continue;
+        }
+
+        var respLen = resp.body ? resp.body.length : 0;
+        callbacks.printOutput("[IP Rotate]   Result: HTTP " + resp.status + " (" + respLen + " bytes)");
+
+        var wasBlocked = baseline.status === 403 || baseline.status === 401 || baseline.status === 429;
+        var nowAllowed = resp.status >= 200 && resp.status < 400;
+
+        if (wasBlocked && nowAllowed) {
+            callbacks.printOutput("[IP Rotate]   FINDING: Combined IP headers bypassed access control!");
+            callbacks.printOutput("[IP Rotate]   " + baseline.status + " -> " + resp.status);
+            helpers.reportFinding(
+                "Access Control Bypass via Combined IP Headers (" + combo.ip + ")",
+                "high",
+                "Setting ALL IP spoofing headers simultaneously to " + combo.ip + " bypassed access control at " + targetURL + ". " +
+                "Baseline: HTTP " + baseline.status + ", With combined headers: HTTP " + resp.status + ". " +
+                "Headers set: " + allIpHeaders.join(", ") + " + Forwarded. " +
+                "The server trusts one or more client-supplied IP headers for access control decisions.",
+                targetURL
+            );
+            findings++;
+        } else if (resp.status !== baseline.status) {
+            callbacks.printOutput("[IP Rotate]   INTERESTING: Status changed from " + baseline.status + " to " + resp.status);
+        }
+
+        // Also compare body content for same-status responses
+        if (resp.status === baseline.status && resp.status >= 200 && resp.status < 400) {
+            var contentDiff = Math.abs(respLen - baselineLen);
+            if (contentDiff > 500) {
+                callbacks.printOutput("[IP Rotate]   INTERESTING: Body size differs by " + contentDiff + " bytes — IP headers may affect content.");
+            }
+        }
+    }
+
+    // Test: individual headers to narrow down which one works
+    if (findings > 0) {
+        callbacks.printOutput("\n[IP Rotate] Narrowing down effective headers...");
+        for (var sh = 0; sh < allIpHeaders.length; sh++) {
+            var singleHeaders = {};
+            var shKeys = Object.keys(headers);
+            for (var shk = 0; shk < shKeys.length; shk++) {
+                singleHeaders[shKeys[shk]] = headers[shKeys[shk]];
+            }
+            singleHeaders[allIpHeaders[sh]] = "127.0.0.1";
+
+            var singleResp = helpers.makeHttpRequest(method, targetURL, singleHeaders, body);
+            if (singleResp && singleResp.status >= 200 && singleResp.status < 400 &&
+                (baseline.status === 403 || baseline.status === 401 || baseline.status === 429)) {
+                callbacks.printOutput("[IP Rotate]   " + allIpHeaders[sh] + " alone causes bypass (HTTP " + singleResp.status + ")");
+            }
+        }
+    }
+
+    if (findings === 0) {
+        callbacks.printOutput("\n[IP Rotate] Result: No access control bypass via combined IP headers.");
+    } else {
+        callbacks.printOutput("\n[IP Rotate] Result: " + findings + " bypass(es) via combined IP headers.");
+    }
+    callbacks.printOutput("[IP Rotate] === Combined IP header test complete ===\n");
+    return null;
+});
+
+callbacks.printOutput("[IP Rotate] Extension loaded — monitoring for IP-based rate limiting, adaptive delay, combined header spoofing");

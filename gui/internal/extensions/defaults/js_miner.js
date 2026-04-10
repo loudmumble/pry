@@ -20,6 +20,16 @@ function getContentType(headers) {
     return "";
 }
 
+function getHost(url) {
+    var match = /^https?:\/\/([^\/\?#:]+)/i.exec(url);
+    return match ? match[1] : "";
+}
+
+function getBaseUrl(url) {
+    var match = /^(https?:\/\/[^\/\?#]+)/i.exec(url);
+    return match ? match[1] : "";
+}
+
 var endpointPatterns = [
     { name: "API Path", pattern: /["'](\/api\/[a-zA-Z0-9_\/\-\.]+)["']/g },
     { name: "Versioned API", pattern: /["'](\/v[1-9][a-zA-Z0-9_\/\-\.]+)["']/g },
@@ -332,4 +342,350 @@ callbacks.registerContextMenuHandler("find-creds", function(targetURL, requestDa
     }
 });
 
-callbacks.printOutput("[JS Miner] Extension loaded — passive analysis + 3 active context menu actions");
+// ========== NEW: Extract Source Maps ==========
+
+callbacks.addContextMenuItem("Extract Source Maps", "extract-source-maps");
+callbacks.registerContextMenuHandler("extract-source-maps", function(targetURL, requestData) {
+    callbacks.printOutput("\n[JS Miner] === Extract Source Maps from " + targetURL + " ===");
+
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[JS Miner] No response from " + targetURL);
+        return;
+    }
+
+    var body = resp.body;
+    var baseUrl = getBaseUrl(targetURL);
+
+    // Look for sourceMappingURL in JS content
+    var sourceMapPattern = /\/\/[#@]\s*sourceMappingURL\s*=\s*(\S+)/g;
+    sourceMapPattern.lastIndex = 0;
+    var match;
+    var sourceMapUrls = [];
+
+    while ((match = sourceMapPattern.exec(body)) !== null) {
+        sourceMapUrls.push(match[1]);
+    }
+
+    // Also check SourceMap header
+    if (resp.headers) {
+        var smHeader = null;
+        var hKeys = Object.keys(resp.headers);
+        for (var hi = 0; hi < hKeys.length; hi++) {
+            if (hKeys[hi].toLowerCase() === "sourcemap" || hKeys[hi].toLowerCase() === "x-sourcemap") {
+                smHeader = resp.headers[hKeys[hi]];
+                break;
+            }
+        }
+        if (smHeader) {
+            sourceMapUrls.push(smHeader);
+        }
+    }
+
+    // Also try common source map filename patterns
+    if (sourceMapUrls.length === 0) {
+        var commonMapUrls = [
+            targetURL + ".map",
+            targetURL.replace(/\.js$/, ".js.map"),
+            targetURL.replace(/\.js$/, ".min.js.map")
+        ];
+        for (var ci = 0; ci < commonMapUrls.length; ci++) {
+            var probeResp = helpers.makeHttpRequest("GET", commonMapUrls[ci], null, null);
+            if (probeResp && probeResp.status === 200 && probeResp.body && probeResp.body.indexOf('"sources"') !== -1) {
+                sourceMapUrls.push(commonMapUrls[ci]);
+                callbacks.printOutput("[JS Miner] Found source map via probe: " + commonMapUrls[ci]);
+            }
+        }
+    }
+
+    if (sourceMapUrls.length === 0) {
+        callbacks.printOutput("[JS Miner] No source maps found for " + targetURL);
+        return;
+    }
+
+    callbacks.printOutput("[JS Miner] Found " + sourceMapUrls.length + " source map reference(s)");
+
+    for (var si = 0; si < sourceMapUrls.length; si++) {
+        var smUrl = sourceMapUrls[si];
+
+        // Resolve relative URLs
+        if (smUrl.indexOf("http") !== 0) {
+            if (smUrl.charAt(0) === "/") {
+                smUrl = baseUrl + smUrl;
+            } else {
+                var lastSlash = targetURL.lastIndexOf("/");
+                smUrl = targetURL.substring(0, lastSlash + 1) + smUrl;
+            }
+        }
+
+        // Skip data: URIs
+        if (smUrl.indexOf("data:") === 0) {
+            callbacks.printOutput("[JS Miner] Skipping inline data: source map");
+            continue;
+        }
+
+        callbacks.printOutput("[JS Miner] Fetching source map: " + smUrl);
+        var smResp = helpers.makeHttpRequest("GET", smUrl, null, null);
+
+        if (!smResp || !smResp.body) {
+            callbacks.printOutput("[JS Miner] Could not fetch source map at " + smUrl);
+            continue;
+        }
+
+        if (smResp.status !== 200) {
+            callbacks.printOutput("[JS Miner] Source map returned HTTP " + smResp.status);
+            continue;
+        }
+
+        callbacks.printOutput("[JS Miner] Source map retrieved: " + smResp.body.length + " bytes");
+
+        try {
+            var sourceMap = JSON.parse(smResp.body);
+            var sources = sourceMap.sources || [];
+
+            callbacks.printOutput("[JS Miner] Source files (" + sources.length + "):");
+            for (var fi = 0; fi < sources.length && fi < 50; fi++) {
+                callbacks.printOutput("[JS Miner]   " + sources[fi]);
+            }
+            if (sources.length > 50) {
+                callbacks.printOutput("[JS Miner]   ... and " + (sources.length - 50) + " more");
+            }
+
+            // Check if sourcesContent is included (full source code exposed)
+            if (sourceMap.sourcesContent && sourceMap.sourcesContent.length > 0) {
+                var nonNullCount = 0;
+                for (var sc = 0; sc < sourceMap.sourcesContent.length; sc++) {
+                    if (sourceMap.sourcesContent[sc]) nonNullCount++;
+                }
+                if (nonNullCount > 0) {
+                    callbacks.printOutput("[JS Miner] FINDING: Source map contains " + nonNullCount + " source file(s) with FULL SOURCE CODE!");
+                    helpers.reportFinding(
+                        "Source Map Exposes Full Source Code",
+                        "high",
+                        "The source map at " + smUrl + " (referenced from " + targetURL + ") contains sourcesContent with " +
+                        nonNullCount + " source file(s) out of " + sources.length + " total. " +
+                        "The complete original source code is exposed, revealing business logic, API endpoints, secrets, and internal structure.",
+                        targetURL
+                    );
+                }
+            }
+
+            helpers.reportFinding(
+                "Source Map Accessible: " + sources.length + " Source Files",
+                "medium",
+                "Source map found at " + smUrl + " (from " + targetURL + ") exposes " + sources.length + " source file paths. " +
+                "Source maps should not be deployed to production as they reveal internal file structure and code organization.",
+                targetURL
+            );
+
+        } catch (e) {
+            callbacks.printOutput("[JS Miner] Failed to parse source map JSON");
+        }
+    }
+
+    callbacks.printOutput("[JS Miner] === Source map extraction complete ===\n");
+});
+
+// ========== NEW: Extract Subdomains ==========
+
+callbacks.addContextMenuItem("Extract Subdomains from JS", "extract-subdomains");
+callbacks.registerContextMenuHandler("extract-subdomains", function(targetURL, requestData) {
+    callbacks.printOutput("\n[JS Miner] === Extract Subdomains from " + targetURL + " ===");
+
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[JS Miner] No response from " + targetURL);
+        return;
+    }
+
+    var body = resp.body;
+    var host = getHost(targetURL);
+
+    // Extract the base domain (last two parts)
+    var hostParts = host.split(".");
+    var baseDomain = "";
+    if (hostParts.length >= 2) {
+        baseDomain = hostParts[hostParts.length - 2] + "." + hostParts[hostParts.length - 1];
+    } else {
+        baseDomain = host;
+    }
+
+    callbacks.printOutput("[JS Miner] Scanning for subdomains of " + baseDomain + "...");
+
+    // Regex to find subdomains — match *.basedomain patterns in strings
+    var escapedDomain = baseDomain.replace(/\./g, "\\.");
+    var subdomainRegex = new RegExp("[a-zA-Z0-9_\\-]+(?:\\.[a-zA-Z0-9_\\-]+)*\\." + escapedDomain, "g");
+    subdomainRegex.lastIndex = 0;
+
+    var subdomains = {};
+    var sdMatch;
+    while ((sdMatch = subdomainRegex.exec(body)) !== null) {
+        var subdomain = sdMatch[0].toLowerCase();
+        if (!subdomains[subdomain]) {
+            subdomains[subdomain] = true;
+        }
+    }
+
+    // Also extract full URLs with different hosts
+    var urlRegex = /https?:\/\/([a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]+)+)/g;
+    urlRegex.lastIndex = 0;
+    var urlMatch;
+    while ((urlMatch = urlRegex.exec(body)) !== null) {
+        var urlHost = urlMatch[1].toLowerCase();
+        if (urlHost.indexOf(baseDomain) !== -1 && !subdomains[urlHost]) {
+            subdomains[urlHost] = true;
+        }
+    }
+
+    var subdomainList = Object.keys(subdomains);
+
+    // Sort alphabetically
+    subdomainList.sort();
+
+    if (subdomainList.length === 0) {
+        callbacks.printOutput("[JS Miner] No subdomains found for " + baseDomain);
+        return;
+    }
+
+    callbacks.printOutput("[JS Miner] === " + subdomainList.length + " Subdomain(s) found for " + baseDomain + " ===");
+    for (var i = 0; i < subdomainList.length; i++) {
+        callbacks.printOutput("[JS Miner]   " + subdomainList[i]);
+    }
+
+    helpers.reportFinding(
+        "JS Miner: " + subdomainList.length + " Subdomain(s) Discovered in JS",
+        "info",
+        "JavaScript at " + targetURL + " references " + subdomainList.length + " subdomain(s) of " + baseDomain + ":\n" + subdomainList.join("\n") + "\n\nThese subdomains may host additional services, APIs, or internal tools.",
+        targetURL
+    );
+
+    callbacks.printOutput("[JS Miner] === Subdomain extraction complete ===\n");
+});
+
+// ========== NEW: Extract API Specs ==========
+
+callbacks.addContextMenuItem("Extract API Specs from JS", "extract-api-specs");
+callbacks.registerContextMenuHandler("extract-api-specs", function(targetURL, requestData) {
+    callbacks.printOutput("\n[JS Miner] === Extract API Specs from " + targetURL + " ===");
+
+    var resp = helpers.makeHttpRequest("GET", targetURL, null, null);
+    if (!resp || !resp.body) {
+        callbacks.printOutput("[JS Miner] No response from " + targetURL);
+        return;
+    }
+
+    var body = resp.body;
+    var baseUrl = getBaseUrl(targetURL);
+
+    // Extract all endpoints with their HTTP methods
+    var routePatterns = [
+        { pattern: /fetch\s*\(\s*["']([^"']+)["']\s*,\s*\{[^}]*method\s*:\s*["']([A-Z]+)["']/g, type: "fetch" },
+        { pattern: /axios\.(get|post|put|delete|patch)\s*\(\s*["']([^"']+)["']/g, type: "axios" },
+        { pattern: /\.open\s*\(\s*["']([A-Z]+)["']\s*,\s*["']([^"']+)["']/g, type: "xhr" },
+        { pattern: /["'](GET|POST|PUT|DELETE|PATCH)["']\s*,\s*["'](\/[^"']+)["']/g, type: "generic" },
+        { pattern: /url\s*:\s*["'](\/[^"']+)["']\s*[,}]/g, type: "config-url" },
+        { pattern: /path\s*:\s*["'](\/[^"']+)["']/g, type: "config-path" },
+        { pattern: /endpoint\s*:\s*["'](\/[^"']+)["']/g, type: "config-endpoint" }
+    ];
+
+    var routes = {};
+    for (var ri = 0; ri < routePatterns.length; ri++) {
+        var rp = routePatterns[ri];
+        rp.pattern.lastIndex = 0;
+        var rMatch;
+
+        while ((rMatch = rp.pattern.exec(body)) !== null) {
+            var routeMethod = "UNKNOWN";
+            var routePath = "";
+
+            if (rp.type === "fetch") {
+                routePath = rMatch[1];
+                routeMethod = rMatch[2];
+            } else if (rp.type === "axios") {
+                routeMethod = rMatch[1].toUpperCase();
+                routePath = rMatch[2];
+            } else if (rp.type === "xhr") {
+                routeMethod = rMatch[1];
+                routePath = rMatch[2];
+            } else if (rp.type === "generic") {
+                routeMethod = rMatch[1];
+                routePath = rMatch[2];
+            } else {
+                routePath = rMatch[1];
+            }
+
+            // Normalize path — replace path params with placeholders
+            var normalizedPath = routePath.replace(/\/[0-9a-f]{8,}/g, "/{id}");
+            normalizedPath = normalizedPath.replace(/\/\d+/g, "/{id}");
+
+            var routeKey = routeMethod + " " + normalizedPath;
+            if (!routes[routeKey]) {
+                routes[routeKey] = { method: routeMethod, path: normalizedPath, original: routePath };
+            }
+        }
+    }
+
+    // Also find standalone API paths
+    var pathOnlyPatterns = [
+        /["'](\/api\/[a-zA-Z0-9_\/\-\.]+)["']/g,
+        /["'](\/v[1-9]\/[a-zA-Z0-9_\/\-\.]+)["']/g,
+        /["'](\/rest\/[a-zA-Z0-9_\/\-\.]+)["']/g
+    ];
+
+    for (var pi = 0; pi < pathOnlyPatterns.length; pi++) {
+        pathOnlyPatterns[pi].lastIndex = 0;
+        var pMatch;
+        while ((pMatch = pathOnlyPatterns[pi].exec(body)) !== null) {
+            var path = pMatch[1];
+            var normalPath = path.replace(/\/[0-9a-f]{8,}/g, "/{id}").replace(/\/\d+/g, "/{id}");
+            var key = "UNKNOWN " + normalPath;
+            if (!routes[key]) {
+                routes[key] = { method: "UNKNOWN", path: normalPath, original: path };
+            }
+        }
+    }
+
+    var routeKeys = Object.keys(routes);
+
+    if (routeKeys.length === 0) {
+        callbacks.printOutput("[JS Miner] No API routes discovered.");
+        return;
+    }
+
+    // Group by base path for OpenAPI-like structure
+    var pathGroups = {};
+    for (var rki = 0; rki < routeKeys.length; rki++) {
+        var route = routes[routeKeys[rki]];
+        var groupPath = route.path;
+        if (!pathGroups[groupPath]) {
+            pathGroups[groupPath] = [];
+        }
+        if (route.method !== "UNKNOWN") {
+            pathGroups[groupPath].push(route.method);
+        }
+    }
+
+    var groupKeys = Object.keys(pathGroups);
+    groupKeys.sort();
+
+    callbacks.printOutput("[JS Miner] === Inferred API Spec (" + groupKeys.length + " routes) from " + targetURL + " ===");
+    var specOutput = [];
+    for (var gi = 0; gi < groupKeys.length; gi++) {
+        var methods = pathGroups[groupKeys[gi]];
+        var methodStr = methods.length > 0 ? methods.join(", ") : "?";
+        var line = "  " + groupKeys[gi] + "  [" + methodStr + "]";
+        specOutput.push(line);
+        callbacks.printOutput("[JS Miner] " + line);
+    }
+
+    helpers.reportFinding(
+        "JS Miner: " + groupKeys.length + " API Routes Inferred from JS",
+        "info",
+        "Analysis of JavaScript at " + targetURL + " revealed " + groupKeys.length + " API routes:\n\n" + specOutput.join("\n") + "\n\nThese routes form an informal API specification that can be used for further testing.",
+        targetURL
+    );
+
+    callbacks.printOutput("[JS Miner] === API spec extraction complete ===\n");
+});
+
+callbacks.printOutput("[JS Miner] Extension loaded — passive analysis + 6 active context menu actions");
