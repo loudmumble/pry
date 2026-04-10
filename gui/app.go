@@ -2483,13 +2483,28 @@ func (a *App) SetExtensionConfig(extID, key, value string) error {
 
 // BountyTarget is the frontend-facing target type.
 type BountyTarget struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Type     string   `json:"type"`
-	URLs     []string `json:"urls"`
-	Platform string   `json:"platform"`
-	Program  string   `json:"program"`
-	Notes    string   `json:"notes"`
+	ID          string              `json:"id"`
+	Name        string              `json:"name"`
+	Type        string              `json:"type"`
+	URLs        []string            `json:"urls"`
+	Platform    string              `json:"platform"`
+	Program     string              `json:"program"`
+	Notes       string              `json:"notes"`
+	InScope     []string            `json:"in_scope"`
+	OutOfScope  []string            `json:"out_of_scope"`
+	AuthProfiles []BountyAuthProfile `json:"auth_profiles"`
+	DockerImage string              `json:"docker_image"`
+	SourcePath  string              `json:"source_path"`
+}
+
+// BountyAuthProfile is a single auth configuration for a target.
+type BountyAuthProfile struct {
+	Name     string            `json:"name"`
+	Type     string            `json:"type"` // bearer, cookie, basic, api_key
+	Headers  map[string]string `json:"headers"`
+	Token    string            `json:"token"`
+	Username string            `json:"username"`
+	Password string            `json:"password"`
 }
 
 // BountyHuntStep is a single step emitted during a hunt.
@@ -2547,17 +2562,78 @@ func (a *App) GetBountyTargets() []BountyTarget {
 	}
 	result := make([]BountyTarget, len(tgts))
 	for i, t := range tgts {
+		authProfiles := make([]BountyAuthProfile, len(t.Auth))
+		for j, ap := range t.Auth {
+			authProfiles[j] = BountyAuthProfile{
+				Name: ap.Name, Type: ap.Type, Headers: ap.Headers,
+				Token: ap.Token, Username: ap.Username, Password: ap.Password,
+			}
+		}
 		result[i] = BountyTarget{
-			ID:       t.ID,
-			Name:     t.Name,
-			Type:     string(t.Type),
-			URLs:     t.URLs,
-			Platform: t.Platform.Platform,
-			Program:  t.Platform.ProgramID,
-			Notes:    t.Notes,
+			ID:           t.ID,
+			Name:         t.Name,
+			Type:         string(t.Type),
+			URLs:         t.URLs,
+			Platform:     t.Platform.Platform,
+			Program:      t.Platform.ProgramID,
+			Notes:        t.Notes,
+			InScope:      t.Scope.InScope,
+			OutOfScope:   t.Scope.OutOfScope,
+			AuthProfiles: authProfiles,
+			DockerImage:  t.DockerImage,
+			SourcePath:   t.SourcePath,
 		}
 	}
 	return result
+}
+
+// UpdateBountyTarget updates an existing target with full data including scope and auth.
+func (a *App) UpdateBountyTarget(bt BountyTarget) error {
+	store := a.ensureBountyTargets()
+	if store == nil {
+		return fmt.Errorf("target store not available")
+	}
+	existing, err := store.Get(bt.ID)
+	if err != nil {
+		return err
+	}
+	existing.Name = bt.Name
+	existing.Type = targets.TargetType(bt.Type)
+	existing.URLs = bt.URLs
+	existing.Notes = bt.Notes
+	existing.DockerImage = bt.DockerImage
+	existing.SourcePath = bt.SourcePath
+	existing.Platform = targets.PlatformInfo{Platform: bt.Platform, ProgramID: bt.Program}
+	existing.Scope = targets.ScopeConfig{InScope: bt.InScope, OutOfScope: bt.OutOfScope}
+	auth := make([]targets.AuthProfile, len(bt.AuthProfiles))
+	for i, ap := range bt.AuthProfiles {
+		auth[i] = targets.AuthProfile{
+			Name: ap.Name, Type: ap.Type, Headers: ap.Headers,
+			Token: ap.Token, Username: ap.Username, Password: ap.Password,
+		}
+	}
+	existing.Auth = auth
+	return store.Update(*existing)
+}
+
+// SavePlatformAPIKey saves an API key for a bug bounty platform.
+func (a *App) SavePlatformAPIKey(platformName, apiKey, username string) error {
+	cfg := bounty.LoadConfig()
+	pc := cfg.Platforms[platformName]
+	pc.APIKey = apiKey
+	if username != "" {
+		pc.Username = username
+	}
+	pc.Enabled = apiKey != ""
+	cfg.Platforms[platformName] = pc
+	return bounty.SaveConfig(cfg)
+}
+
+// SetDefaultPlatform sets the default bug bounty platform.
+func (a *App) SetDefaultPlatform(platformName string) error {
+	cfg := bounty.LoadConfig()
+	cfg.DefaultPlatform = platformName
+	return bounty.SaveConfig(cfg)
 }
 
 // AddBountyTarget adds a new bounty target.

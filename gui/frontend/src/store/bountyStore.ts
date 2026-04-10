@@ -3,6 +3,15 @@ import { isWailsReady } from './wailsEnv'
 
 // ─── Types ───────────────────────────────────────────────────────────
 
+export interface BountyAuthProfile {
+  name: string
+  type: string // bearer, cookie, basic, api_key
+  headers: Record<string, string>
+  token: string
+  username: string
+  password: string
+}
+
 export interface BountyTarget {
   id: string
   name: string
@@ -11,6 +20,11 @@ export interface BountyTarget {
   platform: string
   program: string
   notes: string
+  in_scope: string[]
+  out_of_scope: string[]
+  auth_profiles: BountyAuthProfile[]
+  docker_image: string
+  source_path: string
 }
 
 export interface BountyHuntStep {
@@ -50,6 +64,7 @@ export interface BountyPlatform {
 interface BountyGoApp {
   GetBountyTargets?: () => Promise<BountyTarget[]>
   AddBountyTarget?: (name: string, type: string, platform: string, program: string, notes: string, urls: string[]) => Promise<void>
+  UpdateBountyTarget?: (target: BountyTarget) => Promise<void>
   DeleteBountyTarget?: (id: string) => Promise<void>
   StartBountyHunt?: (targetID: string, critique: boolean, scanProfile: string) => Promise<void>
   StopBountyHunt?: () => Promise<void>
@@ -59,6 +74,8 @@ interface BountyGoApp {
   GetBountyPlatforms?: () => Promise<BountyPlatform[]>
   GetBountyConfig?: () => Promise<Record<string, unknown>>
   SetBountyConfig?: (cfg: Record<string, unknown>) => Promise<void>
+  SavePlatformAPIKey?: (platform: string, apiKey: string, username: string) => Promise<void>
+  SetDefaultPlatform?: (platform: string) => Promise<void>
 }
 
 function getApp(): BountyGoApp {
@@ -80,7 +97,6 @@ function getRuntime(): WailsRuntime | null {
 export type BountyTab = 'targets' | 'hunt' | 'validation' | 'platforms'
 
 interface BountyStore {
-  // UI state
   activeTab: BountyTab
   setActiveTab: (tab: BountyTab) => void
 
@@ -89,6 +105,7 @@ interface BountyStore {
   selectedTarget: BountyTarget | null
   loadTargets: () => Promise<void>
   addTarget: (name: string, type: string, platform: string, program: string, notes: string, urls: string[]) => Promise<void>
+  updateTarget: (target: BountyTarget) => Promise<void>
   deleteTarget: (id: string) => Promise<void>
   selectTarget: (t: BountyTarget | null) => void
 
@@ -107,6 +124,8 @@ interface BountyStore {
   // Platforms
   platforms: BountyPlatform[]
   loadPlatforms: () => Promise<void>
+  savePlatformKey: (platform: string, apiKey: string, username: string) => Promise<void>
+  setDefaultPlatform: (platform: string) => Promise<void>
 
   // Event subscription
   subscribe: () => () => void
@@ -116,7 +135,6 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
   activeTab: 'targets',
   setActiveTab: (tab) => set({ activeTab: tab }),
 
-  // ─── Targets ─────────────────────────────────────────────────────
   targets: [],
   selectedTarget: null,
 
@@ -136,6 +154,14 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     await get().loadTargets()
   },
 
+  updateTarget: async (target) => {
+    const app = getApp()
+    if (!app.UpdateBountyTarget) return
+    await app.UpdateBountyTarget(target)
+    await get().loadTargets()
+    set((s) => ({ selectedTarget: s.selectedTarget?.id === target.id ? target : s.selectedTarget }))
+  },
+
   deleteTarget: async (id) => {
     const app = getApp()
     if (!app.DeleteBountyTarget) return
@@ -148,7 +174,6 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
 
   selectTarget: (t) => set({ selectedTarget: t }),
 
-  // ─── Hunt ────────────────────────────────────────────────────────
   huntRunning: false,
   huntSteps: [],
   huntSummary: null,
@@ -159,7 +184,7 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     set({ huntRunning: true, huntSteps: [], huntSummary: null, activeTab: 'hunt' })
     try {
       await app.StartBountyHunt(targetID, critique, scanProfile)
-    } catch (err) {
+    } catch {
       set({ huntRunning: false })
     }
   },
@@ -172,7 +197,6 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
 
   clearHunt: () => set({ huntSteps: [], huntSummary: null }),
 
-  // ─── Validation ──────────────────────────────────────────────────
   validationResults: [],
 
   validateFinding: async (findingJSON) => {
@@ -184,7 +208,6 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     } catch { /* ignore */ }
   },
 
-  // ─── Platforms ───────────────────────────────────────────────────
   platforms: [],
 
   loadPlatforms: async () => {
@@ -196,23 +219,33 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     } catch { /* ignore */ }
   },
 
-  // ─── Event subscription ──────────────────────────────────────────
+  savePlatformKey: async (platform, apiKey, username) => {
+    const app = getApp()
+    if (!app.SavePlatformAPIKey) return
+    await app.SavePlatformAPIKey(platform, apiKey, username)
+    await get().loadPlatforms()
+  },
+
+  setDefaultPlatform: async (platform) => {
+    const app = getApp()
+    if (!app.SetDefaultPlatform) return
+    await app.SetDefaultPlatform(platform)
+    await get().loadPlatforms()
+  },
+
   subscribe: () => {
     const rt = getRuntime()
     if (!rt) return () => {}
     const unsubs: (() => void)[] = []
-
     unsubs.push(rt.EventsOn('bounty:step', (data: unknown) => {
       const step = data as BountyHuntStep | null
       if (!step) return
       set((s) => ({ huntSteps: [...s.huntSteps, step] }))
     }))
-
     unsubs.push(rt.EventsOn('bounty:done', (data: unknown) => {
       const summary = data as BountyHuntSummary | null
       set({ huntRunning: false, huntSummary: summary })
     }))
-
     return () => unsubs.forEach((fn) => fn())
   },
 }))
