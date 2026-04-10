@@ -1,0 +1,155 @@
+// Package validator implements deterministic, non-AI verification of security
+// findings. This is the core innovation from XBOW: every finding from AI
+// exploration or scanning MUST be verified by a deterministic validator before
+// being reported, achieving zero false positives.
+package validator
+
+import (
+	"context"
+	"sync"
+
+	"github.com/loudmumble/pry/internal/interactsh"
+	"github.com/loudmumble/pry/internal/scanner"
+)
+
+// ValidatorType identifies the kind of deterministic proof a validator performs.
+type ValidatorType string
+
+const (
+	ValidatorSQLi         ValidatorType = "sqli_timing"
+	ValidatorXSS          ValidatorType = "xss_headless"
+	ValidatorSSRF         ValidatorType = "ssrf_callback"
+	ValidatorLFI          ValidatorType = "lfi_canary"
+	ValidatorAuthzBypass  ValidatorType = "authz_canary"
+	ValidatorPrivEsc      ValidatorType = "privesc_canary"
+	ValidatorOpenRedirect ValidatorType = "open_redirect"
+	ValidatorCachePoison  ValidatorType = "cache_poison"
+	ValidatorRCE          ValidatorType = "rce_canary"
+	ValidatorIDOR         ValidatorType = "idor_canary"
+)
+
+// ValidationResult holds the outcome of a deterministic validation.
+type ValidationResult struct {
+	Validated   bool              `json:"validated"`    // Did deterministic proof succeed?
+	ValidatorID ValidatorType     `json:"validator_id"` // Which validator ran
+	Evidence    string            `json:"evidence"`     // Human-readable proof (timing data, canary, etc.)
+	Confidence  float64           `json:"confidence"`   // 1.0 for deterministic, lower for probabilistic
+	RawProof    []byte            `json:"raw_proof,omitempty"` // Raw data (screenshot, response body)
+	Metadata    map[string]string `json:"metadata,omitempty"`  // Validator-specific metadata
+}
+
+// Validator is a deterministic proof engine for a specific vulnerability class.
+type Validator interface {
+	// Type returns the validator identifier.
+	Type() ValidatorType
+	// CanValidate reports whether this validator applies to the given finding.
+	CanValidate(finding scanner.Finding) bool
+	// Validate runs the deterministic proof. Returns the result and any error.
+	// A nil error with Validated=false means the proof ran but did not confirm.
+	Validate(ctx context.Context, finding scanner.Finding) (*ValidationResult, error)
+}
+
+// Registry manages a set of validators and dispatches findings to applicable ones.
+type Registry struct {
+	mu         sync.RWMutex
+	validators []Validator
+}
+
+// NewRegistry creates a registry pre-loaded with all built-in validators.
+// Pass nil for deps that aren't available (e.g., no Interactsh client).
+func NewRegistry(opts ...RegistryOption) *Registry {
+	r := &Registry{}
+	cfg := registryConfig{}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	// Register built-in validators based on available dependencies.
+	r.Register(&SQLiTimingValidator{
+		Timeout: cfg.HTTPTimeout,
+	})
+	r.Register(&OpenRedirectValidator{})
+	if cfg.InteractshClient != nil {
+		r.Register(&SSRFCallbackValidator{Client: cfg.InteractshClient})
+		r.Register(&RCECanaryValidator{Client: cfg.InteractshClient})
+	}
+	return r
+}
+
+// Register adds a validator to the registry.
+func (r *Registry) Register(v Validator) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.validators = append(r.validators, v)
+}
+
+// ValidateAll runs all applicable validators against a finding and returns
+// all results (both confirmed and unconfirmed).
+func (r *Registry) ValidateAll(ctx context.Context, finding scanner.Finding) []ValidationResult {
+	r.mu.RLock()
+	applicable := make([]Validator, 0)
+	for _, v := range r.validators {
+		if v.CanValidate(finding) {
+			applicable = append(applicable, v)
+		}
+	}
+	r.mu.RUnlock()
+
+	var results []ValidationResult
+	for _, v := range applicable {
+		result, err := v.Validate(ctx, finding)
+		if err != nil {
+			results = append(results, ValidationResult{
+				ValidatorID: v.Type(),
+				Evidence:    "validator error: " + err.Error(),
+			})
+			continue
+		}
+		if result != nil {
+			results = append(results, *result)
+		}
+	}
+	return results
+}
+
+// ValidateFirst runs applicable validators until one confirms the finding.
+// Returns the first successful result, or nil if none confirm.
+func (r *Registry) ValidateFirst(ctx context.Context, finding scanner.Finding) *ValidationResult {
+	r.mu.RLock()
+	applicable := make([]Validator, 0)
+	for _, v := range r.validators {
+		if v.CanValidate(finding) {
+			applicable = append(applicable, v)
+		}
+	}
+	r.mu.RUnlock()
+
+	for _, v := range applicable {
+		result, err := v.Validate(ctx, finding)
+		if err != nil {
+			continue
+		}
+		if result != nil && result.Validated {
+			return result
+		}
+	}
+	return nil
+}
+
+// registryConfig holds optional dependencies for built-in validators.
+type registryConfig struct {
+	InteractshClient *interactsh.Client
+	HTTPTimeout      int // seconds, 0 = default
+}
+
+// RegistryOption configures the validator registry.
+type RegistryOption func(*registryConfig)
+
+// WithInteractsh provides an Interactsh client for OOB-based validators.
+func WithInteractsh(client *interactsh.Client) RegistryOption {
+	return func(c *registryConfig) { c.InteractshClient = client }
+}
+
+// WithHTTPTimeout sets the HTTP timeout for validators that make requests.
+func WithHTTPTimeout(seconds int) RegistryOption {
+	return func(c *registryConfig) { c.HTTPTimeout = seconds }
+}
