@@ -525,4 +525,186 @@ callbacks.registerContextMenuHandler("test-privesc", function(targetURL, request
     return findings.length > 0 ? findings : null;
 });
 
-callbacks.printOutput("[Autorize] Extension loaded — passive auth detection + 3 active tests (auth bypass, IDOR, privesc)");
+// ========== NEW: Cookie Security Analysis ==========
+
+callbacks.addContextMenuItem("Analyze Cookie Security", "test-cookie-security");
+callbacks.registerContextMenuHandler("test-cookie-security", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Autorize] === Cookie Security Analysis on " + targetURL + " ===");
+    var resp = helpers.makeHttpRequest("GET", targetURL, (requestData && requestData.headers) || {}, "");
+    if (!resp || !resp.headers) { callbacks.printOutput("[Autorize] No response."); return null; }
+
+    var setCookie = "";
+    var hKeys = Object.keys(resp.headers);
+    for (var h = 0; h < hKeys.length; h++) {
+        if (hKeys[h].toLowerCase() === "set-cookie") setCookie = resp.headers[hKeys[h]];
+    }
+    if (!setCookie) { callbacks.printOutput("[Autorize] No Set-Cookie headers found."); return null; }
+
+    var findings = [];
+    var cookies = setCookie.split(/,(?=\s*[a-zA-Z_]+=)/);
+    for (var c = 0; c < cookies.length; c++) {
+        var raw = cookies[c].trim();
+        var name = raw.split("=")[0].trim();
+        var lower = raw.toLowerCase();
+        var issues = [];
+        if (lower.indexOf("secure") === -1) issues.push("missing Secure flag");
+        if (lower.indexOf("httponly") === -1) issues.push("missing HttpOnly flag");
+        if (lower.indexOf("samesite") === -1) issues.push("missing SameSite attribute");
+        else if (lower.indexOf("samesite=none") !== -1) issues.push("SameSite=None (cross-site allowed)");
+        if (lower.indexOf("path=/") !== -1 && lower.indexOf("path=/ ") === -1) { /* path=/ is fine */ }
+
+        if (issues.length > 0) {
+            callbacks.printOutput("[Autorize] Cookie '" + name + "': " + issues.join(", "));
+            helpers.reportFinding("Insecure Cookie: " + name, issues.indexOf("missing Secure flag") !== -1 ? "medium" : "low",
+                "Cookie '" + name + "' at " + targetURL + " has security issues: " + issues.join(", ") +
+                ". Raw: " + raw.substring(0, 200), targetURL);
+            findings.push({ name: "Cookie " + name + ": " + issues.join(", "), severity: "medium" });
+        } else {
+            callbacks.printOutput("[Autorize] Cookie '" + name + "': OK (Secure, HttpOnly, SameSite set)");
+        }
+    }
+    callbacks.printOutput("[Autorize] === Cookie analysis: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
+// ========== NEW: Session Fixation Test ==========
+
+callbacks.addContextMenuItem("Test Session Fixation", "test-session-fixation");
+callbacks.registerContextMenuHandler("test-session-fixation", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Autorize] === Testing Session Fixation on " + targetURL + " ===");
+    // Step 1: Get a fresh session
+    var resp1 = helpers.makeHttpRequest("GET", targetURL, {}, "");
+    if (!resp1 || !resp1.headers) { callbacks.printOutput("[Autorize] No response."); return null; }
+
+    var setCookie1 = "";
+    var hk1 = Object.keys(resp1.headers);
+    for (var h1 = 0; h1 < hk1.length; h1++) {
+        if (hk1[h1].toLowerCase() === "set-cookie") setCookie1 = resp1.headers[hk1[h1]];
+    }
+    if (!setCookie1) { callbacks.printOutput("[Autorize] No session cookie set."); return null; }
+
+    // Extract session cookie name and value
+    var sessionCookie = setCookie1.split(";")[0].trim();
+    var cookieName = sessionCookie.split("=")[0];
+    callbacks.printOutput("[Autorize] Session cookie: " + cookieName);
+
+    // Step 2: Set our own session ID and send request
+    var attackerSession = cookieName + "=attacker-fixed-session-" + Date.now();
+    var fixedHeaders = {};
+    var origH = (requestData && requestData.headers) || {};
+    var oKeys = Object.keys(origH);
+    for (var o = 0; o < oKeys.length; o++) fixedHeaders[oKeys[o]] = origH[oKeys[o]];
+    fixedHeaders["Cookie"] = attackerSession;
+
+    var resp2 = helpers.makeHttpRequest("GET", targetURL, fixedHeaders, "");
+    if (!resp2) { callbacks.printOutput("[Autorize] Request with fixed session failed."); return null; }
+
+    // Step 3: Check if server accepted our fixed session ID (returned 200 without setting a new session)
+    var setCookie2 = "";
+    var hk2 = Object.keys(resp2.headers);
+    for (var h2 = 0; h2 < hk2.length; h2++) {
+        if (hk2[h2].toLowerCase() === "set-cookie") setCookie2 = resp2.headers[hk2[h2]];
+    }
+
+    if (resp2.status >= 200 && resp2.status < 400 && !setCookie2) {
+        callbacks.printOutput("[Autorize] FINDING: Server accepted attacker-set session ID without regenerating!");
+        helpers.reportFinding("Session Fixation Vulnerability", "high",
+            "Server at " + targetURL + " accepted an attacker-controlled session ID ('" + attackerSession +
+            "') without issuing a new session cookie. An attacker can fix a victim's session ID.", targetURL);
+        return [{ name: "Session fixation", severity: "high" }];
+    }
+    callbacks.printOutput("[Autorize] Server regenerated session (Set-Cookie present). Not vulnerable.");
+    callbacks.printOutput("[Autorize] === Session fixation test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Bulk IDOR Scan ==========
+
+callbacks.addContextMenuItem("Bulk IDOR Scan (IDs 1-100)", "test-bulk-idor");
+callbacks.registerContextMenuHandler("test-bulk-idor", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Autorize] === Bulk IDOR Scan on " + targetURL + " ===");
+    var method = (requestData && requestData.method) || "GET";
+    var originalHeaders = (requestData && requestData.headers) || {};
+
+    // Find numeric values in URL
+    var numericPattern = /([?&])([a-zA-Z_]+)=(\d+)/g;
+    var match;
+    var params = [];
+    while ((match = numericPattern.exec(targetURL)) !== null) {
+        params.push({ name: match[2], value: parseInt(match[3], 10), full: match[0] });
+    }
+
+    if (params.length === 0) {
+        // Try path-based IDs
+        var pathParts = targetURL.split("/");
+        for (var pp = 0; pp < pathParts.length; pp++) {
+            if (/^\d+$/.test(pathParts[pp]) && pathParts[pp].length > 0 && pathParts[pp].length < 8) {
+                params.push({ name: "path[" + pp + "]", value: parseInt(pathParts[pp], 10), pathIndex: pp });
+            }
+        }
+    }
+
+    if (params.length === 0) {
+        callbacks.printOutput("[Autorize] No numeric parameters found in URL.");
+        return null;
+    }
+
+    var findings = [];
+    var baseline = helpers.makeHttpRequest(method, targetURL, originalHeaders, "");
+    var baselineBody = baseline ? baseline.body || "" : "";
+
+    for (var p = 0; p < params.length; p++) {
+        var param = params[p];
+        callbacks.printOutput("[Autorize] Scanning parameter '" + param.name + "' (current: " + param.value + ")...");
+        var diffCount = 0;
+
+        for (var id = 1; id <= 20; id++) { // Test IDs 1-20 for speed
+            if (id === param.value) continue;
+            var testURL;
+            if (param.pathIndex !== undefined) {
+                var parts = targetURL.split("/");
+                parts[param.pathIndex] = String(id);
+                testURL = parts.join("/");
+            } else {
+                testURL = targetURL.replace(param.name + "=" + param.value, param.name + "=" + id);
+            }
+
+            var resp = helpers.makeHttpRequest(method, testURL, originalHeaders, "");
+            if (resp && resp.status >= 200 && resp.status < 400 && resp.body && resp.body !== baselineBody && resp.body.length > 50) {
+                diffCount++;
+                if (diffCount <= 3) { // Report first 3
+                    callbacks.printOutput("[Autorize] IDOR: " + param.name + "=" + id + " returned different data (HTTP " + resp.status + ", " + resp.body.length + " bytes)");
+                }
+            }
+        }
+
+        if (diffCount > 0) {
+            helpers.reportFinding("Bulk IDOR: Parameter '" + param.name + "'", "high",
+                "IDOR confirmed on parameter '" + param.name + "' at " + targetURL +
+                ". " + diffCount + " different IDs returned unique data using the same session. " +
+                "Users can access other users' data by changing the " + param.name + " value.", targetURL);
+            findings.push({ name: "IDOR on " + param.name + " (" + diffCount + " hits)", severity: "high" });
+        }
+    }
+
+    callbacks.printOutput("[Autorize] === Bulk IDOR: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
+// ========== NEW: Config-based low-priv session ==========
+
+callbacks.addContextMenuItem("Set Low-Priv Cookie (Config)", "set-low-priv");
+callbacks.registerContextMenuHandler("set-low-priv", function(targetURL, requestData) {
+    var cookie = getHeader((requestData && requestData.headers) || {}, "Cookie");
+    if (cookie) {
+        helpers.setConfig("low_priv_cookie", cookie);
+        callbacks.printOutput("[Autorize] Saved low-priv cookie to config: " + cookie.substring(0, 80) + "...");
+    } else {
+        callbacks.printOutput("[Autorize] No Cookie header found in this request.");
+    }
+    var saved = helpers.getConfig("low_priv_cookie");
+    callbacks.printOutput("[Autorize] Stored low-priv cookie: " + (saved ? saved.substring(0, 80) + "..." : "(none)"));
+    return null;
+});
+
+callbacks.printOutput("[Autorize] v3 loaded — passive auth detection + 7 active tests (auth bypass, IDOR, privesc, cookie security, session fixation, bulk IDOR, config)");

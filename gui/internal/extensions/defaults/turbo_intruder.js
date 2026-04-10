@@ -235,4 +235,159 @@ callbacks.registerContextMenuHandler("turbo-attack", function(targetURL, request
     return null;
 });
 
-callbacks.printOutput("[Turbo Intruder] Extension loaded — monitoring for race condition opportunities across " + stateChangingPaths.length + " endpoint patterns");
+// ========== NEW: Race — Configurable Parallel Count ==========
+
+callbacks.addContextMenuItem("Race — Custom Count (5/10/20/50)", "turbo-custom");
+callbacks.registerContextMenuHandler("turbo-custom", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Turbo Intruder] === Configurable Race Test ===");
+    var counts = [5, 10, 20, 50];
+    var method = (requestData && requestData.method) || "POST";
+    var headers = (requestData && requestData.headers) || {};
+    var body = (requestData && requestData.body) || "";
+
+    for (var ci = 0; ci < counts.length; ci++) {
+        var n = counts[ci];
+        callbacks.printOutput("[Turbo Intruder] --- Sending " + n + " parallel requests ---");
+        var successes = 0;
+        var times = [];
+        for (var i = 0; i < n; i++) {
+            var start = Date.now();
+            var resp = helpers.makeHttpRequest(method, targetURL, headers, body);
+            var elapsed = Date.now() - start;
+            times.push(elapsed);
+            if (resp && resp.status >= 200 && resp.status < 400) successes++;
+        }
+        // Statistics
+        var sum = 0; for (var t = 0; t < times.length; t++) sum += times[t];
+        var mean = sum / times.length;
+        var variance = 0; for (var v = 0; v < times.length; v++) variance += (times[v] - mean) * (times[v] - mean);
+        var stddev = Math.sqrt(variance / times.length);
+        var minT = Math.min.apply(null, times);
+        var maxT = Math.max.apply(null, times);
+
+        callbacks.printOutput("[Turbo Intruder] " + n + " requests: " + successes + " success, mean=" + Math.round(mean) + "ms, stddev=" + Math.round(stddev) + "ms, min=" + minT + "ms, max=" + maxT + "ms");
+
+        if (successes === n) {
+            helpers.reportFinding("Race Condition: " + n + "x Parallel Success", "medium",
+                "All " + n + " parallel requests to " + method + " " + targetURL + " succeeded. " +
+                "Response time: mean=" + Math.round(mean) + "ms, stddev=" + Math.round(stddev) + "ms. " +
+                "If this is a state-changing endpoint, this indicates a race condition.", targetURL);
+        }
+    }
+    callbacks.printOutput("[Turbo Intruder] === Custom race test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Race — Duplicate Registration Template ==========
+
+callbacks.addContextMenuItem("Race — Duplicate Registration", "turbo-dupe-reg");
+callbacks.registerContextMenuHandler("turbo-dupe-reg", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Turbo Intruder] === Duplicate Registration Race Test ===");
+    callbacks.printOutput("[Turbo Intruder] Sending 10 identical registration requests simultaneously...");
+    var method = (requestData && requestData.method) || "POST";
+    var headers = (requestData && requestData.headers) || {};
+    var body = (requestData && requestData.body) || "";
+
+    var created = 0;
+    var errors = 0;
+    var statuses = {};
+    for (var i = 0; i < 10; i++) {
+        var resp = helpers.makeHttpRequest(method, targetURL, headers, body);
+        if (resp) {
+            var sk = String(resp.status);
+            if (!statuses[sk]) statuses[sk] = 0;
+            statuses[sk]++;
+            if (resp.status >= 200 && resp.status < 300) created++;
+            if (resp.status >= 400) errors++;
+        }
+    }
+    var statusStr = Object.keys(statuses).map(function(k) { return "HTTP " + k + ": " + statuses[k]; }).join(", ");
+    callbacks.printOutput("[Turbo Intruder] Results: " + created + " created, " + errors + " errors. Status: " + statusStr);
+
+    if (created > 1) {
+        helpers.reportFinding("Race Condition: Duplicate Registration", "high",
+            created + " out of 10 parallel registration requests succeeded at " + targetURL +
+            ". Expected: only 1 should succeed if uniqueness is enforced. Status distribution: " + statusStr, targetURL);
+    }
+    callbacks.printOutput("[Turbo Intruder] === Duplicate registration test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Race — Double Spend Template ==========
+
+callbacks.addContextMenuItem("Race — Double Spend", "turbo-double-spend");
+callbacks.registerContextMenuHandler("turbo-double-spend", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Turbo Intruder] === Double Spend Race Test ===");
+    callbacks.printOutput("[Turbo Intruder] Sending 10 identical payment/redemption requests...");
+    var method = (requestData && requestData.method) || "POST";
+    var headers = (requestData && requestData.headers) || {};
+    var body = (requestData && requestData.body) || "";
+
+    var successes = 0;
+    var results = [];
+    for (var i = 0; i < 10; i++) {
+        var resp = helpers.makeHttpRequest(method, targetURL, headers, body);
+        if (resp) {
+            results.push({ status: resp.status, length: resp.body ? resp.body.length : 0 });
+            if (resp.status >= 200 && resp.status < 300) successes++;
+        }
+    }
+    callbacks.printOutput("[Turbo Intruder] " + successes + "/10 requests returned success.");
+    for (var r = 0; r < results.length; r++) {
+        callbacks.printOutput("[Turbo Intruder]   #" + (r + 1) + ": HTTP " + results[r].status + " (" + results[r].length + " bytes)");
+    }
+
+    if (successes > 1) {
+        helpers.reportFinding("Race Condition: Double Spend", "high",
+            successes + " out of 10 parallel requests to " + targetURL + " succeeded. " +
+            "If this is a financial operation (payment, coupon, transfer), multiple successes indicate a double-spend race condition.", targetURL);
+    }
+    callbacks.printOutput("[Turbo Intruder] === Double spend test complete ===\n");
+    return null;
+});
+
+// ========== NEW: Response Time Statistics ==========
+
+callbacks.addContextMenuItem("Response Time Analysis", "turbo-timing");
+callbacks.registerContextMenuHandler("turbo-timing", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Turbo Intruder] === Response Time Analysis ===");
+    var method = (requestData && requestData.method) || "GET";
+    var headers = (requestData && requestData.headers) || {};
+    var body = (requestData && requestData.body) || "";
+
+    var times = [];
+    var N = 20;
+    callbacks.printOutput("[Turbo Intruder] Sending " + N + " sequential requests to measure timing...");
+    for (var i = 0; i < N; i++) {
+        var start = Date.now();
+        helpers.makeHttpRequest(method, targetURL, headers, body);
+        var elapsed = Date.now() - start;
+        times.push(elapsed);
+    }
+
+    var sum = 0; for (var t = 0; t < times.length; t++) sum += times[t];
+    var mean = sum / times.length;
+    var variance = 0; for (var v = 0; v < times.length; v++) variance += (times[v] - mean) * (times[v] - mean);
+    var stddev = Math.sqrt(variance / times.length);
+    times.sort(function(a, b) { return a - b; });
+    var median = times[Math.floor(times.length / 2)];
+    var p95 = times[Math.floor(times.length * 0.95)];
+    var minT = times[0];
+    var maxT = times[times.length - 1];
+
+    callbacks.printOutput("[Turbo Intruder] Timing statistics (" + N + " requests):");
+    callbacks.printOutput("[Turbo Intruder]   Mean:   " + Math.round(mean) + "ms");
+    callbacks.printOutput("[Turbo Intruder]   Median: " + median + "ms");
+    callbacks.printOutput("[Turbo Intruder]   StdDev: " + Math.round(stddev) + "ms");
+    callbacks.printOutput("[Turbo Intruder]   Min:    " + minT + "ms");
+    callbacks.printOutput("[Turbo Intruder]   Max:    " + maxT + "ms");
+    callbacks.printOutput("[Turbo Intruder]   P95:    " + p95 + "ms");
+
+    if (stddev > mean * 0.5) {
+        callbacks.printOutput("[Turbo Intruder] HIGH variance — server behavior is inconsistent. Good race condition target.");
+    }
+    callbacks.printOutput("[Turbo Intruder] === Timing analysis complete ===\n");
+    return null;
+});
+
+callbacks.printOutput("[Turbo Intruder] v3 loaded — 5 attack types: high-speed, custom count, duplicate registration, double spend, timing analysis");

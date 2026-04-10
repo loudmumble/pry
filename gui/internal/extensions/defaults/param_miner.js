@@ -365,4 +365,192 @@ callbacks.registerContextMenuHandler("test-cache", function(targetURL, requestDa
     return findings.length > 0 ? findings : null;
 });
 
-callbacks.printOutput("[Param Miner] Extension loaded — " + hiddenHeaders.length + " headers and " + hiddenQueryParams.length + " params ready for active discovery");
+// ========== NEW: Extended Parameter Wordlist Mining ==========
+
+var extendedParamWordlist = [
+    "debug", "test", "admin", "internal", "verbose", "trace", "dev", "staging",
+    "preview", "beta", "v2", "format", "callback", "jsonp", "_method", "redirect",
+    "next", "url", "return", "returnTo", "continue", "goto", "destination", "redir",
+    "forward", "target", "source", "ref", "path", "template", "include", "page",
+    "view", "action", "do", "func", "handler", "module", "controller", "lang",
+    "locale", "theme", "skin", "style", "token", "csrf", "nonce", "timestamp",
+    "sign", "hash", "key", "secret", "password", "user", "username", "email",
+    "role", "type", "mode", "env", "config", "settings", "profile", "output",
+    "render", "display", "show", "hide", "enable", "disable", "on", "off",
+    "true", "false", "yes", "no", "raw", "plain", "xml", "json", "csv",
+    "download", "export", "import", "upload", "file", "filename", "dir",
+    "sort", "order", "limit", "offset", "page_size", "per_page", "fields",
+    "expand", "include_deleted", "all", "filter", "search", "q", "query",
+    "id", "ids", "uid", "uuid", "slug"
+];
+
+callbacks.addContextMenuItem("Deep Parameter Mine (100+ params)", "deep-mine");
+callbacks.registerContextMenuHandler("deep-mine", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Param Miner] === Deep Parameter Mining (100+ candidates) ===");
+    var method = (requestData && requestData.method) || "GET";
+    var originalHeaders = (requestData && requestData.headers) || {};
+    var body = (requestData && requestData.body) || "";
+    var findings = [];
+
+    // Baseline with cache buster
+    var buster = "_prycb=" + Date.now();
+    var sep = targetURL.indexOf("?") !== -1 ? "&" : "?";
+    var baselineURL = targetURL + sep + buster;
+    callbacks.printOutput("[Param Miner] Fetching baseline (with cache buster)...");
+    var baseline = helpers.makeHttpRequest(method, baselineURL, originalHeaders, body);
+    if (!baseline || !baseline.status) { callbacks.printOutput("[Param Miner] ERROR: No baseline."); return null; }
+    var baselineLen = baseline.body ? baseline.body.length : 0;
+    var baselineHash = baselineLen; // Simple fingerprint
+    callbacks.printOutput("[Param Miner] Baseline: HTTP " + baseline.status + " (" + baselineLen + " bytes)");
+
+    // Test each param with cache buster
+    var allParams = hiddenQueryParams.map(function(p) { return p.name; }).concat(extendedParamWordlist);
+    // Deduplicate
+    var seen = {};
+    var uniqueParams = [];
+    for (var d = 0; d < allParams.length; d++) {
+        if (!seen[allParams[d]]) { seen[allParams[d]] = true; uniqueParams.push(allParams[d]); }
+    }
+
+    callbacks.printOutput("[Param Miner] Testing " + uniqueParams.length + " parameters...");
+    for (var i = 0; i < uniqueParams.length; i++) {
+        var param = uniqueParams[i];
+        var testBuster = "_prycb=" + Date.now() + i;
+        var testSep = targetURL.indexOf("?") !== -1 ? "&" : "?";
+        var testURL = targetURL + testSep + param + "=pry_test_" + i + "&" + testBuster;
+
+        var resp = helpers.makeHttpRequest(method, testURL, originalHeaders, body);
+        if (!resp || !resp.status) continue;
+
+        var respLen = resp.body ? resp.body.length : 0;
+        var statusDiff = resp.status !== baseline.status;
+        var lenDiff = Math.abs(respLen - baselineLen);
+        var significant = statusDiff || lenDiff > Math.max(10, baselineLen * 0.02);
+        var reflected = resp.body && resp.body.indexOf("pry_test_" + i) !== -1;
+
+        if (significant || reflected) {
+            var severity = reflected ? "high" : (statusDiff ? "medium" : "low");
+            var detail = param + " => HTTP " + resp.status + " (" + respLen + " bytes)";
+            if (statusDiff) detail += " [STATUS CHANGED]";
+            if (lenDiff > 0) detail += " [SIZE DIFF: " + lenDiff + "]";
+            if (reflected) detail += " [VALUE REFLECTED]";
+            callbacks.printOutput("[Param Miner] FOUND: " + detail);
+            helpers.reportFinding("Hidden Parameter: " + param, severity,
+                "Parameter '" + param + "' affects response at " + targetURL + ". " + detail, targetURL);
+            findings.push({ name: param, severity: severity });
+        }
+    }
+    callbacks.printOutput("[Param Miner] === Deep mine complete: " + findings.length + "/" + uniqueParams.length + " params affect response ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
+// ========== NEW: Body Parameter Mining (JSON/Form) ==========
+
+callbacks.addContextMenuItem("Mine Body Parameters", "mine-body-params");
+callbacks.registerContextMenuHandler("mine-body-params", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Param Miner] === Body Parameter Mining ===");
+    var originalHeaders = (requestData && requestData.headers) || {};
+    var body = (requestData && requestData.body) || "";
+    var findings = [];
+
+    if (!body || body.length < 2) {
+        callbacks.printOutput("[Param Miner] No request body. Switching to POST with JSON body test.");
+    }
+
+    // Determine content type
+    var contentType = "";
+    var hKeys = Object.keys(originalHeaders);
+    for (var h = 0; h < hKeys.length; h++) {
+        if (hKeys[h].toLowerCase() === "content-type") contentType = originalHeaders[hKeys[h]].toLowerCase();
+    }
+
+    var baseline = helpers.makeHttpRequest("POST", targetURL, originalHeaders, body);
+    if (!baseline || !baseline.status) { callbacks.printOutput("[Param Miner] No baseline."); return null; }
+    var baselineLen = baseline.body ? baseline.body.length : 0;
+
+    var bodyParams = ["admin", "role", "debug", "test", "internal", "verbose", "is_admin",
+        "user_type", "privilege", "access_level", "permissions", "group", "tier"];
+
+    if (contentType.indexOf("json") !== -1 || (body && body.charAt(0) === "{")) {
+        // JSON body mining
+        callbacks.printOutput("[Param Miner] Testing " + bodyParams.length + " JSON body parameters...");
+        for (var j = 0; j < bodyParams.length; j++) {
+            var testBody = body;
+            if (testBody.charAt(testBody.length - 1) === "}") {
+                var needsComma = /["\d\]\}]$/.test(testBody.substring(0, testBody.length - 1).replace(/\s+$/, ""));
+                testBody = testBody.substring(0, testBody.length - 1) + (needsComma ? "," : "") + '"' + bodyParams[j] + '":true}';
+            } else {
+                testBody = '{"' + bodyParams[j] + '":true}';
+            }
+            var resp = helpers.makeHttpRequest("POST", targetURL, originalHeaders, testBody);
+            if (resp && resp.status !== baseline.status) {
+                callbacks.printOutput("[Param Miner] FOUND: JSON param '" + bodyParams[j] + "' changed status " + baseline.status + " → " + resp.status);
+                helpers.reportFinding("Hidden JSON Body Parameter: " + bodyParams[j], "medium",
+                    "Adding '" + bodyParams[j] + "' to JSON body changed response from HTTP " + baseline.status + " to " + resp.status, targetURL);
+                findings.push({ name: bodyParams[j], severity: "medium" });
+            }
+        }
+    } else {
+        // Form body mining
+        callbacks.printOutput("[Param Miner] Testing " + bodyParams.length + " form body parameters...");
+        for (var f = 0; f < bodyParams.length; f++) {
+            var formBody = body ? body + "&" + bodyParams[f] + "=true" : bodyParams[f] + "=true";
+            var formHeaders = {};
+            for (var fh = 0; fh < hKeys.length; fh++) formHeaders[hKeys[fh]] = originalHeaders[hKeys[fh]];
+            if (!contentType) formHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+            var formResp = helpers.makeHttpRequest("POST", targetURL, formHeaders, formBody);
+            if (formResp && formResp.status !== baseline.status) {
+                callbacks.printOutput("[Param Miner] FOUND: Form param '" + bodyParams[f] + "' changed status");
+                helpers.reportFinding("Hidden Form Body Parameter: " + bodyParams[f], "medium",
+                    "Adding '" + bodyParams[f] + "' to form body changed response at " + targetURL, targetURL);
+                findings.push({ name: bodyParams[f], severity: "medium" });
+            }
+        }
+    }
+    callbacks.printOutput("[Param Miner] === Body mining complete: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
+// ========== NEW: Timing-Based Parameter Detection ==========
+
+callbacks.addContextMenuItem("Timing-Based Parameter Detection", "mine-timing");
+callbacks.registerContextMenuHandler("mine-timing", function(targetURL, requestData) {
+    callbacks.printOutput("\n[Param Miner] === Timing-Based Parameter Detection ===");
+    var method = (requestData && requestData.method) || "GET";
+    var originalHeaders = (requestData && requestData.headers) || {};
+    var findings = [];
+
+    // Baseline timing (3 samples)
+    var baselineTimes = [];
+    for (var b = 0; b < 3; b++) {
+        var start = Date.now();
+        helpers.makeHttpRequest(method, targetURL, originalHeaders, "");
+        baselineTimes.push(Date.now() - start);
+    }
+    var baselineAvg = 0;
+    for (var bt = 0; bt < baselineTimes.length; bt++) baselineAvg += baselineTimes[bt];
+    baselineAvg = baselineAvg / baselineTimes.length;
+    callbacks.printOutput("[Param Miner] Baseline timing: " + Math.round(baselineAvg) + "ms avg");
+
+    var timingParams = ["sleep", "wait", "delay", "timeout", "time", "duration", "pause"];
+    var sep = targetURL.indexOf("?") !== -1 ? "&" : "?";
+
+    for (var t = 0; t < timingParams.length; t++) {
+        var testURL = targetURL + sep + timingParams[t] + "=3000";
+        var tStart = Date.now();
+        helpers.makeHttpRequest(method, testURL, originalHeaders, "");
+        var elapsed = Date.now() - tStart;
+
+        if (elapsed > baselineAvg + 2500) { // > 2.5s slower
+            callbacks.printOutput("[Param Miner] TIMING HIT: '" + timingParams[t] + "' added " + (elapsed - Math.round(baselineAvg)) + "ms delay!");
+            helpers.reportFinding("Timing-Sensitive Parameter: " + timingParams[t], "medium",
+                "Parameter '" + timingParams[t] + "=3000' caused " + elapsed + "ms response (baseline: " + Math.round(baselineAvg) + "ms). " +
+                "The server may process this as a delay value.", targetURL);
+            findings.push({ name: timingParams[t], severity: "medium" });
+        }
+    }
+    callbacks.printOutput("[Param Miner] === Timing detection complete: " + findings.length + " finding(s) ===\n");
+    return findings.length > 0 ? findings : null;
+});
+
+callbacks.printOutput("[Param Miner] v3 loaded — " + hiddenHeaders.length + " headers, " + hiddenQueryParams.length + " params + 100 extended + body mining + timing detection");
