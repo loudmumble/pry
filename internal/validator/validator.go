@@ -64,10 +64,12 @@ func NewRegistry(opts ...RegistryOption) *Registry {
 		o(&cfg)
 	}
 	// Register built-in validators based on available dependencies.
-	r.Register(&SQLiTimingValidator{
-		Timeout: cfg.HTTPTimeout,
-	})
+	r.Register(&SQLiTimingValidator{Timeout: cfg.HTTPTimeout})
 	r.Register(&OpenRedirectValidator{})
+	r.Register(&LFICanaryValidator{})
+	r.Register(&IDORCanaryValidator{})
+	r.Register(&CachePoisonValidator{})
+	r.Register(&XSSHeadlessValidator{})
 	if cfg.InteractshClient != nil {
 		r.Register(&SSRFCallbackValidator{Client: cfg.InteractshClient})
 		r.Register(&RCECanaryValidator{Client: cfg.InteractshClient})
