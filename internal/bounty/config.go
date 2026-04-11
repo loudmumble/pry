@@ -18,11 +18,17 @@ type Config struct {
 
 // PlatformConfig holds per-platform credentials and settings.
 type PlatformConfig struct {
-	Enabled        bool   `json:"enabled"`
-	APIKey         string `json:"api_key"`
-	Username       string `json:"username,omitempty"`
-	Email          string `json:"email,omitempty"`
-	DefaultProgram string `json:"default_program,omitempty"`
+	Enabled        bool              `json:"enabled"`
+	APIKey         string            `json:"api_key"`
+	Username       string            `json:"username,omitempty"`
+	Email          string            `json:"email,omitempty"`
+	DefaultProgram string            `json:"default_program,omitempty"`
+	// CustomHeaders are injected into ALL requests when hunting targets on this platform.
+	// Most bug bounty programs require identification headers like:
+	//   "X-Bug-Bounty-Hunter": "username"
+	//   "X-HackerOne-Research": "username@email.com"
+	//   "User-Agent-Suffix": "BugBounty/username"
+	CustomHeaders  map[string]string `json:"custom_headers,omitempty"`
 }
 
 // DefaultConfig returns sensible defaults.

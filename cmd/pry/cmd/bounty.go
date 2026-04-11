@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/loudmumble/pry/internal/ai"
 	"github.com/loudmumble/pry/internal/bounty"
 	"github.com/loudmumble/pry/internal/bountyagent"
 	"github.com/loudmumble/pry/internal/interactsh"
@@ -108,7 +109,18 @@ var huntCmd = &cobra.Command{
 			cfg.ScanProfile = huntFlags.profile
 		}
 
-		agent := bountyagent.New(nil, scan, vals, platforms, store, oob, cfg)
+		// Initialize AI registry from ~/.pry/ai.json
+		aiRegistry := ai.NewRegistry()
+		aiConfigPath := home + "/.pry/ai.json"
+		if data, readErr := os.ReadFile(aiConfigPath); readErr == nil {
+			var aiCfg ai.Config
+			if json.Unmarshal(data, &aiCfg) == nil {
+				aiRegistry.SetConfig(aiCfg)
+			}
+		}
+		aiRegistry.InitProviders()
+
+		agent := bountyagent.New(aiRegistry, scan, vals, platforms, store, oob, cfg)
 
 		// Setup cancellation
 		ctx, cancel := context.WithCancel(context.Background())

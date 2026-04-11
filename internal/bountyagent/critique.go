@@ -119,7 +119,7 @@ func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding) Cr
 				"description": f.Description,
 			})
 
-			tools := ai.BuildTools(ai.ToolDeps{})
+			tools := make(map[string]ai.ToolExecutor)
 			critiqueAgent := ai.NewAgent(a.aiRegistry, tools, 5) // 5 steps max
 
 			critiqueResult := critiqueAgent.Investigate(ctx, string(findingJSON),
@@ -127,7 +127,7 @@ func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding) Cr
 				func(step ai.InvestigationStep) {
 					// silent — critique runs in background
 				},
-				nil,
+				func(chunk ai.StreamChunk) {},
 			)
 
 			// Parse AI verdict from summary

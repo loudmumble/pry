@@ -320,7 +320,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 
 			// Create a focused AI agent for hypothesis generation
 			hypothesisPrompt := string(endpointJSON)
-			tools := ai.BuildTools(ai.ToolDeps{})
+			tools := make(map[string]ai.ToolExecutor)
 			agent := ai.NewAgent(a.aiRegistry, tools, 5) // 5 steps for hypothesis
 
 			hypothesisResult := agent.Investigate(ctx, hypothesisPrompt,
@@ -329,7 +329,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				func(step ai.InvestigationStep) {
 					emit(StatusHypothesis, fmt.Sprintf("[AI] Step %d: %s", step.StepNum, step.Action))
 				},
-				nil, // no thinking callback
+				func(chunk ai.StreamChunk) {}, // no-op thinking callback
 			)
 
 			if hypothesisResult.Summary != "" {
@@ -360,7 +360,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				"instruction": "Generate and test specific security payloads for the top hypotheses. Use send_request and try_payloads tools.",
 			})
 
-			tools := ai.BuildTools(ai.ToolDeps{})
+			tools := make(map[string]ai.ToolExecutor)
 			coderAgent := ai.NewAgent(a.aiRegistry, tools, a.config.MaxExplorationSteps)
 
 			exploreResult := coderAgent.Investigate(ctx, string(explorationPrompt),
@@ -369,7 +369,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				func(step ai.InvestigationStep) {
 					emit(StatusExplore, fmt.Sprintf("[AI Coder] Step %d: %s", step.StepNum, step.Action))
 				},
-				nil,
+				func(chunk ai.StreamChunk) {},
 			)
 
 			emit(StatusExplore, fmt.Sprintf("AI exploration complete: %d steps, summary: %s",
