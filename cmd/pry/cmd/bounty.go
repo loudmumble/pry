@@ -411,7 +411,68 @@ func init() {
 	// Models
 	bountyCmd.AddCommand(modelsCmd)
 
+	// Monitor
+	bountyCmd.AddCommand(monitorCmd)
+
 	rootCmd.AddCommand(bountyCmd)
+}
+
+// ─── pry bounty monitor ─────────────────────────────────────────────────
+
+var monitorCmd = &cobra.Command{
+	Use:   "monitor <target-id>",
+	Short: "Continuously monitor a target for changes and new endpoints",
+	Long: `Watches a target at regular intervals, detecting new endpoints,
+content changes, and new subdomains. When changes are detected,
+automatically triggers a quick scan on the new attack surface.`,
+	Example: `  pry bounty monitor acme-corp-12345
+  pry bounty monitor acme-corp-12345 --interval 30m`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		targetID := args[0]
+		home, _ := os.UserHomeDir()
+		store, err := targets.OpenStore(home + "/.pry/targets.db")
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+
+		target, err := store.Get(targetID)
+		if err != nil {
+			return fmt.Errorf("target not found: %w", err)
+		}
+
+		intervalStr, _ := cmd.Flags().GetString("interval")
+		interval := 1 * time.Hour
+		if intervalStr != "" {
+			parsed, parseErr := time.ParseDuration(intervalStr)
+			if parseErr == nil {
+				interval = parsed
+			}
+		}
+
+		cfg := bountyagent.DefaultMonitorConfig()
+		cfg.Interval = interval
+
+		fmt.Fprintf(cmd.ErrOrStderr(), "Monitoring %s (interval: %s). Press Ctrl+C to stop.\n", target.Name, interval)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt)
+		go func() { <-sigCh; cancel() }()
+
+		monitor := bountyagent.NewMonitor(*target, cfg, func(event bountyagent.MonitorEvent) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "[%s] %s %s %s\n",
+				event.Timestamp.Format("15:04:05"), event.Type, event.URL, event.Detail)
+		})
+		monitor.Start(ctx)
+		return nil
+	},
+}
+
+func init() {
+	monitorCmd.Flags().String("interval", "1h", "Check interval (e.g., 30m, 1h, 6h)")
 }
 
 // ─── pry bounty models ──────────────────────────────────────────────────

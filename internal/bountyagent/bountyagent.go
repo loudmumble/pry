@@ -15,8 +15,10 @@ import (
 	"github.com/loudmumble/pry/internal/bounty"
 	"github.com/loudmumble/pry/internal/crawler"
 	"github.com/loudmumble/pry/internal/interactsh"
+	"github.com/loudmumble/pry/internal/recon"
 	"github.com/loudmumble/pry/internal/scanner"
 	"github.com/loudmumble/pry/internal/targets"
+	"github.com/loudmumble/pry/internal/toolbridge"
 	"github.com/loudmumble/pry/internal/validator"
 )
 
@@ -293,6 +295,37 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			}
 		}
 	}
+	// PHASE 1.5: SUBDOMAIN ENUMERATION
+	if a.config.SubdomainEnum && len(target.URLs) > 0 {
+		baseDomain := ExtractBaseDomain(target.URLs[0])
+		if baseDomain != "" {
+			emit(StatusRecon, fmt.Sprintf("Enumerating subdomains for %s...", baseDomain))
+			reconCfg := recon.Config{
+				Domain:        baseDomain,
+				SubdomainEnum: true,
+				TechDetect:    false,
+				Concurrency:   10,
+				Timeout:       30 * time.Second,
+			}
+			reconResult, reconErr := recon.Run(ctx, reconCfg)
+			if reconErr == nil && reconResult != nil {
+				for _, sub := range reconResult.Subdomains {
+					subURL := "https://" + sub
+					if target.Scope.IsInScope(subURL) && !contains(allURLs, subURL) {
+						allURLs = append(allURLs, subURL)
+					}
+				}
+				for _, host := range reconResult.LiveHosts {
+					if target.Scope.IsInScope(host.URL) && !contains(allURLs, host.URL) {
+						allURLs = append(allURLs, host.URL)
+					}
+				}
+				emit(StatusRecon, fmt.Sprintf("Subdomain enum: %d subdomains, %d live hosts",
+					len(reconResult.Subdomains), len(reconResult.LiveHosts)))
+			}
+		}
+	}
+
 	result.CrawledURLs = allURLs
 	emit(StatusRecon, fmt.Sprintf("Recon complete: %d in-scope URLs discovered", len(allURLs)))
 
@@ -413,9 +446,33 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		}
 		allFindings = append(allFindings, findings...)
 	}
+	// PHASE 4.5: NUCLEI CVE SCANNING
+	nucleiCount := 0
+	if a.config.NucleiEnabled {
+		nucleiBridge := toolbridge.NewNucleiBridge()
+		if nucleiBridge.IsInstalled() {
+			emit(StatusScan, "Running Nuclei CVE templates (critical+high)...")
+			if a.config.NucleiSeverity != "" {
+				nucleiBridge.Severity = a.config.NucleiSeverity
+			}
+			nucLimit := 10
+			if len(allURLs) < nucLimit {
+				nucLimit = len(allURLs)
+			}
+			for _, targetURL := range allURLs[:nucLimit] {
+				nucFindings := nucleiBridge.Run(ctx, targetURL, nil)
+				allFindings = append(allFindings, nucFindings...)
+				nucleiCount += len(nucFindings)
+			}
+			emit(StatusScan, fmt.Sprintf("Nuclei: %d CVE findings", nucleiCount))
+		} else {
+			emit(StatusScan, "Nuclei not installed — skipping CVE scan (install: go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest)")
+		}
+	}
+
 	result.RawFindings = allFindings
-	emit(StatusScan, fmt.Sprintf("Scan complete: %d raw findings (%d from AI, %d from scanner)",
-		len(allFindings), len(aiFindings), len(allFindings)-len(aiFindings)))
+	emit(StatusScan, fmt.Sprintf("Scan complete: %d raw findings (%d AI, %d scanner, %d Nuclei)",
+		len(allFindings), len(aiFindings), len(allFindings)-len(aiFindings)-nucleiCount, nucleiCount))
 
 	if len(allFindings) == 0 {
 		result.Status = StatusDone
@@ -512,22 +569,50 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		len(confirmedFindings), len(result.ValidatedFindings)))
 
 	// ═══════════════════════════════════════════════════════════
-	// PHASE 7: REPORT — Generate formatted reports
+	// PHASE 7: REPORT — Generate platform-formatted reports
 	// ═══════════════════════════════════════════════════════════
 	emit(StatusReport, fmt.Sprintf("Generating %d reports...", len(confirmedFindings)))
+
+	platformName := target.Platform.Platform
+	if platformName == "" {
+		platformName = "generic"
+	}
 
 	for _, cf := range confirmedFindings {
 		report := generateReport(target, cf)
 		result.Reports = append(result.Reports, report)
+
+		// Generate platform-specific formatted output
+		formatted := bounty.FormatReport(&report, platformName)
+		if formatted != "" {
+			emit(StatusReport, fmt.Sprintf("Report formatted for %s: %s", platformName, truncate(report.Title, 80)))
+		}
 	}
 
 	// ═══════════════════════════════════════════════════════════
-	// PHASE 8: SUBMIT (if auto_submit enabled)
+	// PHASE 8: DUPLICATE CHECK + SUBMIT
 	// ═══════════════════════════════════════════════════════════
 	if a.config.AutoSubmit && a.platforms != nil {
 		platform, err := a.platforms.Default()
 		if err == nil {
 			for i := range result.Reports {
+				// Check for duplicates before submitting
+				if a.config.DuplicateCheck {
+					dupCheck, dupErr := bounty.CheckDuplicate(ctx, platform, &result.Reports[i])
+					if dupErr == nil && dupCheck.IsDuplicate {
+						emit(StatusReport, fmt.Sprintf("DUPLICATE DETECTED: %s (confidence: %.0f%%) — skipping submission",
+							result.Reports[i].Title, dupCheck.Confidence*100))
+						if dupCheck.Reason != "" {
+							emit(StatusReport, fmt.Sprintf("  Reason: %s", dupCheck.Reason))
+						}
+						continue
+					}
+					if dupErr == nil && len(dupCheck.SimilarReports) > 0 {
+						emit(StatusReport, fmt.Sprintf("WARNING: %d similar reports found for %s — review before submitting",
+							len(dupCheck.SimilarReports), result.Reports[i].Title))
+					}
+				}
+
 				sub, submitErr := platform.SubmitReport(ctx, &result.Reports[i])
 				if submitErr != nil {
 					emit(StatusReport, fmt.Sprintf("Submit error: %v", submitErr))
@@ -538,7 +623,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			}
 		}
 	} else if len(result.Reports) > 0 {
-		emit(StatusReport, fmt.Sprintf("%d reports ready for human review", len(result.Reports)))
+		emit(StatusReport, fmt.Sprintf("%d reports ready for human review (formatted for %s)", len(result.Reports), platformName))
 	}
 
 	result.Status = StatusDone
@@ -601,6 +686,15 @@ func summarizeEndpoints(urls []string, limit int) []string {
 		interesting = interesting[:limit]
 	}
 	return interesting
+}
+
+func contains(slice []string, item string) bool {
+	for _, s := range slice {
+		if s == item {
+			return true
+		}
+	}
+	return false
 }
 
 func truncate(s string, max int) string {
