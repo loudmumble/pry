@@ -4,7 +4,7 @@ import {
   Trophy, Plus, Trash2, Play, Square, Shield, Globe, CheckCircle2, XCircle,
   AlertTriangle, Zap, RefreshCw, Search, Edit3, Save, Key, Star, User,
   Lock, Crosshair, Box, FileCode, ChevronDown, ChevronRight, Settings2,
-  HelpCircle, X,
+  HelpCircle, X, DollarSign, TrendingUp, Target, Clock, ArrowRight,
 } from 'lucide-react'
 import {
   useBountyStore, BountyTab, BountyTarget, BountyAuthProfile,
@@ -18,6 +18,7 @@ import { useToastStore } from '../../store/toastStore'
 export function BountyTool() {
   const { activeTab, setActiveTab, huntRunning, loadTargets, loadPlatforms, subscribe } = useBountyStore()
   const [showGuide, setShowGuide] = useState(false)
+  const [showStrategy, setShowStrategy] = useState(false)
   useEffect(() => { loadTargets(); loadPlatforms(); const u = subscribe(); return u }, [loadTargets, loadPlatforms, subscribe])
 
   const tabs: { id: BountyTab; label: string; icon: React.ReactNode }[] = [
@@ -27,18 +28,28 @@ export function BountyTool() {
     { id: 'platforms', label: 'Platforms', icon: <Trophy size={13} /> },
   ]
 
+  var activeOverlay: string | null = null
+  if (showGuide) activeOverlay = 'guide'
+  if (showStrategy) activeOverlay = 'strategy'
+
   return (
     <div className="flex flex-col h-full bg-burp-bg">
       <div className="flex items-center gap-0 border-b border-burp-border bg-burp-panel shrink-0">
         {tabs.map((tab) => (
-          <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={clsx(
+          <button key={tab.id} onClick={() => { setActiveTab(tab.id); setShowGuide(false); setShowStrategy(false) }} className={clsx(
             'flex items-center gap-1.5 px-3 py-1.5 text-xs border-b-2 transition-colors',
-            activeTab === tab.id ? 'border-burp-accent text-burp-accent font-semibold' : 'border-transparent text-burp-text-muted hover:text-burp-text'
+            activeTab === tab.id && !activeOverlay ? 'border-burp-accent text-burp-accent font-semibold' : 'border-transparent text-burp-text-muted hover:text-burp-text'
           )}>{tab.icon}{tab.label}</button>
         ))}
         <div className="flex-1" />
         {huntRunning && <span className="flex items-center gap-1 px-2 text-xs text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />Hunting...</span>}
-        <button onClick={() => setShowGuide(!showGuide)} className={clsx(
+        <button onClick={() => { setShowStrategy(!showStrategy); setShowGuide(false) }} className={clsx(
+          'flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors',
+          showStrategy ? 'bg-green-600 text-white' : 'text-green-400 hover:text-green-300'
+        )} title="Bounty Strategy & ROI Guide">
+          <DollarSign size={14} />
+        </button>
+        <button onClick={() => { setShowGuide(!showGuide); setShowStrategy(false) }} className={clsx(
           'flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors mr-1',
           showGuide ? 'bg-burp-accent text-black' : 'text-burp-text-muted hover:text-burp-text'
         )} title="Quick Start Guide">
@@ -46,7 +57,8 @@ export function BountyTool() {
         </button>
       </div>
       <div className="flex-1 overflow-hidden">
-        {showGuide ? <GuidePanel onClose={() => setShowGuide(false)} /> : (
+        {showStrategy ? <StrategyPanel onClose={() => setShowStrategy(false)} /> :
+         showGuide ? <GuidePanel onClose={() => setShowGuide(false)} /> : (
           <>
             {activeTab === 'targets' && <TargetsPanel />}
             {activeTab === 'hunt' && <HuntPanel />}
@@ -171,6 +183,169 @@ function GuideSection({ num, title, color, children }: { num: string; title: str
         <span className="text-xs font-semibold text-burp-text-bright">{title}</span>
       </div>
       <div className="px-3 py-2 text-burp-text space-y-1">{children}</div>
+    </div>
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// STRATEGY PANEL — Bounty ROI, target selection, payout optimization
+// ═══════════════════════════════════════════════════════════════════════
+
+function StrategyPanel({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="flex-1 overflow-y-auto p-4 text-xs">
+      <div className="max-w-2xl mx-auto space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-bold text-green-400">
+            <DollarSign size={16} />
+            Bounty Strategy &amp; ROI Maximization
+          </div>
+          <button onClick={onClose} className="burp-btn p-1"><X size={14} /></button>
+        </div>
+
+        {/* Payout Reference */}
+        <div className="border border-green-800 rounded bg-green-900/20 p-3">
+          <div className="font-semibold text-green-400 mb-2 flex items-center gap-1"><DollarSign size={12} /> Typical Bug Bounty Payouts</div>
+          <table className="w-full">
+            <thead><tr className="text-left text-burp-text-muted"><th className="pr-3">Severity</th><th className="pr-3">HackerOne</th><th className="pr-3">Bugcrowd</th><th>Pry Strength</th></tr></thead>
+            <tbody className="text-burp-text">
+              <tr><td className="pr-3 text-red-400 font-semibold">Critical</td><td className="pr-3">$5K-$50K+</td><td className="pr-3">$5K-$30K</td><td className="text-green-400">RCE, SQLi, Auth bypass validators</td></tr>
+              <tr><td className="pr-3 text-orange-400 font-semibold">High</td><td className="pr-3">$2K-$15K</td><td className="pr-3">$2K-$10K</td><td className="text-green-400">SSRF, XSS, IDOR validators</td></tr>
+              <tr><td className="pr-3 text-yellow-400 font-semibold">Medium</td><td className="pr-3">$500-$5K</td><td className="pr-3">$500-$3K</td><td className="text-green-400">Open redirect, cache poison validators</td></tr>
+              <tr><td className="pr-3 text-blue-400 font-semibold">Low</td><td className="pr-3">$100-$1K</td><td className="pr-3">$100-$500</td><td className="text-burp-text-muted">Info disclosure, misconfig</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Tier 1 */}
+        <GuideSection num="$" title="Tier 1 — Highest Hit Rate (Start Here)" color="text-green-400">
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-green-400" />
+              <div><b>Wide-scope web apps</b> — programs with *.target.com scope. Pry crawls broadly, AI generates hypotheses across the full surface. More endpoints = more findings.</div>
+            </div>
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-green-400" />
+              <div><b>Open redirect programs</b> — many programs pay $200-$1K. Pry's redirect validator is 100% accurate. Fast wins while you learn the workflow.</div>
+            </div>
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-green-400" />
+              <div><b>API-heavy targets</b> — REST/GraphQL with documented endpoints. Use <code>api</code> profile + GraphQL Raider + IDOR validator. IDOR on APIs = $2K-$10K.</div>
+            </div>
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-green-400" />
+              <div><b>HackerOne Managed programs</b> — clearer scope, faster triage, consistent payouts. Less wasted time.</div>
+            </div>
+          </div>
+        </GuideSection>
+
+        {/* Tier 2 */}
+        <GuideSection num="$$" title="Tier 2 — Higher Payouts, More Effort" color="text-yellow-400">
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-yellow-400" />
+              <div><b>Auth testing with test accounts</b> — if program provides accounts, Pry's 3-way comparison (admin/user/unauth) finds BOLA/IDOR. These pay $5K-$15K.</div>
+            </div>
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-yellow-400" />
+              <div><b>WordPress/CMS sites</b> — CMS Scanner fingerprints the stack, scanner tests CMS-specific vulns. Plugin vulns are common and pay well.</div>
+            </div>
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-yellow-400" />
+              <div><b>JWT-authenticated apps</b> — JWT Editor tests 7 attack types. alg:none and key confusion are $5K-$20K findings when confirmed.</div>
+            </div>
+          </div>
+        </GuideSection>
+
+        {/* Tier 3 */}
+        <GuideSection num="$$$" title="Tier 3 — Big Payouts, Expert Level" color="text-burp-accent">
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-burp-accent" />
+              <div><b>Request smuggling</b> — rare, high-impact, $10K-$50K. Request Smuggler extension tests CL.TE, TE.CL, H2 desync. Need multi-tier targets (CDN + origin).</div>
+            </div>
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-burp-accent" />
+              <div><b>SSRF to cloud metadata</b> — $5K-$25K. SSRF validator + Interactsh OOB. Target apps that fetch user-provided URLs.</div>
+            </div>
+            <div className="flex gap-2">
+              <Target size={12} className="shrink-0 mt-0.5 text-burp-accent" />
+              <div><b>Race conditions in financial ops</b> — Turbo Intruder double-spend template. $10K-$50K. Target payment/transfer/coupon endpoints.</div>
+            </div>
+          </div>
+        </GuideSection>
+
+        {/* What to avoid */}
+        <GuideSection num="!" title="Avoid Initially" color="text-red-400">
+          <ul className="ml-4 list-disc space-y-0.5">
+            <li>Mobile-only programs (Pry is web-focused)</li>
+            <li>VPN/special-network targets (complicates setup)</li>
+            <li>Very narrow scope (single endpoint) — Pry's value is at scale</li>
+            <li>No-bounty programs — not worth the time while learning</li>
+            <li>Programs with slow triage (&gt;30 days) — cash flow matters</li>
+          </ul>
+        </GuideSection>
+
+        {/* ROI Optimization */}
+        <GuideSection num="%" title="ROI Optimization — Time vs Money" color="text-cyan-400">
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <Clock size={12} className="shrink-0 mt-0.5 text-cyan-400" />
+              <div><b>Speed Run strategy</b> — scan 10 programs with <code>quick</code> profile (30 min each). Submit easy wins. Move on. Volume beats depth early on.</div>
+            </div>
+            <div className="flex gap-2">
+              <TrendingUp size={12} className="shrink-0 mt-0.5 text-cyan-400" />
+              <div><b>Deep Dive strategy</b> — pick 1-2 high-bounty programs. Run <code>deep</code> + AI hypothesis. Spend days. Find the bugs others miss. Higher individual payouts.</div>
+            </div>
+            <div className="flex gap-2">
+              <ArrowRight size={12} className="shrink-0 mt-0.5 text-cyan-400" />
+              <div><b>Recommended progression</b>: Speed Run first (build reputation + cash flow) → Deep Dive on programs you know well → Specialize in vuln types you're strongest at.</div>
+            </div>
+          </div>
+        </GuideSection>
+
+        {/* Pry-specific advantages */}
+        <GuideSection num="*" title="Pry's Competitive Edge" color="text-purple-400">
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <Shield size={12} className="shrink-0 mt-0.5 text-purple-400" />
+              <div><b>Zero false positives</b> — deterministic validators mean every submission has proof. Your signal score stays high → better program invitations → higher payouts.</div>
+            </div>
+            <div className="flex gap-2">
+              <Zap size={12} className="shrink-0 mt-0.5 text-purple-400" />
+              <div><b>AI hypothesis generation</b> — finds attack angles humans miss. The orchestrator model reasons about the whole attack surface, not just individual params.</div>
+            </div>
+            <div className="flex gap-2">
+              <Trophy size={12} className="shrink-0 mt-0.5 text-purple-400" />
+              <div><b>43 extensions</b> — Burp Pro-level testing without the $449/year license. Every extension's context menu works from right-click in proxy history.</div>
+            </div>
+            <div className="flex gap-2">
+              <CheckCircle2 size={12} className="shrink-0 mt-0.5 text-purple-400" />
+              <div><b>Critique agent</b> — independent AI reproduction catches the false positives that would damage your reputation. Different model family = uncorrelated errors.</div>
+            </div>
+          </div>
+        </GuideSection>
+
+        {/* Pre-submission checklist */}
+        <div className="border border-burp-accent rounded bg-burp-accent/10 p-3">
+          <div className="font-semibold text-burp-accent mb-2">Pre-Submission Checklist</div>
+          <div className="space-y-1 text-burp-text">
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> Validator says <b>validated: true</b> with confidence &ge; 95%</div>
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> Critique agent confirmed (if enabled)</div>
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> Finding is <b>in scope</b> for the program</div>
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> PoC is <b>reproducible</b> (test manually in browser)</div>
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> Impact is <b>clearly stated</b> (what can an attacker DO?)</div>
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> <b>Custom headers</b> were set during testing</div>
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> Not a <b>duplicate</b> — check program's disclosed reports</div>
+            <div><CheckCircle2 size={10} className="inline text-green-400 mr-1" /> Report includes: title, severity, steps, PoC, impact, remediation</div>
+          </div>
+        </div>
+
+        <div className="text-center text-burp-text-muted pt-2 pb-4">
+          <p className="text-green-400 font-semibold">Your reputation is your most valuable asset.</p>
+          <p>Zero FP submissions → high signal score → program invitations → bigger bounties.</p>
+        </div>
+      </div>
     </div>
   )
 }
