@@ -46,6 +46,10 @@ type Config struct {
 	MaxCrawlPages       int    `json:"max_crawl_pages"`       // Default 200
 	RateLimit           int    `json:"rate_limit"`            // Requests/sec, 0=1/sec default
 	PhantomPath         string `json:"phantom_path"`          // Path to phantom binary
+	NucleiEnabled       bool   `json:"nuclei_enabled"`        // Run Nuclei CVE templates
+	NucleiSeverity      string `json:"nuclei_severity"`       // "critical,high" (default)
+	SubdomainEnum       bool   `json:"subdomain_enum"`        // Enable subdomain enumeration in recon
+	DuplicateCheck      bool   `json:"duplicate_check"`       // Check for duplicates before submitting
 
 	// Multi-model role assignments — each role can use a different provider+model.
 	// The critique agent MUST use a different model than the orchestrator (Carlini insight:
@@ -85,6 +89,10 @@ func DefaultConfig() Config {
 		CrawlDepth:          3,
 		MaxCrawlPages:       200,
 		RateLimit:           1,
+		NucleiEnabled:       true,
+		NucleiSeverity:      "critical,high",
+		SubdomainEnum:       true,
+		DuplicateCheck:      true,
 		Roles: DefaultModelRoles(),
 	}
 }
