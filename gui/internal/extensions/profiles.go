@@ -28,6 +28,7 @@ func DefaultProfiles() []ExtensionProfile {
 				"flow_analyzer.js",
 				"scan_insertion_point.js",
 				"cms_scanner.js",
+				"tunnel_detector.js",
 			},
 		},
 		{
@@ -66,6 +67,7 @@ func DefaultProfiles() []ExtensionProfile {
 				"nginx_iis_traversal.js",
 				"ip_rotate.js",
 				"turbo_intruder.js",
+				"tunnel_detector.js",
 			},
 		},
 		{
