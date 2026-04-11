@@ -300,17 +300,92 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	// ═══════════════════════════════════════════════════════════
 	emit(StatusHypothesis, "Generating attack hypotheses from discovered endpoints...")
 
-	// Feed endpoint data to AI for hypothesis generation
-	endpointSummary := summarizeEndpoints(allURLs, 50) // top 50 interesting endpoints
+	endpointSummary := summarizeEndpoints(allURLs, 50)
 	result.Endpoints = endpointSummary
 
+	// If AI registry is available, use the orchestrator model to generate hypotheses
+	var aiHypotheses string
+	if a.aiRegistry != nil {
+		provider := a.aiRegistry.Get(a.config.RoleProvider("orchestrator"))
+		if provider != nil {
+			emit(StatusHypothesis, fmt.Sprintf("Invoking AI orchestrator (%s/%s) for hypothesis generation...",
+				a.config.RoleProvider("orchestrator"), a.config.RoleModel("orchestrator")))
+
+			endpointJSON, _ := json.Marshal(map[string]interface{}{
+				"target":    target.Name,
+				"urls":      endpointSummary,
+				"url_count": len(allURLs),
+				"scope":     target.Scope,
+			})
+
+			// Create a focused AI agent for hypothesis generation
+			hypothesisPrompt := string(endpointJSON)
+			tools := ai.BuildTools(ai.ToolDeps{})
+			agent := ai.NewAgent(a.aiRegistry, tools, 5) // 5 steps for hypothesis
+
+			hypothesisResult := agent.Investigate(ctx, hypothesisPrompt,
+				a.config.RoleProvider("orchestrator"),
+				a.config.RoleModel("orchestrator"),
+				func(step ai.InvestigationStep) {
+					emit(StatusHypothesis, fmt.Sprintf("[AI] Step %d: %s", step.StepNum, step.Action))
+				},
+				nil, // no thinking callback
+			)
+
+			if hypothesisResult.Summary != "" {
+				aiHypotheses = hypothesisResult.Summary
+				emit(StatusHypothesis, "AI hypothesis generation complete: "+aiHypotheses[:min(200, len(aiHypotheses))])
+			}
+		} else {
+			emit(StatusHypothesis, "AI provider not available — proceeding with scanner-only mode")
+		}
+	} else {
+		emit(StatusHypothesis, "No AI registry — proceeding with scanner-only mode")
+	}
+
 	// ═══════════════════════════════════════════════════════════
-	// PHASE 3-4: EXPLORE + SCAN — AI-driven probing + scanner
+	// PHASE 3: EXPLORE — AI-driven probing (if available)
+	// ═══════════════════════════════════════════════════════════
+	var aiFindings []scanner.Finding
+
+	if a.aiRegistry != nil && aiHypotheses != "" {
+		emit(StatusExplore, "AI coder generating targeted payloads based on hypotheses...")
+
+		coderProvider := a.aiRegistry.Get(a.config.RoleProvider("coder"))
+		if coderProvider != nil {
+			explorationPrompt, _ := json.Marshal(map[string]interface{}{
+				"target":      target.Name,
+				"hypotheses":  aiHypotheses,
+				"endpoints":   endpointSummary[:min(10, len(endpointSummary))],
+				"instruction": "Generate and test specific security payloads for the top hypotheses. Use send_request and try_payloads tools.",
+			})
+
+			tools := ai.BuildTools(ai.ToolDeps{})
+			coderAgent := ai.NewAgent(a.aiRegistry, tools, a.config.MaxExplorationSteps)
+
+			exploreResult := coderAgent.Investigate(ctx, string(explorationPrompt),
+				a.config.RoleProvider("coder"),
+				a.config.RoleModel("coder"),
+				func(step ai.InvestigationStep) {
+					emit(StatusExplore, fmt.Sprintf("[AI Coder] Step %d: %s", step.StepNum, step.Action))
+				},
+				nil,
+			)
+
+			emit(StatusExplore, fmt.Sprintf("AI exploration complete: %d steps, summary: %s",
+				len(exploreResult.Steps), truncate(exploreResult.Summary, 200)))
+		}
+	}
+
+	// ═══════════════════════════════════════════════════════════
+	// PHASE 4: SCAN — Active scanner on all endpoints
 	// ═══════════════════════════════════════════════════════════
 	emit(StatusScan, fmt.Sprintf("Scanning %d endpoints with profile %q...", len(allURLs), a.config.ScanProfile))
 
 	var allFindings []scanner.Finding
-	scanLimit := 50 // cap URLs to scan
+	allFindings = append(allFindings, aiFindings...) // Include AI-discovered findings
+
+	scanLimit := 50
 	if len(allURLs) < scanLimit {
 		scanLimit = len(allURLs)
 	}
@@ -331,7 +406,8 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		allFindings = append(allFindings, findings...)
 	}
 	result.RawFindings = allFindings
-	emit(StatusScan, fmt.Sprintf("Scan complete: %d raw findings", len(allFindings)))
+	emit(StatusScan, fmt.Sprintf("Scan complete: %d raw findings (%d from AI, %d from scanner)",
+		len(allFindings), len(aiFindings), len(allFindings)-len(aiFindings)))
 
 	if len(allFindings) == 0 {
 		result.Status = StatusDone
@@ -519,7 +595,21 @@ func summarizeEndpoints(urls []string, limit int) []string {
 	return interesting
 }
 
-// critiqueResultJSON helper for AI prompt
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// findingToJSON helper for AI prompt
 func findingToJSON(f scanner.Finding) string {
 	data, _ := json.MarshalIndent(f, "", "  ")
 	return string(data)
