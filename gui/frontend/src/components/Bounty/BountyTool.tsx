@@ -4,6 +4,7 @@ import {
   Trophy, Plus, Trash2, Play, Square, Shield, Globe, CheckCircle2, XCircle,
   AlertTriangle, Zap, RefreshCw, Search, Edit3, Save, Key, Star, User,
   Lock, Crosshair, Box, FileCode, ChevronDown, ChevronRight, Settings2,
+  HelpCircle, X,
 } from 'lucide-react'
 import {
   useBountyStore, BountyTab, BountyTarget, BountyAuthProfile,
@@ -16,6 +17,7 @@ import { useToastStore } from '../../store/toastStore'
 
 export function BountyTool() {
   const { activeTab, setActiveTab, huntRunning, loadTargets, loadPlatforms, subscribe } = useBountyStore()
+  const [showGuide, setShowGuide] = useState(false)
   useEffect(() => { loadTargets(); loadPlatforms(); const u = subscribe(); return u }, [loadTargets, loadPlatforms, subscribe])
 
   const tabs: { id: BountyTab; label: string; icon: React.ReactNode }[] = [
@@ -36,13 +38,139 @@ export function BountyTool() {
         ))}
         <div className="flex-1" />
         {huntRunning && <span className="flex items-center gap-1 px-2 text-xs text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />Hunting...</span>}
+        <button onClick={() => setShowGuide(!showGuide)} className={clsx(
+          'flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors mr-1',
+          showGuide ? 'bg-burp-accent text-black' : 'text-burp-text-muted hover:text-burp-text'
+        )} title="Quick Start Guide">
+          <HelpCircle size={14} />
+        </button>
       </div>
       <div className="flex-1 overflow-hidden">
-        {activeTab === 'targets' && <TargetsPanel />}
-        {activeTab === 'hunt' && <HuntPanel />}
-        {activeTab === 'validation' && <ValidationPanel />}
-        {activeTab === 'platforms' && <PlatformsPanel />}
+        {showGuide ? <GuidePanel onClose={() => setShowGuide(false)} /> : (
+          <>
+            {activeTab === 'targets' && <TargetsPanel />}
+            {activeTab === 'hunt' && <HuntPanel />}
+            {activeTab === 'validation' && <ValidationPanel />}
+            {activeTab === 'platforms' && <PlatformsPanel />}
+          </>
+        )}
       </div>
+    </div>
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// GUIDE PANEL — In-app quick reference
+// ═══════════════════════════════════════════════════════════════════════
+
+function GuidePanel({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="flex-1 overflow-y-auto p-4 text-xs">
+      <div className="max-w-2xl mx-auto space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-bold text-burp-text-bright">
+            <Trophy size={16} className="text-burp-accent" />
+            Bounty Hunter Quick Start Guide
+          </div>
+          <button onClick={onClose} className="burp-btn p-1"><X size={14} /></button>
+        </div>
+
+        <GuideSection num="1" title="Setup Target" color="text-blue-400">
+          <p><b>Targets tab</b> &rarr; Add Target &rarr; fill in:</p>
+          <ul className="ml-4 list-disc space-y-0.5">
+            <li><b>Name + URLs</b> &mdash; seed URLs for crawling</li>
+            <li><b>Platform + Program</b> &mdash; HackerOne/Bugcrowd/Hackenproof + program slug</li>
+            <li><b>Scope</b> &mdash; in-scope regex patterns (one per line). Out-of-scope too.</li>
+            <li><b>Auth profiles</b> &mdash; bearer tokens or cookies from your logged-in session</li>
+            <li><b>Custom headers</b> &mdash; set in Platforms tab (most programs require X-Bug-Bounty header)</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection num="2" title="Configure Platform" color="text-purple-400">
+          <p><b>Platforms tab</b> &rarr; Configure &rarr; enter API key + username.</p>
+          <p>Or set env vars: <code className="text-burp-accent">PRY_HACKERONE_API_KEY</code>, <code className="text-burp-accent">PRY_BUGCROWD_API_KEY</code></p>
+          <p>Custom identification headers go in platform config &mdash; they're injected into all requests.</p>
+        </GuideSection>
+
+        <GuideSection num="3" title="Hunt" color="text-green-400">
+          <p><b>Option A:</b> Targets tab &rarr; select target &rarr; pick scan profile + critique toggle &rarr; <b>Start Hunt</b></p>
+          <p><b>Option B:</b> Hunt tab &rarr; select target from dropdown &rarr; configure &rarr; Hunt</p>
+          <div className="mt-1 p-2 bg-burp-bg rounded border border-burp-border">
+            <p className="font-semibold text-burp-text-bright mb-1">The 8-Step Loop:</p>
+            <ol className="ml-4 list-decimal space-y-0.5">
+              <li><span className="text-blue-400">Recon</span> &mdash; crawl target, discover endpoints</li>
+              <li><span className="text-purple-400">Hypothesis</span> &mdash; AI generates attack theories</li>
+              <li><span className="text-cyan-400">Explore</span> &mdash; AI sends targeted payloads</li>
+              <li><span className="text-yellow-400">Scan</span> &mdash; 127-check vulnerability scanner</li>
+              <li><span className="text-green-400">Validate</span> &mdash; deterministic proof (zero FP)</li>
+              <li><span className="text-orange-400">Critique</span> &mdash; independent AI reproduction</li>
+              <li><span className="text-pink-400">Report</span> &mdash; format for platform</li>
+              <li>Submit &mdash; human review first (unless auto-submit)</li>
+            </ol>
+          </div>
+        </GuideSection>
+
+        <GuideSection num="4" title="Review + Validate" color="text-yellow-400">
+          <p>After hunt completes, check <b>Hunt tab</b> for summary stats.</p>
+          <p>To re-validate a finding: <b>Validation tab</b> &rarr; paste finding JSON &rarr; Run Validators.</p>
+          <p><b>Validated = real.</b> If the validator says confirmed with 100% confidence, it has deterministic proof.</p>
+        </GuideSection>
+
+        <GuideSection num="5" title="Scan Profiles" color="text-cyan-400">
+          <table className="w-full mt-1">
+            <thead><tr className="text-left text-burp-text-muted"><th className="pr-2">Profile</th><th className="pr-2">Checks</th><th>Best For</th></tr></thead>
+            <tbody className="text-burp-text">
+              <tr><td className="pr-2 font-semibold">quick</td><td className="pr-2">16</td><td>Fast first pass, easy wins</td></tr>
+              <tr><td className="pr-2 font-semibold">normal</td><td className="pr-2">49</td><td>Balanced coverage</td></tr>
+              <tr><td className="pr-2 font-semibold">deep</td><td className="pr-2">all</td><td>Maximum coverage (slower)</td></tr>
+              <tr><td className="pr-2 font-semibold">api</td><td className="pr-2">35</td><td>REST/GraphQL APIs</td></tr>
+              <tr><td className="pr-2 font-semibold">passive</td><td className="pr-2">15</td><td>Response-only, no active requests</td></tr>
+            </tbody>
+          </table>
+        </GuideSection>
+
+        <GuideSection num="6" title="Golden Rules" color="text-red-400">
+          <ul className="ml-4 space-y-1">
+            <li><CheckCircle2 size={10} className="inline text-green-400 mr-1" /><b>Always enable critique</b> for real submissions &mdash; it's your false-positive safety net</li>
+            <li><AlertTriangle size={10} className="inline text-yellow-400 mr-1" /><b>Check scope BEFORE hunting</b> &mdash; out-of-scope = ban</li>
+            <li><Key size={10} className="inline text-burp-accent mr-1" /><b>Set custom headers</b> &mdash; platforms require identification on traffic</li>
+            <li><Shield size={10} className="inline text-blue-400 mr-1" /><b>Review before submit</b> &mdash; the tool finds, YOU verify and submit</li>
+            <li><Zap size={10} className="inline text-yellow-400 mr-1" /><b>Quick first, then deep</b> &mdash; find easy wins, then dig deeper</li>
+            <li><Trophy size={10} className="inline text-burp-accent mr-1" /><b>Volume beats perfection</b> &mdash; scan many programs, submit only validated findings</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection num="7" title="Optimal Workflow" color="text-burp-accent">
+          <div className="font-mono text-[10px] p-2 bg-burp-bg rounded border border-burp-border space-y-0.5">
+            <p>1. Add target + scope + auth + custom headers</p>
+            <p>2. Quick scan first (find easy wins)</p>
+            <p>3. Review findings, validate interesting ones</p>
+            <p>4. Deep scan the most promising endpoints</p>
+            <p>5. AI hypothesis for creative attack vectors</p>
+            <p>6. Critique every finding before reporting</p>
+            <p>7. Write clear PoC with validator proof as evidence</p>
+            <p>8. Submit, move to next program, repeat</p>
+          </div>
+        </GuideSection>
+
+        <div className="text-center text-burp-text-muted pt-2 pb-4">
+          <p>XBOW architecture: zero false positives via deterministic validation</p>
+          <p>Carlini critique: independent reproduction catches correlated errors</p>
+          <p className="text-burp-accent font-semibold mt-1">Every submitted finding has proof. Your reputation stays clean.</p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function GuideSection({ num, title, color, children }: { num: string; title: string; color: string; children: React.ReactNode }) {
+  return (
+    <div className="border border-burp-border rounded bg-burp-panel">
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-burp-border">
+        <span className={clsx('font-bold text-sm', color)}>{num}</span>
+        <span className="text-xs font-semibold text-burp-text-bright">{title}</span>
+      </div>
+      <div className="px-3 py-2 text-burp-text space-y-1">{children}</div>
     </div>
   )
 }
