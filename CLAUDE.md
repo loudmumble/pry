@@ -406,7 +406,7 @@ Bottom status bar includes: proxy address, request count, Passive Scan toggle, A
 
 ## Testing
 
-895 tests across 22 packages. All pass without external dependencies.
+915 tests across 25 packages. All pass without external dependencies.
 
 ## Hard Rules
 
