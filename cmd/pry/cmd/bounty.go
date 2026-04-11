@@ -89,11 +89,20 @@ var huntCmd = &cobra.Command{
 		cfg := bountyagent.DefaultConfig()
 		cfg.CritiqueEnabled = huntFlags.critique
 		cfg.AutoSubmit = huntFlags.autoSubmit
+		// Override orchestrator role from CLI flags
 		if huntFlags.provider != "" {
-			cfg.AIProvider = huntFlags.provider
+			cfg.Roles.Orchestrator.Provider = huntFlags.provider
 		}
 		if huntFlags.model != "" {
-			cfg.AIModel = huntFlags.model
+			cfg.Roles.Orchestrator.Model = huntFlags.model
+		}
+		// Load role assignments from config file + env vars
+		cfg.Roles = bountyagent.LoadModelRoles()
+		if huntFlags.provider != "" {
+			cfg.Roles.Orchestrator.Provider = huntFlags.provider
+		}
+		if huntFlags.model != "" {
+			cfg.Roles.Orchestrator.Model = huntFlags.model
 		}
 		if huntFlags.profile != "" {
 			cfg.ScanProfile = huntFlags.profile
@@ -387,5 +396,83 @@ func init() {
 	configCmd.AddCommand(configSetCmd)
 	bountyCmd.AddCommand(configCmd)
 
+	// Models
+	bountyCmd.AddCommand(modelsCmd)
+
 	rootCmd.AddCommand(bountyCmd)
+}
+
+// ─── pry bounty models ──────────────────────────────────────────────────
+
+var modelsCmd = &cobra.Command{
+	Use:   "models",
+	Short: "View and configure role-specific AI model assignments",
+	Long: `Each bounty agent role uses a specialized AI model:
+
+  orchestrator — Plans attacks, generates hypotheses (needs strong reasoning)
+  coder        — Writes payloads, generates exploits (needs code generation)
+  oracle       — Fast validation decisions (needs speed)
+  security     — Vulnerability analysis (fine-tune candidate)
+  critique     — Independent reproduction (MUST differ from orchestrator)`,
+}
+
+var modelsShowCmd = &cobra.Command{
+	Use:   "show",
+	Short: "Show current model role assignments",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		roles := bountyagent.LoadModelRoles()
+		out, _ := json.MarshalIndent(roles, "", "  ")
+		fmt.Fprintln(cmd.OutOrStdout(), string(out))
+		return nil
+	},
+}
+
+var modelsSetCmd = &cobra.Command{
+	Use:   "set <role> <provider> <model>",
+	Short: "Set the model for a role",
+	Example: `  pry bounty models set orchestrator ollama qwen3.5:35b
+  pry bounty models set critique ollama mistral-small3.2:latest
+  pry bounty models set coder anthropic claude-sonnet-4-20250514`,
+	Args: cobra.ExactArgs(3),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		role, provider, model := args[0], args[1], args[2]
+		roles := bountyagent.LoadModelRoles()
+
+		rc := bountyagent.RoleConfig{Provider: provider, Model: model}
+		switch role {
+		case "orchestrator":
+			roles.Orchestrator = rc
+		case "coder":
+			roles.Coder = rc
+		case "oracle":
+			roles.Oracle = rc
+		case "security":
+			roles.Security = rc
+		case "critique":
+			roles.Critique = rc
+		default:
+			return fmt.Errorf("unknown role %q (valid: orchestrator, coder, oracle, security, critique)", role)
+		}
+
+		if err := bountyagent.SaveModelRoles(roles); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Set %s = %s/%s\n", role, provider, model)
+		return nil
+	},
+}
+
+var modelsExampleCmd = &cobra.Command{
+	Use:   "example",
+	Short: "Show example bounty_models.json with documentation",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		fmt.Fprintln(cmd.OutOrStdout(), bountyagent.ExampleModelRolesJSON())
+		return nil
+	},
+}
+
+func init() {
+	modelsCmd.AddCommand(modelsShowCmd)
+	modelsCmd.AddCommand(modelsSetCmd)
+	modelsCmd.AddCommand(modelsExampleCmd)
 }

@@ -6,6 +6,8 @@ import internal "github.com/loudmumble/pry/internal/bountyagent"
 type (
 	BountyAgent      = internal.BountyAgent
 	Config           = internal.Config
+	ModelRoles       = internal.ModelRoles
+	RoleConfig       = internal.RoleConfig
 	HuntResult       = internal.HuntResult
 	HuntStatus       = internal.HuntStatus
 	HuntStep         = internal.HuntStep
@@ -31,6 +33,9 @@ const (
 )
 
 var (
-	New           = internal.New
-	DefaultConfig = internal.DefaultConfig
+	New               = internal.New
+	DefaultConfig     = internal.DefaultConfig
+	DefaultModelRoles = internal.DefaultModelRoles
+	LoadModelRoles    = internal.LoadModelRoles
+	SaveModelRoles    = internal.SaveModelRoles
 )

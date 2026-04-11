@@ -41,33 +41,98 @@ type Config struct {
 	ValidationRequired  bool   `json:"validation_required"`   // Default true
 	AutoSubmit          bool   `json:"auto_submit"`           // Default false
 	CritiqueEnabled     bool   `json:"critique_enabled"`      // Default true
-	CritiqueProvider    string `json:"critique_provider"`     // AI provider for critique
-	CritiqueModel       string `json:"critique_model"`        // Model for critique
-	AIProvider          string `json:"ai_provider"`           // Primary AI provider
-	AIModel             string `json:"ai_model"`              // Primary AI model
 	ScanProfile         string `json:"scan_profile"`          // Scanner profile
 	CrawlDepth          int    `json:"crawl_depth"`           // Default 3
 	MaxCrawlPages       int    `json:"max_crawl_pages"`       // Default 200
 	RateLimit           int    `json:"rate_limit"`            // Requests/sec, 0=1/sec default
 	PhantomPath         string `json:"phantom_path"`          // Path to phantom binary
+
+	// Multi-model role assignments — each role can use a different provider+model.
+	// The critique agent MUST use a different model than the orchestrator (Carlini insight:
+	// same model for critique creates correlated errors).
+	Roles ModelRoles `json:"roles"`
 }
 
-// DefaultConfig returns sensible defaults.
+// ModelRoles maps each agent role to a specific provider + model.
+// This enables using specialized models for each task:
+//   - Orchestrator: strong reasoning for planning attacks (qwen3.5:35b)
+//   - Coder: payload/exploit generation (qwen3-coder:30b)
+//   - Oracle: fast validation decisions (qwen3.5:9b)
+//   - Security: domain-specific vulnerability reasoning (fine-tuned or qwen3:14b)
+//   - Critique: independent reproduction — MUST differ from orchestrator
+type ModelRoles struct {
+	Orchestrator RoleConfig `json:"orchestrator"` // Plans attacks, generates hypotheses
+	Coder        RoleConfig `json:"coder"`        // Writes payloads, generates exploits
+	Oracle       RoleConfig `json:"oracle"`        // Fast validation decisions, structured output
+	Security     RoleConfig `json:"security"`      // Vulnerability analysis, exploit reasoning
+	Critique     RoleConfig `json:"critique"`       // Independent reproduction (different model!)
+}
+
+// RoleConfig specifies which provider and model to use for a role.
+type RoleConfig struct {
+	Provider string `json:"provider"` // "ollama", "anthropic", "openai"
+	Model    string `json:"model"`    // Model name/ID
+}
+
+// DefaultConfig returns sensible defaults optimized for local Ollama on RTX 4090.
 func DefaultConfig() Config {
 	return Config{
 		MaxExplorationSteps: 30,
 		ValidationRequired:  true,
 		AutoSubmit:          false,
 		CritiqueEnabled:     true,
-		CritiqueProvider:    "anthropic",
-		CritiqueModel:       "claude-sonnet-4-20250514",
-		AIProvider:          "anthropic",
-		AIModel:             "claude-sonnet-4-20250514",
 		ScanProfile:         "deep",
 		CrawlDepth:          3,
 		MaxCrawlPages:       200,
 		RateLimit:           1,
+		Roles: DefaultModelRoles(),
 	}
+}
+
+// DefaultModelRoles returns role assignments optimized for local Ollama (RTX 4090).
+// Uses different models for orchestrator vs critique (Carlini requirement).
+func DefaultModelRoles() ModelRoles {
+	return ModelRoles{
+		Orchestrator: RoleConfig{Provider: "ollama", Model: "qwen3.5:35b"},
+		Coder:        RoleConfig{Provider: "ollama", Model: "qwen3-coder:latest"},
+		Oracle:       RoleConfig{Provider: "ollama", Model: "qwen3.5:9b"},
+		Security:     RoleConfig{Provider: "ollama", Model: "qwen3:14b"},
+		Critique:     RoleConfig{Provider: "ollama", Model: "mistral-small3.2:latest"},
+	}
+}
+
+// RoleProvider returns the provider name for a given role, with fallback.
+func (c *Config) RoleProvider(role string) string {
+	switch role {
+	case "orchestrator":
+		if c.Roles.Orchestrator.Provider != "" { return c.Roles.Orchestrator.Provider }
+	case "coder":
+		if c.Roles.Coder.Provider != "" { return c.Roles.Coder.Provider }
+	case "oracle":
+		if c.Roles.Oracle.Provider != "" { return c.Roles.Oracle.Provider }
+	case "security":
+		if c.Roles.Security.Provider != "" { return c.Roles.Security.Provider }
+	case "critique":
+		if c.Roles.Critique.Provider != "" { return c.Roles.Critique.Provider }
+	}
+	return "ollama"
+}
+
+// RoleModel returns the model name for a given role, with fallback.
+func (c *Config) RoleModel(role string) string {
+	switch role {
+	case "orchestrator":
+		if c.Roles.Orchestrator.Model != "" { return c.Roles.Orchestrator.Model }
+	case "coder":
+		if c.Roles.Coder.Model != "" { return c.Roles.Coder.Model }
+	case "oracle":
+		if c.Roles.Oracle.Model != "" { return c.Roles.Oracle.Model }
+	case "security":
+		if c.Roles.Security.Model != "" { return c.Roles.Security.Model }
+	case "critique":
+		if c.Roles.Critique.Model != "" { return c.Roles.Critique.Model }
+	}
+	return "qwen3.5:9b"
 }
 
 // HuntStatus tracks the current state of a bounty hunt.

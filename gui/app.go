@@ -2841,6 +2841,32 @@ func (a *App) GetBountyPlatforms() []map[string]interface{} {
 	return platforms
 }
 
+// GetBountyModelRoles returns the current role-specific model assignments.
+func (a *App) GetBountyModelRoles() bountyagent.ModelRoles {
+	return bountyagent.LoadModelRoles()
+}
+
+// SetBountyModelRole sets a model for a specific bounty agent role.
+func (a *App) SetBountyModelRole(role, provider, model string) error {
+	roles := bountyagent.LoadModelRoles()
+	rc := bountyagent.RoleConfig{Provider: provider, Model: model}
+	switch role {
+	case "orchestrator":
+		roles.Orchestrator = rc
+	case "coder":
+		roles.Coder = rc
+	case "oracle":
+		roles.Oracle = rc
+	case "security":
+		roles.Security = rc
+	case "critique":
+		roles.Critique = rc
+	default:
+		return fmt.Errorf("unknown role: %s", role)
+	}
+	return bountyagent.SaveModelRoles(roles)
+}
+
 // GetMarketplace returns all available extensions (built-in catalog).
 // This is self-contained — no external registry required.
 func (a *App) GetMarketplace() ([]marketplace.MarketplaceItem, error) {
