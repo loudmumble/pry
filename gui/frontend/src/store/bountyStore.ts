@@ -31,6 +31,7 @@ export interface BountyHuntStep {
   phase: string
   message: string
   time: string
+  data?: string
 }
 
 export interface BountyHuntSummary {
@@ -66,7 +67,7 @@ interface BountyGoApp {
   AddBountyTarget?: (name: string, type: string, platform: string, program: string, notes: string, urls: string[]) => Promise<void>
   UpdateBountyTarget?: (target: BountyTarget) => Promise<void>
   DeleteBountyTarget?: (id: string) => Promise<void>
-  StartBountyHunt?: (targetID: string, critique: boolean, scanProfile: string) => Promise<void>
+  StartBountyHunt?: (targetID: string, critique: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<void>
   StopBountyHunt?: () => Promise<void>
   GetBountyHuntStatus?: () => Promise<string>
   GetBountyResult?: () => Promise<BountyHuntSummary | null>
@@ -113,7 +114,7 @@ interface BountyStore {
   huntRunning: boolean
   huntSteps: BountyHuntStep[]
   huntSummary: BountyHuntSummary | null
-  startHunt: (targetID: string, critique: boolean, scanProfile: string) => Promise<void>
+  startHunt: (targetID: string, critique: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<void>
   stopHunt: () => void
   clearHunt: () => void
 
@@ -178,12 +179,12 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
   huntSteps: [],
   huntSummary: null,
 
-  startHunt: async (targetID, critique, scanProfile) => {
+  startHunt: async (targetID, critique, scanProfile, orchestratorModel, critiqueModel) => {
     const app = getApp()
     if (!app.StartBountyHunt) return
     set({ huntRunning: true, huntSteps: [], huntSummary: null, activeTab: 'hunt' })
     try {
-      await app.StartBountyHunt(targetID, critique, scanProfile)
+      await app.StartBountyHunt(targetID, critique, scanProfile, orchestratorModel, critiqueModel)
     } catch {
       set({ huntRunning: false })
     }

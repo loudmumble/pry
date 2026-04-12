@@ -52,6 +52,7 @@ type Config struct {
 	NucleiSeverity      string `json:"nuclei_severity"`       // "critical,high" (default)
 	SubdomainEnum       bool   `json:"subdomain_enum"`        // Enable subdomain enumeration in recon
 	DuplicateCheck      bool   `json:"duplicate_check"`       // Check for duplicates before submitting
+	ProxyURL            string `json:"proxy_url"`             // Optional proxy for all offensive traffic
 
 	// Multi-model role assignments — each role can use a different provider+model.
 	// The critique agent MUST use a different model than the orchestrator (Carlini insight:
@@ -212,6 +213,10 @@ func New(
 	oob *interactsh.Client,
 	cfg Config,
 ) *BountyAgent {
+	if cfg.ProxyURL != "" && scan != nil {
+		scan.SetProxy(cfg.ProxyURL)
+	}
+
 	return &BountyAgent{
 		aiRegistry: aiRegistry,
 		scanner:    scan,
@@ -306,6 +311,19 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				TechDetect:    false,
 				Concurrency:   10,
 				Timeout:       30 * time.Second,
+				OnSubdomainFound: func(sub string) {
+					// We pass the raw subdomain as Data so the UI can process it
+					step := HuntStep{
+						Phase:     StatusRecon,
+						Message:   fmt.Sprintf("Discovered subdomain: %s", sub),
+						Timestamp: time.Now(),
+						Data:      sub,
+					}
+					result.Steps = append(result.Steps, step)
+					if onStep != nil {
+						onStep(step)
+					}
+				},
 			}
 			reconResult, reconErr := recon.Run(ctx, reconCfg)
 			if reconErr == nil && reconResult != nil {

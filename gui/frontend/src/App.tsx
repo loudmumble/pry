@@ -152,6 +152,19 @@ export function App() {
         }
       }))
 
+      // scanner:discovery — Realtime subdomain results
+      unsubs.push(EventsOn('scanner:discovery', (data: unknown) => {
+        if (typeof data === 'string') {
+          useScannerStore.setState(s => ({
+            discoveryResults: [...s.discoveryResults, data]
+          }))
+        }
+      }))
+
+      unsubs.push(EventsOn('scanner:discovery:done', () => {
+        useScannerStore.setState({ discoveryRunning: false })
+      }))
+
       // proxy:status — Go emits partial ProxyStatus map
       unsubs.push(EventsOn('proxy:status', (data: unknown) => {
         const d = data as Partial<main.ProxyStatus> | null

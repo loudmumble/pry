@@ -20,11 +20,12 @@ import (
 
 // Config controls which recon phases run.
 type Config struct {
-	Domain        string
-	SubdomainEnum bool
-	TechDetect    bool
-	Concurrency   int
-	Timeout       time.Duration
+	Domain           string
+	SubdomainEnum    bool
+	TechDetect       bool
+	Concurrency      int
+	Timeout          time.Duration
+	OnSubdomainFound func(string) // Optional callback for real-time subdomain events
 }
 
 // Result is the output of a recon run.
@@ -63,7 +64,7 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	// Phase 1: subdomain enumeration
 	subs := []string{cfg.Domain}
 	if cfg.SubdomainEnum {
-		found, err := runSubfinder(ctx, cfg.Domain)
+		found, err := runSubfinder(ctx, cfg.Domain, cfg.OnSubdomainFound)
 		if err == nil && len(found) > 0 {
 			subs = append(subs, found...)
 		}
@@ -239,26 +240,42 @@ func detectTechnologies(headers http.Header, body string) []string {
 	return techs
 }
 
-func runSubfinder(ctx context.Context, domain string) ([]string, error) {
+func runSubfinder(ctx context.Context, domain string, onFound func(string)) ([]string, error) {
 	path, err := exec.LookPath("subfinder")
 	if err != nil {
 		return nil, fmt.Errorf("subfinder not found on PATH")
 	}
 
 	cmd := exec.CommandContext(ctx, path, "-d", domain, "-silent")
-	out, err := cmd.Output()
+	
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
 
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
 	var subs []string
-	scanner := bufio.NewScanner(strings.NewReader(string(out)))
+	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line != "" {
 			subs = append(subs, line)
+			if onFound != nil {
+				onFound(line)
+			}
 		}
 	}
+
+	if err := cmd.Wait(); err != nil {
+		// Ignore exit status errors if we got some subdomains
+		if len(subs) == 0 {
+			return nil, err
+		}
+	}
+
 	return subs, nil
 }
 

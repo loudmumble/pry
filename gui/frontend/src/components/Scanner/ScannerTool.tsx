@@ -1103,8 +1103,14 @@ export function ScannerTool() {
     removeScanTask,
     queueScan,
     clearFindings,
+    discoveryResults,
+    discoveryRunning,
+    startDiscovery,
+    clearDiscovery,
   } = useScannerStore()
 
+  const [activeTab, setActiveTab] = useState<'findings' | 'discovery'>('findings')
+  const [discoveryInput, setDiscoveryInput] = useState('')
   const [scanUrlInput, setScanUrlInput] = useState('')
   const [showScanModal, setShowScanModal] = useState(false)
   const [scanConcurrency, setScanConcurrency] = useState(4)
@@ -1347,34 +1353,111 @@ export function ScannerTool() {
       {/* ─── Statistics Bar ─── */}
       <ScanStatisticsBar findings={findings} />
 
-      {/* ─── Main Split: Findings Tree | Finding Detail ─── */}
-      <div className="flex-1 min-h-0">
-        <SplitPane defaultSizes={[30, 70]}>
-          <div className="h-full flex flex-col">
-            <div className="section-header flex items-center justify-between">
-              <span>Findings — {filteredFindings.length}</span>
-              {scanning && (
-                <div className="w-3 h-3 border-2 border-burp-accent border-t-transparent rounded-full animate-spin" />
+      {/* ─── Tab Switcher ─── */}
+      <div className="flex items-center gap-2 px-2 py-1 bg-burp-bg border-b border-burp-border">
+        <button
+          onClick={() => setActiveTab('findings')}
+          className={clsx(
+            'px-4 py-1 text-xs font-semibold rounded-t transition-colors',
+            activeTab === 'findings' ? 'bg-burp-sidebar text-burp-text-bright border-t-2 border-burp-accent' : 'text-burp-text-muted hover:text-burp-text'
+          )}
+        >
+          Findings
+        </button>
+        <button
+          onClick={() => setActiveTab('discovery')}
+          className={clsx(
+            'px-4 py-1 text-xs font-semibold rounded-t transition-colors flex items-center gap-1',
+            activeTab === 'discovery' ? 'bg-burp-sidebar text-burp-text-bright border-t-2 border-burp-accent' : 'text-burp-text-muted hover:text-burp-text'
+          )}
+        >
+          Discovery 
+          {discoveryResults.length > 0 && <span className="bg-burp-accent/20 text-burp-accent px-1.5 py-0.5 rounded text-[10px] ml-1">{discoveryResults.length}</span>}
+          {discoveryRunning && <div className="w-2 h-2 ml-1 rounded-full bg-green-400 animate-pulse" />}
+        </button>
+      </div>
+
+      {/* ─── Main Content ─── */}
+      <div className="flex-1 min-h-0 bg-burp-sidebar">
+        {activeTab === 'findings' ? (
+          <SplitPane defaultSizes={[30, 70]}>
+            <div className="h-full flex flex-col">
+              <div className="section-header flex items-center justify-between">
+                <span>Findings — {filteredFindings.length}</span>
+                {scanning && (
+                  <div className="w-3 h-3 border-2 border-burp-accent border-t-transparent rounded-full animate-spin" />
+                )}
+              </div>
+              <FindingsTree
+                findings={filteredFindings}
+                selectedFinding={selectedFinding}
+                onSelect={setSelectedFinding}
+              />
+            </div>
+
+            <div className="h-full flex flex-col">
+              {selectedFinding ? (
+                <FindingDetail finding={selectedFinding} onDismiss={dismissFinding} onDismissType={dismissCheckType} />
+              ) : (
+                <div className="flex flex-col items-center justify-center h-full text-burp-text-muted text-xs gap-2">
+                  <ScanSearch size={32} className="opacity-20" />
+                  <span>Select a finding to view details</span>
+                </div>
               )}
             </div>
-            <FindingsTree
-              findings={filteredFindings}
-              selectedFinding={selectedFinding}
-              onSelect={setSelectedFinding}
-            />
-          </div>
-
-          <div className="h-full flex flex-col">
-            {selectedFinding ? (
-              <FindingDetail finding={selectedFinding} onDismiss={dismissFinding} onDismissType={dismissCheckType} />
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full text-burp-text-muted text-xs gap-2">
-                <ScanSearch size={32} className="opacity-20" />
-                <span>Select a finding to view details</span>
+          </SplitPane>
+        ) : (
+          <div className="flex flex-col h-full bg-burp-bg p-4">
+            <div className="mb-4">
+              <h2 className="text-sm font-bold text-burp-text-bright mb-2">Subdomain Discovery</h2>
+              <div className="flex gap-2">
+                <input 
+                  type="text" 
+                  value={discoveryInput}
+                  onChange={e => setDiscoveryInput(e.target.value)}
+                  placeholder="example.com" 
+                  className="burp-input flex-1 text-xs px-3"
+                  onKeyDown={e => e.key === 'Enter' && void startDiscovery(discoveryInput)}
+                />
+                <button onClick={() => void startDiscovery(discoveryInput)} disabled={discoveryRunning} className="burp-btn-accent text-xs">
+                  {discoveryRunning ? 'Discovering...' : 'Start Discovery'}
+                </button>
+                <button onClick={clearDiscovery} className="burp-btn text-xs">Clear</button>
               </div>
-            )}
+            </div>
+            
+            <div className="flex-1 overflow-auto border border-burp-border bg-burp-sidebar rounded">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-burp-panel sticky top-0">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Subdomain</th>
+                    <th className="px-3 py-2 font-semibold w-32">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-burp-border/30">
+                  {discoveryResults.map((sub, i) => (
+                    <tr key={i} className="hover:bg-burp-selected/40 transition-colors">
+                      <td className="px-3 py-2 font-mono text-burp-text-bright">{sub}</td>
+                      <td className="px-3 py-1">
+                        <button 
+                          onClick={() => { setScanUrlInput('https://' + sub); setShowScanModal(true) }}
+                          className="burp-btn text-[10px] py-0.5 px-2 flex items-center gap-1"
+                        >
+                          <Search size={10} /> Scan Host
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {discoveryResults.length === 0 && !discoveryRunning && (
+                    <tr>
+                      <td colSpan={2} className="px-3 py-8 text-center text-burp-text-muted italic">No subdomains discovered yet.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </SplitPane>
+        )}
       </div>
 
       {/* ─── Context Menu ─── */}

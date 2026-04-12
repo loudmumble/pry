@@ -71,6 +71,7 @@ type Scanner struct {
 	Auth          *AuthConfig
 	OnProgress    ProgressCallback // optional progress callback
 	ScopePatterns []string         // URL regex patterns; if set, only in-scope URLs are scanned
+	ProxyURL      string           // optional: proxy URL for all scanner traffic
 	client        *http.Client
 	noFollowClient *http.Client // pre-built client that returns on first redirect
 	oobRegistry *oobRegistry // populated per-scan for two-phase OOB collection
@@ -387,6 +388,32 @@ func New(concurrency int, timeout time.Duration) *Scanner {
 
 	s.registerChecks()
 	return s
+}
+
+// SetProxy updates the scanner's HTTP clients to use the specified proxy URL.
+func (s *Scanner) SetProxy(proxyURL string) {
+	s.ProxyURL = proxyURL
+	if proxyURL == "" {
+		if t, ok := s.client.Transport.(*http.Transport); ok {
+			t.Proxy = nil
+		}
+		if t, ok := s.noFollowClient.Transport.(*http.Transport); ok {
+			t.Proxy = nil
+		}
+		return
+	}
+
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		return
+	}
+
+	if t, ok := s.client.Transport.(*http.Transport); ok {
+		t.Proxy = http.ProxyURL(u)
+	}
+	if t, ok := s.noFollowClient.Transport.(*http.Transport); ok {
+		t.Proxy = http.ProxyURL(u)
+	}
 }
 
 // Scan runs all checks against the target URL and returns findings.

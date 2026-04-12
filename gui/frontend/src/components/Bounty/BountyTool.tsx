@@ -553,7 +553,7 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
   const [huntCritique, setHuntCritique] = useState(true)
 
   const doHunt = async () => {
-    await startHunt(target.id, huntCritique, huntProfile)
+    await startHunt(target.id, huntCritique, huntProfile, 'qwen3.5:35b', 'mistral-small3.2:latest')
     toast(`Hunt started: ${target.name}`, 'success')
     onHunt()
   }
@@ -635,13 +635,15 @@ function HuntPanel() {
   const [selectedTargetId, setSelectedTargetId] = useState('')
   const [critique, setCritique] = useState(true)
   const [profile, setProfile] = useState('deep')
+  const [orchModel, setOrchModel] = useState('qwen3.5:35b')
+  const [critModel, setCritModel] = useState('mistral-small3.2:latest')
 
   useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }, [huntSteps])
   useEffect(() => { if (targets.length > 0 && !selectedTargetId) setSelectedTargetId(targets[0].id) }, [targets, selectedTargetId])
 
   const doStart = async () => {
     if (!selectedTargetId) { toast('Select a target first', 'warn'); return }
-    await startHunt(selectedTargetId, critique, profile)
+    await startHunt(selectedTargetId, critique, profile, orchModel, critModel)
     toast('Hunt started', 'success')
   }
 
@@ -663,6 +665,18 @@ function HuntPanel() {
           <option value="quick">Quick</option><option value="normal">Normal</option>
           <option value="deep">Deep</option><option value="api">API</option>
         </select>
+        <select className="burp-input text-xs w-36" value={orchModel} onChange={e => setOrchModel(e.target.value)} disabled={huntRunning}>
+          <option value="qwen3.5:35b">Qwen3.5 35B (Orch)</option>
+          <option value="qwen3.5:14b">Qwen3.5 14B</option>
+          <option value="deepseek-r1:14b">DeepSeek R1</option>
+          <option value="claude-3-opus-latest">Claude 3 Opus</option>
+        </select>
+        <select className="burp-input text-xs w-36" value={critModel} onChange={e => setCritModel(e.target.value)} disabled={huntRunning}>
+          <option value="mistral-small3.2:latest">Mistral Small (Crit)</option>
+          <option value="qwen3:14b">Qwen3 14B</option>
+          <option value="llama3-70b-instruct">Llama 3 70B</option>
+          <option value="gpt-4o">GPT-4o</option>
+        </select>
         <label className="flex items-center gap-1 text-xs text-burp-text-muted">
           <input type="checkbox" checked={critique} onChange={e => setCritique(e.target.checked)} disabled={huntRunning} className="accent-burp-accent" />
           Critique
@@ -680,7 +694,7 @@ function HuntPanel() {
 
       {/* Summary */}
       {huntSummary && (
-        <div className="grid grid-cols-6 gap-2 p-2 border-b border-burp-border bg-burp-panel text-center text-xs">
+        <div className="flex flex-wrap justify-center gap-4 p-3 border-b border-burp-border bg-burp-panel text-center text-xs">
           <Stat label="Crawled" value={huntSummary.crawled_urls} />
           <Stat label="Raw" value={huntSummary.raw_findings} color="text-yellow-400" />
           <Stat label="Validated" value={huntSummary.validated_findings} color="text-green-400" />

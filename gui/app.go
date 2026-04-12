@@ -31,6 +31,7 @@ import (
 	"github.com/loudmumble/pry/pkg/proxy"
 	"github.com/loudmumble/pry/pkg/report"
 	"github.com/loudmumble/pry/pkg/scanner"
+	"github.com/loudmumble/pry/pkg/recon"
 	"github.com/loudmumble/pry/pkg/mcp"
 	"github.com/loudmumble/pry/pkg/bounty"
 	"github.com/loudmumble/pry/pkg/bountyagent"
@@ -2512,6 +2513,7 @@ type BountyHuntStep struct {
 	Phase   string `json:"phase"`
 	Message string `json:"message"`
 	Time    string `json:"time"`
+	Data    string `json:"data"` // JSON payload for UI
 }
 
 // BountyHuntSummary is the result summary returned after a hunt.
@@ -2666,7 +2668,7 @@ func (a *App) DeleteBountyTarget(id string) error {
 
 // StartBountyHunt starts an autonomous bounty hunt against a target.
 // Hunt progress is streamed via "bounty:step" events. Completion via "bounty:done".
-func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string) error {
+func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string, orchestratorModel string, critiqueModel string) error {
 	store := a.ensureBountyTargets()
 	if store == nil {
 		return fmt.Errorf("target store not available")
@@ -2703,6 +2705,19 @@ func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string
 	if scanProfile != "" {
 		cfg.ScanProfile = scanProfile
 	}
+	if orchestratorModel != "" {
+		cfg.Roles.Orchestrator.Model = orchestratorModel
+	}
+	if critiqueModel != "" {
+		cfg.Roles.Critique.Model = critiqueModel
+	}
+
+	// Auto-detect proxy
+	a.mu.RLock()
+	if a.proxyInst != nil && a.proxyInst.Running() {
+		cfg.ProxyURL = fmt.Sprintf("http://%s", a.proxyInst.Addr())
+	}
+	a.mu.RUnlock()
 
 	agent := bountyagent.New(a.aiRegistry, scan, vals, platforms, store, oob, cfg)
 
@@ -2717,6 +2732,7 @@ func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string
 				Phase:   string(step.Phase),
 				Message: step.Message,
 				Time:    step.Timestamp.Format("15:04:05"),
+				Data:    step.Data,
 			})
 		})
 
@@ -2744,6 +2760,23 @@ func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string
 		runtime.EventsEmit(a.ctx, "bounty:done", summary)
 	}()
 
+	return nil
+}
+
+// RunSubdomainScan runs a standalone subdomain enumeration for a given domain.
+// Results are streamed via "scanner:discovery" events.
+func (a *App) RunSubdomainScan(domain string) error {
+	reconCfg := recon.Config{
+		Domain:        domain,
+		SubdomainEnum: true,
+		OnSubdomainFound: func(sub string) {
+			runtime.EventsEmit(a.ctx, "scanner:discovery", sub)
+		},
+	}
+	go func() {
+		_, _ = recon.Run(context.Background(), reconCfg)
+		runtime.EventsEmit(a.ctx, "scanner:discovery:done", domain)
+	}()
 	return nil
 }
 

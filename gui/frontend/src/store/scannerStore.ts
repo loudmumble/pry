@@ -62,6 +62,10 @@ interface ScannerStore {
   selectedProfile: string | null
 
   scanQueue: ScanTask[]
+  discoveryResults: string[]
+  discoveryRunning: boolean
+  startDiscovery: (domain: string) => Promise<void>
+  clearDiscovery: () => void
 
   addFinding: (finding: scanner.Finding) => void
   setFindings: (findings: scanner.Finding[]) => void
@@ -110,6 +114,8 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
   profiles: [],
   selectedProfile: null,
   scanQueue: [],
+  discoveryResults: [],
+  discoveryRunning: false,
 
   addFinding: (finding) =>
     set((state) => ({ findings: [finding, ...(state.findings || [])] })),
@@ -367,4 +373,18 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
       set({ error: String(e), scanning: false })
     }
   },
+
+  startDiscovery: async (domain) => {
+    if (!isWailsReady()) return
+    const app = (window as any).go.main.App
+    if (!app.RunSubdomainScan) return
+    set({ discoveryRunning: true, discoveryResults: [] })
+    try {
+      await app.RunSubdomainScan(domain)
+    } catch (e) {
+      set({ discoveryRunning: false, error: String(e) })
+    }
+  },
+
+  clearDiscovery: () => set({ discoveryResults: [] }),
 }))
