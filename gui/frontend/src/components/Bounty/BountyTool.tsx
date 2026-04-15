@@ -4,7 +4,7 @@ import {
   Trophy, Plus, Trash2, Play, Square, Shield, Globe, CheckCircle2, XCircle,
   AlertTriangle, Zap, RefreshCw, Search, Edit3, Save, Key, Star, User,
   Lock, Crosshair, Box, FileCode, ChevronDown, ChevronRight, Settings2,
-  HelpCircle, X, DollarSign, TrendingUp, Target, Clock, ArrowRight,
+  HelpCircle, X, DollarSign, TrendingUp, Target, Clock, ArrowRight, Download,
 } from 'lucide-react'
 import { useBountyStore, BountyTab, BountyTarget, BountyAuthProfile } from '../../store/bountyStore'
 import { useToastStore } from '../../store/toastStore'
@@ -644,7 +644,7 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
 // ═══════════════════════════════════════════════════════════════════════
 
 function HuntPanel() {
-  const { targets, huntRunning, huntSteps, huntSummary, startHunt, stopHunt, clearHunt } = useBountyStore()
+  const { targets, huntRunning, huntSteps, huntSummary, startHunt, stopHunt, clearHunt, exportFindings } = useBountyStore()
   const {
     config, models, selectedProvider, selectedModel,
     setSelectedProvider, setSelectedModel, listModels
@@ -666,6 +666,9 @@ function HuntPanel() {
   
   const [orchModels, setOrchModels] = useState<string[]>([])
   const [critModels, setCritModels] = useState<string[]>([])
+  
+  const [exportPath, setExportPath] = useState('findings.json')
+  const [autoExport, setAutoExport] = useState(false)
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
@@ -693,6 +696,14 @@ function HuntPanel() {
       }
     })
   }, [critProvider, listModels])
+
+  useEffect(() => {
+    if (huntSummary && autoExport && exportPath) {
+      exportFindings(exportPath).then(() => {
+        toast(`Auto-exported findings to ${exportPath}`, 'success')
+      }).catch((err: any) => toast(`Export failed: ${err}`, 'error'))
+    }
+  }, [huntSummary, autoExport, exportPath, exportFindings, toast])
 
   const doStart = async () => {
     if (!selectedTargetId) { toast('Select a target first', 'warn'); return }
@@ -756,6 +767,28 @@ function HuntPanel() {
         )}
         {huntSteps.length > 0 && !huntRunning && <button onClick={clearHunt} className="burp-btn text-xs py-1"><Trash2 size={10} /> Clear</button>}
         <span className="text-[10px] text-burp-text-muted ml-auto">{huntSteps.length} step(s)</span>
+      </div>
+
+      {/* Export Bar */}
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-burp-border bg-burp-panel shrink-0">
+        <label className="flex items-center gap-1 text-[10px] text-burp-text cursor-pointer">
+          <input type="checkbox" checked={autoExport} onChange={e => setAutoExport(e.target.checked)} className="accent-burp-accent" />
+          Auto-export
+        </label>
+        <div className="w-[1px] h-3 bg-burp-border" />
+        <span className="text-[10px] text-burp-text-muted">Path:</span>
+        <input className="burp-input text-[10px] h-6 flex-1 font-mono" placeholder="findings.json" value={exportPath} onChange={e => setExportPath(e.target.value)} />
+        <button 
+          onClick={() => {
+            exportFindings(exportPath).then(() => {
+              toast(`Exported findings to ${exportPath}`, 'success')
+            }).catch((err: any) => toast(`Export failed: ${err}`, 'error'))
+          }} 
+          className="burp-btn text-[10px] py-0.5 px-2 flex items-center gap-1"
+          disabled={!huntSummary}
+        >
+          <Download size={10} /> Export Now
+        </button>
       </div>
 
       {/* Summary */}

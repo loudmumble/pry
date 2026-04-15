@@ -72,6 +72,7 @@ interface BountyGoApp {
   StopBountyHunt?: () => Promise<void>
   GetBountyHuntStatus?: () => Promise<string>
   GetBountyResult?: () => Promise<BountyHuntSummary | null>
+  ExportBountyFindings?: (path: string) => Promise<void>
   ValidateFinding?: (findingJSON: string) => Promise<BountyValidationResult[]>
   GetBountyPlatforms?: () => Promise<BountyPlatform[]>
   GetBountyConfig?: () => Promise<Record<string, unknown>>
@@ -118,6 +119,7 @@ interface BountyStore {
   startHunt: (targetID: string, critique: boolean, discovery: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<void>
   stopHunt: () => void
   clearHunt: () => void
+  exportFindings: (path: string) => Promise<void>
 
   // Validation
   validationResults: BountyValidationResult[]
@@ -198,6 +200,12 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
   },
 
   clearHunt: () => set({ huntSteps: [], huntSummary: null }),
+
+  exportFindings: async (path) => {
+    const app = getApp()
+    if (!app.ExportBountyFindings) return
+    await app.ExportBountyFindings(path)
+  },
 
   validationResults: [],
 

@@ -2819,6 +2819,29 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	return nil
 }
 
+// ExportBountyFindings exports raw findings from the current/last hunt to a JSON file.
+func (a *App) ExportBountyFindings(filePath string) error {
+	a.bountyMu.Lock()
+	res := a.bountyResult
+	a.bountyMu.Unlock()
+
+	if res == nil {
+		return fmt.Errorf("no hunt results available to export")
+	}
+
+	data, err := json.MarshalIndent(res.RawFindings, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal findings: %w", err)
+	}
+
+	if strings.HasPrefix(filePath, "~/") {
+		home, _ := os.UserHomeDir()
+		filePath = filepath.Join(home, filePath[2:])
+	}
+
+	return os.WriteFile(filePath, data, 0644)
+}
+
 // RunSubdomainScan runs a standalone subdomain enumeration for a given domain.
 // Results are streamed via "scanner:discovery" events.
 func (a *App) RunSubdomainScan(domain string) error {
