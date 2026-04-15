@@ -842,7 +842,6 @@ function ValidationPanel() {
   const toast = useToastStore((s) => s.addToast)
   const [findingJSON, setFindingJSON] = useState('')
   const [canaryUUID, setCanaryUUID] = useState('')
-  const [showAdvanced, setShowAdvanced] = useState(false)
 
   const handleValidate = async () => {
     if (!findingJSON.trim()) { toast('Paste a finding JSON', 'warn'); return }
@@ -885,26 +884,18 @@ function ValidationPanel() {
 
         <textarea className="burp-input text-xs w-full font-mono" rows={5} placeholder="Paste finding JSON here..." value={findingJSON} onChange={e => setFindingJSON(e.target.value)} />
 
-        {/* Advanced options */}
-        <button onClick={() => setShowAdvanced(!showAdvanced)} className="flex items-center gap-1 text-[10px] text-burp-text-muted hover:text-burp-text">
-          {showAdvanced ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
-          Advanced Validator Options
-        </button>
-        {showAdvanced && (
-          <div className="p-2 border border-burp-border rounded bg-burp-bg space-y-1">
-            <div>
-              <label className="text-[10px] text-burp-text-muted">Canary UUID (for LFI/RCE Docker validation)</label>
-              <div className="flex gap-1">
-                <input className="burp-input text-xs flex-1 font-mono" placeholder="e.g., 550e8400-e29b-41d4-a716-446655440000" value={canaryUUID} onChange={e => setCanaryUUID(e.target.value)} />
-                <button onClick={() => setCanaryUUID(crypto.randomUUID())} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Generate</button>
-                {canaryUUID && <button onClick={() => navigator.clipboard.writeText(canaryUUID).then(() => toast('Copied', 'success'))} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Copy</button>}
-              </div>
-            </div>
-            <p className="text-[10px] text-burp-text-muted">
-              Plant a canary file in a Docker target, then set its UUID here. The LFI/RCE validators will check for this exact value.
-            </p>
+        {/* Canary UUID - always visible */}
+        <div className="p-2 border border-burp-border rounded bg-burp-bg space-y-1">
+          <label className="text-[10px] text-burp-text-muted">Canary UUID (for LFI/RCE Docker validation)</label>
+          <div className="flex gap-1">
+            <input className="burp-input text-xs flex-1 font-mono" placeholder="e.g., 550e8400-e29b-41d4-a716-446655440000" value={canaryUUID} onChange={e => setCanaryUUID(e.target.value)} />
+            <button onClick={() => setCanaryUUID(crypto.randomUUID())} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Generate</button>
+            {canaryUUID && <button onClick={() => navigator.clipboard.writeText(canaryUUID).then(() => toast('Copied', 'success'))} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Copy</button>}
           </div>
-        )}
+          <p className="text-[10px] text-burp-text-muted">
+            Plant a canary file in a Docker target, then set its UUID here. The LFI/RCE validators will check for this exact value.
+          </p>
+        </div>
 
         <button onClick={handleValidate} className="burp-btn flex items-center gap-1 text-xs bg-burp-accent text-black font-semibold px-3">
           <Search size={12} /> Run Validators
