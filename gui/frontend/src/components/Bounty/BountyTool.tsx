@@ -78,7 +78,7 @@ export function BountyTool() {
 function GuidePanel({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex-1 overflow-y-auto p-4 text-xs">
-      <div className="max-w-2xl mx-auto space-y-4">
+      <div className="max-w-5xl mx-auto space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-bold text-burp-text-bright">
             <Trophy size={16} className="text-burp-accent" />
