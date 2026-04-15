@@ -30,10 +30,10 @@ function TargetBar() {
   const methodColor = methodColors[method] ?? 'text-burp-text'
 
   const defaultPort = isHttps ? 443 : 80
-  const displayUrl = `${scheme}://${targetHost}${targetPort !== defaultPort ? `:${targetPort}` : ''}${path}`
+  const computedUrl = `${scheme}://${targetHost}${targetPort !== defaultPort ? `:${targetPort}` : ''}${path}`
+  const [editValue, setEditValue] = useState<string | null>(null)
 
-  const handleUrlChange = (raw: string) => {
-    // If user is typing something that looks like a URL, parse it fully
+  const parseAndApply = (raw: string) => {
     try {
       if (raw.includes('://')) {
         const u = new URL(raw)
@@ -45,10 +45,7 @@ function TargetBar() {
           return
         }
       }
-    } catch { /* ignore and fallback to host-only edit */ }
-
-    // Fallback: If not a full URL, or parsing fails, treat as hostname edit
-    // (This allows typing "google.com" without it snapping back immediately)
+    } catch { /* ignore */ }
     setTargetHost(raw)
   }
 
@@ -60,8 +57,10 @@ function TargetBar() {
 
       {/* Target URL — where the TCP connection goes (independent of Host header) */}
       <input
-        value={displayUrl}
-        onChange={(e) => handleUrlChange(e.target.value)}
+        value={editValue ?? computedUrl}
+        onChange={(e) => setEditValue(e.target.value)}
+        onBlur={() => { if (editValue !== null) { parseAndApply(editValue); setEditValue(null) } }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur() } }}
         placeholder="https://target.example.com/path"
         className="burp-input flex-1 text-xs py-1 font-mono"
         title="Target URL — where requests are sent (Host header in template can differ for vhost testing)"
