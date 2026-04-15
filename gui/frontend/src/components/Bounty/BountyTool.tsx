@@ -672,8 +672,8 @@ function HuntPanel() {
   const setCritProvider = (v: string) => updateHuntConfig({ crit_provider: v })
   const setCritModel = (v: string) => updateHuntConfig({ crit_model: v })
   const setProfile = (v: string) => updateHuntConfig({ profile: v })
-  const setCritique = (v: boolean) => updateHuntConfig({ critique_enabled: v })
-  const setDiscovery = (v: boolean) => updateHuntConfig({ discovery_enabled: v })
+  const setCritique = (v: boolean) => updateHuntConfig({ critique: v })
+  const setDiscovery = (v: boolean) => updateHuntConfig({ discovery: v })
   const setAutoExport = (v: boolean) => updateHuntConfig({ auto_export: v })
   const setExportPath = (v: string) => updateHuntConfig({ export_path: v })
 

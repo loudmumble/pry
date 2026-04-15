@@ -87,8 +87,8 @@ export interface BountyHuntConfig {
   crit_provider: string
   crit_model: string
   profile: string
-  critique_enabled: boolean
-  discovery_enabled: boolean
+  critique: boolean
+  discovery: boolean
   auto_export: boolean
   export_path: string
 }
@@ -282,8 +282,8 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     crit_provider: 'ollama',
     crit_model: 'mistral-small3.2:latest',
     profile: 'deep',
-    critique_enabled: true,
-    discovery_enabled: false,
+    critique: true,
+    discovery: false,
     auto_export: false,
     export_path: 'findings.json'
   },

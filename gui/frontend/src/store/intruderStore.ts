@@ -144,7 +144,43 @@ interface IntruderStore {
   error: string | null
   activeTab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo'
 
+  setTemplate: (template: string) => void
   setTemplatePath: (path: string) => void
+  setScheme: (scheme: 'http' | 'https') => void
+  setTargetHost: (host: string) => void
+  setTargetPort: (port: number) => void
+  setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => void
+  setAttackType: (type: 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb') => void
+  setConcurrency: (n: number) => void
+  setThrottleMs: (ms: number) => void
+  setTimeout: (ms: number) => void
+  setFollowRedirects: (v: boolean) => void
+  setMaxRedirects: (n: number) => void
+  setResourcePoolEnabled: (v: boolean) => void
+  setResourcePoolMaxConcurrency: (n: number) => void
+  setResourcePoolRequestDelay: (n: number) => void
+  setResourcePoolDelayIncrement: (n: number) => void
+  setResourcePoolRandomDelay: (v: boolean) => void
+  setGrepMatch: (grepMatch: string) => void
+  setGrepMatchLines: (lines: GrepMatchConfig[]) => void
+  setGrepExtracts: (extracts: GrepExtractConfig[]) => void
+  setCustomHeaders: (headers: CustomHeader[]) => void
+  setRequestGroup: (group: string[]) => void
+  setActivePayloadSetIndex: (index: number) => void
+  updatePayloadSet: (index: number, updates: Partial<PayloadSet>) => void
+  syncPayloadSetCount: (positionCount: number) => void
+  addResult: (result: IntruderResult) => void
+  setSelectedResult: (result: IntruderResult | null) => void
+  setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo') => void
+  setError: (error: string | null) => void
+  setIsRunning: (running: boolean) => void
+  incrementProgress: () => void
+  startAttack: () => Promise<void>
+  stopAttack: () => Promise<void>
+  saveAttack: (name: string) => void
+  loadAttack: (name: string) => void
+  listSavedAttacks: () => Promise<string[]>
+  deleteSavedAttack: (name: string) => void
 }
 
 const defaultPayloadSet = (): PayloadSet => ({
@@ -610,8 +646,8 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   error: null,
   activeTab: 'positions',
 
-  setTemplate: (template) => set({ template }),
-  setTemplatePath: (newPath) => set((state) => {
+  setTemplate: (template: string) => set({ template }),
+  setTemplatePath: (newPath: string) => set((state) => {
     const firstLineEnd = state.template.indexOf('\n')
     const firstLine = firstLineEnd === -1 ? state.template : state.template.substring(0, firstLineEnd)
     const rest = firstLineEnd === -1 ? '' : state.template.substring(firstLineEnd)
@@ -622,10 +658,10 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     }
     return { template: state.template }
   }),
-  setScheme: (scheme) => set({ scheme }),
-  setTargetHost: (host) => set({ targetHost: host }),
-  setTargetPort: (port) => set({ targetPort: port }),
-  setTemplateFromRequest: (rawRequest, scheme) => {
+  setScheme: (scheme: 'http' | 'https') => set({ scheme }),
+  setTargetHost: (host: string) => set({ targetHost: host }),
+  setTargetPort: (port: number) => set({ targetPort: port }),
+  setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => {
     const marked = autoMarkPositions(rawRequest)
     const count = (marked.match(/§/g) || []).length / 2
     const state = get()
@@ -649,25 +685,25 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     }
     set(update as IntruderStore)
   },
-  setAttackType: (type) => set({ attackType: type }),
-  setConcurrency: (n) => set({ concurrency: n }),
-  setThrottleMs: (ms) => set({ throttleMs: ms }),
-  setTimeout: (ms) => set({ timeout: ms }),
-  setFollowRedirects: (v) => set({ followRedirects: v }),
-  setMaxRedirects: (n) => set({ maxRedirects: n }),
-  setResourcePoolEnabled: (v) => set({ resourcePoolEnabled: v }),
-  setResourcePoolMaxConcurrency: (n) => set({ resourcePoolMaxConcurrency: n }),
-  setResourcePoolRequestDelay: (n) => set({ resourcePoolRequestDelay: n }),
-  setResourcePoolDelayIncrement: (n) => set({ resourcePoolDelayIncrement: n }),
-  setResourcePoolRandomDelay: (v) => set({ resourcePoolRandomDelay: v }),
-  setGrepMatch: (grepMatch) => set({ grepMatch }),
-  setGrepMatchLines: (lines) => set({ grepMatchLines: lines }),
-  setGrepExtracts: (extracts) => set({ grepExtracts: extracts }),
-  setCustomHeaders: (headers) => set({ customHeaders: headers }),
-  setRequestGroup: (group) => set({ requestGroup: group }),
-  setActivePayloadSetIndex: (index) => set({ activePayloadSetIndex: index }),
+  setAttackType: (type: 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb') => set({ attackType: type }),
+  setConcurrency: (n: number) => set({ concurrency: n }),
+  setThrottleMs: (ms: number) => set({ throttleMs: ms }),
+  setTimeout: (ms: number) => set({ timeout: ms }),
+  setFollowRedirects: (v: boolean) => set({ followRedirects: v }),
+  setMaxRedirects: (n: number) => set({ maxRedirects: n }),
+  setResourcePoolEnabled: (v: boolean) => set({ resourcePoolEnabled: v }),
+  setResourcePoolMaxConcurrency: (n: number) => set({ resourcePoolMaxConcurrency: n }),
+  setResourcePoolRequestDelay: (n: number) => set({ resourcePoolRequestDelay: n }),
+  setResourcePoolDelayIncrement: (n: number) => set({ resourcePoolDelayIncrement: n }),
+  setResourcePoolRandomDelay: (v: boolean) => set({ resourcePoolRandomDelay: v }),
+  setGrepMatch: (grepMatch: string) => set({ grepMatch }),
+  setGrepMatchLines: (lines: GrepMatchConfig[]) => set({ grepMatchLines: lines }),
+  setGrepExtracts: (extracts: GrepExtractConfig[]) => set({ grepExtracts: extracts }),
+  setCustomHeaders: (headers: CustomHeader[]) => set({ customHeaders: headers }),
+  setRequestGroup: (group: string[]) => set({ requestGroup: group }),
+  setActivePayloadSetIndex: (index: number) => set({ activePayloadSetIndex: index }),
 
-  updatePayloadSet: (index, updates) =>
+  updatePayloadSet: (index: number, updates: Partial<PayloadSet>) =>
     set((state) => {
       const sets = [...state.payloadSets]
       if (index < sets.length) {
@@ -676,7 +712,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       return { payloadSets: sets }
     }),
 
-  syncPayloadSetCount: (positionCount) =>
+  syncPayloadSetCount: (positionCount: number) =>
     set((state) => {
       const needed = Math.max(1, positionCount)
       const sets = [...state.payloadSets]
@@ -687,15 +723,15 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       return { payloadSets: sets.slice(0, needed), activePayloadSetIndex: activeIdx }
     }),
 
-  addResult: (result) =>
+  addResult: (result: IntruderResult) =>
     set((state) => ({
       results: [...state.results, result],
       progress: state.progress + 1,
     })),
-  setSelectedResult: (result) => set({ selectedResult: result }),
-  setActiveTab: (tab) => set({ activeTab: tab }),
-  setError: (error) => set({ error }),
-  setIsRunning: (running) => set({ isRunning: running, attackId: running ? get().attackId : null }),
+  setSelectedResult: (result: IntruderResult | null) => set({ selectedResult: result }),
+  setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo') => set({ activeTab: tab }),
+  setError: (error: string | null) => set({ error }),
+  setIsRunning: (running: boolean) => set({ isRunning: running, attackId: running ? get().attackId : null }),
   incrementProgress: () => set((state) => ({ progress: state.progress + 1 })),
 
   startAttack: async () => {
@@ -842,7 +878,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     }
   },
 
-  saveAttack: (name) => {
+  saveAttack: (name: string) => {
     const state = get()
     const config = {
       template: state.template,
@@ -869,7 +905,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     saved[name] = config
     localStorage.setItem('pry-saved-attacks', JSON.stringify(saved))
   },
-  loadAttack: (name) => {
+  loadAttack: (name: string) => {
     type SavedConfig = {
       template?: string
       scheme?: 'http' | 'https'
@@ -916,8 +952,8 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       ...(cfg.resourcePoolRandomDelay !== undefined && { resourcePoolRandomDelay: cfg.resourcePoolRandomDelay }),
     })
   },
-  listSavedAttacks: () => Object.keys(JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, unknown>),
-  deleteSavedAttack: (name) => {
+  listSavedAttacks: async () => Object.keys(JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, unknown>),
+  deleteSavedAttack: (name: string) => {
     const saved = JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, unknown>
     delete saved[name]
     localStorage.setItem('pry-saved-attacks', JSON.stringify(saved))

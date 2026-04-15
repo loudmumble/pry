@@ -118,7 +118,9 @@ function SaveLoadDropdown() {
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (isOpen) setSavedList(listSavedAttacks())
+    if (isOpen) {
+      listSavedAttacks().then(setSavedList)
+    }
   }, [isOpen, listSavedAttacks])
 
   useEffect(() => {
@@ -131,12 +133,12 @@ function SaveLoadDropdown() {
     }
   }, [isOpen])
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const name = saveName.trim()
     if (!name) return
     saveAttack(name)
     setSaveName('')
-    setSavedList(listSavedAttacks())
+    setSavedList(await listSavedAttacks())
   }
 
   return (
@@ -181,7 +183,7 @@ function SaveLoadDropdown() {
                     {name}
                   </span>
                   <button
-                    onClick={(e) => { e.stopPropagation(); deleteSavedAttack(name); setSavedList(listSavedAttacks()) }}
+                    onClick={async (e) => { e.stopPropagation(); deleteSavedAttack(name); setSavedList(await listSavedAttacks()) }}
                     className="text-burp-text-muted hover:text-burp-method-delete p-0.5"
                   >
                     <X size={11} />
