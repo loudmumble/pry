@@ -75,10 +75,22 @@ interface BountyGoApp {
   ExportBountyFindings?: (path: string) => Promise<void>
   ValidateFinding?: (findingJSON: string) => Promise<BountyValidationResult[]>
   GetBountyPlatforms?: () => Promise<BountyPlatform[]>
-  GetBountyConfig?: () => Promise<Record<string, unknown>>
-  SetBountyConfig?: (cfg: Record<string, unknown>) => Promise<void>
+  GetBountyConfig?: () => Promise<BountyHuntConfig>
+  SetBountyConfig?: (cfg: BountyHuntConfig) => Promise<void>
   SavePlatformAPIKey?: (platform: string, apiKey: string, username: string) => Promise<void>
   SetDefaultPlatform?: (platform: string) => Promise<void>
+}
+
+export interface BountyHuntConfig {
+  orch_provider: string
+  orch_model: string
+  crit_provider: string
+  crit_model: string
+  profile: string
+  critique_enabled: boolean
+  discovery_enabled: boolean
+  auto_export: boolean
+  export_path: string
 }
 
 function getApp(): BountyGoApp {
@@ -130,6 +142,11 @@ interface BountyStore {
   loadPlatforms: () => Promise<void>
   savePlatformKey: (platform: string, apiKey: string, username: string) => Promise<void>
   setDefaultPlatform: (platform: string) => Promise<void>
+
+  // Config persistence
+  huntConfig: BountyHuntConfig
+  loadHuntConfig: () => Promise<void>
+  updateHuntConfig: (updates: Partial<BountyHuntConfig>) => Promise<void>
 
   // Event subscription
   subscribe: () => () => void
@@ -257,5 +274,37 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
       set({ huntRunning: false, huntSummary: summary })
     }))
     return () => unsubs.forEach((fn) => fn())
+  },
+
+  huntConfig: {
+    orch_provider: 'ollama',
+    orch_model: 'qwen3.5:35b',
+    crit_provider: 'ollama',
+    crit_model: 'mistral-small3.2:latest',
+    profile: 'deep',
+    critique_enabled: true,
+    discovery_enabled: false,
+    auto_export: false,
+    export_path: 'findings.json'
+  },
+
+  loadHuntConfig: async () => {
+    const app = getApp()
+    if (!app.GetBountyConfig) return
+    try {
+      const cfg = await app.GetBountyConfig()
+      if (cfg) set({ huntConfig: cfg })
+    } catch { /* ignore */ }
+  },
+
+  updateHuntConfig: async (updates) => {
+    const newCfg = { ...get().huntConfig, ...updates }
+    set({ huntConfig: newCfg })
+    const app = getApp()
+    if (app.SetBountyConfig) {
+      try {
+        await app.SetBountyConfig(newCfg)
+      } catch { /* ignore */ }
+    }
   },
 }))

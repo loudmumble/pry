@@ -144,47 +144,7 @@ interface IntruderStore {
   error: string | null
   activeTab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo'
 
-  setTemplate: (template: string) => void
-  setScheme: (scheme: 'http' | 'https') => void
-  setTargetHost: (host: string) => void
-  setTargetPort: (port: number) => void
-  /** Set template from an external request (e.g., "Send to Intruder") and auto-detect positions. */
-  setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => void
-  setAttackType: (type: IntruderStore['attackType']) => void
-  setConcurrency: (n: number) => void
-  setThrottleMs: (ms: number) => void
-  setTimeout: (ms: number) => void
-  setFollowRedirects: (v: boolean) => void
-  setMaxRedirects: (n: number) => void
-  setResourcePoolEnabled: (v: boolean) => void
-  setResourcePoolMaxConcurrency: (n: number) => void
-  setResourcePoolRequestDelay: (n: number) => void
-  setResourcePoolDelayIncrement: (n: number) => void
-  setResourcePoolRandomDelay: (v: boolean) => void
-  setGrepMatch: (grepMatch: string) => void
-  setGrepMatchLines: (lines: GrepMatchConfig[]) => void
-  setGrepExtracts: (extracts: GrepExtractConfig[]) => void
-  setCustomHeaders: (headers: CustomHeader[]) => void
-  setRequestGroup: (group: string[]) => void
-
-  setActivePayloadSetIndex: (index: number) => void
-  updatePayloadSet: (index: number, updates: Partial<PayloadSet>) => void
-  syncPayloadSetCount: (positionCount: number) => void
-
-  addResult: (result: IntruderResult) => void
-  setSelectedResult: (result: IntruderResult | null) => void
-  setActiveTab: (tab: IntruderStore['activeTab']) => void
-  setError: (error: string | null) => void
-  setIsRunning: (running: boolean) => void
-  incrementProgress: () => void
-
-  startAttack: () => Promise<void>
-  stopAttack: () => Promise<void>
-
-  saveAttack: (name: string) => void
-  loadAttack: (name: string) => void
-  listSavedAttacks: () => string[]
-  deleteSavedAttack: (name: string) => void
+  setTemplatePath: (path: string) => void
 }
 
 const defaultPayloadSet = (): PayloadSet => ({
@@ -651,6 +611,17 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   activeTab: 'positions',
 
   setTemplate: (template) => set({ template }),
+  setTemplatePath: (newPath) => set((state) => {
+    const firstLineEnd = state.template.indexOf('\n')
+    const firstLine = firstLineEnd === -1 ? state.template : state.template.substring(0, firstLineEnd)
+    const rest = firstLineEnd === -1 ? '' : state.template.substring(firstLineEnd)
+    const parts = firstLine.split(' ')
+    if (parts.length >= 2) {
+      parts[1] = newPath
+      return { template: parts.join(' ') + rest }
+    }
+    return { template: state.template }
+  }),
   setScheme: (scheme) => set({ scheme }),
   setTargetHost: (host) => set({ targetHost: host }),
   setTargetPort: (port) => set({ targetPort: port }),

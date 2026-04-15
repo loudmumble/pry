@@ -69,15 +69,7 @@ func (v *RCECanaryValidator) Validate(ctx context.Context, f scanner.Finding) (*
 			targetURL = strings.Replace(targetURL, f.Payload, cmd.Payload, 1)
 		}
 
-		req, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
-		if err != nil {
-			continue
-		}
-		resp, err := client.Do(req)
-		if err == nil {
-			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-		}
+		_, _, _ = doRequest(ctx, client, f, targetURL)
 	}
 
 	// Poll for DNS interactions

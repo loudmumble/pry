@@ -438,6 +438,21 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 
 			emit(StatusExplore, fmt.Sprintf("AI exploration complete: %d steps, summary: %s",
 				len(exploreResult.Steps), truncate(exploreResult.Summary, 200)))
+
+			// Immediate validation of AI-discovered findings
+			if len(aiFindings) > 0 {
+				emit(StatusValidate, fmt.Sprintf("Validating %d AI-discovered findings...", len(aiFindings)))
+				for _, f := range aiFindings {
+					valRes := a.validators.ValidateFirst(ctx, f)
+					if valRes != nil && valRes.Validated {
+						result.ValidatedFindings = append(result.ValidatedFindings, ValidatedFinding{
+							Finding:    f,
+							Validation: *valRes,
+						})
+						emit(StatusValidate, fmt.Sprintf("VALIDATED (AI): %s at %s", f.CheckName, f.URL))
+					}
+				}
+			}
 		}
 	}
 
@@ -449,12 +464,22 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	var allFindings []scanner.Finding
 	allFindings = append(allFindings, aiFindings...) // Include AI-discovered findings
 
+	// Skip broad scan on URLs already exploited/validated by AI
+	validatedURLs := make(map[string]bool)
+	for _, vf := range result.ValidatedFindings {
+		validatedURLs[vf.Finding.URL] = true
+	}
+
 	scanLimit := 50
 	if len(allURLs) < scanLimit {
 		scanLimit = len(allURLs)
 	}
 
 	for i, targetURL := range allURLs[:scanLimit] {
+		if validatedURLs[targetURL] {
+			emit(StatusScan, fmt.Sprintf("[%d/%d] Skipping %s (already validated by AI)", i+1, scanLimit, targetURL))
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			result.Status = StatusStopped
@@ -508,25 +533,41 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	// ═══════════════════════════════════════════════════════════
 	// PHASE 5: VALIDATE — Deterministic proof for every finding
 	// ═══════════════════════════════════════════════════════════
-	emit(StatusValidate, fmt.Sprintf("Validating %d findings with deterministic proofs...", len(allFindings)))
-
+	// Only validate findings that haven't been validated yet
+	newFindings := make([]scanner.Finding, 0)
 	for _, f := range allFindings {
-		select {
-		case <-ctx.Done():
-			result.Status = StatusStopped
-			result.Duration = time.Since(start)
-			return result, ctx.Err()
-		default:
+		isNew := true
+		for _, vf := range result.ValidatedFindings {
+			if f.URL == vf.Finding.URL && f.CheckName == vf.Finding.CheckName {
+				isNew = false
+				break
+			}
 		}
+		if isNew {
+			newFindings = append(newFindings, f)
+		}
+	}
 
-		validationResult := a.validators.ValidateFirst(ctx, f)
-		if validationResult != nil && validationResult.Validated {
-			result.ValidatedFindings = append(result.ValidatedFindings, ValidatedFinding{
-				Finding:    f,
-				Validation: *validationResult,
-			})
-			emit(StatusValidate, fmt.Sprintf("VALIDATED: %s at %s (confidence: %.0f%%)",
-				f.CheckName, f.URL, validationResult.Confidence*100))
+	if len(newFindings) > 0 {
+		emit(StatusValidate, fmt.Sprintf("Validating %d active scan findings...", len(newFindings)))
+		for _, f := range newFindings {
+			select {
+			case <-ctx.Done():
+				result.Status = StatusStopped
+				result.Duration = time.Since(start)
+				return result, ctx.Err()
+			default:
+			}
+
+			validationResult := a.validators.ValidateFirst(ctx, f)
+			if validationResult != nil && validationResult.Validated {
+				result.ValidatedFindings = append(result.ValidatedFindings, ValidatedFinding{
+					Finding:    f,
+					Validation: *validationResult,
+				})
+				emit(StatusValidate, fmt.Sprintf("VALIDATED: %s at %s (confidence: %.0f%%)",
+					f.CheckName, f.URL, validationResult.Confidence*100))
+			}
 		}
 	}
 	emit(StatusValidate, fmt.Sprintf("Validation complete: %d/%d findings confirmed",

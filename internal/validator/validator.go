@@ -6,6 +6,9 @@ package validator
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/loudmumble/pry/internal/interactsh"
@@ -154,4 +157,76 @@ func WithInteractsh(client *interactsh.Client) RegistryOption {
 // WithHTTPTimeout sets the HTTP timeout for validators that make requests.
 func WithHTTPTimeout(seconds int) RegistryOption {
 	return func(c *registryConfig) { c.HTTPTimeout = seconds }
+}
+
+// ParseRawRequest parses a simplified raw HTTP request string into method, headers, and body.
+func ParseRawRequest(raw string) (method string, headers http.Header, body string) {
+	headers = make(http.Header)
+	lines := strings.Split(raw, "\n")
+	if len(lines) == 0 {
+		return "GET", headers, ""
+	}
+
+	// First line: METHOD URL PROTOCOL
+	parts := strings.Fields(lines[0])
+	if len(parts) >= 1 {
+		method = parts[0]
+	} else {
+		method = "GET"
+	}
+
+	bodyIdx := -1
+	for i := 1; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			bodyIdx = i + 1
+			break
+		}
+		if idx := strings.Index(line, ":"); idx > 0 {
+			key := strings.TrimSpace(line[:idx])
+			val := strings.TrimSpace(line[idx+1:])
+			headers.Add(key, val)
+		}
+	}
+
+	if bodyIdx > 0 && bodyIdx < len(lines) {
+		body = strings.Join(lines[bodyIdx:], "\n")
+	}
+
+	return method, headers, body
+}
+
+// doRequest performs a request using the data from a Finding, with an optional URL override.
+func doRequest(ctx context.Context, client *http.Client, f scanner.Finding, targetURL string) (int, string, error) {
+	if targetURL == "" {
+		targetURL = f.URL
+	}
+
+	method, headers, body := ParseRawRequest(f.RawRequest)
+	
+	var bodyReader io.Reader
+	if body != "" {
+		bodyReader = strings.NewReader(body)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
+	if err != nil {
+		return 0, "", err
+	}
+
+	// Copy headers
+	for k, vv := range headers {
+		for _, v := range vv {
+			req.Header.Add(k, v)
+		}
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, string(respBody), nil
 }

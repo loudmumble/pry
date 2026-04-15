@@ -61,17 +61,10 @@ func (v *LFICanaryValidator) Validate(ctx context.Context, f scanner.Finding) (*
 
 func (v *LFICanaryValidator) validateCanary(ctx context.Context, f scanner.Finding) (*ValidationResult, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, "GET", f.URL, nil)
+	_, body, err := doRequest(ctx, client, f, "")
 	if err != nil {
 		return nil, err
 	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 
 	if strings.Contains(string(body), v.CanaryUUID) {
 		return &ValidationResult{
@@ -97,18 +90,10 @@ func (v *LFICanaryValidator) validateCanary(ctx context.Context, f scanner.Findi
 
 func (v *LFICanaryValidator) validateKnownContent(ctx context.Context, f scanner.Finding) (*ValidationResult, error) {
 	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, "GET", f.URL, nil)
+	_, bodyStr, err := doRequest(ctx, client, f, "")
 	if err != nil {
 		return nil, err
 	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	bodyStr := string(body)
 
 	for _, km := range knownFileMarkers {
 		if km.Marker == "" {

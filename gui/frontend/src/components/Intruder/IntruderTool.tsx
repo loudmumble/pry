@@ -10,7 +10,11 @@ import { TurboIntruder } from './TurboIntruder'
 // ─── TargetBar ───────────────────────────────────────────────────────────────
 
 function TargetBar() {
-  const { template, scheme, setScheme, targetHost, targetPort, setTargetHost, setTargetPort, attackType, isRunning, results, total } = useIntruderStore()
+  const { 
+    template, scheme, setScheme, targetHost, targetPort, 
+    setTargetHost, setTargetPort, setTemplatePath,
+    attackType, isRunning, results, total 
+  } = useIntruderStore()
 
   const methodMatch = template.match(/^(\S+)\s+(\S+)/m)
   const method = methodMatch?.[1] || 'GET'
@@ -29,16 +33,23 @@ function TargetBar() {
   const displayUrl = `${scheme}://${targetHost}${targetPort !== defaultPort ? `:${targetPort}` : ''}${path}`
 
   const handleUrlChange = (raw: string) => {
+    // If user is typing something that looks like a URL, parse it fully
     try {
-      const u = new URL(raw)
-      if (u.protocol === 'https:' || u.protocol === 'http:') {
-        setScheme(u.protocol.replace(':', '') as 'http' | 'https')
-        setTargetHost(u.hostname)
-        setTargetPort(u.port ? parseInt(u.port) : (u.protocol === 'https:' ? 443 : 80))
+      if (raw.includes('://')) {
+        const u = new URL(raw)
+        if (u.protocol === 'https:' || u.protocol === 'http:') {
+          setScheme(u.protocol.replace(':', '') as 'http' | 'https')
+          setTargetHost(u.hostname)
+          setTargetPort(u.port ? parseInt(u.port) : (u.protocol === 'https:' ? 443 : 80))
+          setTemplatePath(u.pathname + u.search)
+          return
+        }
       }
-    } catch {
-      setTargetHost(raw)
-    }
+    } catch { /* ignore and fallback to host-only edit */ }
+
+    // Fallback: If not a full URL, or parsing fails, treat as hostname edit
+    // (This allows typing "google.com" without it snapping back immediately)
+    setTargetHost(raw)
   }
 
   return (

@@ -63,15 +63,7 @@ func (v *SSRFCallbackValidator) Validate(ctx context.Context, f scanner.Finding)
 
 	// Send the SSRF-triggering request
 	client := &http.Client{Timeout: 15 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
-	}
-	resp, err := client.Do(req)
-	if err == nil {
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-	}
+	_, _, _ = doRequest(ctx, client, f, targetURL)
 
 	// Poll for OOB interactions at 3s, 7s, 15s
 	pollDelays := []time.Duration{3 * time.Second, 4 * time.Second, 8 * time.Second}

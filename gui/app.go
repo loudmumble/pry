@@ -2693,6 +2693,7 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	if oob != nil && oob.Registered() {
 		opts = append(opts, validator.WithInteractsh(oob))
 	}
+	opts = append(opts, validator.WithHTTPTimeout(10))
 	vals := validator.NewRegistry(opts...)
 
 	// Build scanner
@@ -2841,6 +2842,56 @@ func (a *App) ExportBountyFindings(filePath string) error {
 	}
 
 	return os.WriteFile(filePath, data, 0644)
+}
+
+// BountyHuntConfig holds persistent settings for the Bug Bounty hunt tab.
+type BountyHuntConfig struct {
+	OrchestratorProvider string `json:"orch_provider"`
+	OrchestratorModel    string `json:"orch_model"`
+	CritiqueProvider     string `json:"crit_provider"`
+	CritiqueModel        string `json:"crit_model"`
+	Profile              string `json:"profile"`
+	CritiqueEnabled      bool   `json:"critique_enabled"`
+	DiscoveryEnabled     bool   `json:"discovery_enabled"`
+	AutoExport           bool   `json:"auto_export"`
+	ExportPath           string `json:"export_path"`
+}
+
+// GetBountyConfig loads the hunt configuration from ~/.pry/bounty_hunt_config.json.
+func (a *App) GetBountyConfig() BountyHuntConfig {
+	home, _ := os.UserHomeDir()
+	path := filepath.Join(home, ".pry", "bounty_hunt_config.json")
+
+	// Defaults if file doesn't exist
+	cfg := BountyHuntConfig{
+		OrchestratorProvider: "ollama",
+		OrchestratorModel:    "qwen3.5:35b",
+		CritiqueProvider:     "ollama",
+		CritiqueModel:        "mistral-small3.2:latest",
+		Profile:              "deep",
+		CritiqueEnabled:      true,
+		DiscoveryEnabled:     false,
+		ExportPath:           "findings.json",
+	}
+
+	data, err := os.ReadFile(path)
+	if err == nil {
+		json.Unmarshal(data, &cfg)
+	}
+	return cfg
+}
+
+// SetBountyConfig saves the hunt configuration to ~/.pry/bounty_hunt_config.json.
+func (a *App) SetBountyConfig(cfg BountyHuntConfig) error {
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".pry")
+	os.MkdirAll(dir, 0755)
+
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "bounty_hunt_config.json"), data, 0644)
 }
 
 // RunSubdomainScan runs a standalone subdomain enumeration for a given domain.

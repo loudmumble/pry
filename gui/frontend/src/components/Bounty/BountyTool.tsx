@@ -16,10 +16,10 @@ import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
 // ═══════════════════════════════════════════════════════════════════════
 
 export function BountyTool() {
-  const { activeTab, setActiveTab, huntRunning, loadTargets, loadPlatforms, subscribe } = useBountyStore()
+  const { activeTab, setActiveTab, huntRunning, loadTargets, loadPlatforms, loadHuntConfig, subscribe } = useBountyStore()
   const [showGuide, setShowGuide] = useState(false)
   const [showStrategy, setShowStrategy] = useState(false)
-  useEffect(() => { loadTargets(); loadPlatforms(); const u = subscribe(); return u }, [loadTargets, loadPlatforms, subscribe])
+  useEffect(() => { loadTargets(); loadPlatforms(); loadHuntConfig(); const u = subscribe(); return u }, [loadTargets, loadPlatforms, loadHuntConfig, subscribe])
 
   const tabs: { id: BountyTab; label: string; icon: React.ReactNode }[] = [
     { id: 'targets', label: 'Targets', icon: <Globe size={13} /> },
@@ -644,7 +644,10 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
 // ═══════════════════════════════════════════════════════════════════════
 
 function HuntPanel() {
-  const { targets, huntRunning, huntSteps, huntSummary, startHunt, stopHunt, clearHunt, exportFindings } = useBountyStore()
+  const { 
+    targets, huntRunning, huntSteps, huntSummary, startHunt, stopHunt, clearHunt, exportFindings,
+    huntConfig, updateHuntConfig
+  } = useBountyStore()
   const {
     config, models, selectedProvider, selectedModel,
     setSelectedProvider, setSelectedModel, listModels
@@ -654,21 +657,25 @@ function HuntPanel() {
   const scrollRef = useRef<HTMLDivElement>(null)
   
   const [selectedTargetId, setSelectedTargetId] = useState('')
-  const [critique, setCritique] = useState(true)
-  const [discovery, setDiscovery] = useState(false)
-  const [profile, setProfile] = useState('deep')
-  
-  // Multi-model role support
-  const [orchProvider, setOrchProvider] = useState('ollama')
-  const [orchModel, setOrchModel] = useState('')
-  const [critProvider, setCritProvider] = useState('ollama')
-  const [critModel, setCritModel] = useState('')
   
   const [orchModels, setOrchModels] = useState<string[]>([])
   const [critModels, setCritModels] = useState<string[]>([])
   
-  const [exportPath, setExportPath] = useState('findings.json')
-  const [autoExport, setAutoExport] = useState(false)
+  const {
+    orch_provider: orchProvider, orch_model: orchModel,
+    crit_provider: critProvider, crit_model: critModel,
+    profile, critique, discovery, auto_export: autoExport, export_path: exportPath
+  } = huntConfig
+
+  const setOrchProvider = (v: string) => updateHuntConfig({ orch_provider: v })
+  const setOrchModel = (v: string) => updateHuntConfig({ orch_model: v })
+  const setCritProvider = (v: string) => updateHuntConfig({ crit_provider: v })
+  const setCritModel = (v: string) => updateHuntConfig({ crit_model: v })
+  const setProfile = (v: string) => updateHuntConfig({ profile: v })
+  const setCritique = (v: boolean) => updateHuntConfig({ critique_enabled: v })
+  const setDiscovery = (v: boolean) => updateHuntConfig({ discovery_enabled: v })
+  const setAutoExport = (v: boolean) => updateHuntConfig({ auto_export: v })
+  const setExportPath = (v: string) => updateHuntConfig({ export_path: v })
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight

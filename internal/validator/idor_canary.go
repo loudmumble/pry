@@ -37,7 +37,7 @@ func (v *IDORCanaryValidator) Validate(ctx context.Context, f scanner.Finding) (
 	client := &http.Client{Timeout: 10 * time.Second}
 
 	// Step 1: Fetch the original URL (baseline)
-	baselineStatus, baselineBody, err := doGet(ctx, client, f.URL)
+	baselineStatus, baselineBody, err := doRequest(ctx, client, f, f.URL)
 	if err != nil {
 		return nil, fmt.Errorf("baseline request: %w", err)
 	}
@@ -90,7 +90,7 @@ func (v *IDORCanaryValidator) Validate(ctx context.Context, f scanner.Finding) (
 			continue
 		}
 		modifiedURL := strings.Replace(f.URL, param+"="+currentValue, param+"="+strconv.Itoa(tv), 1)
-		status, body, reqErr := doGet(ctx, client, modifiedURL)
+		status, body, reqErr := doRequest(ctx, client, f, modifiedURL)
 		if reqErr != nil {
 			continue
 		}
@@ -134,7 +134,7 @@ func (v *IDORCanaryValidator) validatePathIDs(ctx context.Context, client *http.
 		modified[i] = strconv.Itoa(num + 1)
 		modifiedURL := strings.Join(modified, "/")
 
-		status, body, reqErr := doGet(ctx, client, modifiedURL)
+		status, body, reqErr := doRequest(ctx, client, f, modifiedURL)
 		if reqErr != nil {
 			continue
 		}
@@ -162,16 +162,3 @@ func (v *IDORCanaryValidator) validatePathIDs(ctx context.Context, client *http.
 	}, nil
 }
 
-func doGet(ctx context.Context, client *http.Client, url string) (int, string, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return 0, "", err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, "", err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode, string(body), nil
-}
