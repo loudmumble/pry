@@ -120,7 +120,7 @@ var huntCmd = &cobra.Command{
 		}
 		aiRegistry.InitProviders()
 
-		agent := bountyagent.New(aiRegistry, scan, vals, platforms, store, oob, cfg)
+		agent := bountyagent.New(aiRegistry, scan, vals, platforms, store, oob, ai.ToolDeps{}, cfg)
 
 		// Setup cancellation
 		ctx, cancel := context.WithCancel(context.Background())

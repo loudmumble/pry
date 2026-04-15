@@ -22,6 +22,7 @@ export interface BountyTarget {
   notes: string
   in_scope: string[]
   out_of_scope: string[]
+  rules: string
   auth_profiles: BountyAuthProfile[]
   docker_image: string
   source_path: string

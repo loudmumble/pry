@@ -361,10 +361,10 @@ function TargetsPanel() {
   const toast = useToastStore((s) => s.addToast)
   const [showAdd, setShowAdd] = useState(false)
   const [editing, setEditing] = useState(false)
-  const [form, setForm] = useState({ name: '', type: 'web', platform: 'hackerone', program: '', urls: '', notes: '', inScope: '', outOfScope: '', dockerImage: '', sourcePath: '' })
+  const [form, setForm] = useState({ name: '', type: 'web', platform: 'hackerone', program: '', urls: '', notes: '', inScope: '', outOfScope: '', rules: '', dockerImage: '', sourcePath: '' })
   const [authProfiles, setAuthProfiles] = useState<BountyAuthProfile[]>([])
 
-  const resetForm = () => { setForm({ name: '', type: 'web', platform: 'hackerone', program: '', urls: '', notes: '', inScope: '', outOfScope: '', dockerImage: '', sourcePath: '' }); setAuthProfiles([]) }
+  const resetForm = () => { setForm({ name: '', type: 'web', platform: 'hackerone', program: '', urls: '', notes: '', inScope: '', outOfScope: '', rules: '', dockerImage: '', sourcePath: '' }); setAuthProfiles([]) }
 
   const handleAdd = async () => {
     if (!form.name || !form.urls) { toast('Name and URLs required', 'warn'); return }
@@ -378,6 +378,7 @@ function TargetsPanel() {
         ...added,
         in_scope: form.inScope.split('\n').filter(Boolean),
         out_of_scope: form.outOfScope.split('\n').filter(Boolean),
+        rules: form.rules,
         auth_profiles: authProfiles,
         docker_image: form.dockerImage,
         source_path: form.sourcePath,
@@ -393,6 +394,7 @@ function TargetsPanel() {
       name: t.name, type: t.type, platform: t.platform, program: t.program,
       urls: (t.urls || []).join('\n'), notes: t.notes || '',
       inScope: (t.in_scope || []).join('\n'), outOfScope: (t.out_of_scope || []).join('\n'),
+      rules: t.rules || '',
       dockerImage: t.docker_image || '', sourcePath: t.source_path || '',
     })
     setAuthProfiles(t.auth_profiles || [])
@@ -404,6 +406,7 @@ function TargetsPanel() {
       ...selectedTarget, name: form.name, type: form.type, platform: form.platform, program: form.program,
       urls: form.urls.split('\n').filter(Boolean), notes: form.notes,
       in_scope: form.inScope.split('\n').filter(Boolean), out_of_scope: form.outOfScope.split('\n').filter(Boolean),
+      rules: form.rules,
       auth_profiles: authProfiles, docker_image: form.dockerImage, source_path: form.sourcePath,
     })
     toast('Target updated', 'success'); setEditing(false)
@@ -480,6 +483,8 @@ function TargetsPanel() {
               <textarea className="burp-input text-xs w-full font-mono" rows={3} placeholder="https?://acme\.com/.*&#10;https?://api\.acme\.com/.*" value={form.inScope} onChange={e => setForm({ ...form, inScope: e.target.value })} />
               <label className="text-[10px] text-burp-text-muted mt-1">Out-of-scope patterns (regex, one per line)</label>
               <textarea className="burp-input text-xs w-full font-mono" rows={2} placeholder="https?://blog\.acme\.com/.*" value={form.outOfScope} onChange={e => setForm({ ...form, outOfScope: e.target.value })} />
+              <label className="text-[10px] text-burp-text-muted mt-1">Program Rules / Engagement Scope Details (Free Text)</label>
+              <textarea className="burp-input text-xs w-full" rows={6} placeholder="Paste program rules, restrictions, and high-priority areas here..." value={form.rules} onChange={e => setForm({ ...form, rules: e.target.value })} />
             </Section>
 
             {/* Auth Profiles */}

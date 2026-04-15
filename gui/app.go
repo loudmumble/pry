@@ -2484,18 +2484,19 @@ func (a *App) SetExtensionConfig(extID, key, value string) error {
 
 // BountyTarget is the frontend-facing target type.
 type BountyTarget struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Type        string              `json:"type"`
-	URLs        []string            `json:"urls"`
-	Platform    string              `json:"platform"`
-	Program     string              `json:"program"`
-	Notes       string              `json:"notes"`
-	InScope     []string            `json:"in_scope"`
-	OutOfScope  []string            `json:"out_of_scope"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Type         string              `json:"type"`
+	URLs         []string            `json:"urls"`
+	Platform     string              `json:"platform"`
+	Program      string              `json:"program"`
+	Notes        string              `json:"notes"`
+	InScope      []string            `json:"in_scope"`
+	OutOfScope   []string            `json:"out_of_scope"`
+	Rules        string              `json:"rules"`
 	AuthProfiles []BountyAuthProfile `json:"auth_profiles"`
-	DockerImage string              `json:"docker_image"`
-	SourcePath  string              `json:"source_path"`
+	DockerImage  string              `json:"docker_image"`
+	SourcePath   string              `json:"source_path"`
 }
 
 // BountyAuthProfile is a single auth configuration for a target.
@@ -2581,6 +2582,7 @@ func (a *App) GetBountyTargets() []BountyTarget {
 			Notes:        t.Notes,
 			InScope:      t.Scope.InScope,
 			OutOfScope:   t.Scope.OutOfScope,
+			Rules:        t.Scope.Rules,
 			AuthProfiles: authProfiles,
 			DockerImage:  t.DockerImage,
 			SourcePath:   t.SourcePath,
@@ -2606,7 +2608,11 @@ func (a *App) UpdateBountyTarget(bt BountyTarget) error {
 	existing.DockerImage = bt.DockerImage
 	existing.SourcePath = bt.SourcePath
 	existing.Platform = targets.PlatformInfo{Platform: bt.Platform, ProgramID: bt.Program}
-	existing.Scope = targets.ScopeConfig{InScope: bt.InScope, OutOfScope: bt.OutOfScope}
+	existing.Scope = targets.ScopeConfig{
+		InScope:    bt.InScope,
+		OutOfScope: bt.OutOfScope,
+		Rules:      bt.Rules,
+	}
 	auth := make([]targets.AuthProfile, len(bt.AuthProfiles))
 	for i, ap := range bt.AuthProfiles {
 		auth[i] = targets.AuthProfile{
@@ -2720,7 +2726,56 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	}
 	a.mu.RUnlock()
 
-	agent := bountyagent.New(a.aiRegistry, scan, vals, platforms, store, oob, cfg)
+	// Tool deps for AI agents
+	td := ai.ToolDeps{
+		SendRequest: func(method, url string, headers map[string]string, body string) (int, map[string][]string, string, int64, error) {
+			resp, err := a.SendRequest(RepeatRequest{
+				Method:  method,
+				URL:     url,
+				Headers: headers,
+				Body:    body,
+			})
+			if err != nil {
+				return 0, nil, "", 0, err
+			}
+			return resp.Status, resp.Headers, resp.Body, resp.DurationMs, nil
+		},
+		ScanURL: func(url string) (string, error) {
+			findings, err := a.scannerInst().ScanWithProfile(url, "normal")
+			if err != nil {
+				return "", err
+			}
+			data, _ := json.Marshal(findings)
+			return string(data), nil
+		},
+		SearchHistory: func(host, pathContains string) (string, error) {
+			// Basic history search
+			entries := a.GetHistory(100, 0)
+			var results []interface{}
+			for _, e := range entries {
+				if (host == "" || strings.Contains(e.Host, host)) && (pathContains == "" || strings.Contains(e.Path, pathContains)) {
+					results = append(results, e)
+				}
+			}
+			data, _ := json.Marshal(results)
+			return string(data), nil
+		},
+		RunExtension: func(extID, url string) (string, error) {
+			// This would require more wiring, for now we run all enabled
+			// scanner checks if no extID is given.
+			return "", fmt.Errorf("not implemented")
+		},
+		ListExtensions: func() (string, error) {
+			exts := a.GetExtensions()
+			data, _ := json.Marshal(exts)
+			return string(data), nil
+		},
+		RunExternalTools: func(url string) (string, error) {
+			return "", fmt.Errorf("not implemented")
+		},
+	}
+
+	agent := bountyagent.New(a.aiRegistry, scan, vals, platforms, store, oob, td, cfg)
 
 	a.bountyMu.Lock()
 	a.bountyAgent = agent

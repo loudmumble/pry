@@ -31,6 +31,7 @@ type BountyAgent struct {
 	targets    *targets.TargetStore
 	interactsh *interactsh.Client
 	config     Config
+	toolDeps   ai.ToolDeps
 
 	mu     sync.Mutex
 	status HuntStatus
@@ -211,6 +212,7 @@ func New(
 	platforms *bounty.Registry,
 	tgts *targets.TargetStore,
 	oob *interactsh.Client,
+	toolDeps ai.ToolDeps,
 	cfg Config,
 ) *BountyAgent {
 	if cfg.ProxyURL != "" && scan != nil {
@@ -224,6 +226,7 @@ func New(
 		platforms:  platforms,
 		targets:    tgts,
 		interactsh: oob,
+		toolDeps:   toolDeps,
 		config:     cfg,
 		status:     StatusIdle,
 	}
@@ -374,12 +377,13 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				"target":    target.Name,
 				"urls":      endpointSummary,
 				"url_count": len(allURLs),
-				"scope":     target.Scope,
+				"scope":     target.Scope.InScope,
+				"rules":     target.Scope.Rules,
 			})
 
 			// Create a focused AI agent for hypothesis generation
 			hypothesisPrompt := string(endpointJSON)
-			tools := make(map[string]ai.ToolExecutor)
+			tools := ai.BuildTools(a.toolDeps)
 			agent := ai.NewAgent(a.aiRegistry, tools, 5) // 5 steps for hypothesis
 
 			hypothesisResult := agent.Investigate(ctx, hypothesisPrompt,
@@ -416,10 +420,11 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				"target":      target.Name,
 				"hypotheses":  aiHypotheses,
 				"endpoints":   endpointSummary[:min(10, len(endpointSummary))],
-				"instruction": "Generate and test specific security payloads for the top hypotheses. Use send_request and try_payloads tools.",
+				"rules":       target.Scope.Rules,
+				"instruction": "Generate and test specific security payloads for the top hypotheses. Use send_request and try_payloads tools. ADHERE STRICTLY TO THE PROVIDED RULES AND SCOPE.",
 			})
 
-			tools := make(map[string]ai.ToolExecutor)
+			tools := ai.BuildTools(a.toolDeps)
 			coderAgent := ai.NewAgent(a.aiRegistry, tools, a.config.MaxExplorationSteps)
 
 			exploreResult := coderAgent.Investigate(ctx, string(explorationPrompt),
@@ -449,7 +454,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		scanLimit = len(allURLs)
 	}
 
-	for _, targetURL := range allURLs[:scanLimit] {
+	for i, targetURL := range allURLs[:scanLimit] {
 		select {
 		case <-ctx.Done():
 			result.Status = StatusStopped
@@ -458,6 +463,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		default:
 		}
 
+		emit(StatusScan, fmt.Sprintf("[%d/%d] Scanning %s...", i+1, scanLimit, targetURL))
 		findings, err := a.scanner.ScanWithProfile(targetURL, a.config.ScanProfile)
 		if err != nil {
 			continue
