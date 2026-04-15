@@ -12,24 +12,36 @@ function isWailsBase64(s: string): boolean {
   return s.length > 0 && s.length % 4 === 0 && BASE64_RE.test(s)
 }
 
+function sanitize(text: string): string {
+  // Replace non-printable control characters that cause "red highlighting" in Monaco
+  // we keep \n (10), \r (13), \t (9)
+  return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, (char) => {
+    const code = char.charCodeAt(0)
+    return `\\x${code.toString(16).padStart(2, '0')}`
+  })
+}
+
 export function decodeBody(bodyBytes: unknown): string {
   if (!bodyBytes) return ''
+  let decoded = ''
+  
   if (Array.isArray(bodyBytes)) {
     if (bodyBytes.length === 0) return ''
-    return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes as number[]))
-  }
-  if (typeof bodyBytes === 'string') {
+    decoded = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes as number[]))
+  } else if (typeof bodyBytes === 'string') {
     if (isWailsBase64(bodyBytes)) {
       try {
         const binaryStr = atob(bodyBytes)
         const bytes = new Uint8Array(binaryStr.length)
         for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
-        return new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+        decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
       } catch {
-        // atob failed — return as-is
+        decoded = bodyBytes
       }
+    } else {
+      decoded = bodyBytes
     }
-    return bodyBytes
   }
-  return ''
+
+  return sanitize(decoded)
 }

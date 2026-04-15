@@ -2702,6 +2702,7 @@ func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string
 	// Agent config
 	cfg := bountyagent.DefaultConfig()
 	cfg.CritiqueEnabled = critique
+	cfg.SubdomainEnum = discovery
 	if scanProfile != "" {
 		cfg.ScanProfile = scanProfile
 	}

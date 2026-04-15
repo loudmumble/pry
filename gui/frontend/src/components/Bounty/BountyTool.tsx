@@ -6,10 +6,10 @@ import {
   Lock, Crosshair, Box, FileCode, ChevronDown, ChevronRight, Settings2,
   HelpCircle, X, DollarSign, TrendingUp, Target, Clock, ArrowRight,
 } from 'lucide-react'
-import {
-  useBountyStore, BountyTab, BountyTarget, BountyAuthProfile,
-} from '../../store/bountyStore'
+import { useBountyStore, BountyTab, BountyTarget, BountyAuthProfile } from '../../store/bountyStore'
 import { useToastStore } from '../../store/toastStore'
+import { useAiStore } from '../../store/aiStore'
+import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
 
 // ═══════════════════════════════════════════════════════════════════════
 // MAIN BOUNTY TOOL
@@ -551,9 +551,12 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
   const toast = useToastStore((s) => s.addToast)
   const [huntProfile, setHuntProfile] = useState('deep')
   const [huntCritique, setHuntCritique] = useState(true)
+  const [discovery, setDiscovery] = useState(false)
 
   const doHunt = async () => {
-    await startHunt(target.id, huntCritique, huntProfile, 'qwen3.5:35b', 'mistral-small3.2:latest')
+    // Note: This uses default models for simplicity in TargetDetail view.
+    // Full model selection is available in the Hunt tab.
+    await startHunt(target.id, huntCritique, discovery, huntProfile, 'qwen3.5:35b', 'mistral-small3.2:latest')
     toast(`Hunt started: ${target.name}`, 'success')
     onHunt()
   }
@@ -570,7 +573,7 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
       {/* Quick hunt controls */}
       <div className="p-2 border border-burp-border rounded bg-burp-panel">
         <div className="flex items-center gap-2 mb-2 text-burp-text-bright font-semibold"><Zap size={12} className="text-burp-accent" /> Hunt Configuration</div>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-4 gap-2">
           <div>
             <label className="text-[10px] text-burp-text-muted">Scan Profile</label>
             <select className="burp-input text-xs w-full" value={huntProfile} onChange={e => setHuntProfile(e.target.value)}>
@@ -583,8 +586,15 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
           <div>
             <label className="text-[10px] text-burp-text-muted">Critique Agent</label>
             <select className="burp-input text-xs w-full" value={huntCritique ? 'on' : 'off'} onChange={e => setHuntCritique(e.target.value === 'on')}>
-              <option value="on">Enabled (Carlini-style)</option>
+              <option value="on">Enabled</option>
               <option value="off">Disabled</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-[10px] text-burp-text-muted">Discovery</label>
+            <select className="burp-input text-xs w-full" value={discovery ? 'on' : 'off'} onChange={e => setDiscovery(e.target.value === 'on')}>
+              <option value="on">Subdomains ON</option>
+              <option value="off">Subdomains OFF</option>
             </select>
           </div>
           <div className="flex items-end">
@@ -630,20 +640,59 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
 
 function HuntPanel() {
   const { targets, huntRunning, huntSteps, huntSummary, startHunt, stopHunt, clearHunt } = useBountyStore()
+  const {
+    config, models, selectedProvider, selectedModel,
+    setSelectedProvider, setSelectedModel, listModels
+  } = useAiStore()
+  
   const toast = useToastStore((s) => s.addToast)
   const scrollRef = useRef<HTMLDivElement>(null)
+  
   const [selectedTargetId, setSelectedTargetId] = useState('')
   const [critique, setCritique] = useState(true)
+  const [discovery, setDiscovery] = useState(false)
   const [profile, setProfile] = useState('deep')
-  const [orchModel, setOrchModel] = useState('qwen3.5:35b')
-  const [critModel, setCritModel] = useState('mistral-small3.2:latest')
+  
+  // Multi-model role support
+  const [orchProvider, setOrchProvider] = useState('ollama')
+  const [orchModel, setOrchModel] = useState('')
+  const [critProvider, setCritProvider] = useState('ollama')
+  const [critModel, setCritModel] = useState('')
+  
+  const [orchModels, setOrchModels] = useState<string[]>([])
+  const [critModels, setCritModels] = useState<string[]>([])
 
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }, [huntSteps])
-  useEffect(() => { if (targets.length > 0 && !selectedTargetId) setSelectedTargetId(targets[0].id) }, [targets, selectedTargetId])
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+  }, [huntSteps])
+  
+  useEffect(() => {
+    if (targets.length > 0 && !selectedTargetId) setSelectedTargetId(targets[0].id)
+  }, [targets, selectedTargetId])
+
+  // Fetch models for providers
+  useEffect(() => {
+    listModels(orchProvider).then(() => {
+      setOrchModels(useAiStore.getState().models)
+      if (!orchModel && useAiStore.getState().models.length > 0) {
+        setOrchModel(useAiStore.getState().models[0])
+      }
+    })
+  }, [orchProvider, listModels])
+
+  useEffect(() => {
+    listModels(critProvider).then(() => {
+      setCritModels(useAiStore.getState().models)
+      if (!critModel && useAiStore.getState().models.length > 0) {
+        setCritModel(useAiStore.getState().models[0])
+      }
+    })
+  }, [critProvider, listModels])
 
   const doStart = async () => {
     if (!selectedTargetId) { toast('Select a target first', 'warn'); return }
-    await startHunt(selectedTargetId, critique, profile, orchModel, critModel)
+    if (!orchModel) { toast('Select orchestrator model', 'warn'); return }
+    await startHunt(selectedTargetId, critique, discovery, profile, orchModel, critModel)
     toast('Hunt started', 'success')
   }
 
@@ -657,38 +706,50 @@ function HuntPanel() {
     <div className="flex flex-col h-full">
       {/* Config bar */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-burp-border bg-burp-panel shrink-0 flex-wrap">
-        <select className="burp-input text-xs w-44" value={selectedTargetId} onChange={e => setSelectedTargetId(e.target.value)} disabled={huntRunning}>
+        <select className="burp-input text-xs w-40" value={selectedTargetId} onChange={e => setSelectedTargetId(e.target.value)} disabled={huntRunning}>
           <option value="">-- Select Target --</option>
           {targets.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
-        <select className="burp-input text-xs w-28" value={profile} onChange={e => setProfile(e.target.value)} disabled={huntRunning}>
+        
+        <select className="burp-input text-xs w-24" value={profile} onChange={e => setProfile(e.target.value)} disabled={huntRunning}>
           <option value="quick">Quick</option><option value="normal">Normal</option>
           <option value="deep">Deep</option><option value="api">API</option>
         </select>
-        <select className="burp-input text-xs w-36" value={orchModel} onChange={e => setOrchModel(e.target.value)} disabled={huntRunning}>
-          <option value="qwen3.5:35b">Qwen3.5 35B (Orch)</option>
-          <option value="qwen3.5:14b">Qwen3.5 14B</option>
-          <option value="deepseek-r1:14b">DeepSeek R1</option>
-          <option value="claude-3-opus-latest">Claude 3 Opus</option>
-        </select>
-        <select className="burp-input text-xs w-36" value={critModel} onChange={e => setCritModel(e.target.value)} disabled={huntRunning}>
-          <option value="mistral-small3.2:latest">Mistral Small (Crit)</option>
-          <option value="qwen3:14b">Qwen3 14B</option>
-          <option value="llama3-70b-instruct">Llama 3 70B</option>
-          <option value="gpt-4o">GPT-4o</option>
-        </select>
-        <label className="flex items-center gap-1 text-xs text-burp-text-muted">
-          <input type="checkbox" checked={critique} onChange={e => setCritique(e.target.checked)} disabled={huntRunning} className="accent-burp-accent" />
-          Critique
-        </label>
+
+        <div className="flex items-center gap-1 border border-burp-border rounded bg-burp-bg p-0.5">
+          <span className="text-[9px] text-burp-text-muted px-1 uppercase font-bold">Orch</span>
+          <ProviderDropdown value={orchProvider} onChange={setOrchProvider} config={config} />
+          <ModelDropdown value={orchModel} models={orchModels} onChange={setOrchModel} />
+          <button onClick={() => listModels(orchProvider)} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Orch Models"><RefreshCw size={10} /></button>
+        </div>
+
+        <div className="flex items-center gap-1 border border-burp-border rounded bg-burp-bg p-0.5">
+          <span className="text-[9px] text-burp-text-muted px-1 uppercase font-bold">Crit</span>
+          <ProviderDropdown value={critProvider} onChange={setCritProvider} config={config} />
+          <ModelDropdown value={critModel} models={critModels} onChange={setCritModel} />
+          <button onClick={() => listModels(critProvider)} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Crit Models"><RefreshCw size={10} /></button>
+        </div>
+
+        <div className="flex items-center gap-2 border border-burp-border rounded bg-burp-bg px-2 py-1">
+          <label className="flex items-center gap-1 text-[11px] text-burp-text cursor-pointer">
+            <input type="checkbox" checked={critique} onChange={e => setCritique(e.target.checked)} disabled={huntRunning} className="accent-burp-accent" />
+            Critique
+          </label>
+          <div className="w-[1px] h-3 bg-burp-border" />
+          <label className="flex items-center gap-1 text-[11px] text-burp-text cursor-pointer">
+            <input type="checkbox" checked={discovery} onChange={e => setDiscovery(e.target.checked)} disabled={huntRunning} className="accent-burp-accent" />
+            Discovery
+          </label>
+        </div>
+
         {huntRunning ? (
           <button onClick={stopHunt} className="burp-btn flex items-center gap-1 text-xs text-red-400"><Square size={12} /> Stop</button>
         ) : (
-          <button onClick={doStart} className="burp-btn flex items-center gap-1 text-xs bg-green-700 text-white font-semibold px-3" disabled={!selectedTargetId}>
+          <button onClick={doStart} className="burp-btn flex items-center gap-1 text-xs bg-green-700 text-white font-semibold px-4 py-1" disabled={!selectedTargetId}>
             <Play size={12} /> Hunt
           </button>
         )}
-        {huntSteps.length > 0 && !huntRunning && <button onClick={clearHunt} className="burp-btn text-xs"><Trash2 size={10} /> Clear</button>}
+        {huntSteps.length > 0 && !huntRunning && <button onClick={clearHunt} className="burp-btn text-xs py-1"><Trash2 size={10} /> Clear</button>}
         <span className="text-[10px] text-burp-text-muted ml-auto">{huntSteps.length} step(s)</span>
       </div>
 

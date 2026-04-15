@@ -24,8 +24,8 @@ import { useScannerStore } from '../../store/scannerStore'
 import { useProxyStore } from '../../store/proxyStore'
 import { useTrackerStore } from '../../store/trackerStore'
 import { InvestigationPanel } from './InvestigationPanel'
+import { ProviderDropdown, ModelDropdown, PROVIDERS } from '../Common/AiDropdowns'
 
-const PROVIDERS = ['ollama', 'anthropic', 'openai', 'google', 'custom'] as const
 
 function buildScannerContext(): string {
   const findings = useScannerStore.getState().findings
@@ -398,62 +398,6 @@ function StreamingBubble({ content }: { content: string }) {
   )
 }
 
-function ProviderDropdown({
-  value,
-  onChange,
-  config,
-}: {
-  value: string
-  onChange: (v: string) => void
-  config: AiConfig | null
-}) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
-
-  const configKeys = config?.providers ? Object.keys(config.providers) : []
-  const providers = configKeys.length > 0
-    ? [...new Set([...configKeys, ...PROVIDERS])]
-    : [...PROVIDERS]
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="burp-input flex items-center gap-1 text-xs px-2 py-1 min-w-[90px]"
-      >
-        <span className="truncate">{value}</span>
-        <ChevronDown size={12} />
-      </button>
-      {open && (
-        <div className="absolute top-full left-0 mt-1 z-50 bg-burp-panel border border-burp-border rounded shadow-lg min-w-[120px]">
-          {providers.map((p) => (
-            <button
-              key={p}
-              onClick={() => {
-                onChange(p)
-                setOpen(false)
-              }}
-              className={clsx(
-                'block w-full text-left px-3 py-1.5 text-xs hover:bg-burp-selected transition-colors',
-                p === value ? 'text-burp-accent' : 'text-burp-text'
-              )}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
 
 function ModelDropdown({
   value,
