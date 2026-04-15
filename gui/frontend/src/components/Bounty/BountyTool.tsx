@@ -194,7 +194,7 @@ function GuideSection({ num, title, color, children }: { num: string; title: str
 function StrategyPanel({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex-1 overflow-y-auto p-4 text-xs">
-      <div className="max-w-2xl mx-auto space-y-4">
+      <div className="max-w-5xl mx-auto space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-bold text-green-400">
             <DollarSign size={16} />
