@@ -894,7 +894,11 @@ function ValidationPanel() {
           <div className="p-2 border border-burp-border rounded bg-burp-bg space-y-1">
             <div>
               <label className="text-[10px] text-burp-text-muted">Canary UUID (for LFI/RCE Docker validation)</label>
-              <input className="burp-input text-xs w-full font-mono" placeholder="e.g., 550e8400-e29b-41d4-a716-446655440000" value={canaryUUID} onChange={e => setCanaryUUID(e.target.value)} />
+              <div className="flex gap-1">
+                <input className="burp-input text-xs flex-1 font-mono" placeholder="e.g., 550e8400-e29b-41d4-a716-446655440000" value={canaryUUID} onChange={e => setCanaryUUID(e.target.value)} />
+                <button onClick={() => setCanaryUUID(crypto.randomUUID())} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Generate</button>
+                {canaryUUID && <button onClick={() => navigator.clipboard.writeText(canaryUUID).then(() => toast('Copied', 'success'))} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Copy</button>}
+              </div>
             </div>
             <p className="text-[10px] text-burp-text-muted">
               Plant a canary file in a Docker target, then set its UUID here. The LFI/RCE validators will check for this exact value.
