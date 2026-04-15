@@ -2668,7 +2668,7 @@ func (a *App) DeleteBountyTarget(id string) error {
 
 // StartBountyHunt starts an autonomous bounty hunt against a target.
 // Hunt progress is streamed via "bounty:step" events. Completion via "bounty:done".
-func (a *App) StartBountyHunt(targetID string, critique bool, scanProfile string, orchestratorModel string, critiqueModel string) error {
+func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, scanProfile string, orchestratorModel string, critiqueModel string) error {
 	store := a.ensureBountyTargets()
 	if store == nil {
 		return fmt.Errorf("target store not available")
