@@ -3,7 +3,6 @@ package validator
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -53,7 +52,7 @@ func (v *IDORCanaryValidator) Validate(ctx context.Context, f scanner.Finding) (
 	param := f.Parameter
 	if param == "" {
 		// Try to find IDs in URL path segments
-		return v.validatePathIDs(ctx, client, f.URL, baselineBody)
+		return v.validatePathIDs(ctx, client, f, f.URL, baselineBody)
 	}
 
 	// Find the parameter value in the URL
@@ -120,7 +119,7 @@ func (v *IDORCanaryValidator) Validate(ctx context.Context, f scanner.Finding) (
 	}, nil
 }
 
-func (v *IDORCanaryValidator) validatePathIDs(ctx context.Context, client *http.Client, targetURL, baselineBody string) (*ValidationResult, error) {
+func (v *IDORCanaryValidator) validatePathIDs(ctx context.Context, client *http.Client, f scanner.Finding, targetURL, baselineBody string) (*ValidationResult, error) {
 	// Find numeric segments in the path
 	parts := strings.Split(targetURL, "/")
 	for i, part := range parts {

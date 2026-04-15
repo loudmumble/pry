@@ -3,7 +3,6 @@ package validator
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -113,7 +112,7 @@ func (v *LFICanaryValidator) validateKnownContent(ctx context.Context, f scanner
 					"file":      km.File,
 					"os":        km.OS,
 					"method":    "known_content",
-					"body_size": fmt.Sprintf("%d", len(body)),
+					"body_size": fmt.Sprintf("%d", len(bodyStr)),
 				},
 			}, nil
 		}

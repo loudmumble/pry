@@ -2851,14 +2851,14 @@ type BountyHuntConfig struct {
 	CritiqueProvider     string `json:"crit_provider"`
 	CritiqueModel        string `json:"crit_model"`
 	Profile              string `json:"profile"`
-	CritiqueEnabled      bool   `json:"critique_enabled"`
-	DiscoveryEnabled     bool   `json:"discovery_enabled"`
+	Critique             bool   `json:"critique"`
+	Discovery            bool   `json:"discovery"`
 	AutoExport           bool   `json:"auto_export"`
 	ExportPath           string `json:"export_path"`
 }
 
-// GetBountyConfig loads the hunt configuration from ~/.pry/bounty_hunt_config.json.
-func (a *App) GetBountyConfig() BountyHuntConfig {
+// GetBountyHuntConfig loads the hunt configuration from ~/.pry/bounty_hunt_config.json.
+func (a *App) GetBountyHuntConfig() BountyHuntConfig {
 	home, _ := os.UserHomeDir()
 	path := filepath.Join(home, ".pry", "bounty_hunt_config.json")
 
@@ -2869,8 +2869,8 @@ func (a *App) GetBountyConfig() BountyHuntConfig {
 		CritiqueProvider:     "ollama",
 		CritiqueModel:        "mistral-small3.2:latest",
 		Profile:              "deep",
-		CritiqueEnabled:      true,
-		DiscoveryEnabled:     false,
+		Critique:             true,
+		Discovery:            false,
 		ExportPath:           "findings.json",
 	}
 
@@ -2881,8 +2881,8 @@ func (a *App) GetBountyConfig() BountyHuntConfig {
 	return cfg
 }
 
-// SetBountyConfig saves the hunt configuration to ~/.pry/bounty_hunt_config.json.
-func (a *App) SetBountyConfig(cfg BountyHuntConfig) error {
+// SetBountyHuntConfig saves the hunt configuration to ~/.pry/bounty_hunt_config.json.
+func (a *App) SetBountyHuntConfig(cfg BountyHuntConfig) error {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".pry")
 	os.MkdirAll(dir, 0755)

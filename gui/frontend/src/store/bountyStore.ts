@@ -75,8 +75,8 @@ interface BountyGoApp {
   ExportBountyFindings?: (path: string) => Promise<void>
   ValidateFinding?: (findingJSON: string) => Promise<BountyValidationResult[]>
   GetBountyPlatforms?: () => Promise<BountyPlatform[]>
-  GetBountyConfig?: () => Promise<BountyHuntConfig>
-  SetBountyConfig?: (cfg: BountyHuntConfig) => Promise<void>
+  GetBountyHuntConfig?: () => Promise<BountyHuntConfig>
+  SetBountyHuntConfig?: (cfg: BountyHuntConfig) => Promise<void>
   SavePlatformAPIKey?: (platform: string, apiKey: string, username: string) => Promise<void>
   SetDefaultPlatform?: (platform: string) => Promise<void>
 }
@@ -290,9 +290,9 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
 
   loadHuntConfig: async () => {
     const app = getApp()
-    if (!app.GetBountyConfig) return
+    if (!app.GetBountyHuntConfig) return
     try {
-      const cfg = await app.GetBountyConfig()
+      const cfg = await app.GetBountyHuntConfig()
       if (cfg) set({ huntConfig: cfg })
     } catch { /* ignore */ }
   },
@@ -301,9 +301,9 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     const newCfg = { ...get().huntConfig, ...updates }
     set({ huntConfig: newCfg })
     const app = getApp()
-    if (app.SetBountyConfig) {
+    if (app.SetBountyHuntConfig) {
       try {
-        await app.SetBountyConfig(newCfg)
+        await app.SetBountyHuntConfig(newCfg)
       } catch { /* ignore */ }
     }
   },

@@ -3,7 +3,6 @@ package validator
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
