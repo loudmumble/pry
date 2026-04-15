@@ -1363,7 +1363,7 @@ func (a *App) SendRepeat(req RepeatRequest) string {
 			"response": RepeatResponse{
 				Status:     resp.Status,
 				Headers:    resp.Headers,
-				Body:       resp.Body,
+				Body:       strings.ToValidUTF8(resp.Body, ""),
 				DurationMs: resp.DurationMs,
 				Size:       resp.Size,
 			},
@@ -2729,19 +2729,20 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	// Tool deps for AI agents
 	td := ai.ToolDeps{
 		SendRequest: func(method, url string, headers map[string]string, body string) (int, map[string][]string, string, int64, error) {
-			resp, err := a.SendRequest(RepeatRequest{
+			resp, err := proxy.Repeat(proxy.RepeatRequest{
 				Method:  method,
 				URL:     url,
 				Headers: headers,
 				Body:    body,
+				Timeout: 10,
 			})
 			if err != nil {
 				return 0, nil, "", 0, err
 			}
-			return resp.Status, resp.Headers, resp.Body, resp.DurationMs, nil
+			return resp.Status, resp.Headers, strings.ToValidUTF8(resp.Body, ""), resp.DurationMs, nil
 		},
 		ScanURL: func(url string) (string, error) {
-			findings, err := a.scannerInst().ScanWithProfile(url, "normal")
+			findings, err := a.ScanWithProfile(url, "normal")
 			if err != nil {
 				return "", err
 			}
