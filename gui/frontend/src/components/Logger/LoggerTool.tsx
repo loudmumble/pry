@@ -15,7 +15,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
+  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, extensionsSubmenu,
 } from '../../utils/contextMenuItems'
 import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 
@@ -242,6 +242,8 @@ export function LoggerTool() {
       ...sendToSection(rawReq, url, method),
       sep(),
       ...scanSection(url),
+      sep(),
+      extensionsSubmenu(url, rawReq),
     ]
   }
 
