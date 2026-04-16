@@ -1600,6 +1600,8 @@ func (s *Scanner) checkCORS(target string, client *http.Client) []Finding {
 		return nil
 	}
 	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	rawResponse := formatResponse(resp, string(body))
 
 	acao := resp.Header.Get("Access-Control-Allow-Origin")
 	if acao == "https://evil.com" || acao == "*" {
@@ -1614,6 +1616,7 @@ func (s *Scanner) checkCORS(target string, client *http.Client) []Finding {
 			URL:         target,
 			Payload:     "Origin: https://evil.com",
 			Evidence:    fmt.Sprintf("ACAO: %s, ACAC: %s", acao, acac),
+			RawResponse: rawResponse,
 			Description: "CORS misconfiguration: arbitrary origin accepted, potentially with credentials",
 		}}
 	}
@@ -1663,6 +1666,7 @@ func (s *Scanner) checkInfoDisclosure(target string, client *http.Client) []Find
 				Severity:    severity,
 				URL:         testURL,
 				Evidence:    sp.desc,
+				RawResponse: formatResponse(resp, body),
 				Description: fmt.Sprintf("Sensitive file accessible: %s", sp.path),
 			})
 		}
@@ -1708,6 +1712,29 @@ func truncate(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen] + "..."
+}
+
+// formatResponse builds a raw HTTP response string from response object and body.
+func formatResponse(resp *http.Response, body string) string {
+	if resp == nil {
+		return ""
+	}
+
+	var buf strings.Builder
+	buf.WriteString(resp.Proto + " " + resp.Status + "\r\n")
+	for hk, hvals := range resp.Header {
+		for _, hv := range hvals {
+			buf.WriteString(hk + ": " + hv + "\r\n")
+		}
+	}
+	buf.WriteString("\r\n")
+	if len(body) > 10000 {
+		buf.WriteString(body[:10000])
+		buf.WriteString("\n... (truncated)")
+	} else {
+		buf.WriteString(body)
+	}
+	return buf.String()
 }
 
 // injectBodyParam produces an application/x-www-form-urlencoded body with the target param set to payload.
@@ -2371,11 +2398,12 @@ func (s *Scanner) checkRateLimit(target string, client *http.Client) []Finding {
 // --- Security Headers (Passive) ---
 
 func (s *Scanner) checkSecurityHeaders(target string, client *http.Client) []Finding {
-	_, resp, err := doGet(client, target)
+	body, resp, err := doGet(client, target)
 	if err != nil || resp == nil {
 		return nil
 	}
 
+	rawResponse := formatResponse(resp, body)
 	var findings []Finding
 
 	headerChecks := []struct {
@@ -2398,6 +2426,7 @@ func (s *Scanner) checkSecurityHeaders(target string, client *http.Client) []Fin
 				Severity:    hc.severity,
 				URL:         target,
 				Evidence:    "Header missing: " + hc.header,
+				RawResponse: rawResponse,
 				Description: hc.desc,
 			})
 		}
@@ -2411,6 +2440,7 @@ func (s *Scanner) checkSecurityHeaders(target string, client *http.Client) []Fin
 					Severity:    SeverityInfo,
 					URL:         target,
 					Evidence:    "Server: " + server,
+					RawResponse: rawResponse,
 					Description: "Server header leaks version information enabling targeted attacks",
 				})
 				break
@@ -2424,6 +2454,7 @@ func (s *Scanner) checkSecurityHeaders(target string, client *http.Client) []Fin
 			Severity:    SeverityInfo,
 			URL:         target,
 			Evidence:    "X-Powered-By: " + xpb,
+			RawResponse: rawResponse,
 			Description: "X-Powered-By header present: technology stack information disclosed",
 		})
 	}

@@ -399,7 +399,7 @@ func (s *Scanner) checkSSTITwig(target string, client *http.Client) []Finding {
 	payload := "{{1291*1291}}"
 	expected := "1666681"
 	testURL := injectParam(target, "q", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, expected) {
 		cves := LookupCVEs("ssti-twig", s.CVEDBPath)
 		return []Finding{{
@@ -411,6 +411,7 @@ func (s *Scanner) checkSSTITwig(target string, client *http.Client) []Finding {
 			Parameter:  "q",
 			Payload:    payload,
 			Evidence:   fmt.Sprintf("Twig expression evaluated: %q → %q", payload, expected),
+			RawResponse: formatResponse(resp, body),
 			Description: "Server-Side Template Injection (Twig/PHP): template expressions are evaluated server-side. " +
 				"Twig SSTI can escalate to RCE via filter chaining or _self.env.registerUndefinedFilterCallback.",
 			Remediation: "Never pass user input directly into template rendering calls. " +
@@ -433,7 +434,7 @@ func (s *Scanner) checkSSTIVelocity(target string, client *http.Client) []Findin
 	payload := "#set($x=1291*1291)${x}"
 	expected := "1666681"
 	testURL := injectParam(target, "q", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, expected) {
 		cves := LookupCVEs("ssti-velocity", s.CVEDBPath)
 		return []Finding{{
@@ -445,6 +446,7 @@ func (s *Scanner) checkSSTIVelocity(target string, client *http.Client) []Findin
 			Parameter:  "q",
 			Payload:    payload,
 			Evidence:   fmt.Sprintf("Velocity expression evaluated: %q → %q", payload, expected),
+			RawResponse: formatResponse(resp, body),
 			Description: "SSTI in Apache Velocity: template expressions are evaluated. " +
 				"Velocity SSTI escalates to RCE via Runtime.getRuntime().exec() or class loader gadgets.",
 			Remediation: "Disable Velocity uberspect features that expose Runtime. " +
@@ -466,7 +468,7 @@ func (s *Scanner) checkSSTIVelocity(target string, client *http.Client) []Findin
 func (s *Scanner) checkSSTIHandlebars(target string, client *http.Client) []Finding {
 	payload := "{{#with 'constructor'}}{{#with split as |a|}}{{a.pop}}{{/with}}{{/with}}"
 	testURL := injectParam(target, "q", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && (strings.Contains(body, "function") || strings.Contains(body, "native code")) {
 		cves := LookupCVEs("ssti-handlebars", s.CVEDBPath)
 		return []Finding{{
@@ -478,6 +480,7 @@ func (s *Scanner) checkSSTIHandlebars(target string, client *http.Client) []Find
 			Parameter:  "q",
 			Payload:    payload,
 			Evidence:   truncate(body, 200),
+			RawResponse: formatResponse(resp, body),
 			Description: "SSTI in Handlebars.js: template helpers bypass sandbox and expose JavaScript runtime objects. " +
 				"Escalates to RCE via process.mainModule.require('os').execSync().",
 			Remediation: "Update Handlebars to latest version (CVE-2019-19919 patched in 4.5.3+). " +
@@ -1113,6 +1116,8 @@ func (s *Scanner) checkCORSNullOrigin(target string, client *http.Client) []Find
 		return nil
 	}
 	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	rawResponse := formatResponse(resp, string(body))
 	acao := resp.Header.Get("Access-Control-Allow-Origin")
 	acac := resp.Header.Get("Access-Control-Allow-Credentials")
 	if acao == "null" && strings.ToLower(acac) == "true" {
@@ -1124,6 +1129,7 @@ func (s *Scanner) checkCORSNullOrigin(target string, client *http.Client) []Find
 			Confidence: ConfidenceHigh,
 			URL:        target,
 			Evidence:   "ACAO: null + ACAC: true — null origin allowed with credentials",
+			RawResponse: rawResponse,
 			Description: "CORS null origin with credentials: the server allows cross-origin requests from the 'null' origin " +
 				"(sent by sandboxed iframes, local file:// pages, and data: URIs) with credentials. " +
 				"An attacker can exfiltrate sensitive data via a sandboxed iframe on a malicious page.",
@@ -1150,6 +1156,8 @@ func (s *Scanner) checkCookieFlags(target string, client *http.Client) []Finding
 		return nil
 	}
 	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	rawResponse := formatResponse(resp, string(body))
 	var findings []Finding
 	for _, setCookie := range resp.Header["Set-Cookie"] {
 		lower := strings.ToLower(setCookie)
@@ -1162,6 +1170,7 @@ func (s *Scanner) checkCookieFlags(target string, client *http.Client) []Finding
 				Confidence: ConfidenceHigh,
 				URL:        target,
 				Evidence:   fmt.Sprintf("Cookie missing HttpOnly flag: %s", name),
+				RawResponse: rawResponse,
 				Description: "Cookie missing HttpOnly flag: JavaScript can read this cookie via document.cookie, " +
 					"enabling theft via XSS attacks.",
 				Remediation: "Set HttpOnly flag on all session and authentication cookies: Set-Cookie: session=X; HttpOnly; Secure; SameSite=Strict",
@@ -1177,6 +1186,7 @@ func (s *Scanner) checkCookieFlags(target string, client *http.Client) []Finding
 				Confidence: ConfidenceHigh,
 				URL:        target,
 				Evidence:   fmt.Sprintf("Cookie missing Secure flag on HTTPS endpoint: %s", name),
+				RawResponse: rawResponse,
 				Description: "Cookie missing Secure flag: the cookie may be transmitted over HTTP if downgraded, " +
 					"enabling interception on non-TLS connections.",
 				Remediation: "Add Secure flag to all cookies on HTTPS endpoints.",
@@ -1192,6 +1202,7 @@ func (s *Scanner) checkCookieFlags(target string, client *http.Client) []Finding
 				Confidence: ConfidenceHigh,
 				URL:        target,
 				Evidence:   fmt.Sprintf("Cookie missing SameSite attribute: %s", name),
+				RawResponse: rawResponse,
 				Description: "Cookie missing SameSite attribute: CSRF attacks may include this cookie in cross-site requests.",
 				Remediation: "Set SameSite=Strict or SameSite=Lax on all session cookies.",
 				References:  []string{"https://owasp.org/www-community/SameSite"},
@@ -1210,6 +1221,8 @@ func (s *Scanner) checkHSTSMissing(target string, client *http.Client) []Finding
 		return nil
 	}
 	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	rawResponse := formatResponse(resp, string(body))
 	hsts := resp.Header.Get("Strict-Transport-Security")
 	if hsts == "" {
 		return []Finding{{
@@ -1219,6 +1232,7 @@ func (s *Scanner) checkHSTSMissing(target string, client *http.Client) []Finding
 			Confidence: ConfidenceHigh,
 			URL:        target,
 			Evidence:   "Strict-Transport-Security header absent on HTTPS response",
+			RawResponse: rawResponse,
 			Description: "HSTS not configured: browsers may downgrade HTTPS to HTTP on subsequent requests, " +
 				"enabling SSL stripping attacks (sslstrip) that intercept credentials in plaintext.",
 			Remediation: "Add: Strict-Transport-Security: max-age=31536000; includeSubDomains; preload",
