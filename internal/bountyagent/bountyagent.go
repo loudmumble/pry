@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -151,17 +153,18 @@ func (c *Config) RoleModel(role string) string {
 type HuntStatus string
 
 const (
-	StatusIdle       HuntStatus = "idle"
-	StatusRecon      HuntStatus = "recon"
-	StatusHypothesis HuntStatus = "hypothesis"
-	StatusExplore    HuntStatus = "explore"
-	StatusScan       HuntStatus = "scan"
-	StatusValidate   HuntStatus = "validate"
-	StatusCritique   HuntStatus = "critique"
-	StatusReport     HuntStatus = "report"
-	StatusDone       HuntStatus = "done"
-	StatusError      HuntStatus = "error"
-	StatusStopped    HuntStatus = "stopped"
+	StatusIdle             HuntStatus = "idle"
+	StatusRecon            HuntStatus = "recon"
+	StatusHypothesis       HuntStatus = "hypothesis"
+	StatusExplore          HuntStatus = "explore"
+	StatusScan             HuntStatus = "scan"
+	StatusAuthDifferential HuntStatus = "auth_differential"
+	StatusValidate         HuntStatus = "validate"
+	StatusCritique         HuntStatus = "critique"
+	StatusReport           HuntStatus = "report"
+	StatusDone             HuntStatus = "done"
+	StatusError            HuntStatus = "error"
+	StatusStopped          HuntStatus = "stopped"
 )
 
 // HuntResult contains the full results of an autonomous bounty hunt.
@@ -191,6 +194,7 @@ type CritiquedFinding struct {
 	Finding    scanner.Finding            `json:"finding"`
 	Validation validator.ValidationResult `json:"validation"`
 	Critique   CritiqueResult             `json:"critique"`
+	POC        *ai.POCReport              `json:"poc,omitempty"`
 }
 
 // HuntStep logs a phase of the hunt for UI streaming.
@@ -531,6 +535,25 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	}
 
 	// ═══════════════════════════════════════════════════════════
+	// PHASE 4.5: AUTH DIFFERENTIAL — Cross-user access testing
+	// ═══════════════════════════════════════════════════════════
+	if len(target.Auth) >= 2 {
+		emit(StatusAuthDifferential, fmt.Sprintf("Running auth differential scan with %d auth profiles...", len(target.Auth)))
+
+		highPrivProfile := target.Auth[0]
+		lowPrivProfile := target.Auth[1]
+
+		diffFindings := a.runAuthDifferential(ctx, allURLs[:scanLimit], highPrivProfile, lowPrivProfile, emit)
+		if len(diffFindings) > 0 {
+			allFindings = append(allFindings, diffFindings...)
+			result.RawFindings = allFindings
+			emit(StatusAuthDifferential, fmt.Sprintf("Auth differential: %d potential BOLA/BFLA findings", len(diffFindings)))
+		} else {
+			emit(StatusAuthDifferential, "Auth differential: no cross-user access issues detected")
+		}
+	}
+
+	// ═══════════════════════════════════════════════════════════
 	// PHASE 5: VALIDATE — Deterministic proof for every finding
 	// ═══════════════════════════════════════════════════════════
 	// Only validate findings that haven't been validated yet
@@ -632,6 +655,31 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 
 	emit(StatusCritique, fmt.Sprintf("Critique complete: %d/%d findings survived",
 		len(confirmedFindings), len(result.ValidatedFindings)))
+
+	// ═══════════════════════════════════════════════════════════
+	// PHASE 6.5: PoC GENERATION — Generate proof-of-concept reports
+	// ═══════════════════════════════════════════════════════════
+	if a.aiRegistry != nil {
+		pocProvider := a.aiRegistry.Get(a.config.RoleProvider("security"))
+		if pocProvider != nil {
+			emit(StatusReport, fmt.Sprintf("Generating PoC reports for %d findings...", len(confirmedFindings)))
+
+			for i := range confirmedFindings {
+				pocCtx := ai.POCContext{
+					Finding:    confirmedFindings[i].Finding,
+					Validation: confirmedFindings[i].Validation.Evidence,
+					Evidence:   confirmedFindings[i].Critique.Evidence,
+				}
+
+				pocReport, pocErr := ai.GeneratePOC(ctx, pocProvider, pocCtx)
+				if pocErr == nil && pocReport != nil {
+					pocReport.CritiqueVerified = confirmedFindings[i].Critique.Reproduced
+					confirmedFindings[i].POC = pocReport
+					emit(StatusReport, fmt.Sprintf("PoC generated: %s", confirmedFindings[i].Finding.CheckName))
+				}
+			}
+		}
+	}
 
 	// ═══════════════════════════════════════════════════════════
 	// PHASE 7: REPORT — Generate platform-formatted reports
@@ -780,4 +828,128 @@ func min(a, b int) int {
 func findingToJSON(f scanner.Finding) string {
 	data, _ := json.MarshalIndent(f, "", "  ")
 	return string(data)
+}
+
+func (a *BountyAgent) runAuthDifferential(ctx context.Context, urls []string, highPriv, lowPriv targets.AuthProfile, emit func(HuntStatus, string)) []scanner.Finding {
+	var findings []scanner.Finding
+
+	highPrivHeaders := highPriv.Headers
+	lowPrivHeaders := lowPriv.Headers
+
+	if len(highPrivHeaders) == 0 || len(lowPrivHeaders) == 0 {
+		return findings
+	}
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	limit := 20
+	if len(urls) < limit {
+		limit = len(urls)
+	}
+
+	for _, targetURL := range urls[:limit] {
+		select {
+		case <-ctx.Done():
+			return findings
+		default:
+		}
+
+		highBody, highStatus, highErr := a.fetchWithHeaders(ctx, client, targetURL, highPrivHeaders)
+		if highErr != nil {
+			continue
+		}
+
+		lowBody, lowStatus, lowErr := a.fetchWithHeaders(ctx, client, targetURL, lowPrivHeaders)
+		if lowErr != nil {
+			continue
+		}
+
+		if a.detectAuthzBypass(targetURL, highBody, highStatus, lowBody, lowStatus) {
+			findings = append(findings, scanner.Finding{
+				CheckName:  "authz-cross-user-access",
+				Severity:   scanner.SeverityHigh,
+				CVSS:       7.5,
+				Confidence: scanner.ConfidenceHigh,
+				URL:        targetURL,
+				Evidence: fmt.Sprintf(
+					"Low-priv user (%s) received same response as high-priv user (%s). Status: high=%d, low=%d",
+					lowPriv.Name, highPriv.Name, highStatus, lowStatus),
+				Description: "Broken Access Control (BOLA/BFLA): low-privilege user can access resources intended for high-privilege user. " +
+					"This indicates improper authorization checks on the endpoint.",
+				Remediation: "Implement proper authorization checks. Verify user permissions before returning sensitive data. " +
+					"Use resource-level access control, not just endpoint-level.",
+				PoC: fmt.Sprintf("curl -H '%s: %s' '%s'", firstKey(lowPrivHeaders), firstValue(lowPrivHeaders), targetURL),
+			})
+		}
+	}
+
+	return findings
+}
+
+func (a *BountyAgent) fetchWithHeaders(ctx context.Context, client *http.Client, url string, headers map[string]string) (string, int, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return "", 0, err
+	}
+
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return string(body), resp.StatusCode, nil
+}
+
+func (a *BountyAgent) detectAuthzBypass(url, highBody string, highStatus int, lowBody string, lowStatus int) bool {
+	if highStatus < 200 || highStatus >= 400 {
+		return false
+	}
+
+	if lowStatus < 200 || lowStatus >= 400 {
+		return false
+	}
+
+	highLen := len(highBody)
+	lowLen := len(lowBody)
+	lenDiff := abs(highLen - lowLen)
+	threshold := maxInt(50, highLen/20)
+
+	if highLen > 100 && lenDiff < threshold {
+		return true
+	}
+
+	return false
+}
+
+func firstKey(m map[string]string) string {
+	for k := range m {
+		return k
+	}
+	return ""
+}
+
+func firstValue(m map[string]string) string {
+	for _, v := range m {
+		return v
+	}
+	return ""
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

@@ -62,6 +62,10 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 			p.Method = "GET"
 		}
 
+		if deps.SendRequest == nil {
+			return "", fmt.Errorf("send_request not available in CLI mode")
+		}
+
 		status, headers, body, durationMs, err := deps.SendRequest(p.Method, p.URL, p.Headers, p.Body)
 		if err != nil {
 			return "", err
@@ -105,6 +109,10 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 		}
 		if p.InjectIn == "" {
 			p.InjectIn = "query"
+		}
+
+		if deps.SendRequest == nil {
+			return "", fmt.Errorf("try_payloads not available in CLI mode")
 		}
 
 		// Limit payloads to prevent abuse
@@ -181,6 +189,10 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 		}
 		if p.URL == "" {
 			return "", fmt.Errorf("url is required")
+		}
+
+		if deps.SendRequest == nil {
+			return "", fmt.Errorf("analyze_headers not available in CLI mode")
 		}
 
 		status, headers, _, durationMs, err := deps.SendRequest("GET", p.URL, nil, "")
@@ -280,6 +292,9 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 		if p.URL == "" {
 			return "", fmt.Errorf("url is required")
 		}
+		if deps.ScanURL == nil {
+			return "", fmt.Errorf("scan_endpoint not available in CLI mode")
+		}
 		return deps.ScanURL(p.URL)
 	}
 
@@ -293,6 +308,9 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 		}
 		if p.Host == "" {
 			return "", fmt.Errorf("host is required")
+		}
+		if deps.SearchHistory == nil {
+			return "", fmt.Errorf("search_history not available in CLI mode")
 		}
 		return deps.SearchHistory(p.Host, p.PathContains)
 	}

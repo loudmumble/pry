@@ -19,16 +19,18 @@ import (
 type ValidatorType string
 
 const (
-	ValidatorSQLi         ValidatorType = "sqli_timing"
-	ValidatorXSS          ValidatorType = "xss_headless"
-	ValidatorSSRF         ValidatorType = "ssrf_callback"
-	ValidatorLFI          ValidatorType = "lfi_canary"
-	ValidatorAuthzBypass  ValidatorType = "authz_canary"
-	ValidatorPrivEsc      ValidatorType = "privesc_canary"
-	ValidatorOpenRedirect ValidatorType = "open_redirect"
-	ValidatorCachePoison  ValidatorType = "cache_poison"
-	ValidatorRCE          ValidatorType = "rce_canary"
-	ValidatorIDOR         ValidatorType = "idor_canary"
+	ValidatorSQLi          ValidatorType = "sqli_timing"
+	ValidatorXSS           ValidatorType = "xss_headless"
+	ValidatorSSRF          ValidatorType = "ssrf_callback"
+	ValidatorLFI           ValidatorType = "lfi_canary"
+	ValidatorAuthzBypass   ValidatorType = "authz_canary"
+	ValidatorPrivEsc       ValidatorType = "privesc_canary"
+	ValidatorOpenRedirect  ValidatorType = "open_redirect"
+	ValidatorCachePoison   ValidatorType = "cache_poison"
+	ValidatorRCE           ValidatorType = "rce_canary"
+	ValidatorIDOR          ValidatorType = "idor_canary"
+	ValidatorSSTI          ValidatorType = "ssti_arithmetic"
+	ValidatorRaceCondition ValidatorType = "race_condition"
 )
 
 // ValidationResult holds the outcome of a deterministic validation.
@@ -73,6 +75,14 @@ func NewRegistry(opts ...RegistryOption) *Registry {
 	r.Register(&IDORCanaryValidator{})
 	r.Register(&CachePoisonValidator{})
 	r.Register(&XSSHeadlessValidator{})
+	r.Register(&SSTIValidator{Timeout: cfg.HTTPTimeout})
+	r.Register(&RaceConditionValidator{Timeout: cfg.HTTPTimeout})
+	if len(cfg.HighPrivHeaders) > 0 && len(cfg.LowPrivHeaders) > 0 {
+		r.Register(&AuthzCanaryValidator{
+			HighPrivHeaders: cfg.HighPrivHeaders,
+			LowPrivHeaders:  cfg.LowPrivHeaders,
+		})
+	}
 	if cfg.InteractshClient != nil {
 		r.Register(&SSRFCallbackValidator{Client: cfg.InteractshClient})
 		r.Register(&RCECanaryValidator{Client: cfg.InteractshClient})
@@ -144,6 +154,8 @@ func (r *Registry) ValidateFirst(ctx context.Context, finding scanner.Finding) *
 type registryConfig struct {
 	InteractshClient *interactsh.Client
 	HTTPTimeout      int // seconds, 0 = default
+	HighPrivHeaders  map[string]string
+	LowPrivHeaders   map[string]string
 }
 
 // RegistryOption configures the validator registry.
@@ -157,6 +169,14 @@ func WithInteractsh(client *interactsh.Client) RegistryOption {
 // WithHTTPTimeout sets the HTTP timeout for validators that make requests.
 func WithHTTPTimeout(seconds int) RegistryOption {
 	return func(c *registryConfig) { c.HTTPTimeout = seconds }
+}
+
+// WithAuthProfiles provides auth headers for cross-user validation.
+func WithAuthProfiles(highPriv, lowPriv map[string]string) RegistryOption {
+	return func(c *registryConfig) {
+		c.HighPrivHeaders = highPriv
+		c.LowPrivHeaders = lowPriv
+	}
 }
 
 // ParseRawRequest parses a simplified raw HTTP request string into method, headers, and body.
