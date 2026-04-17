@@ -121,7 +121,7 @@ export function Results() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
   const [detailTab, setDetailTab] = useState<'raw' | 'pretty' | 'headers' | 'render' | 'inspector'>('raw')
-  const [respView, setRespView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render'>('raw')
+  const [respView, setRespView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render'>('pretty')
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
   const [filterMaxStatus, setFilterMaxStatus] = useState('')
@@ -404,14 +404,16 @@ export function Results() {
                             height="100%"
                           />
                         )}
-                        {respView === 'pretty' && (
-                          <MonacoEditor
-                            value={prettify(selectedResult.response || '', extractContentType(selectedResult.response || ''))}
-                            language={detectBodyLanguage(extractContentType(selectedResult.response || ''), selectedResult.response || '')}
-                            readOnly
-                            height="100%"
-                          />
-                        )}
+                        {respView === 'pretty' && (() => {
+                          const raw = selectedResult.response || ''
+                          const lines = raw.split(/\r?\n/)
+                          const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
+                          const statusLine = lines[0] || ''
+                          const headerLines = lines.slice(1, headerEnd > 0 ? headerEnd : lines.length).join('\n')
+                          const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
+                          const ct = extractContentType(raw)
+                          return <MonacoEditor value={`${statusLine}\n${headerLines}\n\n${prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                        })()}
                         {respView === 'headers' && (
                           <MonacoEditor
                             value={(() => {

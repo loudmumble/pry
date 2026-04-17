@@ -220,7 +220,7 @@ export function HttpHistory() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
   const [activeReqTab, setActiveReqTab] = useState<'raw' | 'nonprint' | 'hex' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render' | 'inspector'>('pretty')
   const [wordWrap, setWordWrap] = useState(true)
   const [mimeFilter, setMimeFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
@@ -665,9 +665,12 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                         {activeRespTab === 'pretty' && (() => {
                           const body = decodeBody(selectedEntry.response_body)
                           const ct = selectedEntry.response_headers?.['Content-Type'] || selectedEntry.response_headers?.['content-type'] || ['']
+                          const headerLines = Object.entries(selectedEntry.response_headers || {})
+                            .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
+                            .join('\n')
                           return (
                             <MonacoEditor
-                              value={prettify(body, ct[0] || '')}
+                              value={`HTTP/1.1 ${selectedEntry.response_status}\n${headerLines}\n\n${prettify(body, ct[0] || '')}`}
                               language={detectBodyLanguage(ct[0] || '', body)}
                               readOnly
                               height="100%"

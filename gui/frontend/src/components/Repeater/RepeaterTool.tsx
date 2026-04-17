@@ -146,7 +146,7 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector' | 'pretty' | 'nonprint' | 'hex'>('raw')
+  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector' | 'pretty' | 'nonprint' | 'hex'>('pretty')
   const [requestView, setRequestView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
@@ -612,9 +612,12 @@ export function RepeaterTool() {
                         {responseView === 'pretty' && (() => {
                           const headers = activeTab.response.headers as Record<string, string[]> | undefined
                           const contentType = headers?.['content-type']?.[0] || ''
+                          const headerLines = Object.entries(headers || {})
+                            .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
+                            .join('\n')
                           return (
                             <MonacoEditor
-                              value={prettify(activeTab.response.body, contentType)}
+                              value={`HTTP/1.1 ${activeTab.response.status}\n${headerLines}\n\n${prettify(activeTab.response.body, contentType)}`}
                               language={detectBodyLanguage(contentType, activeTab.response.body)}
                               readOnly
                               height="100%"

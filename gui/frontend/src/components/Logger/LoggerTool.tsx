@@ -216,7 +216,7 @@ export function LoggerTool() {
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry } | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
-  const [loggerView, setLoggerView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('raw')
+  const [loggerView, setLoggerView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('pretty')
 
   useEffect(() => {
     fetchEntries()
@@ -335,13 +335,14 @@ export function LoggerTool() {
                       />
                     )
                   )}
-                  {activePane === 'response' && loggerView === 'pretty' && (() => {
-                    const raw = getEntryRawResponse(selectedEntry)
+                  {loggerView === 'pretty' && (() => {
+                    const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
                     const lines = raw.split(/\r?\n/)
                     const bodyStart = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
+                    const headerLines = lines.slice(0, bodyStart).join('\n')
                     const body = lines.slice(bodyStart).join('\n')
-                    const ct = selectedEntry.resp_headers?.['content-type']?.[0] || ''
-                    return <MonacoEditor value={prettify(body, ct)} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                    const ct = activePane === 'response' ? (selectedEntry.resp_headers?.['content-type']?.[0] || '') : ''
+                    return <MonacoEditor value={`${headerLines}\n\n${prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
                   })()}
                   {(loggerView === 'nonprint') && (() => {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)

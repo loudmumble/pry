@@ -57,8 +57,8 @@ export function Intercept() {
   const [selectedResponseItem, setSelectedResponseItem] = useState<main.ResponseInterceptQueueItem | null>(null)
   const [editedResponse, setEditedResponse] = useState('')
   const [forwardingResponse, setForwardingResponse] = useState(false)
-  const [responsePretty, setResponsePretty] = useState(false)
-  const [reqView, setReqView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
+  const [responseView, setResponseView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('pretty')
+  const [reqView, setReqView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('pretty')
   const [respView, setRespView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
 
   const currentItem = selectedQueueItem ?? interceptQueue[0] ?? null
@@ -459,14 +459,21 @@ export function Intercept() {
                       — {currentItem.entry.method} {currentItem.entry.host}{currentItem.entry.path}
                     </span>
                   )}
+                  <div className="ml-auto flex">
+                    {(['raw', 'pretty', 'nonprint', 'hex'] as const).map((v) => (
+                      <button key={v} onClick={() => setReqView(v)} className={clsx('burp-btn text-xs py-0.5 px-2', reqView === v && 'bg-burp-accent text-white')}>{v}</button>
+                    ))}
+                  </div>
                 </div>
                 <div className="flex-1 min-h-0">
-                  <MonacoEditor
-                    value={editedRequest || (currentItem ? getRawRequest(currentItem) : '')}
-                    onChange={setEditedRequest}
-                    language={detectRawRequestLanguage(editedRequest || (currentItem ? getRawRequest(currentItem) : ''))}
-                    height="100%"
-                  />
+                  {(() => {
+                    const raw = editedRequest || (currentItem ? getRawRequest(currentItem) : '')
+                    if (reqView === 'raw') return <MonacoEditor value={raw} onChange={setEditedRequest} language="http" height="100%" />
+                    if (reqView === 'pretty') return <MonacoEditor value={prettify(raw, '')} language="plaintext" onChange={setEditedRequest} height="100%" />
+                    if (reqView === 'nonprint') return <MonacoEditor value={showNonPrintable(raw)} language="plaintext" readOnly height="100%" />
+                    if (reqView === 'hex') return <MonacoEditor value={toHex(raw)} language="plaintext" readOnly height="100%" />
+                    return null
+                  })()}
                 </div>
               </div>
             </div>
@@ -571,15 +578,20 @@ export function Intercept() {
                       — {currentResponseItem.entry.response_status} {currentResponseItem.entry.host}{currentResponseItem.entry.path}
                     </span>
                   )}
-                  <button
-                    onClick={() => setResponsePretty(!responsePretty)}
-                    className={clsx(
-                      'burp-btn text-xs py-0.5 px-2 ml-auto',
-                      responsePretty && 'bg-burp-accent text-white'
-                    )}
-                  >
-                    Pretty
-                  </button>
+                  <div className="ml-auto flex">
+                    {(['raw', 'pretty', 'nonprint', 'hex'] as const).map((v) => (
+                      <button
+                        key={v}
+                        onClick={() => setResponseView(v)}
+                        className={clsx(
+                          'burp-btn text-xs py-0.5 px-2',
+                          responseView === v && 'bg-burp-accent text-white'
+                        )}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="flex-1 min-h-0">
                   {(() => {
@@ -587,24 +599,24 @@ export function Intercept() {
                     const entry = currentResponseItem?.entry
                     const body = entry ? decodeResponseBody(entry.response_body) : ''
                     const contentType = entry ? extractContentTypeFromMap(entry.response_headers as Record<string, string[]> | undefined) : ''
-                    const displayValue = responsePretty && entry ? prettify(body, contentType) : rawValue
-                    const displayBody = responsePretty && entry ? prettify(body, contentType) : body
-                    const displayLang = responsePretty && entry
-                      ? detectBodyLanguage(contentType, displayBody)
-                      : (entry
-                          ? detectBodyLanguage(
-                              extractContentTypeFromMap(entry.response_headers as Record<string, string[]> | undefined),
-                              decodeResponseBody(entry.response_body)
-                            )
-                          : 'plaintext')
-                    return (
-                      <MonacoEditor
-                        value={displayValue}
-                        onChange={setEditedResponse}
-                        language={displayLang}
-                        height="100%"
-                      />
-                    )
+                    const headerLines = entry ? Object.entries(entry.response_headers || {})
+                      .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
+                      .join('\n') : ''
+                    
+                    if (responseView === 'raw') {
+                      return <MonacoEditor value={rawValue} onChange={setEditedResponse} language="http" height="100%" />
+                    }
+                    if (responseView === 'pretty') {
+                      const prettyBody = prettify(body, contentType)
+                      return <MonacoEditor value={`HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${prettyBody}`} language={detectBodyLanguage(contentType, body)} onChange={setEditedResponse} height="100%" />
+                    }
+                    if (responseView === 'nonprint') {
+                      return <MonacoEditor value={showNonPrintable(body)} language="plaintext" readOnly height="100%" />
+                    }
+                    if (responseView === 'hex') {
+                      return <MonacoEditor value={toHex(body)} language="plaintext" readOnly height="100%" />
+                    }
+                    return null
                   })()}
                 </div>
               </div>
