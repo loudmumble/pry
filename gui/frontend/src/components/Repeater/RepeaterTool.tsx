@@ -10,7 +10,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw } from '../../utils/copyAs'
-import { prettify } from '../../utils/decodeBody'
+import { prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -146,7 +146,8 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector' | 'pretty'>('raw')
+  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector' | 'pretty' | 'nonprint' | 'hex'>('raw')
+  const [requestView, setRequestView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
@@ -495,14 +496,48 @@ export function RepeaterTool() {
               <SplitPane defaultSizes={[50, 50]}>
                 {/* Request */}
                 <div className="h-full flex flex-col" onContextMenu={(e) => handleEditorContextMenu(e, 'request')}>
-                  <div className="section-header">Request</div>
+                  <div className="flex items-center section-header gap-2">
+                    <span>Request</span>
+                    <div className="ml-auto flex items-center gap-1">
+                      {(['raw', 'nonprint', 'hex'] as const).map((view) => (
+                        <button
+                          key={view}
+                          onClick={() => setRequestView(view)}
+                          className={clsx(
+                            'burp-btn text-xs py-0.5 capitalize',
+                            requestView === view && 'bg-burp-accent text-white'
+                          )}
+                        >
+                          {view}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="flex-1 min-h-0">
-                    <MonacoEditor
-                      value={activeTab.rawRequest}
-                      onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
-                      language={detectRawRequestLanguage(activeTab.rawRequest)}
-                      height="100%"
-                    />
+                    {requestView === 'raw' && (
+                      <MonacoEditor
+                        value={activeTab.rawRequest}
+                        onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
+                        language={detectRawRequestLanguage(activeTab.rawRequest)}
+                        height="100%"
+                      />
+                    )}
+                    {requestView === 'nonprint' && (
+                      <MonacoEditor
+                        value={showNonPrintable(activeTab.rawRequest)}
+                        language="plaintext"
+                        readOnly
+                        height="100%"
+                      />
+                    )}
+                    {requestView === 'hex' && (
+                      <MonacoEditor
+                        value={toHex(activeTab.rawRequest)}
+                        language="plaintext"
+                        readOnly
+                        height="100%"
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -518,7 +553,7 @@ export function RepeaterTool() {
                       </>
                     )}
                     <div className="ml-auto flex items-center gap-1">
-                      {(['raw', 'headers', 'render', 'inspector', 'pretty'] as const).map((view) => (
+                      {(['raw', 'pretty', 'nonprint', 'hex', 'headers', 'render', 'inspector'] as const).map((view) => (
                         <button
                           key={view}
                           onClick={() => setResponseView(view)}
@@ -586,6 +621,22 @@ export function RepeaterTool() {
                             />
                           )
                         })()}
+                        {responseView === 'nonprint' && (
+                          <MonacoEditor
+                            value={showNonPrintable(activeTab.response.body)}
+                            language="plaintext"
+                            readOnly
+                            height="100%"
+                          />
+                        )}
+                        {responseView === 'hex' && (
+                          <MonacoEditor
+                            value={toHex(activeTab.response.body)}
+                            language="plaintext"
+                            readOnly
+                            height="100%"
+                          />
+                        )}
                         {responseView === 'inspector' && (
                           <InspectorView
                             method=""

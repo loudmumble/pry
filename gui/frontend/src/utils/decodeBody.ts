@@ -99,3 +99,38 @@ export function prettify(body: string, contentType: string = ''): string {
   if (ct.includes('xml') || ct.includes('html')) return formatXML(body)
   return body
 }
+
+function hexChar(c: string): string {
+  const code = c.charCodeAt(0)
+  if (code === 0) return '\\x00'
+  if (code === 9) return '\\t'
+  if (code === 10) return '\\n'
+  if (code === 13) return '\\r'
+  if (code < 32 || code >= 127) return `\\x${code.toString(16).padStart(2, '0')}`
+  return c
+}
+
+export function showNonPrintable(body: string, showBoth: boolean = true): string {
+  let result = ''
+  for (const c of body) {
+    if (c === '\n') result += '\\n\n'
+    else if (c === '\r' && showBoth) result += '\\r'
+    else result += hexChar(c)
+  }
+  return result
+}
+
+export function toHex(body: string, bytesPerRow: number = 16): string {
+  const lines: string[] = []
+  for (let i = 0; i < body.length; i += bytesPerRow) {
+    const chunk = body.slice(i, i + bytesPerRow)
+    const hexPart = Array.from(chunk).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ')
+    const asciiPart = Array.from(chunk).map(c => {
+      const code = c.charCodeAt(0)
+      return code >= 32 && code < 127 ? c : '.'
+    }).join('')
+    const addr = i.toString(16).padStart(8, '0')
+    lines.push(`${addr}  ${hexPart.padEnd(bytesPerRow * 3, ' ')}  |${asciiPart}|`)
+  }
+  return lines.join('\n')
+}

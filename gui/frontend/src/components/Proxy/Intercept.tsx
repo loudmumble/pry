@@ -15,7 +15,7 @@ import { main } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody, prettify } from '../../utils/decodeBody'
+import { decodeBody, prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
 
@@ -58,6 +58,8 @@ export function Intercept() {
   const [editedResponse, setEditedResponse] = useState('')
   const [forwardingResponse, setForwardingResponse] = useState(false)
   const [responsePretty, setResponsePretty] = useState(false)
+  const [reqView, setReqView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
+  const [respView, setRespView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
 
   const currentItem = selectedQueueItem ?? interceptQueue[0] ?? null
   const currentResponseItem = selectedResponseItem ?? responseInterceptQueue[0] ?? null

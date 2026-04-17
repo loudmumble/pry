@@ -18,7 +18,7 @@ import { InspectorView } from '../Common/InspectorView'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
-import { prettify } from '../../utils/decodeBody'
+import { prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu,
@@ -121,7 +121,7 @@ export function Results() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
   const [detailTab, setDetailTab] = useState<'raw' | 'pretty' | 'headers' | 'render' | 'inspector'>('raw')
-  const [respView, setRespView] = useState<'raw' | 'pretty' | 'headers' | 'render'>('raw')
+  const [respView, setRespView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render'>('raw')
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
   const [filterMaxStatus, setFilterMaxStatus] = useState('')
@@ -390,7 +390,7 @@ export function Results() {
                         Response
                         {selectedResult.status > 0 && <span className="ml-2 font-normal"><StatusBadge status={selectedResult.status} /></span>}
                         <div className="ml-auto flex">
-                          {(['raw', 'pretty', 'headers', 'render'] as const).map((v) => (
+                          {(['raw', 'pretty', 'nonprint', 'hex', 'headers', 'render'] as const).map((v) => (
                             <button key={v} onClick={() => setRespView(v)} className={clsx('px-2 py-0.5 text-xs', respView === v && 'text-burp-accent')}>{v}</button>
                           ))}
                         </div>
@@ -434,6 +434,12 @@ export function Results() {
                           }
                           return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
                         })()}
+                        {respView === 'nonprint' && (
+                          <MonacoEditor value={showNonPrintable(selectedResult.response || '')} language="plaintext" readOnly height="100%" />
+                        )}
+                        {respView === 'hex' && (
+                          <MonacoEditor value={toHex(selectedResult.response || '')} language="plaintext" readOnly height="100%" />
+                        )}
                       </div>
                     </div>
                   </div>

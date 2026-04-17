@@ -25,6 +25,7 @@ import { InspectorView } from '../Common/InspectorView'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
+import { decodeBody, prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
 import { changeMethodInRaw } from '../../utils/copyAs'
 import {
   sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
@@ -32,7 +33,6 @@ import {
   convertSelectionSubmenu, engagementToolsSubmenu,
   scopeSection, highlightSubmenu, commentItem,
 } from '../../utils/contextMenuItems'
-import { decodeBody, prettify } from '../../utils/decodeBody'
 
 function formatBytes(n: number): string {
   if (!n) return '—'
@@ -219,8 +219,8 @@ export function HttpHistory() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
-  const [activeReqTab, setActiveReqTab] = useState<'raw' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'raw' | 'pretty' | 'headers' | 'render' | 'inspector'>('raw')
+  const [activeReqTab, setActiveReqTab] = useState<'raw' | 'nonprint' | 'hex' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render' | 'inspector'>('raw')
   const [wordWrap, setWordWrap] = useState(true)
   const [mimeFilter, setMimeFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
