@@ -190,8 +190,15 @@ export function App() {
         const d = data as { op_id?: string; response?: { status: number; headers: Record<string, string[]>; body: string; duration_ms: number; size: number } } | null
         if (d?.op_id && d?.response) {
           const { tabs, updateTab } = useRepeaterStore.getState()
-          const ts = d.op_id.replace('rep-', '')
-          const matchingTab = tabs.find((t: RepeaterTab) => t.loading && t.id.includes(ts))
+          const opTime = parseInt(d.op_id.replace('rep-', ''), 10)
+          const opTimeSec = Math.floor(opTime / 1000)
+          const matchingTab = tabs.find((t: RepeaterTab) => {
+            if (!t.loading) return false
+            const tabTimeMatch = t.id.match(/^tab-(\d+)-/)
+            if (!tabTimeMatch) return false
+            const tabTime = parseInt(tabTimeMatch[1], 10)
+            return Math.abs(tabTime - opTimeSec) <= 1
+          })
           if (matchingTab) {
             updateTab(matchingTab.id, {
               response: d.response,
@@ -207,9 +214,16 @@ export function App() {
       unsubs.push(EventsOn('repeater:error', (data: unknown) => {
         const d = data as { op_id?: string; error?: string } | null
         if (d?.op_id && d?.error) {
-          const ts = d.op_id.replace('rep-', '')
           const { tabs, updateTab } = useRepeaterStore.getState()
-          const matchingTab = tabs.find((t: RepeaterTab) => t.loading && t.id.includes(ts))
+          const opTime = parseInt(d.op_id.replace('rep-', ''), 10)
+          const opTimeSec = Math.floor(opTime / 1000)
+          const matchingTab = tabs.find((t: RepeaterTab) => {
+            if (!t.loading) return false
+            const tabTimeMatch = t.id.match(/^tab-(\d+)-/)
+            if (!tabTimeMatch) return false
+            const tabTime = parseInt(tabTimeMatch[1], 10)
+            return Math.abs(tabTime - opTimeSec) <= 1
+          })
           if (matchingTab) {
             updateTab(matchingTab.id, { loading: false, error: d.error })
             addToast(`Repeater error: ${d.error}`, 'error')
