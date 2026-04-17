@@ -14,9 +14,9 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
-import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
+import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody } from '../../utils/decodeBody'
+import { decodeBody, prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
 
 function protoVersion(entry: proxy.RequestEntry): string {
   const p = (entry.protocol || '').toLowerCase()
@@ -349,6 +349,8 @@ export function SiteMap() {
 
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
   const [activePane, setActivePane] = useState<'request' | 'response' | 'issues' | 'inspector'>('request')
+  const [reqView, setReqView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('pretty')
+  const [respView, setRespView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render'>('pretty')
   const [view, setView] = useState<'sitemap' | 'scope'>('sitemap')
   const [searchFilter, setSearchFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
@@ -711,23 +713,55 @@ export function SiteMap() {
                     </div>
                     <div className="flex-1 min-h-0">
                       {activePane === 'request' && (
-                        <div className="h-full" onContextMenu={handleDetailPaneContextMenu}>
-                          <MonacoEditor
-                            value={getEntryRawRequest(selectedEntry)}
-                            language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
-                            readOnly
-                            height="100%"
-                          />
+                        <div className="h-full flex flex-col">
+                          <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+                            {(['raw', 'pretty', 'nonprint', 'hex'] as const).map((v) => (
+                              <button key={v} onClick={() => setReqView(v)} className={clsx('px-2 py-1 text-xs', reqView === v && 'text-burp-accent')}>{v}</button>
+                            ))}
+                          </div>
+                          <div className="flex-1 min-h-0" onContextMenu={handleDetailPaneContextMenu}>
+                            {reqView === 'raw' && <MonacoEditor value={getEntryRawRequest(selectedEntry)} language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))} readOnly height="100%" />}
+                            {reqView === 'pretty' && <MonacoEditor value={prettify(decodeBody(selectedEntry.request_body), '')} language="plaintext" readOnly height="100%" />}
+                            {reqView === 'nonprint' && <MonacoEditor value={showNonPrintable(getEntryRawRequest(selectedEntry))} language="plaintext" readOnly height="100%" />}
+                            {reqView === 'hex' && <MonacoEditor value={toHex(getEntryRawRequest(selectedEntry))} language="plaintext" readOnly height="100%" />}
+                          </div>
                         </div>
                       )}
                       {activePane === 'response' && (
-                        <div className="h-full" onContextMenu={handleDetailPaneContextMenu}>
-                          <MonacoEditor
-                            value={getEntryRawResponse(selectedEntry)}
-                            language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
-                            readOnly
-                            height="100%"
-                          />
+                        <div className="h-full flex flex-col">
+                          <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+                            {(['raw', 'pretty', 'nonprint', 'hex', 'headers', 'render'] as const).map((v) => (
+                              <button key={v} onClick={() => setRespView(v)} className={clsx('px-2 py-1 text-xs', respView === v && 'text-burp-accent')}>{v}</button>
+                            ))}
+                          </div>
+                          <div className="flex-1 min-h-0" onContextMenu={handleDetailPaneContextMenu}>
+                            {respView === 'raw' && <MonacoEditor value={getEntryRawResponse(selectedEntry)} language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))} readOnly height="100%" />}
+                            {respView === 'pretty' && (() => {
+                              const raw = getEntryRawResponse(selectedEntry)
+                              const lines = raw.split(/\r?\n/)
+                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
+                              const headerLines = lines.slice(0, headerEnd).join('\n')
+                              const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
+                              const ct = selectedEntry.response_headers?.['content-type']?.[0] || ''
+                              return <MonacoEditor value={`${headerLines}\n\n${prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                            })()}
+                            {respView === 'nonprint' && <MonacoEditor value={showNonPrintable(getEntryRawResponse(selectedEntry))} language="plaintext" readOnly height="100%" />}
+                            {respView === 'hex' && <MonacoEditor value={toHex(getEntryRawResponse(selectedEntry))} language="plaintext" readOnly height="100%" />}
+                            {respView === 'headers' && (() => {
+                              const raw = getEntryRawResponse(selectedEntry)
+                              const lines = raw.split(/\r?\n/)
+                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
+                              return <MonacoEditor value={lines.slice(1, headerEnd > 0 ? headerEnd : lines.length).join('\n')} language="http" readOnly height="100%" />
+                            })()}
+                            {respView === 'render' && (() => {
+                              const body = decodeBody(selectedEntry.response_body)
+                              const trimmed = body.trimStart().toLowerCase()
+                              if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                                return <div className="h-full overflow-auto bg-white"><iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" /></div>
+                              }
+                              return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
+                            })()}
+                          </div>
                         </div>
                       )}
                       {activePane === 'issues' && (
