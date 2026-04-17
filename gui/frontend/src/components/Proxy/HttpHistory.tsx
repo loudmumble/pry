@@ -640,13 +640,13 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                         )}
                         {activeReqTab === 'pretty' && (() => {
                           const raw = getEntryRawRequest(selectedEntry)
-                          const lines = raw.split('\n')
+                          const lines = raw.split(/\r?\n/)
                           const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
                           const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
                           const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
                           let ct = ''
                           for (const h of lines.slice(0, headerEnd > 0 ? headerEnd : lines.length)) {
-                            const m = h.match(/^content-type:\s*(.+)$/i)
+                            const m = h.replace(/\r$/, '').match(/^content-type:\s*(.+)$/i)
                             if (m) { ct = m[1].trim(); break }
                           }
                           return (
