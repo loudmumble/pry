@@ -146,8 +146,11 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector' | 'pretty' | 'nonprint' | 'hex'>('pretty')
-  const [requestView, setRequestView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
+  const [responseViewStyle, setResponseViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render'>('pretty')
+  const [responseShowInspector, setResponseShowInspector] = useState(false)
+  const [responseShowNonprint, setResponseShowNonprint] = useState(false)
+  const [requestViewStyle, setRequestViewStyle] = useState<'pretty' | 'raw' | 'headers'>('pretty')
+  const [requestShowNonprint, setRequestShowNonprint] = useState(false)
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
@@ -499,45 +502,66 @@ export function RepeaterTool() {
                   <div className="flex items-center section-header gap-2">
                     <span>Request</span>
                     <div className="ml-auto flex items-center gap-1">
-                      {(['raw', 'nonprint', 'hex'] as const).map((view) => (
+                      {(['pretty', 'raw', 'headers'] as const).map((view) => (
                         <button
                           key={view}
-                          onClick={() => setRequestView(view)}
+                          onClick={() => setRequestViewStyle(view)}
                           className={clsx(
                             'burp-btn text-xs py-0.5 capitalize',
-                            requestView === view && 'bg-burp-accent text-white'
+                            requestViewStyle === view && 'bg-burp-accent text-white'
                           )}
                         >
                           {view}
                         </button>
                       ))}
+                      <button
+                        onClick={() => setRequestShowNonprint(!requestShowNonprint)}
+                        className={clsx(
+                          'burp-btn text-xs py-0.5',
+                          requestShowNonprint && 'bg-burp-accent text-white'
+                        )}
+                        title="Show non-printable characters"
+                      >
+                        \n
+                      </button>
                     </div>
                   </div>
                   <div className="flex-1 min-h-0">
-                    {requestView === 'raw' && (
+                    {requestViewStyle === 'raw' && (
                       <MonacoEditor
                         value={activeTab.rawRequest}
                         onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
-                        language={detectRawRequestLanguage(activeTab.rawRequest)}
+                        language={detectRawRequestLanguage(requestShowNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest)}
                         height="100%"
                       />
                     )}
-                    {requestView === 'nonprint' && (
-                      <MonacoEditor
-                        value={showNonPrintable(activeTab.rawRequest)}
-                        language="plaintext"
-                        readOnly
-                        height="100%"
-                      />
-                    )}
-                    {requestView === 'hex' && (
-                      <MonacoEditor
-                        value={toHex(activeTab.rawRequest)}
-                        language="plaintext"
-                        readOnly
-                        height="100%"
-                      />
-                    )}
+                    {requestViewStyle === 'headers' && (() => {
+                      const lines = activeTab.rawRequest.split('\n')
+                      const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                      const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
+                      return (
+                        <MonacoEditor
+                          value={requestShowNonprint ? showNonPrintable(body) : body}
+                          language="http"
+                          readOnly
+                          height="100%"
+                        />
+                      )
+                    })()}
+                    {requestViewStyle === 'pretty' && (() => {
+                      const lines = activeTab.rawRequest.split('\n')
+                      const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                      const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
+                      const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
+                      return (
+                        <MonacoEditor
+                          value={`${headers}\n\n${requestShowNonprint ? showNonPrintable(body) : prettify(body, '')}`}
+                          language="plaintext"
+                          readOnly
+                          height="100%"
+                        />
+                      )
+                    })()}
                   </div>
                 </div>
 
@@ -553,18 +577,37 @@ export function RepeaterTool() {
                       </>
                     )}
                     <div className="ml-auto flex items-center gap-1">
-                      {(['raw', 'pretty', 'nonprint', 'hex', 'headers', 'render', 'inspector'] as const).map((view) => (
+                      {(['pretty', 'raw', 'headers', 'render'] as const).map((view) => (
                         <button
                           key={view}
-                          onClick={() => setResponseView(view)}
+                          onClick={() => setResponseViewStyle(view)}
                           className={clsx(
                             'burp-btn text-xs py-0.5 capitalize',
-                            responseView === view && 'bg-burp-accent text-white'
+                            responseViewStyle === view && 'bg-burp-accent text-white'
                           )}
                         >
                           {view}
                         </button>
                       ))}
+                      <button
+                        onClick={() => setResponseShowNonprint(!responseShowNonprint)}
+                        className={clsx(
+                          'burp-btn text-xs py-0.5',
+                          responseShowNonprint && 'bg-burp-accent text-white'
+                        )}
+                        title="Show non-printable characters"
+                      >
+                        \n
+                      </button>
+                      <button
+                        onClick={() => setResponseShowInspector(!responseShowInspector)}
+                        className={clsx(
+                          'burp-btn text-xs py-0.5 capitalize',
+                          responseShowInspector && 'bg-burp-accent text-white'
+                        )}
+                      >
+                        Insp
+                      </button>
                     </div>
                   </div>
                   <div className="flex-1 min-h-0">
@@ -576,16 +619,16 @@ export function RepeaterTool() {
                         </div>
                       </div>
                     ) : activeTab.response ? (
-                      <>
-                        {responseView === 'raw' && (
+                      <div className="flex-1 h-full">
+                        {responseViewStyle === 'raw' && (
                           <MonacoEditor
-                            value={`${'HTTP/1.1'} ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`}
-                            language={detectRawResponseLanguage(`${'HTTP/1.1'} ${activeTab.response.status}\n${formatResponseHeaders(activeTab.response.headers)}\n\n${activeTab.response.body}`)}
+                            value={responseShowNonprint ? showNonPrintable(activeTab.response.body) : activeTab.response.body}
+                            language={detectRawResponseLanguage(activeTab.response.body)}
                             readOnly
                             height="100%"
                           />
                         )}
-                        {responseView === 'headers' && (
+                        {responseViewStyle === 'headers' && (
                           <MonacoEditor
                             value={formatResponseHeaders(activeTab.response.headers)}
                             language="http"
@@ -593,7 +636,7 @@ export function RepeaterTool() {
                             height="100%"
                           />
                         )}
-                        {responseView === 'render' && (
+                        {responseViewStyle === 'render' && (
                           isResponseHtml(activeTab.response.body) ? (
                             <div className="h-full overflow-auto bg-white">
                               <iframe
@@ -609,7 +652,7 @@ export function RepeaterTool() {
                             </div>
                           )
                         )}
-                        {responseView === 'pretty' && (() => {
+                        {responseViewStyle === 'pretty' && (() => {
                           const headers = activeTab.response.headers as Record<string, string[]> | undefined
                           const contentType = headers?.['content-type']?.[0] || ''
                           const headerLines = Object.entries(headers || {})
@@ -617,40 +660,26 @@ export function RepeaterTool() {
                             .join('\n')
                           return (
                             <MonacoEditor
-                              value={`HTTP/1.1 ${activeTab.response.status}\n${headerLines}\n\n${prettify(activeTab.response.body, contentType)}`}
+                              value={`HTTP/1.1 ${activeTab.response.status}\n${headerLines}\n\n${responseShowNonprint ? showNonPrintable(activeTab.response.body) : prettify(activeTab.response.body, contentType)}`}
                               language={detectBodyLanguage(contentType, activeTab.response.body)}
                               readOnly
                               height="100%"
                             />
                           )
                         })()}
-                        {responseView === 'nonprint' && (
-                          <MonacoEditor
-                            value={showNonPrintable(activeTab.response.body)}
-                            language="plaintext"
-                            readOnly
-                            height="100%"
-                          />
+                        {responseShowInspector && (
+                          <div className="w-1/3 border-l border-burp-border">
+                            <InspectorView
+                              method=""
+                              url=""
+                              protocol={`HTTP/1.1 ${activeTab.response.status}`}
+                              headers={activeTab.response.headers || {}}
+                              body={responseShowNonprint ? activeTab.response.body : showNonPrintable(activeTab.response.body)}
+                              isResponse
+                            />
+                          </div>
                         )}
-                        {responseView === 'hex' && (
-                          <MonacoEditor
-                            value={toHex(activeTab.response.body)}
-                            language="plaintext"
-                            readOnly
-                            height="100%"
-                          />
-                        )}
-                        {responseView === 'inspector' && (
-                          <InspectorView
-                            method=""
-                            url=""
-                            protocol={`${'HTTP/1.1'} ${activeTab.response.status}`}
-                            headers={activeTab.response.headers || {}}
-                            body={activeTab.response.body || ''}
-                            isResponse
-                          />
-                        )}
-                      </>
+                      </div>
                     ) : (
                       <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
                         Send a request to see the response
