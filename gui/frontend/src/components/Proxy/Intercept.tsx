@@ -7,6 +7,7 @@ import { useNavigationStore } from '../../store/navigationStore'
 import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
+import { InspectorView } from '../Common/InspectorView'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { ModifyAndForward } from '../../../wailsjs/go/main/App'
 import { MethodBadge } from '../Common/MethodBadge'
@@ -57,8 +58,11 @@ export function Intercept() {
   const [selectedResponseItem, setSelectedResponseItem] = useState<main.ResponseInterceptQueueItem | null>(null)
   const [editedResponse, setEditedResponse] = useState('')
   const [forwardingResponse, setForwardingResponse] = useState(false)
-  const [responseView, setResponseView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('pretty')
-  const [reqView, setReqView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('pretty')
+  const [responseViewStyle, setResponseViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render'>('pretty')
+  const [responseShowNonprint, setResponseShowNonprint] = useState(false)
+  const [responseShowInspector, setResponseShowInspector] = useState(false)
+  const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers'>('pretty')
+  const [reqShowNonprint, setReqShowNonprint] = useState(false)
   const [respView, setRespView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
 
   const currentItem = selectedQueueItem ?? interceptQueue[0] ?? null
@@ -460,18 +464,46 @@ export function Intercept() {
                     </span>
                   )}
                   <div className="ml-auto flex">
-                    {(['raw', 'pretty', 'nonprint', 'hex'] as const).map((v) => (
-                      <button key={v} onClick={() => setReqView(v)} className={clsx('burp-btn text-xs py-0.5 px-2', reqView === v && 'bg-burp-accent text-white')}>{v}</button>
+{(['pretty', 'raw', 'headers', 'render'] as const).map((v) => (
+                      <button
+                        key={v}
+                        onClick={() => setResponseViewStyle(v)}
+                        className={clsx('burp-btn text-xs py-0.5 px-2', responseViewStyle === v && 'bg-burp-accent text-white')}
+                      >
+                        {v}
+                      </button>
                     ))}
+                    <button
+                      onClick={() => setResponseShowNonprint(!responseShowNonprint)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowNonprint && 'bg-burp-accent text-white')}
+                      title="Show non-printable"
+                    >
+                      \n
+                    </button>
+                    <button
+                      onClick={() => setResponseShowInspector(!responseShowInspector)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowInspector && 'bg-burp-accent text-white')}
+                    >
+                      Insp
+                    </button>
                   </div>
                 </div>
                 <div className="flex-1 min-h-0">
                   {(() => {
                     const raw = editedRequest || (currentItem ? getRawRequest(currentItem) : '')
-                    if (reqView === 'raw') return <MonacoEditor value={raw} onChange={setEditedRequest} language="http" height="100%" />
-                    if (reqView === 'pretty') return <MonacoEditor value={prettify(raw, '')} language="plaintext" onChange={setEditedRequest} height="100%" />
-                    if (reqView === 'nonprint') return <MonacoEditor value={showNonPrintable(raw)} language="plaintext" readOnly height="100%" />
-                    if (reqView === 'hex') return <MonacoEditor value={toHex(raw)} language="plaintext" readOnly height="100%" />
+                    if (reqViewStyle === 'raw') return <MonacoEditor value={reqShowNonprint ? showNonPrintable(raw) : raw} onChange={setEditedRequest} language="http" height="100%" />
+                    if (reqViewStyle === 'pretty') {
+                      const lines = raw.split('\n')
+                      const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                      const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
+                      const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
+                      return <MonacoEditor value={`${headers}\n\n${reqShowNonprint ? showNonPrintable(body) : prettify(body, '')}`} onChange={setEditedRequest} height="100%" />
+                    }
+                    if (reqViewStyle === 'headers') {
+                      const lines = raw.split('\n')
+                      const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                      return <MonacoEditor value={lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')} language="http" readOnly height="100%" />
+                    }
                     return null
                   })()}
                 </div>
@@ -579,21 +611,25 @@ export function Intercept() {
                     </span>
                   )}
                   <div className="ml-auto flex">
-                    {(['raw', 'pretty', 'nonprint', 'hex'] as const).map((v) => (
+{(['pretty', 'raw', 'headers'] as const).map((v) => (
                       <button
                         key={v}
-                        onClick={() => setResponseView(v)}
-                        className={clsx(
-                          'burp-btn text-xs py-0.5 px-2',
-                          responseView === v && 'bg-burp-accent text-white'
-                        )}
+                        onClick={() => setReqViewStyle(v)}
+                        className={clsx('burp-btn text-xs py-0.5 px-2', reqViewStyle === v && 'bg-burp-accent text-white')}
                       >
                         {v}
                       </button>
                     ))}
+                    <button
+                      onClick={() => setReqShowNonprint(!reqShowNonprint)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', reqShowNonprint && 'bg-burp-accent text-white')}
+                      title="Show non-printable"
+                    >
+                      \n
+                    </button>
                   </div>
                 </div>
-                <div className="flex-1 min-h-0">
+                <div className="flex-1 min-h-0 flex">
                   {(() => {
                     const rawValue = editedResponse || (currentResponseItem ? getRawResponse(currentResponseItem) : '')
                     const entry = currentResponseItem?.entry
@@ -603,18 +639,33 @@ export function Intercept() {
                       .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
                       .join('\n') : ''
                     
-                    if (responseView === 'raw') {
-                      return <MonacoEditor value={rawValue} onChange={setEditedResponse} language="http" height="100%" />
+                    if (responseViewStyle === 'raw') {
+                      return <MonacoEditor value={responseShowNonprint ? showNonPrintable(body) : rawValue} onChange={setEditedResponse} language="http" height="100%" />
                     }
-                    if (responseView === 'pretty') {
+                    if (responseViewStyle === 'pretty') {
                       const prettyBody = prettify(body, contentType)
-                      return <MonacoEditor value={`HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${prettyBody}`} language={detectBodyLanguage(contentType, body)} onChange={setEditedResponse} height="100%" />
+                      return <MonacoEditor value={`HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${responseShowNonprint ? showNonPrintable(body) : prettyBody}`} language={detectBodyLanguage(contentType, body)} onChange={setEditedResponse} height="100%" />
                     }
-                    if (responseView === 'nonprint') {
-                      return <MonacoEditor value={showNonPrintable(body)} language="plaintext" readOnly height="100%" />
+                    if (responseViewStyle === 'headers') {
+                      return <MonacoEditor value={headerLines} language="http" readOnly height="100%" />
                     }
-                    if (responseView === 'hex') {
-                      return <MonacoEditor value={toHex(body)} language="plaintext" readOnly height="100%" />
+                    if (responseViewStyle === 'render') {
+                      const trimmed = body.trimStart().toLowerCase()
+                      if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                        return <div className="h-full overflow-auto bg-white"><iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" /></div>
+                      }
+                      return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
+                    }
+                    return null
+                  })()}
+                  {(() => {
+                    const entry = currentResponseItem?.entry
+                    if (responseShowInspector && entry) {
+                      return (
+                        <div className="w-1/3 border-l border-burp-border">
+                          <InspectorView method="" url="" protocol={`HTTP/1.1 ${entry.response_status || ''}`} headers={entry.response_headers || {}} body={responseShowNonprint ? showNonPrintable(decodeBody(entry.response_body)) : decodeBody(entry.response_body)} isResponse />
+                        </div>
+                      )
                     }
                     return null
                   })()}
