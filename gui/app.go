@@ -21,27 +21,27 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/loudmumble/pry/pkg/ai"
+	"github.com/loudmumble/pry/pkg/bounty"
+	"github.com/loudmumble/pry/pkg/bountyagent"
 	"github.com/loudmumble/pry/pkg/crawler"
-	"pry-gui/internal/turbo"
 	"github.com/loudmumble/pry/pkg/dom"
 	"github.com/loudmumble/pry/pkg/interactsh"
 	"github.com/loudmumble/pry/pkg/logger"
 	"github.com/loudmumble/pry/pkg/macro"
+	"github.com/loudmumble/pry/pkg/mcp"
 	"github.com/loudmumble/pry/pkg/project"
 	"github.com/loudmumble/pry/pkg/proxy"
+	"github.com/loudmumble/pry/pkg/recon"
 	"github.com/loudmumble/pry/pkg/report"
 	"github.com/loudmumble/pry/pkg/scanner"
-	"github.com/loudmumble/pry/pkg/recon"
-	"github.com/loudmumble/pry/pkg/mcp"
-	"github.com/loudmumble/pry/pkg/bounty"
-	"github.com/loudmumble/pry/pkg/bountyagent"
+	"github.com/loudmumble/pry/pkg/sequencer"
 	"github.com/loudmumble/pry/pkg/targets"
 	"github.com/loudmumble/pry/pkg/toolbridge"
-	"github.com/loudmumble/pry/pkg/sequencer"
 	"github.com/loudmumble/pry/pkg/toolchain"
 	"github.com/loudmumble/pry/pkg/tracker"
 	"github.com/loudmumble/pry/pkg/validator"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"pry-gui/internal/turbo"
 
 	"pry-gui/internal/bcheck"
 	"pry-gui/internal/extensions"
@@ -129,18 +129,18 @@ type ExtensionContextMenuItem struct {
 
 // ExtensionInfo holds metadata about a loaded extension.
 type ExtensionInfo struct {
-	ID                string                          `json:"id"`
-	Name              string                          `json:"name"`
-	Description       string                          `json:"description"`
-	Version           string                          `json:"version"`
-	Author            string                          `json:"author"`
-	Enabled           bool                            `json:"enabled"`
-	HasErrors         bool                            `json:"has_errors"`
-	Builtin           bool                            `json:"builtin"`
-	Path              string                          `json:"path"`
-	ContextMenuItems  []ExtensionContextMenuItem      `json:"context_menu_items"`
-	HasScannerChecks  bool                            `json:"has_scanner_checks"`
-	HasProxyListeners bool                            `json:"has_proxy_listeners"`
+	ID                string                           `json:"id"`
+	Name              string                           `json:"name"`
+	Description       string                           `json:"description"`
+	Version           string                           `json:"version"`
+	Author            string                           `json:"author"`
+	Enabled           bool                             `json:"enabled"`
+	HasErrors         bool                             `json:"has_errors"`
+	Builtin           bool                             `json:"builtin"`
+	Path              string                           `json:"path"`
+	ContextMenuItems  []ExtensionContextMenuItem       `json:"context_menu_items"`
+	HasScannerChecks  bool                             `json:"has_scanner_checks"`
+	HasProxyListeners bool                             `json:"has_proxy_listeners"`
 	Capabilities      extensions.ExtensionCapabilities `json:"capabilities"`
 }
 
@@ -225,10 +225,10 @@ type App struct {
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
 
-	activeScanners  map[string]*scanner.Scanner
+	activeScanners    map[string]*scanner.Scanner
 	activeScanCancels map[string]context.CancelFunc
-	scannerMu       sync.Mutex
-	scanCancelMu    sync.Mutex
+	scannerMu         sync.Mutex
+	scanCancelMu      sync.Mutex
 
 	// MCP server — TCP transport on 127.0.0.1:9876 via ServeTCP()
 	mcpMu      sync.Mutex
@@ -366,7 +366,6 @@ func (a *App) startup(ctx context.Context) {
 		runtime.LogDebugf(ctx, "No previous extension state found or failed to load: %v", err)
 	}
 
-
 	// Wire extension state callbacks so JS extensions can access proxy
 	// history, scan issues, and create tracker issues.
 	extAPI := a.extRegistry.API()
@@ -375,16 +374,16 @@ func (a *App) startup(ctx context.Context) {
 		result := make([]map[string]interface{}, 0, len(entries))
 		for _, e := range entries {
 			result = append(result, map[string]interface{}{
-				"id":              e.ID,
-				"method":          e.Method,
-				"url":             e.URL,
-				"host":            e.Host,
-				"path":            e.Path,
-				"status":          e.ResponseStatus,
-				"duration_ms":     e.DurationMs,
-				"request_body":    string(e.RequestBody),
-				"response_body":   string(e.ResponseBody),
-				"request_headers": flattenHeaders(e.RequestHeaders),
+				"id":               e.ID,
+				"method":           e.Method,
+				"url":              e.URL,
+				"host":             e.Host,
+				"path":             e.Path,
+				"status":           e.ResponseStatus,
+				"duration_ms":      e.DurationMs,
+				"request_body":     string(e.RequestBody),
+				"response_body":    string(e.ResponseBody),
+				"request_headers":  flattenHeaders(e.RequestHeaders),
 				"response_headers": flattenHeaders(e.ResponseHeaders),
 			})
 		}
@@ -1325,51 +1324,37 @@ func (a *App) SearchHistory(filter HistorySearchFilter) []*proxy.RequestEntry {
 
 // ========== REPEATER ==========
 
-// SendRepeat sends a repeated HTTP request asynchronously to avoid blocking the
-// Wails UI thread. Returns an operation ID immediately. The result is emitted
-// via "repeater:complete" (with {op_id, response}) or "repeater:error" (with
-// {op_id, error}).
-func (a *App) SendRepeat(req RepeatRequest) string {
-	opID := fmt.Sprintf("rep-%d", time.Now().UnixMilli())
-	go func() {
-		rr := proxy.RepeatRequest{
-			Method:  req.Method,
-			URL:     req.URL,
-			Headers: req.Headers,
-			Body:    req.Body,
-			Timeout: req.Timeout,
-		}
+// SendRepeat sends a repeated HTTP request.
+func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
+	rr := proxy.RepeatRequest{
+		Method:  req.Method,
+		URL:     req.URL,
+		Headers: req.Headers,
+		Body:    req.Body,
+		Timeout: req.Timeout,
+	}
 
-		resp, err := proxy.Repeat(rr)
-		if err != nil {
-			runtime.EventsEmit(a.ctx, "repeater:error", map[string]interface{}{
-				"op_id": opID,
-				"error": err.Error(),
-			})
-			return
-		}
+	resp, err := proxy.Repeat(rr)
+	if err != nil {
+		return RepeatResponse{}, err
+	}
 
-		a.logger.Log(logger.LogEntry{
-			Tool:     "repeater",
-			Method:   req.Method,
-			URL:      req.URL,
-			Status:   resp.Status,
-			Length:   resp.Size,
-			Duration: resp.DurationMs,
-		})
+	a.logger.Log(logger.LogEntry{
+		Tool:     "repeater",
+		Method:   req.Method,
+		URL:      req.URL,
+		Status:   resp.Status,
+		Length:   resp.Size,
+		Duration: resp.DurationMs,
+	})
 
-		runtime.EventsEmit(a.ctx, "repeater:complete", map[string]interface{}{
-			"op_id": opID,
-			"response": RepeatResponse{
-				Status:     resp.Status,
-				Headers:    resp.Headers,
-				Body:       strings.ToValidUTF8(resp.Body, ""),
-				DurationMs: resp.DurationMs,
-				Size:       resp.Size,
-			},
-		})
-	}()
-	return opID
+	return RepeatResponse{
+		Status:     resp.Status,
+		Headers:    resp.Headers,
+		Body:       strings.ToValidUTF8(resp.Body, ""),
+		DurationMs: resp.DurationMs,
+		Size:       resp.Size,
+	}, nil
 }
 
 // ========== SEND-TO (cross-tool workflow) ==========
@@ -2280,7 +2265,7 @@ func (a *App) GetExtensions() []ExtensionInfo {
 			ContextMenuItems:  items,
 			HasScannerChecks:  ext.HasScannerChecks(),
 			HasProxyListeners: ext.HasProxyListeners(),
-			Capabilities:     ext.Capabilities,
+			Capabilities:      ext.Capabilities,
 		}
 	}
 	return infos
@@ -2996,9 +2981,9 @@ func (a *App) GetBountyPlatforms() []map[string]interface{} {
 	var platforms []map[string]interface{}
 	for name, pc := range cfg.Platforms {
 		platforms = append(platforms, map[string]interface{}{
-			"name":      name,
-			"enabled":   pc.Enabled,
-			"has_key":   pc.APIKey != "",
+			"name":       name,
+			"enabled":    pc.Enabled,
+			"has_key":    pc.APIKey != "",
 			"is_default": name == cfg.DefaultPlatform,
 		})
 	}
@@ -4473,10 +4458,10 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			}
 			return fmt.Sprintf("%d extensions:\n%s", len(lines), strings.Join(lines, "\n")), nil
 		},
-			RunExternalTools: func(targetURL string) (string, error) {
-				opID := a.RunExternalTools(targetURL)
-				return fmt.Sprintf("External tools scan started (operation: %s). Results arrive via tools:complete event.", opID), nil
-			},
+		RunExternalTools: func(targetURL string) (string, error) {
+			opID := a.RunExternalTools(targetURL)
+			return fmt.Sprintf("External tools scan started (operation: %s). Results arrive via tools:complete event.", opID), nil
+		},
 		AthenaSearch: func(query string) (string, error) {
 			cfg := a.GetToolchainConfig()
 			return toolchain.AthenaSearch(cfg.Athena, query)
@@ -4910,7 +4895,7 @@ func (a *App) maybeAutoInvestigate(f scanner.Finding) {
 // SysReptorConfig holds configuration for SysReptor report integration.
 type SysReptorConfig struct {
 	Enabled   bool   `json:"enabled"`
-	BaseURL   string `json:"base_url"`   // e.g. "https://sysreptor.local/api/v1"
+	BaseURL   string `json:"base_url"` // e.g. "https://sysreptor.local/api/v1"
 	APIToken  string `json:"api_token"`
 	ProjectID string `json:"project_id"`
 }

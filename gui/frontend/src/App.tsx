@@ -7,7 +7,6 @@ import { useExtensionStore } from './store/extensionStore'
 import { useIntruderStore } from './store/intruderStore'
 import type { IntruderResult } from './store/intruderStore'
 import { useBambdaStore } from './store/bambdaStore'
-import { useRepeaterStore, type RepeaterTab } from './store/repeaterStore'
 import { setupErrorWatchers } from './store/errorWatcher'
 import { useAlertStore } from './store/alertStore'
 import { useToastStore } from './store/toastStore'
@@ -183,52 +182,6 @@ export function App() {
       unsubs.push(EventsOn('ai:error', (data: unknown) => {
         const msg = typeof data === 'string' ? data : String(data)
         addToast(msg, 'warn')
-      }))
-
-      // repeater:complete — async repeat result from Go
-      unsubs.push(EventsOn('repeater:complete', (data: unknown) => {
-        const d = data as { op_id?: string; response?: { status: number; headers: Record<string, string[]>; body: string; duration_ms: number; size: number } } | null
-        if (d?.op_id && d?.response) {
-          const { tabs, updateTab } = useRepeaterStore.getState()
-          const opTime = parseInt(d.op_id.replace('rep-', ''), 10)
-          const opTimeSec = Math.floor(opTime / 1000)
-          const matchingTab = tabs.find((t: RepeaterTab) => {
-            if (!t.loading) return false
-            const tabTimeMatch = t.id.match(/^tab-(\d+)-/)
-            if (!tabTimeMatch) return false
-            const tabTime = parseInt(tabTimeMatch[1], 10)
-            return Math.abs(tabTime - opTimeSec) <= 1
-          })
-          if (matchingTab) {
-            updateTab(matchingTab.id, {
-              response: d.response,
-              loading: false,
-              history: [...matchingTab.history, { request: matchingTab.rawRequest, response: d.response }],
-              historyIndex: matchingTab.history.length,
-            })
-          }
-        }
-      }))
-
-      // repeater:error — async repeat error from Go
-      unsubs.push(EventsOn('repeater:error', (data: unknown) => {
-        const d = data as { op_id?: string; error?: string } | null
-        if (d?.op_id && d?.error) {
-          const { tabs, updateTab } = useRepeaterStore.getState()
-          const opTime = parseInt(d.op_id.replace('rep-', ''), 10)
-          const opTimeSec = Math.floor(opTime / 1000)
-          const matchingTab = tabs.find((t: RepeaterTab) => {
-            if (!t.loading) return false
-            const tabTimeMatch = t.id.match(/^tab-(\d+)-/)
-            if (!tabTimeMatch) return false
-            const tabTime = parseInt(tabTimeMatch[1], 10)
-            return Math.abs(tabTime - opTimeSec) <= 1
-          })
-          if (matchingTab) {
-            updateTab(matchingTab.id, { loading: false, error: d.error })
-            addToast(`Repeater error: ${d.error}`, 'error')
-          }
-        }
       }))
 
       // intruder:result — Go emits to dynamic event "intruder:result:{attackId}"
