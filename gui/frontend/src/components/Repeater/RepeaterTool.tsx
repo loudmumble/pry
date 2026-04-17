@@ -560,7 +560,7 @@ export function RepeaterTool() {
                           }
                           return (
                             <MonacoEditor
-                              value={`${headers}\n\n${requestShowNonprint ? showNonPrintable(body) : prettify(body, '')}`}
+                              value={`${headers}\n\n${requestShowNonprint ? showNonPrintable(body) : prettify(body, contentType)}`}
                               language={detectBodyLanguage(contentType, body)}
                               readOnly
                               height="100%"
