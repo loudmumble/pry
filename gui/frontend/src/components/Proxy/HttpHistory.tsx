@@ -219,7 +219,7 @@ export function HttpHistory() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
-  const [activeReqTab, setActiveReqTab] = useState<'raw' | 'nonprint' | 'hex' | 'inspector'>('raw')
+  const [activeReqTab, setActiveReqTab] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'inspector'>('pretty')
   const [activeRespTab, setActiveRespTab] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render' | 'inspector'>('pretty')
   const [wordWrap, setWordWrap] = useState(true)
   const [mimeFilter, setMimeFilter] = useState('')
@@ -600,7 +600,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                   <SplitPane direction={detailLayout} defaultSizes={[50, 50]}>
                     <div className="h-full flex flex-col">
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                        {(['raw', 'inspector'] as const).map((tab) => (
+                        {(['raw', 'pretty', 'nonprint', 'hex', 'inspector'] as const).map((tab) => (
                           <button
                             key={tab}
                             onClick={() => setActiveReqTab(tab)}
@@ -611,12 +611,12 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                                 : 'text-burp-text-muted border-transparent hover:text-burp-text'
                             )}
                           >
-                            {tab === 'raw' ? 'Request' : 'Inspector'}
+                            {tab}
                           </button>
                         ))}
                       </div>
                       <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
-                        {activeReqTab === 'raw' ? (
+                        {activeReqTab === 'raw' && (
                           <MonacoEditor
                             value={getEntryRawRequest(selectedEntry)}
                             language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
@@ -624,7 +624,23 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                             height="100%"
                             wordWrap={wordWrap}
                           />
-                        ) : (
+                        )}
+                        {activeReqTab === 'pretty' && (
+                          <MonacoEditor
+                            value={prettify(decodeBody(selectedEntry.request_body), '')}
+                            language="plaintext"
+                            readOnly
+                            height="100%"
+                            wordWrap={wordWrap}
+                          />
+                        )}
+                        {activeReqTab === 'nonprint' && (
+                          <MonacoEditor value={showNonPrintable(getEntryRawRequest(selectedEntry))} language="plaintext" readOnly height="100%" wordWrap={wordWrap} />
+                        )}
+                        {activeReqTab === 'hex' && (
+                          <MonacoEditor value={toHex(getEntryRawRequest(selectedEntry))} language="plaintext" readOnly height="100%" wordWrap={wordWrap} />
+                        )}
+                        {activeReqTab === 'inspector' && (
                           <InspectorView
                             method={selectedEntry.method}
                             url={`${entryScheme(selectedEntry)}://${selectedEntry.host}${selectedEntry.path}`}
