@@ -10,7 +10,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw } from '../../utils/copyAs'
-import { prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { prettify, showNonPrintable, toHex, decodeBody } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -539,11 +539,17 @@ export function RepeaterTool() {
                       const lines = activeTab.rawRequest.split('\n')
                       const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
                       const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
+                      const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
                       return (
                         <MonacoEditor
-                          value={requestShowNonprint ? showNonPrintable(body) : body}
+                          value={headers}
+                          onChange={(v) => {
+                            const bodyLines = body.split('\n')
+                            const newBodyStart = activeTab.rawRequest.indexOf('\n\n') + 2
+                            const originalBody = newBodyStart > 1 ? activeTab.rawRequest.substring(newBodyStart) : ''
+                            updateTab(activeTab.id, { rawRequest: v + '\n\n' + originalBody })
+                          }}
                           language="http"
-                          readOnly
                           height="100%"
                         />
                       )
@@ -560,9 +566,9 @@ export function RepeaterTool() {
                           }
                           return (
                             <MonacoEditor
-                              value={`${headers}\n\n${requestShowNonprint ? showNonPrintable(body) : prettify(body, contentType)}`}
-                              language={detectBodyLanguage(contentType, body)}
-                              readOnly
+                              value={activeTab.rawRequest}
+                              onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
+                              language={detectRawRequestLanguage(requestShowNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest)}
                               height="100%"
                             />
                           )
@@ -627,8 +633,8 @@ export function RepeaterTool() {
                       <div className="flex-1 h-full">
                         {responseViewStyle === 'raw' && (
                           <MonacoEditor
-                            value={responseShowNonprint ? showNonPrintable(activeTab.response.body) : activeTab.response.body}
-                            language={detectRawResponseLanguage(activeTab.response.body)}
+                            value={responseShowNonprint ? showNonPrintable(decodeBody(activeTab.response.body)) : decodeBody(activeTab.response.body)}
+                            language={detectRawResponseLanguage(decodeBody(activeTab.response.body))}
                             readOnly
                             height="100%"
                           />
@@ -642,10 +648,10 @@ export function RepeaterTool() {
                           />
                         )}
                         {responseViewStyle === 'render' && (
-                          isResponseHtml(activeTab.response.body) ? (
+                          isResponseHtml(decodeBody(activeTab.response.body)) ? (
                             <div className="h-full overflow-auto bg-white">
                               <iframe
-                                srcDoc={activeTab.response.body}
+                                srcDoc={decodeBody(activeTab.response.body)}
                                 sandbox="allow-same-origin"
                                 className="w-full h-full border-0"
                                 title="Response render"
@@ -663,10 +669,11 @@ export function RepeaterTool() {
                           const headerLines = Object.entries(headers || {})
                             .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
                             .join('\n')
+                          const decodedBody = decodeBody(activeTab.response.body)
                           return (
                             <MonacoEditor
-                              value={`HTTP/1.1 ${activeTab.response.status}\n${headerLines}\n\n${responseShowNonprint ? showNonPrintable(activeTab.response.body) : prettify(activeTab.response.body, contentType)}`}
-                              language={detectBodyLanguage(contentType, activeTab.response.body)}
+                              value={`HTTP/1.1 ${activeTab.response.status}\n${headerLines}\n\n${responseShowNonprint ? showNonPrintable(decodedBody) : prettify(decodedBody, contentType)}`}
+                              language={detectBodyLanguage(contentType, decodedBody)}
                               readOnly
                               height="100%"
                             />
@@ -679,7 +686,7 @@ export function RepeaterTool() {
                               url=""
                               protocol={`HTTP/1.1 ${activeTab.response.status}`}
                               headers={activeTab.response.headers || {}}
-                              body={responseShowNonprint ? activeTab.response.body : showNonPrintable(activeTab.response.body)}
+                              body={responseShowNonprint ? showNonPrintable(decodeBody(activeTab.response.body)) : decodeBody(activeTab.response.body)}
                               isResponse
                             />
                           </div>
