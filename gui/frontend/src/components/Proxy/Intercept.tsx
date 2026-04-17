@@ -15,7 +15,7 @@ import { main } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody } from '../../utils/decodeBody'
+import { decodeBody, prettify } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
 
@@ -57,6 +57,7 @@ export function Intercept() {
   const [selectedResponseItem, setSelectedResponseItem] = useState<main.ResponseInterceptQueueItem | null>(null)
   const [editedResponse, setEditedResponse] = useState('')
   const [forwardingResponse, setForwardingResponse] = useState(false)
+  const [responsePretty, setResponsePretty] = useState(false)
 
   const currentItem = selectedQueueItem ?? interceptQueue[0] ?? null
   const currentResponseItem = selectedResponseItem ?? responseInterceptQueue[0] ?? null
@@ -568,21 +569,41 @@ export function Intercept() {
                       — {currentResponseItem.entry.response_status} {currentResponseItem.entry.host}{currentResponseItem.entry.path}
                     </span>
                   )}
+                  <button
+                    onClick={() => setResponsePretty(!responsePretty)}
+                    className={clsx(
+                      'burp-btn text-xs py-0.5 px-2 ml-auto',
+                      responsePretty && 'bg-burp-accent text-white'
+                    )}
+                  >
+                    Pretty
+                  </button>
                 </div>
                 <div className="flex-1 min-h-0">
-                  <MonacoEditor
-                    value={editedResponse || (currentResponseItem ? getRawResponse(currentResponseItem) : '')}
-                    onChange={setEditedResponse}
-                    language={
-                      currentResponseItem?.entry
-                        ? detectBodyLanguage(
-                            extractContentTypeFromMap(currentResponseItem.entry.response_headers as Record<string, string[]> | undefined),
-                            decodeResponseBody(currentResponseItem.entry.response_body)
-                          )
-                        : 'plaintext'
-                    }
-                    height="100%"
-                  />
+                  {(() => {
+                    const rawValue = editedResponse || (currentResponseItem ? getRawResponse(currentResponseItem) : '')
+                    const entry = currentResponseItem?.entry
+                    const body = entry ? decodeResponseBody(entry.response_body) : ''
+                    const contentType = entry ? extractContentTypeFromMap(entry.response_headers as Record<string, string[]> | undefined) : ''
+                    const displayValue = responsePretty && entry ? prettify(body, contentType) : rawValue
+                    const displayBody = responsePretty && entry ? prettify(body, contentType) : body
+                    const displayLang = responsePretty && entry
+                      ? detectBodyLanguage(contentType, displayBody)
+                      : (entry
+                          ? detectBodyLanguage(
+                              extractContentTypeFromMap(entry.response_headers as Record<string, string[]> | undefined),
+                              decodeResponseBody(entry.response_body)
+                            )
+                          : 'plaintext')
+                    return (
+                      <MonacoEditor
+                        value={displayValue}
+                        onChange={setEditedResponse}
+                        language={displayLang}
+                        height="100%"
+                      />
+                    )
+                  })()}
                 </div>
               </div>
             </div>

@@ -18,6 +18,7 @@ import { SeverityBadge } from '../Common/SeverityBadge'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
+import { prettify } from '../../utils/decodeBody'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import {
@@ -1127,6 +1128,7 @@ export function ScannerTool() {
   const [extensionsEnabled, setExtensionsEnabled] = useState(true)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding } | null>(null)
   const [, setTick] = useState(0)
+  const [respView, setRespView] = useState<'raw' | 'pretty'>('raw')
 
   const getFindingContextItems = useCallback((finding: scanner.Finding): ContextMenuItem[] => {
     const rawReq = buildRawRequest(finding)

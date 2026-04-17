@@ -17,7 +17,8 @@ import { StatusBadge } from '../Common/StatusBadge'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, extensionsSubmenu,
 } from '../../utils/contextMenuItems'
-import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
+import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
+import { prettify } from '../../utils/decodeBody'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
 const METHOD_OPTIONS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']
@@ -215,6 +216,7 @@ export function LoggerTool() {
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry } | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
+  const [loggerView, setLoggerView] = useState<'raw' | 'pretty'>('raw')
 
   useEffect(() => {
     fetchEntries()
@@ -307,14 +309,39 @@ export function LoggerTool() {
                       {p}
                     </button>
                   ))}
+                  {activePane === 'response' && (
+                    <div className="ml-auto flex">
+                      {(['raw', 'pretty'] as const).map((v) => (
+                        <button key={v} onClick={() => setLoggerView(v)} className={clsx('px-2 py-1 text-xs', loggerView === v ? 'text-burp-accent' : 'text-burp-text-muted')}>{v}</button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
-                  <MonacoEditor
-                    value={activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)}
-                    language={activePane === 'request' ? detectRawRequestLanguage(getEntryRawRequest(selectedEntry)) : detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
-                    readOnly
-                    height="100%"
-                  />
+                  {activePane === 'request' && (
+                    <MonacoEditor
+                      value={getEntryRawRequest(selectedEntry)}
+                      language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
+                      readOnly
+                      height="100%"
+                    />
+                  )}
+                  {activePane === 'response' && loggerView === 'raw' && (
+                    <MonacoEditor
+                      value={getEntryRawResponse(selectedEntry)}
+                      language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
+                      readOnly
+                      height="100%"
+                    />
+                  )}
+                  {activePane === 'response' && loggerView === 'pretty' && (() => {
+                    const raw = getEntryRawResponse(selectedEntry)
+                    const lines = raw.split(/\r?\n/)
+                    const bodyStart = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
+                    const body = lines.slice(bodyStart).join('\n')
+                    const ct = selectedEntry.resp_headers?.['content-type']?.[0] || ''
+                    return <MonacoEditor value={prettify(body, ct)} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                  })()}
                 </div>
               </>
             ) : (

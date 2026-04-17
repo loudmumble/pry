@@ -10,6 +10,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw } from '../../utils/copyAs'
+import { prettify } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -145,7 +146,7 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector'>('raw')
+  const [responseView, setResponseView] = useState<'raw' | 'headers' | 'render' | 'inspector' | 'pretty'>('raw')
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
@@ -517,7 +518,7 @@ export function RepeaterTool() {
                       </>
                     )}
                     <div className="ml-auto flex items-center gap-1">
-                      {(['raw', 'headers', 'render', 'inspector'] as const).map((view) => (
+                      {(['raw', 'headers', 'render', 'inspector', 'pretty'] as const).map((view) => (
                         <button
                           key={view}
                           onClick={() => setResponseView(view)}
@@ -573,6 +574,18 @@ export function RepeaterTool() {
                             </div>
                           )
                         )}
+                        {responseView === 'pretty' && (() => {
+                          const headers = activeTab.response.headers as Record<string, string[]> | undefined
+                          const contentType = headers?.['content-type']?.[0] || ''
+                          return (
+                            <MonacoEditor
+                              value={prettify(activeTab.response.body, contentType)}
+                              language={detectBodyLanguage(contentType, activeTab.response.body)}
+                              readOnly
+                              height="100%"
+                            />
+                          )
+                        })()}
                         {responseView === 'inspector' && (
                           <InspectorView
                             method=""

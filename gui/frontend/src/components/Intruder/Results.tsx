@@ -16,8 +16,9 @@ import { SplitPane } from '../Common/SplitPane'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { InspectorView } from '../Common/InspectorView'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { detectBodyLanguage, extractContentType, detectRawRequestLanguage } from '../../utils/detectLanguage'
+import { detectBodyLanguage, detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
+import { prettify } from '../../utils/decodeBody'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu,
@@ -119,7 +120,8 @@ export function Results() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
-  const [detailTab, setDetailTab] = useState<'raw' | 'inspector'>('raw')
+  const [detailTab, setDetailTab] = useState<'raw' | 'pretty' | 'headers' | 'render' | 'inspector'>('raw')
+  const [respView, setRespView] = useState<'raw' | 'pretty' | 'headers' | 'render'>('raw')
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
   const [filterMaxStatus, setFilterMaxStatus] = useState('')
@@ -366,8 +368,9 @@ export function Results() {
             {selectedResult ? (
               <>
                 <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                  <button onClick={() => setDetailTab('raw')} className={clsx('tool-tab text-xs', detailTab === 'raw' && 'active')}>Raw</button>
-                  <button onClick={() => setDetailTab('inspector')} className={clsx('tool-tab text-xs', detailTab === 'inspector' && 'active')}>Inspector</button>
+                  {(['raw', 'pretty', 'headers', 'render', 'inspector'] as const).map((tab) => (
+                    <button key={tab} onClick={() => setDetailTab(tab)} className={clsx('tool-tab text-xs', detailTab === tab && 'active')}>{tab}</button>
+                  ))}
                 </div>
                 {detailTab === 'raw' ? (
                   <div className="flex h-full flex-1 min-h-0">
@@ -383,24 +386,54 @@ export function Results() {
                       </div>
                     </div>
                     <div className="flex-1 flex flex-col">
-                      <div className="section-header">
+                      <div className="flex items-center section-header">
                         Response
-                        {selectedResult.status > 0 && (
-                          <span className="ml-2 font-normal">
-                            <StatusBadge status={selectedResult.status} />
-                          </span>
-                        )}
+                        {selectedResult.status > 0 && <span className="ml-2 font-normal"><StatusBadge status={selectedResult.status} /></span>}
+                        <div className="ml-auto flex">
+                          {(['raw', 'pretty', 'headers', 'render'] as const).map((v) => (
+                            <button key={v} onClick={() => setRespView(v)} className={clsx('px-2 py-0.5 text-xs', respView === v && 'text-burp-accent')}>{v}</button>
+                          ))}
+                        </div>
                       </div>
                       <div className="flex-1 min-h-0">
-                        <MonacoEditor
-                          value={selectedResult.response || 'Response data not available'}
-                          language={detectBodyLanguage(
-                            extractContentType(selectedResult.response || ''),
-                            selectedResult.response
-                          )}
-                          readOnly
-                          height="100%"
-                        />
+                        {respView === 'raw' && (
+                          <MonacoEditor
+                            value={selectedResult.response || 'Response data not available'}
+                            language={detectRawResponseLanguage(selectedResult.response || '')}
+                            readOnly
+                            height="100%"
+                          />
+                        )}
+                        {respView === 'pretty' && (
+                          <MonacoEditor
+                            value={prettify(selectedResult.response || '', extractContentType(selectedResult.response || ''))}
+                            language={detectBodyLanguage(extractContentType(selectedResult.response || ''), selectedResult.response || '')}
+                            readOnly
+                            height="100%"
+                          />
+                        )}
+                        {respView === 'headers' && (
+                          <MonacoEditor
+                            value={(() => {
+                              const raw = selectedResult.response || ''
+                              const lines = raw.split(/\r?\n/)
+                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
+                              const hdrLines = lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)
+                              return hdrLines.join('\n')
+                            })()}
+                            language="http"
+                            readOnly
+                            height="100%"
+                          />
+                        )}
+                        {respView === 'render' && (() => {
+                          const body = selectedResult.response || ''
+                          const trimmed = body.trimStart().toLowerCase()
+                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                            return <div className="h-full overflow-auto bg-white"><iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" /></div>
+                          }
+                          return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
+                        })()}
                       </div>
                     </div>
                   </div>

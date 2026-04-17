@@ -45,3 +45,57 @@ export function decodeBody(bodyBytes: unknown): string {
 
   return sanitize(decoded)
 }
+
+export function formatJSON(body: string, indent: number = 2): string {
+  try {
+    const parsed = JSON.parse(body)
+    return JSON.stringify(parsed, null, indent)
+  } catch {
+    return body
+  }
+}
+
+export function formatXML(body: string, indent: number = 2): string {
+  try {
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(body, 'application/xml')
+    const error = doc.querySelector('parsererror')
+    if (error) return body
+
+    const serialize = (node: Node, level: number): string => {
+      const indentStr = ' '.repeat(level * indent)
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.textContent?.trim()
+        return text ? `\n${indentStr}${text}` : ''
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return ''
+
+      const tagName = (node as Element).tagName
+      const attrs: string[] = []
+      for (const attr of Array.from((node as Element).attributes)) {
+        attrs.push(` ${attr.name}="${attr.value}"`)
+      }
+      const children = Array.from(node.childNodes)
+        .map(child => serialize(child, level + 1))
+        .join('')
+
+      if (children) {
+        return `\n${indentStr}<${tagName}${attrs.join('')}>${children}\n${indentStr}</${tagName}>`
+      }
+      return `\n${indentStr}<${tagName}${attrs.join('')} />`
+    }
+
+    const root = doc.documentElement
+    if (!root) return body
+    return serialize(root, 0).trim()
+  } catch {
+    return body
+  }
+}
+
+export function prettify(body: string, contentType: string = ''): string {
+  const ct = contentType.toLowerCase()
+  if (ct.includes('json')) return formatJSON(body)
+  if (ct.includes('xml') || ct.includes('html')) return formatXML(body)
+  return body
+}

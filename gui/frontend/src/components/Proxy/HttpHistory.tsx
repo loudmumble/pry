@@ -24,7 +24,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { InspectorView } from '../Common/InspectorView'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
-import { detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
+import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { changeMethodInRaw } from '../../utils/copyAs'
 import {
   sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
@@ -32,7 +32,7 @@ import {
   convertSelectionSubmenu, engagementToolsSubmenu,
   scopeSection, highlightSubmenu, commentItem,
 } from '../../utils/contextMenuItems'
-import { decodeBody } from '../../utils/decodeBody'
+import { decodeBody, prettify } from '../../utils/decodeBody'
 
 function formatBytes(n: number): string {
   if (!n) return '—'
@@ -220,7 +220,7 @@ export function HttpHistory() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
   const [activeReqTab, setActiveReqTab] = useState<'raw' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'raw' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'raw' | 'pretty' | 'headers' | 'render' | 'inspector'>('raw')
   const [wordWrap, setWordWrap] = useState(true)
   const [mimeFilter, setMimeFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
@@ -637,7 +637,7 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                     </div>
                     <div className="h-full flex flex-col">
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                        {(['raw', 'inspector'] as const).map((tab) => (
+                        {(['raw', 'pretty', 'headers', 'render', 'inspector'] as const).map((tab) => (
                           <button
                             key={tab}
                             onClick={() => setActiveRespTab(tab)}
@@ -648,12 +648,12 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                                 : 'text-burp-text-muted border-transparent hover:text-burp-text'
                             )}
                           >
-                            {tab === 'raw' ? 'Response' : 'Inspector'}
+                            {tab}
                           </button>
                         ))}
                       </div>
                       <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
-                        {activeRespTab === 'raw' ? (
+                        {activeRespTab === 'raw' && (
                           <MonacoEditor
                             value={getEntryRawResponse(selectedEntry)}
                             language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
@@ -661,7 +661,46 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                             height="100%"
                             wordWrap={wordWrap}
                           />
-                        ) : (
+                        )}
+                        {activeRespTab === 'pretty' && (() => {
+                          const body = decodeBody(selectedEntry.response_body)
+                          const ct = selectedEntry.response_headers?.['Content-Type'] || selectedEntry.response_headers?.['content-type'] || ['']
+                          return (
+                            <MonacoEditor
+                              value={prettify(body, ct[0] || '')}
+                              language={detectBodyLanguage(ct[0] || '', body)}
+                              readOnly
+                              height="100%"
+                              wordWrap={wordWrap}
+                            />
+                          )
+                        })()}
+                        {activeRespTab === 'headers' && (
+                          <MonacoEditor
+                            value={Object.entries(selectedEntry.response_headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
+                            language="http"
+                            readOnly
+                            height="100%"
+                            wordWrap={wordWrap}
+                          />
+                        )}
+                        {activeRespTab === 'render' && (() => {
+                          const body = decodeBody(selectedEntry.response_body)
+                          const trimmed = body.trimStart().toLowerCase()
+                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                            return (
+                              <div className="h-full overflow-auto bg-white">
+                                <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
+                              </div>
+                            )
+                          }
+                          return (
+                            <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                              Response is not HTML — render not available.
+                            </div>
+                          )
+                        })()}
+                        {activeRespTab === 'inspector' && (
                           <InspectorView
                             method=""
                             url=""
