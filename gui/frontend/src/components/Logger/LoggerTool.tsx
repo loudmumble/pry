@@ -216,7 +216,8 @@ export function LoggerTool() {
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry } | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
-  const [loggerView, setLoggerView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex'>('pretty')
+  const [loggerViewStyle, setLoggerViewStyle] = useState<'pretty' | 'raw' | 'headers'>('pretty')
+  const [loggerShowNonprint, setLoggerShowNonprint] = useState(false)
 
   useEffect(() => {
     fetchEntries()
@@ -311,14 +312,23 @@ export function LoggerTool() {
                   ))}
                   {activePane === 'response' && (
                     <div className="ml-auto flex">
-                      {(['raw', 'pretty', 'nonprint', 'hex'] as const).map((v) => (
-                        <button key={v} onClick={() => setLoggerView(v)} className={clsx('px-2 py-1 text-xs', loggerView === v ? 'text-burp-accent' : 'text-burp-text-muted')}>{v}</button>
+                      {(['pretty', 'raw', 'headers'] as const).map((v) => (
+                        <button key={v} onClick={() => setLoggerViewStyle(v)} className={clsx('px-2 py-1 text-xs', loggerViewStyle === v ? 'text-burp-accent' : 'text-burp-text-muted')}>{v}</button>
                       ))}
+                      <button onClick={() => setLoggerShowNonprint(!loggerShowNonprint)} className={clsx('px-2 py-1 text-xs', loggerShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
+                    </div>
+                  )}
+                  {activePane === 'request' && (
+                    <div className="ml-auto flex">
+                      {(['pretty', 'raw', 'headers'] as const).map((v) => (
+                        <button key={v} onClick={() => setLoggerViewStyle(v)} className={clsx('px-2 py-1 text-xs', loggerViewStyle === v ? 'text-burp-accent' : 'text-burp-text-muted')}>{v}</button>
+                      ))}
+                      <button onClick={() => setLoggerShowNonprint(!loggerShowNonprint)} className={clsx('px-2 py-1 text-xs', loggerShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
                     </div>
                   )}
                 </div>
                 <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
-                  {loggerView === 'raw' && (
+                  {loggerViewStyle === 'raw' && (
                     activePane === 'request' ? (
                       <MonacoEditor
                         value={getEntryRawRequest(selectedEntry)}
@@ -328,29 +338,27 @@ export function LoggerTool() {
                       />
                     ) : (
                       <MonacoEditor
-                        value={getEntryRawResponse(selectedEntry)}
+                        value={loggerShowNonprint ? showNonPrintable(decodeBody(selectedEntry.resp_body)) : getEntryRawResponse(selectedEntry)}
                         language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
                         readOnly
                         height="100%"
                       />
                     )
                   )}
-                  {loggerView === 'pretty' && (() => {
+                  {loggerViewStyle === 'pretty' && (() => {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
                     const lines = raw.split(/\r?\n/)
                     const bodyStart = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
                     const headerLines = lines.slice(0, bodyStart).join('\n')
                     const body = lines.slice(bodyStart).join('\n')
                     const ct = activePane === 'response' ? (selectedEntry.resp_headers?.['content-type']?.[0] || '') : ''
-                    return <MonacoEditor value={`${headerLines}\n\n${prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                    return <MonacoEditor value={`${headerLines}\n\n${loggerShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
                   })()}
-                  {(loggerView === 'nonprint') && (() => {
+                  {loggerViewStyle === 'headers' && (() => {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
-                    return <MonacoEditor value={showNonPrintable(raw)} language="plaintext" readOnly height="100%" />
-                  })()}
-                  {(loggerView === 'hex') && (() => {
-                    const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
-                    return <MonacoEditor value={toHex(raw)} language="plaintext" readOnly height="100%" />
+                    const lines = raw.split(/\r?\n/)
+                    const bodyStart = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
+                    return <MonacoEditor value={lines.slice(0, bodyStart).join('\n')} language="http" readOnly height="100%" />
                   })()}
                 </div>
               </>

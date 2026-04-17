@@ -121,7 +121,8 @@ export function Results() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
   const [detailTab, setDetailTab] = useState<'raw' | 'pretty' | 'headers' | 'render' | 'inspector'>('raw')
-  const [respView, setRespView] = useState<'raw' | 'pretty' | 'nonprint' | 'hex' | 'headers' | 'render'>('pretty')
+  const [respViewStyle, setRespViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render'>('pretty')
+  const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
   const [filterMaxStatus, setFilterMaxStatus] = useState('')
@@ -390,21 +391,22 @@ export function Results() {
                         Response
                         {selectedResult.status > 0 && <span className="ml-2 font-normal"><StatusBadge status={selectedResult.status} /></span>}
                         <div className="ml-auto flex">
-                          {(['raw', 'pretty', 'nonprint', 'hex', 'headers', 'render'] as const).map((v) => (
-                            <button key={v} onClick={() => setRespView(v)} className={clsx('px-2 py-0.5 text-xs', respView === v && 'text-burp-accent')}>{v}</button>
+                          {(['pretty', 'raw', 'headers', 'render'] as const).map((v) => (
+                            <button key={v} onClick={() => setRespViewStyle(v)} className={clsx('px-2 py-0.5 text-xs', respViewStyle === v && 'text-burp-accent')}>{v}</button>
                           ))}
+                          <button onClick={() => setRespShowNonprint(!respShowNonprint)} className={clsx('px-2 py-0.5 text-xs', respShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
                         </div>
                       </div>
                       <div className="flex-1 min-h-0">
-                        {respView === 'raw' && (
+                        {respViewStyle === 'raw' && (
                           <MonacoEditor
-                            value={selectedResult.response || 'Response data not available'}
+                            value={respShowNonprint ? showNonPrintable(selectedResult.response || '') : (selectedResult.response || 'Response data not available')}
                             language={detectRawResponseLanguage(selectedResult.response || '')}
                             readOnly
                             height="100%"
                           />
                         )}
-                        {respView === 'pretty' && (() => {
+                        {respViewStyle === 'pretty' && (() => {
                           const raw = selectedResult.response || ''
                           const lines = raw.split(/\r?\n/)
                           const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
@@ -412,9 +414,9 @@ export function Results() {
                           const headerLines = lines.slice(1, headerEnd > 0 ? headerEnd : lines.length).join('\n')
                           const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
                           const ct = extractContentType(raw)
-                          return <MonacoEditor value={`${statusLine}\n${headerLines}\n\n${prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                          return <MonacoEditor value={`${statusLine}\n${headerLines}\n\n${respShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
                         })()}
-                        {respView === 'headers' && (
+                        {respViewStyle === 'headers' && (
                           <MonacoEditor
                             value={(() => {
                               const raw = selectedResult.response || ''
@@ -428,7 +430,7 @@ export function Results() {
                             height="100%"
                           />
                         )}
-                        {respView === 'render' && (() => {
+                        {respViewStyle === 'render' && (() => {
                           const body = selectedResult.response || ''
                           const trimmed = body.trimStart().toLowerCase()
                           if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
@@ -436,12 +438,6 @@ export function Results() {
                           }
                           return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
                         })()}
-                        {respView === 'nonprint' && (
-                          <MonacoEditor value={showNonPrintable(selectedResult.response || '')} language="plaintext" readOnly height="100%" />
-                        )}
-                        {respView === 'hex' && (
-                          <MonacoEditor value={toHex(selectedResult.response || '')} language="plaintext" readOnly height="100%" />
-                        )}
                       </div>
                     </div>
                   </div>
