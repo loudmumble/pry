@@ -548,20 +548,25 @@ export function RepeaterTool() {
                         />
                       )
                     })()}
-                    {requestViewStyle === 'pretty' && (() => {
-                      const lines = activeTab.rawRequest.split('\n')
-                      const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                      const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
-                      const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
-                      return (
-                        <MonacoEditor
-                          value={`${headers}\n\n${requestShowNonprint ? showNonPrintable(body) : prettify(body, '')}`}
-                          language="plaintext"
-                          readOnly
-                          height="100%"
-                        />
-                      )
-                    })()}
+{requestViewStyle === 'pretty' && (() => {
+                          const lines = activeTab.rawRequest.split('\n')
+                          const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                          const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
+                          const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
+                          let contentType = ''
+                          for (const header of lines.slice(0, headerEnd > 0 ? headerEnd : lines.length)) {
+                            const match = header.match(/^content-type:\s*(.+)$/i)
+                            if (match) { contentType = match[1].trim(); break }
+                          }
+                          return (
+                            <MonacoEditor
+                              value={`${headers}\n\n${requestShowNonprint ? showNonPrintable(body) : prettify(body, '')}`}
+                              language={detectBodyLanguage(contentType, body)}
+                              readOnly
+                              height="100%"
+                            />
+                          )
+                        })()}
                   </div>
                 </div>
 

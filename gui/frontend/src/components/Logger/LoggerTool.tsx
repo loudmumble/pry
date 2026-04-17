@@ -351,7 +351,13 @@ export function LoggerTool() {
                     const bodyStart = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
                     const headerLines = lines.slice(0, bodyStart).join('\n')
                     const body = lines.slice(bodyStart).join('\n')
-                    const ct = activePane === 'response' ? (selectedEntry.resp_headers?.['content-type']?.[0] || '') : ''
+                    let ct = activePane === 'response' ? (selectedEntry.resp_headers?.['content-type']?.[0] || '') : ''
+                    if (!ct && activePane === 'request') {
+                      for (const h of lines.slice(0, bodyStart)) {
+                        const m = h.match(/^content-type:\s*(.+)$/i)
+                        if (m) { ct = m[1].trim(); break }
+                      }
+                    }
                     return <MonacoEditor value={`${headerLines}\n\n${loggerShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
                   })()}
                   {loggerViewStyle === 'headers' && (() => {

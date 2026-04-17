@@ -497,7 +497,12 @@ export function Intercept() {
                       const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
                       const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
                       const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
-                      return <MonacoEditor value={`${headers}\n\n${reqShowNonprint ? showNonPrintable(body) : prettify(body, '')}`} onChange={setEditedRequest} height="100%" />
+                      let ct = ''
+                      for (const h of lines.slice(0, headerEnd > 0 ? headerEnd : lines.length)) {
+                        const m = h.match(/^content-type:\s*(.+)$/i)
+                        if (m) { ct = m[1].trim(); break }
+                      }
+                      return <MonacoEditor value={`${headers}\n\n${reqShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} onChange={setEditedRequest} height="100%" />
                     }
                     if (reqViewStyle === 'headers') {
                       const lines = raw.split('\n')
