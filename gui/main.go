@@ -44,6 +44,7 @@ func main() {
 		Linux: &linux.Options{
 			Icon:             icon,
 			WebviewGpuPolicy: linux.WebviewGpuPolicyNever,
+			ProgramName:      "pry-gui",
 		},
 		Bind: []interface{}{
 			app,
