@@ -33,12 +33,16 @@ has deterministic proof — zero false positives.`,
 // ─── pry bounty hunt ────────────────────────────────────────────────────────
 
 var huntFlags struct {
-	critique   bool
-	autoSubmit bool
-	provider   string
-	model      string
-	profile    string
-	jsonOutput bool
+	critique    bool
+	autoSubmit  bool
+	provider    string
+	model       string
+	profile     string
+	jsonOutput  bool
+	scanLimit   int
+	nucleiLimit int
+	authLimit   int
+	rateLimit   int
 }
 
 var huntCmd = &cobra.Command{
@@ -86,19 +90,54 @@ var huntCmd = &cobra.Command{
 		bountyCfg := bounty.LoadConfig()
 		platforms := bounty.NewRegistry(bountyCfg)
 
-		// Agent config
+		// Agent config — clean precedence: defaults → file+env → CLI
 		cfg := bountyagent.DefaultConfig()
-		cfg.CritiqueEnabled = huntFlags.critique
-		cfg.AutoSubmit = huntFlags.autoSubmit
-		// Override orchestrator role from CLI flags
-		if huntFlags.provider != "" {
-			cfg.Roles.Orchestrator.Provider = huntFlags.provider
+
+		// Load per-target hunt config if available
+		huntStore, err := bountyagent.OpenHuntConfigStore()
+		if err == nil {
+			if huntCfg, huntErr := huntStore.Get(targetID); huntErr == nil {
+				if huntCfg.ScanProfile != "" {
+					cfg.ScanProfile = huntCfg.ScanProfile
+				}
+				if huntCfg.CrawlDepth > 0 {
+					cfg.CrawlDepth = huntCfg.CrawlDepth
+				}
+				if huntCfg.MaxCrawlPages > 0 {
+					cfg.MaxCrawlPages = huntCfg.MaxCrawlPages
+				}
+				if huntCfg.ScanLimit > 0 {
+					cfg.ScanLimit = huntCfg.ScanLimit
+				}
+				if huntCfg.NucleiLimit > 0 {
+					cfg.NucleiLimit = huntCfg.NucleiLimit
+				}
+				if huntCfg.AuthLimit > 0 {
+					cfg.AuthLimit = huntCfg.AuthLimit
+				}
+				if huntCfg.RateLimit > 0 {
+					cfg.RateLimit = huntCfg.RateLimit
+				}
+				cfg.JSDiscoveryEnabled = huntCfg.JSDicovery
+				cfg.ParamDiscovery = huntCfg.ParamDiscovery
+				cfg.SubdomainEnum = huntCfg.SubdomainEnum
+				cfg.CritiqueEnabled = huntCfg.Critique
+				cfg.AutoSubmit = huntCfg.AutoSubmit
+				cfg.CheckpointEnabled = true
+
+				if huntCfg.OrchestratorProvider != "" {
+					cfg.Roles.Orchestrator.Provider = huntCfg.OrchestratorProvider
+				}
+				if huntCfg.OrchestratorModel != "" {
+					cfg.Roles.Orchestrator.Model = huntCfg.OrchestratorModel
+				}
+			}
 		}
-		if huntFlags.model != "" {
-			cfg.Roles.Orchestrator.Model = huntFlags.model
-		}
-		// Load role assignments from config file + env vars
+
+		// Layer 1: Load roles from config file + env vars
 		cfg.Roles = bountyagent.LoadModelRoles()
+
+		// Layer 2: Apply CLI overrides (highest priority)
 		if huntFlags.provider != "" {
 			cfg.Roles.Orchestrator.Provider = huntFlags.provider
 		}
@@ -107,6 +146,22 @@ var huntCmd = &cobra.Command{
 		}
 		if huntFlags.profile != "" {
 			cfg.ScanProfile = huntFlags.profile
+		}
+		cfg.CritiqueEnabled = huntFlags.critique
+		cfg.AutoSubmit = huntFlags.autoSubmit
+
+		// Layer 3: Apply configurable limits from CLI
+		if huntFlags.scanLimit > 0 {
+			cfg.ScanLimit = huntFlags.scanLimit
+		}
+		if huntFlags.nucleiLimit > 0 {
+			cfg.NucleiLimit = huntFlags.nucleiLimit
+		}
+		if huntFlags.authLimit > 0 {
+			cfg.AuthLimit = huntFlags.authLimit
+		}
+		if huntFlags.rateLimit > 0 {
+			cfg.RateLimit = huntFlags.rateLimit
 		}
 
 		// Initialize AI registry from ~/.pry/ai.json
@@ -151,6 +206,10 @@ var huntCmd = &cobra.Command{
 			fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		} else {
 			printHuntSummary(cmd, result)
+		}
+
+		if huntStore != nil && result != nil {
+			_ = huntStore.RecordHuntResult(targetID, result.Duration.Seconds(), len(result.RawFindings), len(result.ValidatedFindings))
 		}
 
 		return nil
@@ -375,16 +434,316 @@ var configSetCmd = &cobra.Command{
 	},
 }
 
+// ─── pry bounty hunt-config ─────────────────────────────────────────────────
+
+var huntConfigCmd = &cobra.Command{
+	Use:   "hunt-config",
+	Short: "Manage per-target hunt configurations",
+}
+
+var huntConfigShowCmd = &cobra.Command{
+	Use:   "show <target-id>",
+	Short: "Show hunt config for a target",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		store, err := bountyagent.OpenHuntConfigStore()
+		if err != nil {
+			return err
+		}
+		cfg, err := store.Get(args[0])
+		if err != nil {
+			return err
+		}
+		out, _ := json.MarshalIndent(cfg, "", "  ")
+		fmt.Fprintln(cmd.OutOrStdout(), string(out))
+		return nil
+	},
+}
+
+var huntConfigSetCmd = &cobra.Command{
+	Use:   "set <target-id> <key> <value>",
+	Short: "Set a hunt config value for a target",
+	Example: `  pry bounty hunt-config set acme-corp scan_profile deep
+  pry bounty hunt-config set acme-corp rate_limit 5
+  pry bounty hunt-config set acme-corp critique true`,
+	Args: cobra.ExactArgs(3),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		store, err := bountyagent.OpenHuntConfigStore()
+		if err != nil {
+			return err
+		}
+		cfg, err := store.Get(args[0])
+		if err != nil {
+			return err
+		}
+		key, value := args[1], args[2]
+
+		switch key {
+		case "scan_profile":
+			cfg.ScanProfile = value
+		case "auth_profile_name":
+			cfg.AuthProfileName = value
+		case "notes":
+			cfg.Notes = value
+		case "critique":
+			cfg.Critique = value == "true"
+		case "auto_submit":
+			cfg.AutoSubmit = value == "true"
+		case "js_discovery":
+			cfg.JSDicovery = value == "true"
+		case "param_discovery":
+			cfg.ParamDiscovery = value == "true"
+		case "subdomain_enum":
+			cfg.SubdomainEnum = value == "true"
+		case "crawl_depth":
+			fmt.Sscanf(value, "%d", &cfg.CrawlDepth)
+		case "max_crawl_pages":
+			fmt.Sscanf(value, "%d", &cfg.MaxCrawlPages)
+		case "scan_limit":
+			fmt.Sscanf(value, "%d", &cfg.ScanLimit)
+		case "nuclei_limit":
+			fmt.Sscanf(value, "%d", &cfg.NucleiLimit)
+		case "auth_limit":
+			fmt.Sscanf(value, "%d", &cfg.AuthLimit)
+		case "rate_limit":
+			fmt.Sscanf(value, "%d", &cfg.RateLimit)
+		case "orchestrator_provider":
+			cfg.OrchestratorProvider = value
+		case "orchestrator_model":
+			cfg.OrchestratorModel = value
+		case "critique_provider":
+			cfg.CritiqueProvider = value
+		case "critique_model":
+			cfg.CritiqueModel = value
+		default:
+			return fmt.Errorf("unknown key: %s", key)
+		}
+
+		if err := store.Save(cfg); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Set %s.%s = %s\n", args[0], key, value)
+		return nil
+	},
+}
+
+var huntConfigListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List all hunt configs",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		store, err := bountyagent.OpenHuntConfigStore()
+		if err != nil {
+			return err
+		}
+		configs, err := store.List()
+		if err != nil {
+			return err
+		}
+		if len(configs) == 0 {
+			fmt.Fprintln(cmd.OutOrStdout(), "No hunt configs found.")
+			return nil
+		}
+		w := new(tabwriter.Writer)
+		w.Init(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "TARGET\tPROFILE\tSCAN LIMIT\tRATE LIMIT\tHUNTS\tVALIDATED")
+		for _, c := range configs {
+			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\n",
+				c.TargetID, c.ScanProfile, c.ScanLimit, c.RateLimit, c.HuntCount, c.ValidatedFindings)
+		}
+		w.Flush()
+		return nil
+	},
+}
+
+// ─── pry bounty resume ──────────────────────────────────────────────────────
+
+var resumeCmd = &cobra.Command{
+	Use:   "resume <target-id>",
+	Short: "Resume an interrupted hunt from checkpoint",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		targetID := args[0]
+		home, _ := os.UserHomeDir()
+		store, err := targets.OpenStore(home + "/.pry/targets.db")
+		if err != nil {
+			return fmt.Errorf("open target store: %w", err)
+		}
+		defer store.Close()
+
+		target, err := store.Get(targetID)
+		if err != nil {
+			return fmt.Errorf("target %q not found: %w", targetID, err)
+		}
+
+		huntStore, err := bountyagent.OpenHuntConfigStore()
+		if err != nil {
+			return err
+		}
+		huntCfg, err := huntStore.Get(targetID)
+		if err != nil {
+			return err
+		}
+
+		oob := interactsh.New("")
+		oob.Register()
+		defer oob.Deregister()
+
+		vals := validator.NewRegistry(validator.WithInteractsh(oob))
+		scan := scanner.New(5, 10*time.Second)
+		scan.OOBClient = oob
+
+		bountyCfg := bounty.LoadConfig()
+		platforms := bounty.NewRegistry(bountyCfg)
+
+		cfg := bountyagent.DefaultConfig()
+		cfg.Roles = bountyagent.LoadModelRoles()
+		cfg.CritiqueEnabled = huntCfg.Critique
+		cfg.AutoSubmit = huntCfg.AutoSubmit
+		cfg.ScanProfile = huntCfg.ScanProfile
+		cfg.CrawlDepth = huntCfg.CrawlDepth
+		cfg.MaxCrawlPages = huntCfg.MaxCrawlPages
+		cfg.ScanLimit = huntCfg.ScanLimit
+		cfg.NucleiLimit = huntCfg.NucleiLimit
+		cfg.AuthLimit = huntCfg.AuthLimit
+		cfg.RateLimit = huntCfg.RateLimit
+		cfg.JSDiscoveryEnabled = huntCfg.JSDicovery
+		cfg.ParamDiscovery = huntCfg.ParamDiscovery
+		cfg.CheckpointEnabled = true
+
+		if huntCfg.OrchestratorProvider != "" {
+			cfg.Roles.Orchestrator.Provider = huntCfg.OrchestratorProvider
+		}
+		if huntCfg.OrchestratorModel != "" {
+			cfg.Roles.Orchestrator.Model = huntCfg.OrchestratorModel
+		}
+		if huntCfg.CritiqueProvider != "" {
+			cfg.Roles.Critique.Provider = huntCfg.CritiqueProvider
+		}
+		if huntCfg.CritiqueModel != "" {
+			cfg.Roles.Critique.Model = huntCfg.CritiqueModel
+		}
+
+		aiRegistry := ai.NewRegistry()
+		aiConfigPath := home + "/.pry/ai.json"
+		if data, readErr := os.ReadFile(aiConfigPath); readErr == nil {
+			var aiCfg ai.Config
+			if json.Unmarshal(data, &aiCfg) == nil {
+				aiRegistry.SetConfig(aiCfg)
+			}
+		}
+		aiRegistry.InitProviders()
+
+		agent := bountyagent.New(aiRegistry, scan, vals, platforms, store, oob, ai.ToolDeps{}, cfg)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt)
+		go func() {
+			<-sigCh
+			fmt.Fprintln(cmd.ErrOrStderr(), "\nStopping hunt...")
+			agent.Stop()
+			cancel()
+		}()
+
+		fmt.Fprintf(cmd.ErrOrStderr(), "Resuming bounty hunt on %s (%s)...\n", target.Name, target.ID)
+
+		result, err := agent.Hunt(ctx, *target, func(step bountyagent.HuntStep) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "[%s] %s\n", step.Phase, step.Message)
+		})
+		if err != nil && result == nil {
+			return err
+		}
+
+		printHuntSummary(cmd, result)
+		return nil
+	},
+}
+
+// ─── pry bounty import-burp ─────────────────────────────────────────────────
+
+var importBurpCmd = &cobra.Command{
+	Use:   "import-burp <file> --target <target-id>",
+	Short: "Import Burp Suite scope config into a target",
+	Long: `Imports scope from a Burp Suite XML or JSON export file.
+Supports both project options XML and scope JSON formats.
+Scope patterns are converted to pry regex format and merged into the target.`,
+	Example: `  pry bounty import-burp burp_scope.xml --target acme-corp
+  pry bounty import-burp burp_scope.json --target acme-corp --merge`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		filePath := args[0]
+		targetID, _ := cmd.Flags().GetString("target")
+		merge, _ := cmd.Flags().GetBool("merge")
+
+		include, exclude, err := bountyagent.ImportBurpScope(filePath)
+		if err != nil {
+			return fmt.Errorf("import burp scope: %w", err)
+		}
+
+		if len(include) == 0 && len(exclude) == 0 {
+			return fmt.Errorf("no scope items found in %s", filePath)
+		}
+
+		fmt.Fprintf(cmd.OutOrStdout(), "Imported %d include patterns, %d exclude patterns\n", len(include), len(exclude))
+
+		if targetID == "" {
+			fmt.Fprintln(cmd.OutOrStdout(), "\nInclude patterns:")
+			for _, p := range include {
+				fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", p)
+			}
+			if len(exclude) > 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "\nExclude patterns:")
+				for _, p := range exclude {
+					fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", p)
+				}
+			}
+			return nil
+		}
+
+		home, _ := os.UserHomeDir()
+		store, err := targets.OpenStore(home + "/.pry/targets.db")
+		if err != nil {
+			return fmt.Errorf("open target store: %w", err)
+		}
+		defer store.Close()
+
+		target, err := store.Get(targetID)
+		if err != nil {
+			return fmt.Errorf("target %q not found: %w", targetID, err)
+		}
+
+		if merge {
+			target.Scope.InScope = append(target.Scope.InScope, include...)
+			target.Scope.OutOfScope = append(target.Scope.OutOfScope, exclude...)
+		} else {
+			target.Scope.InScope = include
+			target.Scope.OutOfScope = exclude
+		}
+
+		if err := store.Update(*target); err != nil {
+			return fmt.Errorf("update target: %w", err)
+		}
+
+		fmt.Fprintf(cmd.OutOrStdout(), "Scope applied to target %q (%s)\n", target.Name, target.ID)
+		return nil
+	},
+}
+
 // ─── init ───────────────────────────────────────────────────────────────────
 
 func init() {
 	// Hunt flags
 	huntCmd.Flags().BoolVar(&huntFlags.critique, "critique", true, "Enable multi-agent critique")
 	huntCmd.Flags().BoolVar(&huntFlags.autoSubmit, "auto-submit", false, "Auto-submit validated findings")
-	huntCmd.Flags().StringVar(&huntFlags.provider, "provider", "", "AI provider (anthropic, openai, ollama)")
+	huntCmd.Flags().StringVar(&huntFlags.provider, "provider", "", "AI provider (anthropic, openai, ollama, llama.cpp)")
 	huntCmd.Flags().StringVar(&huntFlags.model, "model", "", "AI model")
 	huntCmd.Flags().StringVar(&huntFlags.profile, "profile", "deep", "Scan profile (quick, normal, deep, api)")
 	huntCmd.Flags().BoolVar(&huntFlags.jsonOutput, "json", false, "Output results as JSON")
+	huntCmd.Flags().IntVar(&huntFlags.scanLimit, "scan-limit", 0, "Max URLs to scan (0=default 100)")
+	huntCmd.Flags().IntVar(&huntFlags.nucleiLimit, "nuclei-limit", 0, "Max URLs for Nuclei (0=default 25)")
+	huntCmd.Flags().IntVar(&huntFlags.authLimit, "auth-limit", 0, "Max URLs for auth differential (0=default 50)")
+	huntCmd.Flags().IntVar(&huntFlags.rateLimit, "rate-limit", 0, "Requests/sec rate limit (0=default 1)")
 	bountyCmd.AddCommand(huntCmd)
 
 	// Target subcommands
@@ -407,6 +766,20 @@ func init() {
 	configCmd.AddCommand(configShowCmd)
 	configCmd.AddCommand(configSetCmd)
 	bountyCmd.AddCommand(configCmd)
+
+	// Hunt config (per-target persistent settings)
+	huntConfigCmd.AddCommand(huntConfigShowCmd)
+	huntConfigCmd.AddCommand(huntConfigSetCmd)
+	huntConfigCmd.AddCommand(huntConfigListCmd)
+	bountyCmd.AddCommand(huntConfigCmd)
+
+	// Resume
+	bountyCmd.AddCommand(resumeCmd)
+
+	// Import Burp scope
+	importBurpCmd.Flags().String("target", "", "Target ID to apply scope to")
+	importBurpCmd.Flags().Bool("merge", false, "Merge with existing scope instead of replacing")
+	bountyCmd.AddCommand(importBurpCmd)
 
 	// Models
 	bountyCmd.AddCommand(modelsCmd)

@@ -9,6 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +38,7 @@ type BountyAgent struct {
 	interactsh *interactsh.Client
 	config     Config
 	toolDeps   ai.ToolDeps
+	knowledge  *KnowledgeBase
 
 	mu     sync.Mutex
 	status HuntStatus
@@ -42,49 +47,48 @@ type BountyAgent struct {
 
 // Config controls agent behavior.
 type Config struct {
-	MaxExplorationSteps int    `json:"max_exploration_steps"` // Default 30
-	ValidationRequired  bool   `json:"validation_required"`   // Default true
-	AutoSubmit          bool   `json:"auto_submit"`           // Default false
-	CritiqueEnabled     bool   `json:"critique_enabled"`      // Default true
-	ScanProfile         string `json:"scan_profile"`          // Scanner profile
-	CrawlDepth          int    `json:"crawl_depth"`           // Default 3
-	MaxCrawlPages       int    `json:"max_crawl_pages"`       // Default 200
-	RateLimit           int    `json:"rate_limit"`            // Requests/sec, 0=1/sec default
-	PhantomPath         string `json:"phantom_path"`          // Path to phantom binary
-	NucleiEnabled       bool   `json:"nuclei_enabled"`        // Run Nuclei CVE templates
-	NucleiSeverity      string `json:"nuclei_severity"`       // "critical,high" (default)
-	SubdomainEnum       bool   `json:"subdomain_enum"`        // Enable subdomain enumeration in recon
-	DuplicateCheck      bool   `json:"duplicate_check"`       // Check for duplicates before submitting
-	ProxyURL            string `json:"proxy_url"`             // Optional proxy for all offensive traffic
+	MaxExplorationSteps int    `json:"max_exploration_steps"`
+	ValidationRequired  bool   `json:"validation_required"`
+	AutoSubmit          bool   `json:"auto_submit"`
+	CritiqueEnabled     bool   `json:"critique_enabled"`
+	ScanProfile         string `json:"scan_profile"`
+	CrawlDepth          int    `json:"crawl_depth"`
+	MaxCrawlPages       int    `json:"max_crawl_pages"`
+	RateLimit           int    `json:"rate_limit"`
+	PhantomPath         string `json:"phantom_path"`
+	NucleiEnabled       bool   `json:"nuclei_enabled"`
+	NucleiSeverity      string `json:"nuclei_severity"`
+	SubdomainEnum       bool   `json:"subdomain_enum"`
+	DuplicateCheck      bool   `json:"duplicate_check"`
+	ProxyURL            string `json:"proxy_url"`
 
-	// Multi-model role assignments — each role can use a different provider+model.
-	// The critique agent MUST use a different model than the orchestrator (Carlini insight:
-	// same model for critique creates correlated errors).
+	ScanLimit           int  `json:"scan_limit"`
+	NucleiLimit         int  `json:"nuclei_limit"`
+	AuthLimit           int  `json:"auth_limit"`
+	MaxStepsPerURL      int  `json:"max_steps_per_url"`
+	JSDiscoveryEnabled  bool `json:"js_discovery_enabled"`
+	ParamDiscovery      bool `json:"param_discovery"`
+	CheckpointEnabled   bool `json:"checkpoint_enabled"`
+	ParallelAgents      int  `json:"parallel_agents"`
+
 	Roles ModelRoles `json:"roles"`
 }
 
 // ModelRoles maps each agent role to a specific provider + model.
-// This enables using specialized models for each task:
-//   - Orchestrator: strong reasoning for planning attacks (qwen3.5:35b)
-//   - Coder: payload/exploit generation (qwen3-coder:30b)
-//   - Oracle: fast validation decisions (qwen3.5:9b)
-//   - Security: domain-specific vulnerability reasoning (fine-tuned or qwen3:14b)
-//   - Critique: independent reproduction — MUST differ from orchestrator
 type ModelRoles struct {
-	Orchestrator RoleConfig `json:"orchestrator"` // Plans attacks, generates hypotheses
-	Coder        RoleConfig `json:"coder"`        // Writes payloads, generates exploits
-	Oracle       RoleConfig `json:"oracle"`        // Fast validation decisions, structured output
-	Security     RoleConfig `json:"security"`      // Vulnerability analysis, exploit reasoning
-	Critique     RoleConfig `json:"critique"`       // Independent reproduction (different model!)
+	Orchestrator RoleConfig `json:"orchestrator"`
+	Coder        RoleConfig `json:"coder"`
+	Oracle       RoleConfig `json:"oracle"`
+	Security     RoleConfig `json:"security"`
+	Critique     RoleConfig `json:"critique"`
 }
 
 // RoleConfig specifies which provider and model to use for a role.
 type RoleConfig struct {
-	Provider string `json:"provider"` // "ollama", "anthropic", "openai"
-	Model    string `json:"model"`    // Model name/ID
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
 }
 
-// DefaultConfig returns sensible defaults optimized for local Ollama on RTX 4090.
 func DefaultConfig() Config {
 	return Config{
 		MaxExplorationSteps: 30,
@@ -99,12 +103,18 @@ func DefaultConfig() Config {
 		NucleiSeverity:      "critical,high",
 		SubdomainEnum:       true,
 		DuplicateCheck:      true,
-		Roles: DefaultModelRoles(),
+		ScanLimit:           100,
+		NucleiLimit:         25,
+		AuthLimit:           50,
+		MaxStepsPerURL:      5,
+		JSDiscoveryEnabled:  true,
+		ParamDiscovery:      true,
+		CheckpointEnabled:   true,
+		ParallelAgents:      1,
+		Roles:               DefaultModelRoles(),
 	}
 }
 
-// DefaultModelRoles returns role assignments optimized for local Ollama (RTX 4090).
-// Uses different models for orchestrator vs critique (Carlini requirement).
 func DefaultModelRoles() ModelRoles {
 	return ModelRoles{
 		Orchestrator: RoleConfig{Provider: "ollama", Model: "qwen3.5:35b"},
@@ -115,41 +125,58 @@ func DefaultModelRoles() ModelRoles {
 	}
 }
 
-// RoleProvider returns the provider name for a given role, with fallback.
 func (c *Config) RoleProvider(role string) string {
 	switch role {
 	case "orchestrator":
-		if c.Roles.Orchestrator.Provider != "" { return c.Roles.Orchestrator.Provider }
+		if c.Roles.Orchestrator.Provider != "" {
+			return c.Roles.Orchestrator.Provider
+		}
 	case "coder":
-		if c.Roles.Coder.Provider != "" { return c.Roles.Coder.Provider }
+		if c.Roles.Coder.Provider != "" {
+			return c.Roles.Coder.Provider
+		}
 	case "oracle":
-		if c.Roles.Oracle.Provider != "" { return c.Roles.Oracle.Provider }
+		if c.Roles.Oracle.Provider != "" {
+			return c.Roles.Oracle.Provider
+		}
 	case "security":
-		if c.Roles.Security.Provider != "" { return c.Roles.Security.Provider }
+		if c.Roles.Security.Provider != "" {
+			return c.Roles.Security.Provider
+		}
 	case "critique":
-		if c.Roles.Critique.Provider != "" { return c.Roles.Critique.Provider }
+		if c.Roles.Critique.Provider != "" {
+			return c.Roles.Critique.Provider
+		}
 	}
 	return "ollama"
 }
 
-// RoleModel returns the model name for a given role, with fallback.
 func (c *Config) RoleModel(role string) string {
 	switch role {
 	case "orchestrator":
-		if c.Roles.Orchestrator.Model != "" { return c.Roles.Orchestrator.Model }
+		if c.Roles.Orchestrator.Model != "" {
+			return c.Roles.Orchestrator.Model
+		}
 	case "coder":
-		if c.Roles.Coder.Model != "" { return c.Roles.Coder.Model }
+		if c.Roles.Coder.Model != "" {
+			return c.Roles.Coder.Model
+		}
 	case "oracle":
-		if c.Roles.Oracle.Model != "" { return c.Roles.Oracle.Model }
+		if c.Roles.Oracle.Model != "" {
+			return c.Roles.Oracle.Model
+		}
 	case "security":
-		if c.Roles.Security.Model != "" { return c.Roles.Security.Model }
+		if c.Roles.Security.Model != "" {
+			return c.Roles.Security.Model
+		}
 	case "critique":
-		if c.Roles.Critique.Model != "" { return c.Roles.Critique.Model }
+		if c.Roles.Critique.Model != "" {
+			return c.Roles.Critique.Model
+		}
 	}
 	return "qwen3.5:9b"
 }
 
-// HuntStatus tracks the current state of a bounty hunt.
 type HuntStatus string
 
 const (
@@ -160,6 +187,7 @@ const (
 	StatusScan             HuntStatus = "scan"
 	StatusAuthDifferential HuntStatus = "auth_differential"
 	StatusValidate         HuntStatus = "validate"
+	StatusChainCompose     HuntStatus = "chain_compose"
 	StatusCritique         HuntStatus = "critique"
 	StatusReport           HuntStatus = "report"
 	StatusDone             HuntStatus = "done"
@@ -167,29 +195,27 @@ const (
 	StatusStopped          HuntStatus = "stopped"
 )
 
-// HuntResult contains the full results of an autonomous bounty hunt.
 type HuntResult struct {
-	Target             targets.Target                `json:"target"`
-	CrawledURLs        []string                      `json:"crawled_urls"`
-	Endpoints          []string                      `json:"endpoints"`
-	RawFindings        []scanner.Finding             `json:"raw_findings"`
-	ValidatedFindings  []ValidatedFinding            `json:"validated_findings"`
-	CritiquedFindings  []CritiquedFinding            `json:"critiqued_findings"`
-	Reports            []bounty.Report               `json:"reports"`
-	Submissions        []bounty.SubmissionResult     `json:"submissions,omitempty"`
-	Duration           time.Duration                 `json:"duration"`
-	Status             HuntStatus                    `json:"status"`
-	Error              string                        `json:"error,omitempty"`
-	Steps              []HuntStep                    `json:"steps"`
+	Target             targets.Target            `json:"target"`
+	CrawledURLs        []string                  `json:"crawled_urls"`
+	Endpoints          []string                  `json:"endpoints"`
+	RawFindings        []scanner.Finding         `json:"raw_findings"`
+	ValidatedFindings  []ValidatedFinding        `json:"validated_findings"`
+	ChainedFindings    []ChainedFinding          `json:"chained_findings,omitempty"`
+	CritiquedFindings  []CritiquedFinding        `json:"critiqued_findings"`
+	Reports            []bounty.Report           `json:"reports"`
+	Submissions        []bounty.SubmissionResult `json:"submissions,omitempty"`
+	Duration           time.Duration             `json:"duration"`
+	Status             HuntStatus                `json:"status"`
+	Error              string                    `json:"error,omitempty"`
+	Steps              []HuntStep                `json:"steps"`
 }
 
-// ValidatedFinding pairs a finding with its validation result.
 type ValidatedFinding struct {
 	Finding    scanner.Finding            `json:"finding"`
 	Validation validator.ValidationResult `json:"validation"`
 }
 
-// CritiquedFinding pairs a validated finding with critique results.
 type CritiquedFinding struct {
 	Finding    scanner.Finding            `json:"finding"`
 	Validation validator.ValidationResult `json:"validation"`
@@ -197,18 +223,15 @@ type CritiquedFinding struct {
 	POC        *ai.POCReport              `json:"poc,omitempty"`
 }
 
-// HuntStep logs a phase of the hunt for UI streaming.
 type HuntStep struct {
 	Phase     HuntStatus `json:"phase"`
 	Message   string     `json:"message"`
 	Timestamp time.Time  `json:"timestamp"`
-	Data      string     `json:"data,omitempty"` // JSON payload for UI
+	Data      string     `json:"data,omitempty"`
 }
 
-// StepCallback is called for each phase transition during a hunt.
 type StepCallback func(step HuntStep)
 
-// New creates a bounty agent with all dependencies.
 func New(
 	aiRegistry *ai.Registry,
 	scan *scanner.Scanner,
@@ -223,6 +246,11 @@ func New(
 		scan.SetProxy(cfg.ProxyURL)
 	}
 
+	kb, err := OpenKnowledgeBase("")
+	if err != nil {
+		kb = nil
+	}
+
 	return &BountyAgent{
 		aiRegistry: aiRegistry,
 		scanner:    scan,
@@ -232,18 +260,17 @@ func New(
 		interactsh: oob,
 		toolDeps:   toolDeps,
 		config:     cfg,
+		knowledge:  kb,
 		status:     StatusIdle,
 	}
 }
 
-// Status returns the current hunt status.
 func (a *BountyAgent) Status() HuntStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.status
 }
 
-// Stop cancels a running hunt.
 func (a *BountyAgent) Stop() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -253,7 +280,6 @@ func (a *BountyAgent) Stop() {
 	a.status = StatusStopped
 }
 
-// Hunt runs the full autonomous bounty hunting loop against a target.
 func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep StepCallback) (*HuntResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	a.mu.Lock()
@@ -275,39 +301,56 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		}
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 1: RECON — Crawl target, discover endpoints
-	// ═══════════════════════════════════════════════════════════
+	rateLimiter := newRateLimiter(a.config.RateLimit)
+
+	// Check for checkpoint to resume from
+	if a.config.CheckpointEnabled {
+		if checkpoint := a.loadCheckpoint(target.ID); checkpoint != nil {
+			if checkpoint.canResume() {
+				emit(StatusRecon, fmt.Sprintf("Resuming hunt from checkpoint (phase: %s, %d URLs discovered)",
+					checkpoint.LastPhase, len(checkpoint.CrawledURLs)))
+				return a.resumeFromCheckpoint(ctx, checkpoint, target, result, emit, rateLimiter, start)
+			}
+		}
+	}
+
+	// PHASE 1: RECON
 	emit(StatusRecon, fmt.Sprintf("Starting recon on %s (%d seed URLs)", target.Name, len(target.URLs)))
 
 	var allURLs []string
+	var techStack map[string]string
+
 	inScopeSeeds := make([]string, 0)
 	for _, seedURL := range target.URLs {
 		if !target.Scope.IsInScope(seedURL) {
-			emit(StatusRecon, fmt.Sprintf("Skipping out-of-scope seed: %s", seedURL))
 			continue
 		}
 		inScopeSeeds = append(inScopeSeeds, seedURL)
 	}
+
 	if len(inScopeSeeds) > 0 {
 		crawlCfg := crawler.CrawlConfig{
 			Seeds:       inScopeSeeds,
 			MaxDepth:    a.config.CrawlDepth,
 			MaxPages:    a.config.MaxCrawlPages,
 			Concurrency: 5,
-			Timeout:     10 * time.Second,
+			Timeout:     30 * time.Second,
 		}
 		c := crawler.New(crawlCfg)
 		graph, crawlErr := c.Start(ctx)
-		if crawlErr == nil && graph != nil {
-			for url := range graph.Nodes {
-				if target.Scope.IsInScope(url) {
-					allURLs = append(allURLs, url)
+		if crawlErr != nil {
+			emit(StatusRecon, fmt.Sprintf("Crawl error: %v (continuing with seed URLs only)", crawlErr))
+			allURLs = append(allURLs, inScopeSeeds...)
+		} else if graph != nil {
+			for u := range graph.Nodes {
+				if target.Scope.IsInScope(u) {
+					allURLs = append(allURLs, u)
 				}
 			}
 		}
 	}
-	// PHASE 1.5: SUBDOMAIN ENUMERATION
+
+	// PHASE 1.5: SUBDOMAIN ENUMERATION + TECH DETECTION
 	if a.config.SubdomainEnum && len(target.URLs) > 0 {
 		baseDomain := ExtractBaseDomain(target.URLs[0])
 		if baseDomain != "" {
@@ -315,11 +358,10 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			reconCfg := recon.Config{
 				Domain:        baseDomain,
 				SubdomainEnum: true,
-				TechDetect:    false,
+				TechDetect:    true,
 				Concurrency:   10,
-				Timeout:       30 * time.Second,
+				Timeout:       5 * time.Minute,
 				OnSubdomainFound: func(sub string) {
-					// We pass the raw subdomain as Data so the UI can process it
 					step := HuntStep{
 						Phase:     StatusRecon,
 						Message:   fmt.Sprintf("Discovered subdomain: %s", sub),
@@ -333,7 +375,9 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				},
 			}
 			reconResult, reconErr := recon.Run(ctx, reconCfg)
-			if reconErr == nil && reconResult != nil {
+			if reconErr != nil {
+				emit(StatusRecon, fmt.Sprintf("Subdomain enum error: %v (continuing)", reconErr))
+			} else if reconResult != nil {
 				for _, sub := range reconResult.Subdomains {
 					subURL := "https://" + sub
 					if target.Scope.IsInScope(subURL) && !contains(allURLs, subURL) {
@@ -344,10 +388,29 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 					if target.Scope.IsInScope(host.URL) && !contains(allURLs, host.URL) {
 						allURLs = append(allURLs, host.URL)
 					}
+					if len(host.Tech) > 0 {
+						if techStack == nil {
+							techStack = make(map[string]string)
+						}
+						techStack[host.URL] = strings.Join(host.Tech, ", ")
+					}
 				}
 				emit(StatusRecon, fmt.Sprintf("Subdomain enum: %d subdomains, %d live hosts",
 					len(reconResult.Subdomains), len(reconResult.LiveHosts)))
 			}
+		}
+	}
+
+	// PHASE 1.7: JS ENDPOINT EXTRACTION
+	if a.config.JSDiscoveryEnabled && len(allURLs) > 0 {
+		jsURLs := a.extractJSEndpoints(ctx, allURLs, target, emit, rateLimiter)
+		for _, jsURL := range jsURLs {
+			if target.Scope.IsInScope(jsURL) && !contains(allURLs, jsURL) {
+				allURLs = append(allURLs, jsURL)
+			}
+		}
+		if len(jsURLs) > 0 {
+			emit(StatusRecon, fmt.Sprintf("JS discovery: %d additional endpoints from JavaScript files", len(jsURLs)))
 		}
 	}
 
@@ -361,15 +424,12 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		return result, nil
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 2: HYPOTHESIS — LLM generates attack hypotheses
-	// ═══════════════════════════════════════════════════════════
+	// PHASE 2: HYPOTHESIS
 	emit(StatusHypothesis, "Generating attack hypotheses from discovered endpoints...")
 
 	endpointSummary := summarizeEndpoints(allURLs, 50)
 	result.Endpoints = endpointSummary
 
-	// If AI registry is available, use the orchestrator model to generate hypotheses
 	var aiHypotheses string
 	if a.aiRegistry != nil {
 		provider := a.aiRegistry.Get(a.config.RoleProvider("orchestrator"))
@@ -377,31 +437,42 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			emit(StatusHypothesis, fmt.Sprintf("Invoking AI orchestrator (%s/%s) for hypothesis generation...",
 				a.config.RoleProvider("orchestrator"), a.config.RoleModel("orchestrator")))
 
-			endpointJSON, _ := json.Marshal(map[string]interface{}{
+			hypothesisData := map[string]interface{}{
 				"target":    target.Name,
 				"urls":      endpointSummary,
 				"url_count": len(allURLs),
 				"scope":     target.Scope.InScope,
 				"rules":     target.Scope.Rules,
-			})
+			}
+			if len(techStack) > 0 {
+				hypothesisData["tech_stack"] = techStack
+			}
+			if a.knowledge != nil {
+				topTech := dominantTech(techStack)
+				if topTech != "" {
+					patterns, _ := a.knowledge.GetTopPatterns(topTech, 5)
+					if len(patterns) > 0 {
+						hypothesisData["historical_patterns"] = patterns
+					}
+				}
+			}
 
-			// Create a focused AI agent for hypothesis generation
-			hypothesisPrompt := string(endpointJSON)
+			endpointJSON, _ := json.Marshal(hypothesisData)
 			tools := ai.BuildTools(a.toolDeps)
-			agent := ai.NewAgent(a.aiRegistry, tools, 5) // 5 steps for hypothesis
+			agent := ai.NewAgent(a.aiRegistry, tools, 5)
 
-			hypothesisResult := agent.Investigate(ctx, hypothesisPrompt,
+			hypothesisResult := agent.Investigate(ctx, string(endpointJSON),
 				a.config.RoleProvider("orchestrator"),
 				a.config.RoleModel("orchestrator"),
 				func(step ai.InvestigationStep) {
 					emit(StatusHypothesis, fmt.Sprintf("[AI] Step %d: %s", step.StepNum, step.Action))
 				},
-				func(chunk ai.StreamChunk) {}, // no-op thinking callback
+				func(chunk ai.StreamChunk) {},
 			)
 
 			if hypothesisResult.Summary != "" {
 				aiHypotheses = hypothesisResult.Summary
-				emit(StatusHypothesis, "AI hypothesis generation complete: "+aiHypotheses[:min(200, len(aiHypotheses))])
+				emit(StatusHypothesis, "AI hypothesis generation complete: "+truncate(aiHypotheses, 200))
 			}
 		} else {
 			emit(StatusHypothesis, "AI provider not available — proceeding with scanner-only mode")
@@ -410,9 +481,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		emit(StatusHypothesis, "No AI registry — proceeding with scanner-only mode")
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 3: EXPLORE — AI-driven probing (if available)
-	// ═══════════════════════════════════════════════════════════
+	// PHASE 3: EXPLORE
 	var aiFindings []scanner.Finding
 
 	if a.aiRegistry != nil && aiHypotheses != "" {
@@ -423,7 +492,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			explorationPrompt, _ := json.Marshal(map[string]interface{}{
 				"target":      target.Name,
 				"hypotheses":  aiHypotheses,
-				"endpoints":   endpointSummary[:min(10, len(endpointSummary))],
+				"endpoints":   endpointSummary[:minInt(10, len(endpointSummary))],
 				"rules":       target.Scope.Rules,
 				"instruction": "Generate and test specific security payloads for the top hypotheses. Use send_request and try_payloads tools. ADHERE STRICTLY TO THE PROVIDED RULES AND SCOPE.",
 			})
@@ -443,10 +512,12 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			emit(StatusExplore, fmt.Sprintf("AI exploration complete: %d steps, summary: %s",
 				len(exploreResult.Steps), truncate(exploreResult.Summary, 200)))
 
-			// Immediate validation of AI-discovered findings
+			aiFindings = extractFindingsFromSteps(exploreResult.Steps, target.Name)
+
 			if len(aiFindings) > 0 {
 				emit(StatusValidate, fmt.Sprintf("Validating %d AI-discovered findings...", len(aiFindings)))
 				for _, f := range aiFindings {
+					rateLimiter.Wait(ctx)
 					valRes := a.validators.ValidateFirst(ctx, f)
 					if valRes != nil && valRes.Validated {
 						result.ValidatedFindings = append(result.ValidatedFindings, ValidatedFinding{
@@ -454,40 +525,71 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 							Validation: *valRes,
 						})
 						emit(StatusValidate, fmt.Sprintf("VALIDATED (AI): %s at %s", f.CheckName, f.URL))
+						if a.knowledge != nil {
+							_ = a.knowledge.RecordFinding(target.ID, target.Platform.ProgramID, f)
+							_ = a.knowledge.RecordAttackPattern(dominantTech(techStack), f.CheckName, true)
+						}
 					}
 				}
 			}
 		}
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 4: SCAN — Active scanner on all endpoints
-	// ═══════════════════════════════════════════════════════════
-	emit(StatusScan, fmt.Sprintf("Scanning %d endpoints with profile %q...", len(allURLs), a.config.ScanProfile))
-
-	var allFindings []scanner.Finding
-	allFindings = append(allFindings, aiFindings...) // Include AI-discovered findings
-
-	// Skip broad scan on URLs already exploited/validated by AI
-	validatedURLs := make(map[string]bool)
-	for _, vf := range result.ValidatedFindings {
-		validatedURLs[vf.Finding.URL] = true
+	// PHASE 3.5: PARAMETER DISCOVERY
+	if a.config.ParamDiscovery {
+		paramURLs := a.discoverParameters(ctx, allURLs[:minInt(a.config.ScanLimit, len(allURLs))], emit, rateLimiter)
+		if len(paramURLs) > 0 {
+			emit(StatusExplore, fmt.Sprintf("Parameter discovery: %d endpoints with hidden parameters", len(paramURLs)))
+		}
 	}
 
-	scanLimit := 50
+	// PHASE 3.6: PHANTOM
+	if target.Type == targets.TargetSource && a.config.PhantomPath != "" {
+		emit(StatusScan, "Running Phantom static analysis on source code...")
+		phantom := &PhantomBridge{BinaryPath: a.config.PhantomPath}
+		if phantom.IsInstalled() && target.SourcePath != "" {
+			phantomFindings, phantomErr := phantom.Scan(ctx, target.SourcePath)
+			if phantomErr != nil {
+				emit(StatusScan, fmt.Sprintf("Phantom scan error: %v", phantomErr))
+			} else {
+				aiFindings = append(aiFindings, phantomFindings...)
+				emit(StatusScan, fmt.Sprintf("Phantom: %d findings from %s", len(phantomFindings), target.SourcePath))
+			}
+		} else if !phantom.IsInstalled() {
+			emit(StatusScan, "Phantom not installed — skipping static analysis")
+		}
+	}
+
+	// PHASE 4: SCAN
+	scanLimit := a.config.ScanLimit
+	if scanLimit <= 0 {
+		scanLimit = 100
+	}
 	if len(allURLs) < scanLimit {
 		scanLimit = len(allURLs)
 	}
 
-	for i, targetURL := range allURLs[:scanLimit] {
-		if validatedURLs[targetURL] {
-			emit(StatusScan, fmt.Sprintf("[%d/%d] Skipping %s (already validated by AI)", i+1, scanLimit, targetURL))
-			continue
-		}
+	emit(StatusScan, fmt.Sprintf("Scanning %d/%d endpoints with profile %q...", scanLimit, len(allURLs), a.config.ScanProfile))
+
+	var allFindings []scanner.Finding
+	allFindings = append(allFindings, aiFindings...)
+
+	seenFindings := make(map[string]bool)
+	for _, vf := range result.ValidatedFindings {
+		key := vf.Finding.URL + "|" + vf.Finding.CheckName
+		seenFindings[key] = true
+	}
+
+	scanErrors := 0
+	for i := 0; i < scanLimit; i++ {
+		targetURL := allURLs[i]
+		rateLimiter.Wait(ctx)
+
 		select {
 		case <-ctx.Done():
 			result.Status = StatusStopped
 			result.Duration = time.Since(start)
+			a.saveCheckpoint(target.ID, result, StatusScan, allURLs, allFindings)
 			return result, ctx.Err()
 		default:
 		}
@@ -495,31 +597,55 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		emit(StatusScan, fmt.Sprintf("[%d/%d] Scanning %s...", i+1, scanLimit, targetURL))
 		findings, err := a.scanner.ScanWithProfile(targetURL, a.config.ScanProfile)
 		if err != nil {
+			scanErrors++
+			emit(StatusScan, fmt.Sprintf("[%d/%d] Scan error on %s: %v", i+1, scanLimit, targetURL, err))
 			continue
 		}
-		allFindings = append(allFindings, findings...)
+		for _, f := range findings {
+			key := f.URL + "|" + f.CheckName
+			if !seenFindings[key] {
+				seenFindings[key] = true
+				allFindings = append(allFindings, f)
+			}
+		}
 	}
-	// PHASE 4.5: NUCLEI CVE SCANNING
+
+	if scanErrors > 0 {
+		emit(StatusScan, fmt.Sprintf("Scan errors: %d/%d URLs failed", scanErrors, scanLimit))
+	}
+
+	// PHASE 4.5: NUCLEI
 	nucleiCount := 0
 	if a.config.NucleiEnabled {
+		nucleiLimit := a.config.NucleiLimit
+		if nucleiLimit <= 0 {
+			nucleiLimit = 25
+		}
+		if len(allURLs) < nucleiLimit {
+			nucleiLimit = len(allURLs)
+		}
 		nucleiBridge := toolbridge.NewNucleiBridge()
 		if nucleiBridge.IsInstalled() {
 			emit(StatusScan, "Running Nuclei CVE templates (critical+high)...")
 			if a.config.NucleiSeverity != "" {
 				nucleiBridge.Severity = a.config.NucleiSeverity
 			}
-			nucLimit := 10
-			if len(allURLs) < nucLimit {
-				nucLimit = len(allURLs)
-			}
-			for _, targetURL := range allURLs[:nucLimit] {
+			for i := 0; i < nucleiLimit; i++ {
+				rateLimiter.Wait(ctx)
+				targetURL := allURLs[i]
 				nucFindings := nucleiBridge.Run(ctx, targetURL, nil)
-				allFindings = append(allFindings, nucFindings...)
+				for _, f := range nucFindings {
+					key := f.URL + "|" + f.CheckName
+					if !seenFindings[key] {
+						seenFindings[key] = true
+						allFindings = append(allFindings, f)
+					}
+				}
 				nucleiCount += len(nucFindings)
 			}
 			emit(StatusScan, fmt.Sprintf("Nuclei: %d CVE findings", nucleiCount))
 		} else {
-			emit(StatusScan, "Nuclei not installed — skipping CVE scan (install: go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest)")
+			emit(StatusScan, "Nuclei not installed — skipping CVE scan")
 		}
 	}
 
@@ -534,16 +660,22 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		return result, nil
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 4.5: AUTH DIFFERENTIAL — Cross-user access testing
-	// ═══════════════════════════════════════════════════════════
+	// PHASE 4.6: AUTH DIFFERENTIAL
+	authLimit := a.config.AuthLimit
+	if authLimit <= 0 {
+		authLimit = 50
+	}
+	if len(allURLs) < authLimit {
+		authLimit = len(allURLs)
+	}
+
 	if len(target.Auth) >= 2 {
 		emit(StatusAuthDifferential, fmt.Sprintf("Running auth differential scan with %d auth profiles...", len(target.Auth)))
 
 		highPrivProfile := target.Auth[0]
 		lowPrivProfile := target.Auth[1]
 
-		diffFindings := a.runAuthDifferential(ctx, allURLs[:scanLimit], highPrivProfile, lowPrivProfile, emit)
+		diffFindings := a.runAuthDifferential(ctx, allURLs[:authLimit], highPrivProfile, lowPrivProfile, emit, rateLimiter)
 		if len(diffFindings) > 0 {
 			allFindings = append(allFindings, diffFindings...)
 			result.RawFindings = allFindings
@@ -553,10 +685,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		}
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 5: VALIDATE — Deterministic proof for every finding
-	// ═══════════════════════════════════════════════════════════
-	// Only validate findings that haven't been validated yet
+	// PHASE 5: VALIDATE
 	newFindings := make([]scanner.Finding, 0)
 	for _, f := range allFindings {
 		isNew := true
@@ -567,6 +696,11 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			}
 		}
 		if isNew {
+			// Check knowledge base for historical duplicates
+			if a.knowledge != nil && a.knowledge.IsDuplicate(target.ID, target.Platform.ProgramID, f.URL, f.CheckName) {
+				emit(StatusValidate, fmt.Sprintf("Skipping known duplicate: %s at %s", f.CheckName, f.URL))
+				continue
+			}
 			newFindings = append(newFindings, f)
 		}
 	}
@@ -574,10 +708,12 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	if len(newFindings) > 0 {
 		emit(StatusValidate, fmt.Sprintf("Validating %d active scan findings...", len(newFindings)))
 		for _, f := range newFindings {
+			rateLimiter.Wait(ctx)
 			select {
 			case <-ctx.Done():
 				result.Status = StatusStopped
 				result.Duration = time.Since(start)
+				a.saveCheckpoint(target.ID, result, StatusValidate, allURLs, allFindings)
 				return result, ctx.Err()
 			default:
 			}
@@ -590,6 +726,12 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				})
 				emit(StatusValidate, fmt.Sprintf("VALIDATED: %s at %s (confidence: %.0f%%)",
 					f.CheckName, f.URL, validationResult.Confidence*100))
+				if a.knowledge != nil {
+					_ = a.knowledge.RecordFinding(target.ID, target.Platform.ProgramID, f)
+					_ = a.knowledge.RecordAttackPattern(dominantTech(techStack), f.CheckName, true)
+				}
+			} else if a.knowledge != nil {
+				_ = a.knowledge.RecordAttackPattern(dominantTech(techStack), f.CheckName, false)
 			}
 		}
 	}
@@ -603,18 +745,30 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		return result, nil
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 6: CRITIQUE — Independent AI reproduction
-	// ═══════════════════════════════════════════════════════════
+	// PHASE 5.5: CHAIN COMPOSE
+	composer := NewChainComposer()
+	chains := composer.Compose(result.ValidatedFindings)
+	if len(chains) > 0 {
+		emit(StatusChainCompose, fmt.Sprintf("Discovered %d potential attack chains — validating...", len(chains)))
+		validatedChains := composer.ValidateChains(ctx, chains, a.validators)
+		for _, vc := range validatedChains {
+			result.ChainedFindings = append(result.ChainedFindings, vc)
+			emit(StatusChainCompose, fmt.Sprintf("CHAIN VALIDATED: %s (CVSS %.1f)", vc.Result.CheckName, vc.Result.CVSS))
+		}
+	}
+
+	// PHASE 6: CRITIQUE
 	if a.config.CritiqueEnabled {
 		emit(StatusCritique, fmt.Sprintf("Running independent critique on %d validated findings...",
 			len(result.ValidatedFindings)))
 
 		for _, vf := range result.ValidatedFindings {
+			rateLimiter.Wait(ctx)
 			select {
 			case <-ctx.Done():
 				result.Status = StatusStopped
 				result.Duration = time.Since(start)
+				a.saveCheckpoint(target.ID, result, StatusCritique, allURLs, allFindings)
 				return result, ctx.Err()
 			default:
 			}
@@ -635,7 +789,6 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 			}
 		}
 	} else {
-		// No critique — all validated findings pass through
 		for _, vf := range result.ValidatedFindings {
 			result.CritiquedFindings = append(result.CritiquedFindings, CritiquedFinding{
 				Finding:    vf.Finding,
@@ -645,7 +798,6 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		}
 	}
 
-	// Filter to only findings that passed both validation AND critique
 	var confirmedFindings []CritiquedFinding
 	for _, cf := range result.CritiquedFindings {
 		if cf.Critique.Reproduced {
@@ -656,9 +808,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	emit(StatusCritique, fmt.Sprintf("Critique complete: %d/%d findings survived",
 		len(confirmedFindings), len(result.ValidatedFindings)))
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 6.5: PoC GENERATION — Generate proof-of-concept reports
-	// ═══════════════════════════════════════════════════════════
+	// PHASE 6.5: PoC GENERATION
 	if a.aiRegistry != nil {
 		pocProvider := a.aiRegistry.Get(a.config.RoleProvider("security"))
 		if pocProvider != nil {
@@ -681,9 +831,7 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		}
 	}
 
-	// ═══════════════════════════════════════════════════════════
-	// PHASE 7: REPORT — Generate platform-formatted reports
-	// ═══════════════════════════════════════════════════════════
+	// PHASE 7: REPORT
 	emit(StatusReport, fmt.Sprintf("Generating %d reports...", len(confirmedFindings)))
 
 	platformName := target.Platform.Platform
@@ -695,21 +843,17 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		report := generateReport(target, cf)
 		result.Reports = append(result.Reports, report)
 
-		// Generate platform-specific formatted output
 		formatted := bounty.FormatReport(&report, platformName)
 		if formatted != "" {
 			emit(StatusReport, fmt.Sprintf("Report formatted for %s: %s", platformName, truncate(report.Title, 80)))
 		}
 	}
 
-	// ═══════════════════════════════════════════════════════════
 	// PHASE 8: DUPLICATE CHECK + SUBMIT
-	// ═══════════════════════════════════════════════════════════
 	if a.config.AutoSubmit && a.platforms != nil {
 		platform, err := a.platforms.Default()
 		if err == nil {
 			for i := range result.Reports {
-				// Check for duplicates before submitting
 				if a.config.DuplicateCheck {
 					dupCheck, dupErr := bounty.CheckDuplicate(ctx, platform, &result.Reports[i])
 					if dupErr == nil && dupCheck.IsDuplicate {
@@ -717,6 +861,9 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 							result.Reports[i].Title, dupCheck.Confidence*100))
 						if dupCheck.Reason != "" {
 							emit(StatusReport, fmt.Sprintf("  Reason: %s", dupCheck.Reason))
+						}
+						if a.knowledge != nil {
+							_ = a.knowledge.UpdateStatus(target.ID, result.Reports[i].Title, result.Reports[i].VulnType, "duplicate", dupCheck.Reason)
 						}
 						continue
 					}
@@ -733,6 +880,9 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 				}
 				result.Submissions = append(result.Submissions, *sub)
 				emit(StatusReport, fmt.Sprintf("Submitted: %s → %s", result.Reports[i].Title, sub.URL))
+				if a.knowledge != nil {
+					_ = a.knowledge.UpdateStatus(target.ID, result.Reports[i].Title, result.Reports[i].VulnType, "submitted", "")
+				}
 			}
 		}
 	} else if len(result.Reports) > 0 {
@@ -745,10 +895,451 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		result.Duration.Round(time.Second), len(allFindings),
 		len(result.ValidatedFindings), len(confirmedFindings), len(result.Reports)))
 
+	// Post-hunt learning: record success rates
+	if a.knowledge != nil {
+		for _, vf := range result.ValidatedFindings {
+			_ = a.knowledge.RecordAttackPattern(dominantTech(techStack), vf.Finding.CheckName, true)
+		}
+	}
+
+	// Clear checkpoint on successful completion
+	if a.config.CheckpointEnabled {
+		a.clearCheckpoint(target.ID)
+	}
+
 	return result, nil
 }
 
-// generateReport creates a bounty report from a confirmed finding.
+// ─── Rate Limiter ────────────────────────────────────────────────────────────
+
+type rateLimiter struct {
+	interval time.Duration
+}
+
+func newRateLimiter(reqPerSec int) *rateLimiter {
+	if reqPerSec <= 0 {
+		reqPerSec = 1
+	}
+	return &rateLimiter{
+		interval: time.Second / time.Duration(reqPerSec),
+	}
+}
+
+func (r *rateLimiter) Wait(ctx context.Context) {
+	if r.interval <= 0 {
+		return
+	}
+	select {
+	case <-time.After(r.interval):
+	case <-ctx.Done():
+	}
+}
+
+// ─── JS Endpoint Extraction ─────────────────────────────────────────────────
+
+// jsEndpointPatterns are regexes for extracting URLs from JavaScript source.
+var jsEndpointPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`["'](https?://[^"'\s]+)["']`),
+	regexp.MustCompile(`["'](/[a-zA-Z0-9._~:/?#\[\]@!$&'()*+,;=%-]+)["']`),
+	regexp.MustCompile(`fetch\(\s*["']([^"']+)["']`),
+	regexp.MustCompile(`axios\.\w+\(\s*["']([^"']+)["']`),
+	regexp.MustCompile(`\.get\(\s*["']([^"']+)["']`),
+	regexp.MustCompile(`\.post\(\s*["']([^"']+)["']`),
+	regexp.MustCompile(`\.put\(\s*["']([^"']+)["']`),
+	regexp.MustCompile(`\.delete\(\s*["']([^"']+)["']`),
+	regexp.MustCompile(`url:\s*["']([^"']+)["']`),
+	regexp.MustCompile(`href:\s*["']([^"']+)["']`),
+	regexp.MustCompile(`action:\s*["']([^"']+)["']`),
+	regexp.MustCompile(`endpoint:\s*["']([^"']+)["']`),
+	regexp.MustCompile(`api[_-]?url:\s*["']([^"']+)["']`),
+	regexp.MustCompile(`base[_-]?url:\s*["']([^"']+)["']`),
+}
+
+// resolveJSURL resolves a potentially relative URL against a base URL.
+func resolveJSURL(raw string, base *url.URL) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "#") {
+		return ""
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "mailto:") ||
+		strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "tel:") {
+		return ""
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	resolved := base.ResolveReference(ref)
+	scheme := strings.ToLower(resolved.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return resolved.String()
+}
+
+// extractEndpointsFromJS extracts URL patterns from JavaScript source code.
+func extractEndpointsFromJS(body string, baseURL *url.URL) []string {
+	var results []string
+	seen := make(map[string]bool)
+	for _, re := range jsEndpointPatterns {
+		for _, match := range re.FindAllStringSubmatch(body, -1) {
+			if len(match) < 2 {
+				continue
+			}
+			raw := match[1]
+			resolved := resolveJSURL(raw, baseURL)
+			if resolved != "" && !seen[resolved] {
+				seen[resolved] = true
+				results = append(results, resolved)
+			}
+		}
+	}
+	return results
+}
+
+func (a *BountyAgent) extractJSEndpoints(ctx context.Context, urls []string, target targets.Target, emit func(HuntStatus, string), rl *rateLimiter) []string {
+	var discovered []string
+	seen := make(map[string]bool)
+
+	sampleSize := minInt(20, len(urls))
+	for i := 0; i < sampleSize; i++ {
+		rl.Wait(ctx)
+		select {
+		case <-ctx.Done():
+			return discovered
+		default:
+		}
+
+		u := urls[i]
+		client := &http.Client{Timeout: 15 * time.Second}
+		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if err != nil {
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
+		resp.Body.Close()
+
+		baseURL, _ := url.Parse(u)
+		if baseURL == nil {
+			continue
+		}
+
+		// Extract script src URLs from HTML
+		html := string(body)
+		scriptRe := regexp.MustCompile(`<script[^>]+src=["']([^"']+)["']`)
+		for _, m := range scriptRe.FindAllStringSubmatch(html, -1) {
+			if len(m) < 2 {
+				continue
+			}
+			scriptURL := resolveJSURL(m[1], baseURL)
+			if scriptURL == "" || seen[scriptURL] {
+				continue
+			}
+			seen[scriptURL] = true
+
+			// Fetch and parse JS file
+			jsReq, jsErr := http.NewRequestWithContext(ctx, "GET", scriptURL, nil)
+			if jsErr != nil {
+				continue
+			}
+			jsResp, jsErr := client.Do(jsReq)
+			if jsErr != nil {
+				continue
+			}
+			jsBody, _ := io.ReadAll(io.LimitReader(jsResp.Body, 5*1024*1024))
+			jsResp.Body.Close()
+
+			jsBase, _ := url.Parse(scriptURL)
+			if jsBase == nil {
+				jsBase = baseURL
+			}
+
+			// Extract endpoints from JS
+			for _, jsURL := range extractEndpointsFromJS(string(jsBody), jsBase) {
+				if !seen[jsURL] && target.Scope.IsInScope(jsURL) {
+					seen[jsURL] = true
+					discovered = append(discovered, jsURL)
+				}
+			}
+		}
+	}
+
+	return discovered
+}
+
+// ─── Parameter Discovery ────────────────────────────────────────────────────
+
+func (a *BountyAgent) discoverParameters(ctx context.Context, urls []string, emit func(HuntStatus, string), rl *rateLimiter) []string {
+	arjun := toolbridge.NewArjunBridge()
+	if !arjun.IsInstalled() {
+		return nil
+	}
+
+	var discovered []string
+	sampleSize := minInt(15, len(urls))
+	for i := 0; i < sampleSize; i++ {
+		rl.Wait(ctx)
+		select {
+		case <-ctx.Done():
+			return discovered
+		default:
+		}
+
+		findings := arjun.Run(ctx, urls[i], nil)
+		for _, f := range findings {
+			if f.CheckName == "arjun-params" {
+				discovered = append(discovered, f.URL)
+				emit(StatusExplore, fmt.Sprintf("Arjun: %s", f.Evidence))
+			}
+		}
+	}
+
+	return discovered
+}
+
+// ─── Checkpoint / Resume ────────────────────────────────────────────────────
+
+type HuntCheckpoint struct {
+	TargetID      string              `json:"target_id"`
+	LastPhase     string              `json:"last_phase"`
+	CrawledURLs   []string            `json:"crawled_urls"`
+	AllFindings   []scanner.Finding   `json:"all_findings"`
+	Validated     []ValidatedFinding  `json:"validated"`
+	Timestamp     time.Time           `json:"timestamp"`
+}
+
+func (c *HuntCheckpoint) canResume() bool {
+	return c.LastPhase != "" && c.LastPhase != "idle" && c.LastPhase != "done"
+}
+
+func checkpointPath(targetID string) string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".pry", "checkpoints", targetID+".json")
+}
+
+func (a *BountyAgent) saveCheckpoint(targetID string, result *HuntResult, phase HuntStatus, urls []string, findings []scanner.Finding) {
+	if !a.config.CheckpointEnabled {
+		return
+	}
+	path := checkpointPath(targetID)
+	os.MkdirAll(filepath.Dir(path), 0755)
+
+	cp := HuntCheckpoint{
+		TargetID:    targetID,
+		LastPhase:   string(phase),
+		CrawledURLs: urls,
+		AllFindings: findings,
+		Validated:   result.ValidatedFindings,
+		Timestamp:   time.Now(),
+	}
+	data, _ := json.MarshalIndent(cp, "", "  ")
+	os.WriteFile(path, data, 0600)
+}
+
+func (a *BountyAgent) loadCheckpoint(targetID string) *HuntCheckpoint {
+	path := checkpointPath(targetID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var cp HuntCheckpoint
+	if json.Unmarshal(data, &cp) != nil {
+		return nil
+	}
+	return &cp
+}
+
+func (a *BountyAgent) clearCheckpoint(targetID string) {
+	os.Remove(checkpointPath(targetID))
+}
+
+func (a *BountyAgent) resumeFromCheckpoint(ctx context.Context, cp *HuntCheckpoint, target targets.Target, result *HuntResult, emit func(HuntStatus, string), rl *rateLimiter, start time.Time) (*HuntResult, error) {
+	result.CrawledURLs = cp.CrawledURLs
+	result.RawFindings = cp.AllFindings
+	result.ValidatedFindings = cp.Validated
+
+	allURLs := cp.CrawledURLs
+	allFindings := cp.AllFindings
+
+	// Resume from the phase after the checkpoint
+	switch HuntStatus(cp.LastPhase) {
+	case StatusRecon, StatusHypothesis, StatusExplore:
+		// Restart from hypothesis
+		return a.Hunt(ctx, target, func(step HuntStep) { emit(step.Phase, step.Message) })
+	case StatusScan:
+		// Continue scanning from where we left off
+		emit(StatusScan, fmt.Sprintf("Resuming scan: %d URLs, %d findings so far", len(allURLs), len(allFindings)))
+		// Continue with remaining phases...
+		return a.continueFromScan(ctx, target, result, allURLs, allFindings, emit, rl, start)
+	case StatusValidate, StatusChainCompose, StatusCritique, StatusReport:
+		// Skip back to validation
+		return a.continueFromValidate(ctx, target, result, allURLs, allFindings, emit, rl, start)
+	default:
+		// Full restart
+		return a.Hunt(ctx, target, func(step HuntStep) { emit(step.Phase, step.Message) })
+	}
+}
+
+func (a *BountyAgent) continueFromScan(ctx context.Context, target targets.Target, result *HuntResult, allURLs []string, allFindings []scanner.Finding, emit func(HuntStatus, string), rl *rateLimiter, start time.Time) (*HuntResult, error) {
+	// Skip remaining scan phases, go to validation
+	return a.continueFromValidate(ctx, target, result, allURLs, allFindings, emit, rl, start)
+}
+
+func (a *BountyAgent) continueFromValidate(ctx context.Context, target targets.Target, result *HuntResult, allURLs []string, allFindings []scanner.Finding, emit func(HuntStatus, string), rl *rateLimiter, start time.Time) (*HuntResult, error) {
+	// Re-run validation for any unvalidated findings
+	newFindings := make([]scanner.Finding, 0)
+	for _, f := range allFindings {
+		isNew := true
+		for _, vf := range result.ValidatedFindings {
+			if f.URL == vf.Finding.URL && f.CheckName == vf.Finding.CheckName {
+				isNew = false
+				break
+			}
+		}
+		if isNew {
+			newFindings = append(newFindings, f)
+		}
+	}
+
+	if len(newFindings) > 0 {
+		emit(StatusValidate, fmt.Sprintf("Validating %d remaining findings...", len(newFindings)))
+		for _, f := range newFindings {
+			rl.Wait(ctx)
+			select {
+			case <-ctx.Done():
+				result.Status = StatusStopped
+				result.Duration = time.Since(start)
+				return result, ctx.Err()
+			default:
+			}
+
+			validationResult := a.validators.ValidateFirst(ctx, f)
+			if validationResult != nil && validationResult.Validated {
+				result.ValidatedFindings = append(result.ValidatedFindings, ValidatedFinding{
+					Finding:    f,
+					Validation: *validationResult,
+				})
+				emit(StatusValidate, fmt.Sprintf("VALIDATED: %s at %s", f.CheckName, f.URL))
+				if a.knowledge != nil {
+					_ = a.knowledge.RecordFinding(target.ID, target.Platform.ProgramID, f)
+				}
+			}
+		}
+	}
+
+	if len(result.ValidatedFindings) == 0 && a.config.ValidationRequired {
+		result.Status = StatusDone
+		result.Duration = time.Since(start)
+		emit(StatusDone, "No findings passed validation — hunt complete")
+		return result, nil
+	}
+
+	// Continue with critique, report, submit phases
+	if a.config.CritiqueEnabled {
+		emit(StatusCritique, fmt.Sprintf("Running critique on %d validated findings...", len(result.ValidatedFindings)))
+		for _, vf := range result.ValidatedFindings {
+			critique := a.critiqueFinding(ctx, vf.Finding)
+			result.CritiquedFindings = append(result.CritiquedFindings, CritiquedFinding{
+				Finding:    vf.Finding,
+				Validation: vf.Validation,
+				Critique:   critique,
+			})
+		}
+	} else {
+		for _, vf := range result.ValidatedFindings {
+			result.CritiquedFindings = append(result.CritiquedFindings, CritiquedFinding{
+				Finding:    vf.Finding,
+				Validation: vf.Validation,
+				Critique:   CritiqueResult{Reproduced: true, Notes: "critique disabled"},
+			})
+		}
+	}
+
+	var confirmed []CritiquedFinding
+	for _, cf := range result.CritiquedFindings {
+		if cf.Critique.Reproduced {
+			confirmed = append(confirmed, cf)
+		}
+	}
+
+	platformName := target.Platform.Platform
+	if platformName == "" {
+		platformName = "generic"
+	}
+	for _, cf := range confirmed {
+		result.Reports = append(result.Reports, generateReport(target, cf))
+	}
+
+	result.Status = StatusDone
+	result.Duration = time.Since(start)
+	emit(StatusDone, fmt.Sprintf("Hunt resumed and complete in %s: %d validated → %d confirmed → %d reports",
+		result.Duration.Round(time.Second), len(result.ValidatedFindings), len(confirmed), len(result.Reports)))
+
+	if a.config.CheckpointEnabled {
+		a.clearCheckpoint(target.ID)
+	}
+
+	return result, nil
+}
+
+// ─── Finding Extraction ─────────────────────────────────────────────────────
+
+func extractFindingsFromSteps(steps []ai.InvestigationStep, targetName string) []scanner.Finding {
+	var findings []scanner.Finding
+	vulnPattern := regexp.MustCompile(`(?i)(vulnerability|vuln|finding|issue|exploit|injection|xss|sqli|ssrf|rce|lfi|idor|csrf|auth.*bypass|open.*redirect)` +
+		`.*?(?:at|on|in|found|detected|discovered)\s+([^\s\n]+)`)
+
+	for _, step := range steps {
+		if step.Output == "" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(step.Output), "http") &&
+			(strings.Contains(strings.ToLower(step.Output), "vulnerability") ||
+				strings.Contains(strings.ToLower(step.Output), "reflected") ||
+				strings.Contains(strings.ToLower(step.Output), "injection") ||
+				strings.Contains(strings.ToLower(step.Output), "bypass")) {
+			var urlStr string
+			if step.Input != "" {
+				var params struct {
+					URL string `json:"url"`
+				}
+				if json.Unmarshal([]byte(step.Input), &params) == nil && params.URL != "" {
+					urlStr = params.URL
+				}
+			}
+			if urlStr == "" {
+				matches := vulnPattern.FindStringSubmatch(step.Output)
+				if len(matches) >= 2 {
+					urlStr = matches[2]
+				}
+			}
+			if urlStr != "" {
+				if _, err := url.Parse(urlStr); err == nil {
+					findings = append(findings, scanner.Finding{
+						CheckName:   "ai-discovered-" + step.Action,
+						Severity:    scanner.SeverityMedium,
+						CVSS:        5.0,
+						Confidence:  scanner.ConfidenceMedium,
+						URL:         urlStr,
+						Evidence:    truncate(step.Output, 500),
+						Description: fmt.Sprintf("AI-discovered vulnerability during %s exploration", step.Action),
+						Remediation: "Manual verification required",
+						PoC:         step.Input,
+					})
+				}
+			}
+		}
+	}
+	return findings
+}
+
+// ─── Report Generation ───────────────────────────────────────────────────────
+
 func generateReport(target targets.Target, cf CritiquedFinding) bounty.Report {
 	f := cf.Finding
 
@@ -770,9 +1361,9 @@ func generateReport(target targets.Target, cf CritiquedFinding) bounty.Report {
 	}
 }
 
-// summarizeEndpoints extracts the most interesting URLs for hypothesis generation.
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
 func summarizeEndpoints(urls []string, limit int) []string {
-	// Prioritize URLs with query parameters, API paths, auth endpoints
 	interesting := make([]string, 0, limit)
 	var rest []string
 
@@ -787,7 +1378,6 @@ func summarizeEndpoints(urls []string, limit int) []string {
 		}
 	}
 
-	// Fill remaining slots with other URLs
 	for _, u := range rest {
 		if len(interesting) >= limit {
 			break
@@ -817,20 +1407,30 @@ func truncate(s string, max int) string {
 	return s[:max] + "..."
 }
 
-func min(a, b int) int {
+func minInt(a, b int) int {
 	if a < b {
 		return a
 	}
 	return b
 }
 
-// findingToJSON helper for AI prompt
-func findingToJSON(f scanner.Finding) string {
-	data, _ := json.MarshalIndent(f, "", "  ")
-	return string(data)
+func dominantTech(techStack map[string]string) string {
+	counts := make(map[string]int)
+	for _, tech := range techStack {
+		counts[tech]++
+	}
+	best := ""
+	bestCount := 0
+	for tech, count := range counts {
+		if count > bestCount {
+			best = tech
+			bestCount = count
+		}
+	}
+	return best
 }
 
-func (a *BountyAgent) runAuthDifferential(ctx context.Context, urls []string, highPriv, lowPriv targets.AuthProfile, emit func(HuntStatus, string)) []scanner.Finding {
+func (a *BountyAgent) runAuthDifferential(ctx context.Context, urls []string, highPriv, lowPriv targets.AuthProfile, emit func(HuntStatus, string), rl *rateLimiter) []scanner.Finding {
 	var findings []scanner.Finding
 
 	highPrivHeaders := highPriv.Headers
@@ -841,12 +1441,13 @@ func (a *BountyAgent) runAuthDifferential(ctx context.Context, urls []string, hi
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
-	limit := 20
-	if len(urls) < limit {
-		limit = len(urls)
+	limit := len(urls)
+	if a.config.AuthLimit > 0 && a.config.AuthLimit < limit {
+		limit = a.config.AuthLimit
 	}
 
 	for _, targetURL := range urls[:limit] {
+		rl.Wait(ctx)
 		select {
 		case <-ctx.Done():
 			return findings
@@ -855,11 +1456,13 @@ func (a *BountyAgent) runAuthDifferential(ctx context.Context, urls []string, hi
 
 		highBody, highStatus, highErr := a.fetchWithHeaders(ctx, client, targetURL, highPrivHeaders)
 		if highErr != nil {
+			emit(StatusAuthDifferential, fmt.Sprintf("Auth diff error (high-priv) on %s: %v", targetURL, highErr))
 			continue
 		}
 
 		lowBody, lowStatus, lowErr := a.fetchWithHeaders(ctx, client, targetURL, lowPrivHeaders)
 		if lowErr != nil {
+			emit(StatusAuthDifferential, fmt.Sprintf("Auth diff error (low-priv) on %s: %v", targetURL, lowErr))
 			continue
 		}
 
@@ -916,7 +1519,7 @@ func (a *BountyAgent) detectAuthzBypass(url, highBody string, highStatus int, lo
 
 	highLen := len(highBody)
 	lowLen := len(lowBody)
-	lenDiff := abs(highLen - lowLen)
+	lenDiff := absInt(highLen - lowLen)
 	threshold := maxInt(50, highLen/20)
 
 	if highLen > 100 && lenDiff < threshold {
@@ -940,7 +1543,7 @@ func firstValue(m map[string]string) string {
 	return ""
 }
 
-func abs(n int) int {
+func absInt(n int) int {
 	if n < 0 {
 		return -n
 	}

@@ -92,10 +92,11 @@ func DefaultConfig() Config {
 	return Config{
 		ActiveProvider: "ollama",
 		Providers: map[string]ProviderConfig{
-			"ollama":    {Type: "ollama", BaseURL: "http://localhost:11434", Model: "qwen3-coder"},
-			"anthropic": {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-sonnet-4-20250514"},
-			"openai":    {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"},
-			"google":    {Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-flash"},
+			"ollama":     {Type: "ollama", BaseURL: "http://localhost:11434", Model: "qwen3-coder"},
+			"anthropic":  {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-sonnet-4-20250514"},
+			"openai":     {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"},
+			"google":     {Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-flash"},
+			"llama.cpp":  {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: ""},
 		},
 		SystemPrompt: `You are pry AI — an expert web application security analyst embedded in the pry security testing platform. You have direct access to live proxy traffic, scanner findings, and tracker issues from the current testing session.
 
@@ -188,6 +189,8 @@ func (r *Registry) InitProviders() {
 			r.Register(name, NewAnthropicProvider(pc.BaseURL, pc.APIKey))
 		case "openai":
 			r.Register(name, NewOpenAIProvider(name, pc.BaseURL, pc.APIKey))
+		case "llama.cpp":
+			r.Register(name, NewLlamaCppProvider(pc.BaseURL))
 		}
 	}
 }

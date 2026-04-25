@@ -43,6 +43,13 @@ type AttackPattern struct {
 }
 
 func OpenKnowledgeBase(dbPath string) (*KnowledgeBase, error) {
+	if dbPath == "" || dbPath == "~/.pry/targets.knowledge.db" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		dbPath = home + "/.pry/targets.knowledge.db"
+	}
 	os.MkdirAll(filepath.Dir(dbPath), 0755)
 
 	db, err := sql.Open("sqlite", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")

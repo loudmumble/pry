@@ -203,17 +203,15 @@ func (c *ChainComposer) chainSSTItoRCE(ssti, rce scanner.Finding) *scanner.Findi
 	}
 }
 
-func (c *ChainComposer) ValidateChains(ctx context.Context, chains []ChainedFinding, validators *validator.Registry) []ValidatedFinding {
-	var validated []ValidatedFinding
+func (c *ChainComposer) ValidateChains(ctx context.Context, chains []ChainedFinding, validators *validator.Registry) []ChainedFinding {
+	var validated []ChainedFinding
 
 	for _, chain := range chains {
 		results := validators.ValidateAll(ctx, chain.Result)
 		for _, result := range results {
 			if result.Validated {
-				validated = append(validated, ValidatedFinding{
-					Finding:    chain.Result,
-					Validation: result,
-				})
+				chain.Result.Confidence = scanner.ConfidenceHigh
+				validated = append(validated, chain)
 				break
 			}
 		}

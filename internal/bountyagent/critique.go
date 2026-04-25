@@ -1,6 +1,7 @@
 package bountyagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,141 +16,26 @@ import (
 
 // CritiqueResult holds the outcome of an independent reproduction attempt.
 type CritiqueResult struct {
-	Reproduced bool   `json:"reproduced"` // Did the critique agent independently confirm?
-	Evidence   string `json:"evidence"`   // What the critique agent found
-	Notes      string `json:"notes"`      // Additional observations
+	Reproduced bool   `json:"reproduced"`
+	Evidence   string `json:"evidence"`
+	Notes      string `json:"notes"`
 }
 
-// critiqueFinding runs an independent reproduction attempt using BOTH
-// HTTP-based reproduction AND AI-driven critique (if available).
-// Uses a FRESH HTTP session (no cookies, no auth from the exploration phase)
-// to verify the finding is real and not an artifact of debug state.
-// The AI critique uses a DIFFERENT MODEL than the orchestrator (Carlini insight).
 func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding) CritiqueResult {
-	// The critique agent is deliberately simple — it re-sends the exact
-	// finding request from a clean session and checks if the vulnerability
-	// evidence is still present. This catches:
-	// 1. False positives from debug code the primary agent injected
-	// 2. Transient state that no longer exists
-	// 3. Findings that only worked with specific session state
-
 	if f.URL == "" {
 		return CritiqueResult{Notes: "no URL to reproduce"}
 	}
 
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		Jar:     nil, // clean session — no cookies
-	}
+	// HTTP reproduction: rebuild the original request faithfully
+	httpReproduced, httpEvidence := a.critiqueHTTP(ctx, f)
 
-	// Attempt 1: Re-send the exact request that produced the finding
-	method := "GET"
-	if f.RawRequest != "" {
-		parts := strings.Fields(f.RawRequest)
-		if len(parts) > 0 {
-			method = parts[0]
-		}
-	}
+	// AI critique: independent analysis using a different model family
+	aiReproduced, aiEvidence := a.critiqueAI(ctx, f)
 
-	req, err := http.NewRequestWithContext(ctx, method, f.URL, nil)
-	if err != nil {
-		return CritiqueResult{Notes: fmt.Sprintf("failed to build request: %v", err)}
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return CritiqueResult{Notes: fmt.Sprintf("request failed: %v", err)}
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	bodyStr := string(body)
-
-	// Check if evidence is present in the clean response
-	evidenceChecks := []struct {
-		name string
-		check func() bool
-	}{
-		{"payload_in_response", func() bool {
-			return f.Payload != "" && strings.Contains(bodyStr, f.Payload)
-		}},
-		{"evidence_in_response", func() bool {
-			return f.Evidence != "" && strings.Contains(bodyStr, f.Evidence)
-		}},
-		{"same_status_code", func() bool {
-			// For status-dependent findings (403 bypass → 200)
-			return resp.StatusCode >= 200 && resp.StatusCode < 400
-		}},
-	}
-
-	var matches []string
-	for _, ec := range evidenceChecks {
-		if ec.check() {
-			matches = append(matches, ec.name)
-		}
-	}
-
-	httpReproduced := len(matches) > 0
-	httpEvidence := ""
-	if httpReproduced {
-		httpEvidence = fmt.Sprintf("HTTP reproduced (HTTP %d, %d bytes). Checks: %s",
-			resp.StatusCode, len(body), strings.Join(matches, ", "))
-	} else {
-		httpEvidence = fmt.Sprintf("HTTP not reproduced (HTTP %d, %d bytes). No evidence markers.",
-			resp.StatusCode, len(body))
-	}
-
-	// AI-driven critique: use a DIFFERENT model than the orchestrator
-	// (Carlini insight: same model creates correlated errors)
-	aiReproduced := true // default pass if no AI available
-	aiEvidence := "AI critique not available"
-
-	if a.aiRegistry != nil {
-		critiqueProvider := a.config.RoleProvider("critique")
-		critiqueModel := a.config.RoleModel("critique")
-
-		provider := a.aiRegistry.Get(critiqueProvider)
-		if provider != nil {
-			findingJSON, _ := json.Marshal(map[string]interface{}{
-				"check_name":  f.CheckName,
-				"severity":    f.Severity,
-				"url":         f.URL,
-				"parameter":   f.Parameter,
-				"payload":     f.Payload,
-				"evidence":    f.Evidence,
-				"description": f.Description,
-			})
-
-			tools := make(map[string]ai.ToolExecutor)
-			critiqueAgent := ai.NewAgent(a.aiRegistry, tools, 5) // 5 steps max
-
-			critiqueResult := critiqueAgent.Investigate(ctx, string(findingJSON),
-				critiqueProvider, critiqueModel,
-				func(step ai.InvestigationStep) {
-					// silent — critique runs in background
-				},
-				func(chunk ai.StreamChunk) {},
-			)
-
-			// Parse AI verdict from summary
-			if critiqueResult.Summary != "" {
-				summary := strings.ToLower(critiqueResult.Summary)
-				if strings.Contains(summary, "false positive") || strings.Contains(summary, "not reproducible") || strings.Contains(summary, "cannot confirm") {
-					aiReproduced = false
-					aiEvidence = "AI critique (model: " + critiqueModel + "): " + critiqueResult.Summary
-				} else {
-					aiReproduced = true
-					aiEvidence = "AI critique confirmed (model: " + critiqueModel + "): " + critiqueResult.Summary
-				}
-			} else {
-				aiEvidence = "AI critique returned no summary"
-			}
-		}
-	}
-
-	// Both HTTP AND AI must confirm for 10/10 confidence
-	reproduced := httpReproduced || aiReproduced // Either is enough for now
+	// Both must confirm when AI is available (Carlini: independent reproduction)
+	reproduced := httpReproduced
 	if a.config.CritiqueEnabled && a.aiRegistry != nil {
-		reproduced = httpReproduced && aiReproduced // Both required when AI is available
+		reproduced = httpReproduced && aiReproduced
 	}
 
 	return CritiqueResult{
@@ -157,4 +43,282 @@ func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding) Cr
 		Evidence:   httpEvidence + " | " + aiEvidence,
 		Notes:      fmt.Sprintf("HTTP: %v, AI: %v", httpReproduced, aiReproduced),
 	}
+}
+
+func (a *BountyAgent) critiqueHTTP(ctx context.Context, f scanner.Finding) (bool, string) {
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		Jar:     nil,
+	}
+
+	method := "GET"
+	var bodyReader io.Reader
+
+	if f.RawRequest != "" {
+		_, _, bodyStr := parseRawRequestFull(f.RawRequest)
+		if bodyStr != "" {
+			bodyReader = strings.NewReader(bodyStr)
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, f.URL, bodyReader)
+	if err != nil {
+		return false, fmt.Sprintf("failed to build request: %v", err)
+	}
+
+	// Reconstruct headers from RawRequest
+	if f.RawRequest != "" {
+		_, headers, _ := parseRawRequestFull(f.RawRequest)
+		for k, v := range headers {
+			if k != "Host" {
+				req.Header.Set(k, v)
+			}
+		}
+	}
+
+	// Apply the payload if it's not already in the URL
+	if f.Payload != "" && !strings.Contains(f.URL, f.Payload) {
+		if f.Parameter != "" {
+			q := req.URL.Query()
+			q.Set(f.Parameter, f.Payload)
+			req.URL.RawQuery = q.Encode()
+		}
+	}
+
+	// Set content-type for body requests
+	if bodyReader != nil && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, fmt.Sprintf("request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	bodyStr := string(body)
+
+	// Multi-strategy evidence detection
+	reproduced := false
+	var matches []string
+
+	// Strategy 1: Payload reflection (XSS, SSTI, injection)
+	if f.Payload != "" {
+		// Check raw payload
+		if strings.Contains(bodyStr, f.Payload) {
+			matches = append(matches, "payload_reflected")
+			reproduced = true
+		}
+		// Check HTML-encoded variants
+		encoded := htmlEncode(f.Payload)
+		if encoded != f.Payload && strings.Contains(bodyStr, encoded) {
+			matches = append(matches, "payload_html_encoded")
+			reproduced = true
+		}
+		// Check URL-encoded variants
+		urlEncoded := urlEncode(f.Payload)
+		if urlEncoded != f.Payload && strings.Contains(bodyStr, urlEncoded) {
+			matches = append(matches, "payload_url_encoded")
+			reproduced = true
+		}
+	}
+
+	// Strategy 2: Evidence markers in response
+	if f.Evidence != "" && strings.Contains(bodyStr, f.Evidence) {
+		matches = append(matches, "evidence_marker_found")
+		reproduced = true
+	}
+
+	// Strategy 3: Error-based detection (SQLi error messages, stack traces)
+	if isErrorBasedFinding(f.CheckName) {
+		if hasErrorIndicators(bodyStr) {
+			matches = append(matches, "error_based_confirmation")
+			reproduced = true
+		}
+	}
+
+	// Strategy 4: Status code change (auth bypass, 403→200)
+	if isStatusBasedFinding(f.CheckName) {
+		if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+			matches = append(matches, "status_code_indicates_access")
+			reproduced = true
+		}
+	}
+
+	// Strategy 5: Response length anomaly (information disclosure, IDOR)
+	if isLengthBasedFinding(f.CheckName) {
+		if len(bodyStr) > 200 {
+			matches = append(matches, "response_body_present")
+			reproduced = true
+		}
+	}
+
+	if reproduced {
+		return true, fmt.Sprintf("HTTP reproduced (HTTP %d, %d bytes). Checks: %s",
+			resp.StatusCode, len(body), strings.Join(matches, ", "))
+	}
+	return false, fmt.Sprintf("HTTP not reproduced (HTTP %d, %d bytes). No evidence markers.",
+		resp.StatusCode, len(body))
+}
+
+func (a *BountyAgent) critiqueAI(ctx context.Context, f scanner.Finding) (bool, string) {
+	if a.aiRegistry == nil {
+		return true, "AI critique not available"
+	}
+
+	critiqueProvider := a.config.RoleProvider("critique")
+	critiqueModel := a.config.RoleModel("critique")
+
+	provider := a.aiRegistry.Get(critiqueProvider)
+	if provider == nil {
+		return true, "AI critique provider not available"
+	}
+
+	findingJSON, _ := json.Marshal(map[string]interface{}{
+		"check_name":  f.CheckName,
+		"severity":    f.Severity,
+		"url":         f.URL,
+		"parameter":   f.Parameter,
+		"payload":     f.Payload,
+		"evidence":    f.Evidence,
+		"description": f.Description,
+	})
+
+	prompt := fmt.Sprintf(`You are an independent security researcher reviewing a vulnerability finding.
+Your task is to determine if this finding is a TRUE POSITIVE or FALSE POSITIVE.
+
+Finding details:
+%s
+
+Consider:
+1. Is the vulnerability class consistent with the evidence?
+2. Could this be a false positive (e.g., reflected payload in error message, not actual execution)?
+3. Is the severity appropriate?
+4. What would you need to see to confirm this is real?
+
+Respond with your analysis. Start with "TRUE POSITIVE" or "FALSE POSITIVE" followed by your reasoning.`, string(findingJSON))
+
+	var responseText strings.Builder
+	err := provider.Chat(ctx, []ai.Message{
+		{Role: "system", Content: "You are an independent security researcher. Analyze vulnerability findings and determine if they are true or false positives. Be critical and skeptical."},
+		{Role: "user", Content: prompt},
+	}, critiqueModel, func(chunk ai.StreamChunk) {
+		if chunk.Content != "" {
+			responseText.WriteString(chunk.Content)
+		}
+	})
+
+	if err != nil {
+		return true, fmt.Sprintf("AI critique error: %v", err)
+	}
+
+	summary := responseText.String()
+	if summary == "" {
+		return true, "AI critique returned empty response"
+	}
+
+	lower := strings.ToLower(summary)
+	if strings.Contains(lower, "false positive") ||
+		strings.Contains(lower, "not reproducible") ||
+		strings.Contains(lower, "cannot confirm") ||
+		strings.Contains(lower, "insufficient evidence") ||
+		strings.Contains(lower, "likely false") {
+		return false, "AI critique (model: " + critiqueModel + "): " + truncate(summary, 300)
+	}
+
+	return true, "AI critique confirmed (model: " + critiqueModel + "): " + truncate(summary, 300)
+}
+
+func parseRawRequestFull(raw string) (method string, headers map[string]string, body string) {
+	headers = make(map[string]string)
+	lines := strings.Split(raw, "\n")
+	if len(lines) == 0 {
+		return "GET", headers, ""
+	}
+
+	parts := strings.Fields(lines[0])
+	if len(parts) >= 1 {
+		method = parts[0]
+	}
+
+	bodyIdx := -1
+	for i := 1; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			bodyIdx = i + 1
+			break
+		}
+		if idx := strings.Index(line, ":"); idx > 0 {
+			key := strings.TrimSpace(line[:idx])
+			val := strings.TrimSpace(line[idx+1:])
+			headers[key] = val
+		}
+	}
+
+	if bodyIdx > 0 && bodyIdx < len(lines) {
+		body = strings.Join(lines[bodyIdx:], "\n")
+	}
+
+	return method, headers, body
+}
+
+func isErrorBasedFinding(name string) bool {
+	name = strings.ToLower(name)
+	return strings.Contains(name, "sqli") || strings.Contains(name, "sql") ||
+		strings.Contains(name, "error") || strings.Contains(name, "stack")
+}
+
+func hasErrorIndicators(body string) bool {
+	lower := strings.ToLower(body)
+	errorPatterns := []string{
+		"syntax error", "sql syntax", "mysql", "postgresql", "oracle error",
+		"stack trace", "traceback", "exception", "fatal error",
+		"undefined variable", "unterminated", "parse error",
+	}
+	for _, p := range errorPatterns {
+		if strings.Contains(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isStatusBasedFinding(name string) bool {
+	name = strings.ToLower(name)
+	return strings.Contains(name, "auth") || strings.Contains(name, "bypass") ||
+		strings.Contains(name, "forbidden") || strings.Contains(name, "403") ||
+		strings.Contains(name, "access")
+}
+
+func isLengthBasedFinding(name string) bool {
+	name = strings.ToLower(name)
+	return strings.Contains(name, "idor") || strings.Contains(name, "info") ||
+		strings.Contains(name, "disclosure") || strings.Contains(name, "leak")
+}
+
+func htmlEncode(s string) string {
+	replacements := map[string]string{
+		"<":  "&lt;",
+		">":  "&gt;",
+		"&":  "&amp;",
+		"'":  "&#x27;",
+		"\"": "&quot;",
+	}
+	result := s
+	for old, new := range replacements {
+		result = strings.ReplaceAll(result, old, new)
+	}
+	return result
+}
+
+func urlEncode(s string) string {
+	var buf bytes.Buffer
+	for _, r := range s {
+		if r > 127 || r == ' ' || r == '<' || r == '>' || r == '#' || r == '%' {
+			buf.WriteString(fmt.Sprintf("%%%02X", r))
+		} else {
+			buf.WriteRune(r)
+		}
+	}
+	return buf.String()
 }
