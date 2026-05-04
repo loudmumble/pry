@@ -9,62 +9,75 @@ import (
 	"sync"
 )
 
-// HuntConfig holds per-target/per-program persistent hunt settings.
-// Stored at ~/.pry/hunt_configs/<target-id>.json
 type HuntConfig struct {
 	TargetID string `json:"target_id"`
 
-	// AI model overrides for this specific target
 	OrchestratorProvider string `json:"orchestrator_provider,omitempty"`
 	OrchestratorModel    string `json:"orchestrator_model,omitempty"`
+	OrchestratorURL      string `json:"orchestrator_base_url,omitempty"`
+	CoderProvider        string `json:"coder_provider,omitempty"`
+	CoderModel           string `json:"coder_model,omitempty"`
+	CoderURL             string `json:"coder_base_url,omitempty"`
+	OracleProvider       string `json:"oracle_provider,omitempty"`
+	OracleModel          string `json:"oracle_model,omitempty"`
+	OracleURL            string `json:"oracle_base_url,omitempty"`
+	SecurityProvider     string `json:"security_provider,omitempty"`
+	SecurityModel        string `json:"security_model,omitempty"`
+	SecurityURL          string `json:"security_base_url,omitempty"`
 	CritiqueProvider     string `json:"critique_provider,omitempty"`
 	CritiqueModel        string `json:"critique_model,omitempty"`
+	CritiqueURL          string `json:"critique_base_url,omitempty"`
 
-	// Scan settings
-	ScanProfile    string `json:"scan_profile,omitempty"`
-	CrawlDepth     int    `json:"crawl_depth"`
-	MaxCrawlPages  int    `json:"max_crawl_pages"`
-	ScanLimit      int    `json:"scan_limit"`
-	NucleiLimit    int    `json:"nuclei_limit"`
-	AuthLimit      int    `json:"auth_limit"`
-	RateLimit      int    `json:"rate_limit"`
+	ScanProfile         string   `json:"scan_profile,omitempty"`
+	CrawlDepth          int      `json:"crawl_depth"`
+	MaxCrawlPages       int      `json:"max_crawl_pages"`
+	ScanLimit           int      `json:"scan_limit"`
+	NucleiLimit         int      `json:"nuclei_limit"`
+	AuthLimit           int      `json:"auth_limit"`
+	RateLimit           int      `json:"rate_limit"`
+	ExternalToolRateLimit int    `json:"external_tool_rate_limit"`
+	HuntTimeoutMinutes  int      `json:"hunt_timeout_minutes"`
+	MinSeverity         string   `json:"min_severity,omitempty"`
+	ExcludeChecks       []string `json:"exclude_checks,omitempty"`
+	WebhookURL          string   `json:"webhook_url,omitempty"`
+	ProviderTimeout     int      `json:"provider_timeout"`
 
-	// Feature toggles
-	JSDicovery    bool `json:"js_discovery"`
-	ParamDiscovery bool `json:"param_discovery"`
-	SubdomainEnum bool `json:"subdomain_enum"`
-	Critique      bool `json:"critique"`
-	AutoSubmit    bool `json:"auto_submit"`
+	JSDicovery      bool `json:"js_discovery"`
+	ParamDiscovery  bool `json:"param_discovery"`
+	SubdomainEnum   bool `json:"subdomain_enum"`
+	Critique        bool `json:"critique"`
+	AutoSubmit      bool `json:"auto_submit"`
+	TieredModels    bool `json:"tiered_models"`
 
-	// Auth profile to use
 	AuthProfileName string `json:"auth_profile_name,omitempty"`
 
-	// Post-hunt learning data
 	LastHuntDuration  float64 `json:"last_hunt_duration_seconds"`
 	TotalFindings     int     `json:"total_findings"`
 	ValidatedFindings int     `json:"validated_findings"`
 	HuntCount         int     `json:"hunt_count"`
 
-	// Notes
 	Notes string `json:"notes,omitempty"`
 }
 
 // DefaultHuntConfig returns a HuntConfig with sensible defaults.
 func DefaultHuntConfig(targetID string) HuntConfig {
 	return HuntConfig{
-		TargetID:      targetID,
-		ScanProfile:   "deep",
-		CrawlDepth:    5,
-		MaxCrawlPages: 500,
-		ScanLimit:     100,
-		NucleiLimit:   25,
-		AuthLimit:     50,
-		RateLimit:     1,
-		JSDicovery:    true,
-		ParamDiscovery: true,
-		SubdomainEnum: true,
-		Critique:      true,
-		AutoSubmit:    false,
+		TargetID:             targetID,
+		ScanProfile:          "deep",
+		CrawlDepth:           5,
+		MaxCrawlPages:        500,
+		ScanLimit:            100,
+		NucleiLimit:          25,
+		AuthLimit:            50,
+		RateLimit:            1,
+		ExternalToolRateLimit: 3,
+		HuntTimeoutMinutes:   180,
+		JSDicovery:           true,
+		ParamDiscovery:       true,
+		SubdomainEnum:        true,
+		Critique:             true,
+		AutoSubmit:           false,
+		TieredModels:         false,
 	}
 }
 

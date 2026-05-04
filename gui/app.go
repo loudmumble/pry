@@ -2691,10 +2691,27 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	bountyCfg := bounty.LoadConfig()
 	platforms := bounty.NewRegistry(bountyCfg)
 
-	// Agent config
 	cfg := bountyagent.DefaultConfig()
+	cfg.Roles = bountyagent.LoadModelRoles()
+
+	huntCfg := a.GetBountyHuntConfig()
+	if huntCfg.TieredModels && huntCfg.HuntTimeoutMinutes > 0 {
+		cfg.HuntTimeoutMinutes = huntCfg.HuntTimeoutMinutes
+	}
+	if huntCfg.MinSeverity != "" {
+		cfg.MinSeverity = huntCfg.MinSeverity
+	}
+	if huntCfg.WebhookURL != "" {
+		cfg.WebhookURL = huntCfg.WebhookURL
+	}
+	if huntCfg.ProviderTimeout > 0 {
+		cfg.ProviderTimeout = huntCfg.ProviderTimeout
+	}
+	cfg.TieredModels = huntCfg.TieredModels
+
 	cfg.CritiqueEnabled = critique
 	cfg.SubdomainEnum = discovery
+	cfg.CheckpointEnabled = true
 	if scanProfile != "" {
 		cfg.ScanProfile = scanProfile
 	}
@@ -2829,7 +2846,6 @@ func (a *App) ExportBountyFindings(filePath string) error {
 	return os.WriteFile(filePath, data, 0644)
 }
 
-// BountyHuntConfig holds persistent settings for the Bug Bounty hunt tab.
 type BountyHuntConfig struct {
 	OrchestratorProvider string `json:"orch_provider"`
 	OrchestratorModel    string `json:"orch_model"`
@@ -2840,14 +2856,17 @@ type BountyHuntConfig struct {
 	Discovery            bool   `json:"discovery"`
 	AutoExport           bool   `json:"auto_export"`
 	ExportPath           string `json:"export_path"`
+	TieredModels         bool   `json:"tiered_models"`
+	HuntTimeoutMinutes   int    `json:"hunt_timeout_minutes"`
+	MinSeverity          string `json:"min_severity"`
+	WebhookURL           string `json:"webhook_url"`
+	ProviderTimeout      int    `json:"provider_timeout"`
 }
 
-// GetBountyHuntConfig loads the hunt configuration from ~/.pry/bounty_hunt_config.json.
 func (a *App) GetBountyHuntConfig() BountyHuntConfig {
 	home, _ := os.UserHomeDir()
 	path := filepath.Join(home, ".pry", "bounty_hunt_config.json")
 
-	// Defaults if file doesn't exist
 	cfg := BountyHuntConfig{
 		OrchestratorProvider: "ollama",
 		OrchestratorModel:    "qwen3.5:35b",
@@ -2857,6 +2876,9 @@ func (a *App) GetBountyHuntConfig() BountyHuntConfig {
 		Critique:             true,
 		Discovery:            false,
 		ExportPath:           "findings.json",
+		TieredModels:         false,
+		HuntTimeoutMinutes:   180,
+		ProviderTimeout:      0,
 	}
 
 	data, err := os.ReadFile(path)

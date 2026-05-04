@@ -82,15 +82,20 @@ interface BountyGoApp {
 }
 
 export interface BountyHuntConfig {
-  orch_provider: string
-  orch_model: string
-  crit_provider: string
-  crit_model: string
-  profile: string
-  critique: boolean
-  discovery: boolean
-  auto_export: boolean
-  export_path: string
+	orch_provider: string
+	orch_model: string
+	crit_provider: string
+	crit_model: string
+	profile: string
+	critique: boolean
+	discovery: boolean
+	auto_export: boolean
+	export_path: string
+	tiered_models: boolean
+	hunt_timeout_minutes: number
+	min_severity: string
+	webhook_url: string
+	provider_timeout: number
 }
 
 function getApp(): BountyGoApp {
@@ -276,17 +281,22 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     return () => unsubs.forEach((fn) => fn())
   },
 
-  huntConfig: {
-    orch_provider: 'ollama',
-    orch_model: 'qwen3.5:35b',
-    crit_provider: 'ollama',
-    crit_model: 'mistral-small3.2:latest',
-    profile: 'deep',
-    critique: true,
-    discovery: false,
-    auto_export: false,
-    export_path: 'findings.json'
-  },
+	huntConfig: {
+		orch_provider: 'ollama',
+		orch_model: 'qwen3.5:35b',
+		crit_provider: 'ollama',
+		crit_model: 'mistral-small3.2:latest',
+		profile: 'deep',
+		critique: true,
+		discovery: false,
+		auto_export: false,
+		export_path: 'findings.json',
+		tiered_models: false,
+		hunt_timeout_minutes: 180,
+		min_severity: '',
+		webhook_url: '',
+		provider_timeout: 0,
+	},
 
   loadHuntConfig: async () => {
     const app = getApp()

@@ -33,16 +33,24 @@ has deterministic proof — zero false positives.`,
 // ─── pry bounty hunt ────────────────────────────────────────────────────────
 
 var huntFlags struct {
-	critique    bool
-	autoSubmit  bool
-	provider    string
-	model       string
-	profile     string
-	jsonOutput  bool
-	scanLimit   int
-	nucleiLimit int
-	authLimit   int
-	rateLimit   int
+	critique       bool
+	autoSubmit     bool
+	provider       string
+	model          string
+	profile        string
+	jsonOutput     bool
+	scanLimit      int
+	nucleiLimit    int
+	authLimit      int
+	rateLimit      int
+	preset         string
+	timeout        int
+	minSeverity    string
+	webhook        string
+	excludeChecks  []string
+	tiered         bool
+	providerTimeout int
+	externalToolsRL int
 }
 
 var huntCmd = &cobra.Command{
@@ -118,24 +126,64 @@ var huntCmd = &cobra.Command{
 				if huntCfg.RateLimit > 0 {
 					cfg.RateLimit = huntCfg.RateLimit
 				}
+				if huntCfg.ExternalToolRateLimit > 0 {
+					cfg.ExternalToolRateLimit = huntCfg.ExternalToolRateLimit
+				}
+				if huntCfg.HuntTimeoutMinutes > 0 {
+					cfg.HuntTimeoutMinutes = huntCfg.HuntTimeoutMinutes
+				}
+				if huntCfg.MinSeverity != "" {
+					cfg.MinSeverity = huntCfg.MinSeverity
+				}
+				if len(huntCfg.ExcludeChecks) > 0 {
+					cfg.ExcludeChecks = huntCfg.ExcludeChecks
+				}
+				if huntCfg.WebhookURL != "" {
+					cfg.WebhookURL = huntCfg.WebhookURL
+				}
+				if huntCfg.ProviderTimeout > 0 {
+					cfg.ProviderTimeout = huntCfg.ProviderTimeout
+				}
 				cfg.JSDiscoveryEnabled = huntCfg.JSDicovery
 				cfg.ParamDiscovery = huntCfg.ParamDiscovery
 				cfg.SubdomainEnum = huntCfg.SubdomainEnum
 				cfg.CritiqueEnabled = huntCfg.Critique
 				cfg.AutoSubmit = huntCfg.AutoSubmit
+				cfg.TieredModels = huntCfg.TieredModels
 				cfg.CheckpointEnabled = true
 
-				if huntCfg.OrchestratorProvider != "" {
-					cfg.Roles.Orchestrator.Provider = huntCfg.OrchestratorProvider
+				mapRole := func(provider, model, baseURL string, rc *bountyagent.RoleConfig) {
+					if provider != "" {
+						rc.Provider = provider
+					}
+					if model != "" {
+						rc.Model = model
+					}
+					if baseURL != "" {
+						rc.BaseURL = baseURL
+					}
 				}
-				if huntCfg.OrchestratorModel != "" {
-					cfg.Roles.Orchestrator.Model = huntCfg.OrchestratorModel
-				}
+				mapRole(huntCfg.OrchestratorProvider, huntCfg.OrchestratorModel, huntCfg.OrchestratorURL, &cfg.Roles.Orchestrator)
+				mapRole(huntCfg.CoderProvider, huntCfg.CoderModel, huntCfg.CoderURL, &cfg.Roles.Coder)
+				mapRole(huntCfg.OracleProvider, huntCfg.OracleModel, huntCfg.OracleURL, &cfg.Roles.Oracle)
+				mapRole(huntCfg.SecurityProvider, huntCfg.SecurityModel, huntCfg.SecurityURL, &cfg.Roles.Security)
+				mapRole(huntCfg.CritiqueProvider, huntCfg.CritiqueModel, huntCfg.CritiqueURL, &cfg.Roles.Critique)
 			}
 		}
 
 		// Layer 1: Load roles from config file + env vars
 		cfg.Roles = bountyagent.LoadModelRoles()
+
+		if huntFlags.preset != "" {
+			if preset := bountyagent.GetPreset(huntFlags.preset); preset != nil {
+				cfg.Roles = preset.Roles
+				if preset.ScanProfile != "" {
+					cfg.ScanProfile = preset.ScanProfile
+				}
+			} else {
+				return fmt.Errorf("unknown preset %q (valid: webapp, api, spa, mobile, source, wasm, speedrun, dual, dual-reverse)", huntFlags.preset)
+			}
+		}
 
 		// Layer 2: Apply CLI overrides (highest priority)
 		if huntFlags.provider != "" {
@@ -149,6 +197,25 @@ var huntCmd = &cobra.Command{
 		}
 		cfg.CritiqueEnabled = huntFlags.critique
 		cfg.AutoSubmit = huntFlags.autoSubmit
+		cfg.TieredModels = huntFlags.tiered
+		if huntFlags.timeout > 0 {
+			cfg.HuntTimeoutMinutes = huntFlags.timeout
+		}
+		if huntFlags.minSeverity != "" {
+			cfg.MinSeverity = huntFlags.minSeverity
+		}
+		if huntFlags.webhook != "" {
+			cfg.WebhookURL = huntFlags.webhook
+		}
+		if len(huntFlags.excludeChecks) > 0 {
+			cfg.ExcludeChecks = huntFlags.excludeChecks
+		}
+		if huntFlags.providerTimeout > 0 {
+			cfg.ProviderTimeout = huntFlags.providerTimeout
+		}
+		if huntFlags.externalToolsRL > 0 {
+			cfg.ExternalToolRateLimit = huntFlags.externalToolsRL
+		}
 
 		// Layer 3: Apply configurable limits from CLI
 		if huntFlags.scanLimit > 0 {
@@ -422,8 +489,10 @@ var configSetCmd = &cobra.Command{
 			cfg.DefaultPlatform = value
 		case "min_severity":
 			cfg.MinSeverity = value
+		case "min_confidence":
+			fmt.Sscanf(value, "%f", &cfg.MinConfidence)
 		default:
-			return fmt.Errorf("unknown config key: %s", key)
+			return fmt.Errorf("unknown config key: %s (valid: auto_submit, review_before_submit, default_platform, min_severity, min_confidence)", key)
 		}
 
 		if err := bounty.SaveConfig(cfg); err != nil {
@@ -511,10 +580,42 @@ var huntConfigSetCmd = &cobra.Command{
 			cfg.OrchestratorProvider = value
 		case "orchestrator_model":
 			cfg.OrchestratorModel = value
+		case "orchestrator_url":
+			cfg.OrchestratorURL = value
+		case "coder_provider":
+			cfg.CoderProvider = value
+		case "coder_model":
+			cfg.CoderModel = value
+		case "coder_url":
+			cfg.CoderURL = value
+		case "oracle_provider":
+			cfg.OracleProvider = value
+		case "oracle_model":
+			cfg.OracleModel = value
+		case "oracle_url":
+			cfg.OracleURL = value
+		case "security_provider":
+			cfg.SecurityProvider = value
+		case "security_model":
+			cfg.SecurityModel = value
+		case "security_url":
+			cfg.SecurityURL = value
 		case "critique_provider":
 			cfg.CritiqueProvider = value
 		case "critique_model":
 			cfg.CritiqueModel = value
+		case "critique_url":
+			cfg.CritiqueURL = value
+		case "hunt_timeout":
+			fmt.Sscanf(value, "%d", &cfg.HuntTimeoutMinutes)
+		case "min_severity":
+			cfg.MinSeverity = value
+		case "webhook_url":
+			cfg.WebhookURL = value
+		case "tiered_models":
+			cfg.TieredModels = value == "true"
+		case "external_tool_rate_limit":
+			fmt.Sscanf(value, "%d", &cfg.ExternalToolRateLimit)
 		default:
 			return fmt.Errorf("unknown key: %s", key)
 		}
@@ -744,6 +845,14 @@ func init() {
 	huntCmd.Flags().IntVar(&huntFlags.nucleiLimit, "nuclei-limit", 0, "Max URLs for Nuclei (0=default 25)")
 	huntCmd.Flags().IntVar(&huntFlags.authLimit, "auth-limit", 0, "Max URLs for auth differential (0=default 50)")
 	huntCmd.Flags().IntVar(&huntFlags.rateLimit, "rate-limit", 0, "Requests/sec rate limit (0=default 1)")
+	huntCmd.Flags().StringVar(&huntFlags.preset, "preset", "", "Engagement preset (webapp, api, spa, mobile, source, wasm, speedrun, dual, dual-reverse)")
+	huntCmd.Flags().IntVar(&huntFlags.timeout, "timeout", 0, "Max hunt duration in minutes (0=default 180)")
+	huntCmd.Flags().StringVar(&huntFlags.minSeverity, "min-severity", "", "Minimum severity to report (info, low, medium, high, critical)")
+	huntCmd.Flags().StringVar(&huntFlags.webhook, "webhook", "", "Webhook URL for hunt completion notification")
+	huntCmd.Flags().StringSliceVar(&huntFlags.excludeChecks, "exclude-checks", nil, "Scanner checks to skip (comma-separated)")
+	huntCmd.Flags().BoolVar(&huntFlags.tiered, "tiered", false, "Enable two-tier model routing")
+	huntCmd.Flags().IntVar(&huntFlags.providerTimeout, "provider-timeout", 0, "AI provider request timeout in seconds")
+	huntCmd.Flags().IntVar(&huntFlags.externalToolsRL, "external-tool-rate-limit", 0, "External tool concurrency limit")
 	bountyCmd.AddCommand(huntCmd)
 
 	// Target subcommands
@@ -874,17 +983,21 @@ var modelsShowCmd = &cobra.Command{
 }
 
 var modelsSetCmd = &cobra.Command{
-	Use:   "set <role> <provider> <model>",
+	Use:   "set <role> <provider> <model> [base_url]",
 	Short: "Set the model for a role",
 	Example: `  pry bounty models set orchestrator ollama qwen3.5:35b
   pry bounty models set critique ollama mistral-small3.2:latest
-  pry bounty models set coder anthropic claude-sonnet-4-20250514`,
-	Args: cobra.ExactArgs(3),
+  pry bounty models set coder llama.cpp qwen3-coder-30b http://127.0.0.1:8080`,
+	Args: cobra.RangeArgs(3, 4),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		role, provider, model := args[0], args[1], args[2]
+		baseURL := ""
+		if len(args) >= 4 {
+			baseURL = args[3]
+		}
 		roles := bountyagent.LoadModelRoles()
 
-		rc := bountyagent.RoleConfig{Provider: provider, Model: model}
+		rc := bountyagent.RoleConfig{Provider: provider, Model: model, BaseURL: baseURL}
 		switch role {
 		case "orchestrator":
 			roles.Orchestrator = rc
@@ -903,7 +1016,171 @@ var modelsSetCmd = &cobra.Command{
 		if err := bountyagent.SaveModelRoles(roles); err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "Set %s = %s/%s\n", role, provider, model)
+		if baseURL != "" {
+			fmt.Fprintf(cmd.OutOrStdout(), "Set %s = %s/%s (%s)\n", role, provider, model, baseURL)
+		} else {
+			fmt.Fprintf(cmd.OutOrStdout(), "Set %s = %s/%s\n", role, provider, model)
+		}
+		return nil
+	},
+}
+
+var modelsUrlsCmd = &cobra.Command{
+	Use:   "urls",
+	Short: "Show resolved provider URLs for each role",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		roles := bountyagent.LoadModelRoles()
+		providers := bountyagent.LoadProviderEndpoints()
+
+		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "ROLE\tPROVIDER\tMODEL\tBASE URL")
+		mappings := []struct {
+			name string
+			rc   bountyagent.RoleConfig
+		}{
+			{"orchestrator", roles.Orchestrator},
+			{"coder", roles.Coder},
+			{"oracle", roles.Oracle},
+			{"security", roles.Security},
+			{"critique", roles.Critique},
+		}
+		for _, m := range mappings {
+			url, ok := bountyagent.ResolveRoleProviderURL(m.rc, providers.Endpoints)
+			urlStr := url
+			if !ok {
+				urlStr = "(no endpoint)"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", m.name, m.rc.Provider, m.rc.Model, urlStr)
+		}
+		w.Flush()
+		return nil
+	},
+}
+
+var providersCmd = &cobra.Command{
+	Use:   "providers",
+	Short: "View and configure AI provider endpoints",
+}
+
+var providersShowCmd = &cobra.Command{
+	Use:   "show",
+	Short: "Show configured provider endpoints and tier config",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		providers := bountyagent.LoadProviderEndpoints()
+		out, _ := json.MarshalIndent(providers, "", "  ")
+		fmt.Fprintln(cmd.OutOrStdout(), string(out))
+		return nil
+	},
+}
+
+var providersSetCmd = &cobra.Command{
+	Use:   "set <provider-name> <base_url>",
+	Short: "Set a provider endpoint URL",
+	Example: `  pry bounty providers set ollama http://192.168.1.100:11434`,
+	Args: cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		name, baseURL := args[0], args[1]
+		providers := bountyagent.LoadProviderEndpoints()
+		if ep, ok := providers.Endpoints[name]; ok {
+			ep.BaseURL = baseURL
+			ep.Enabled = true
+			providers.Endpoints[name] = ep
+		} else {
+			return fmt.Errorf("unknown provider %q (valid: ollama, llama.cpp)", name)
+		}
+		if err := bountyagent.SaveProviderEndpoints(providers); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Set provider %s URL = %s\n", name, baseURL)
+		return nil
+	},
+}
+
+var providersEnableCmd = &cobra.Command{
+	Use:   "enable <provider-name>",
+	Short: "Enable a provider endpoint",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		name := args[0]
+		providers := bountyagent.LoadProviderEndpoints()
+		if ep, ok := providers.Endpoints[name]; ok {
+			ep.Enabled = true
+			providers.Endpoints[name] = ep
+		} else {
+			return fmt.Errorf("unknown provider %q (valid: ollama, llama.cpp)", name)
+		}
+		if err := bountyagent.SaveProviderEndpoints(providers); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Enabled provider %s\n", name)
+		return nil
+	},
+}
+
+var providersDisableCmd = &cobra.Command{
+	Use:   "disable <provider-name>",
+	Short: "Disable a provider endpoint",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		name := args[0]
+		providers := bountyagent.LoadProviderEndpoints()
+		if ep, ok := providers.Endpoints[name]; ok {
+			ep.Enabled = false
+			providers.Endpoints[name] = ep
+		} else {
+			return fmt.Errorf("unknown provider %q (valid: ollama, llama.cpp)", name)
+		}
+		if err := bountyagent.SaveProviderEndpoints(providers); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Disabled provider %s\n", name)
+		return nil
+	},
+}
+
+var providersExampleCmd = &cobra.Command{
+	Use:   "example",
+	Short: "Show example bounty_providers.json with documentation",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		fmt.Fprintln(cmd.OutOrStdout(), bountyagent.ExampleProvidersJSON())
+		return nil
+	},
+}
+
+var providersTierCmd = &cobra.Command{
+	Use:   "tier <role> <1|2>",
+	Short: "Set the tier for a role (1=heavy, 2=light)",
+	Example: `  pry bounty providers tier orchestrator 1
+  pry bounty providers tier oracle 2`,
+	Args: cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		role, tierStr := args[0], args[1]
+		tier := 2
+		if tierStr == "1" {
+			tier = 1
+		} else if tierStr != "2" {
+			return fmt.Errorf("tier must be 1 or 2, got %q", tierStr)
+		}
+
+		providers := bountyagent.LoadProviderEndpoints()
+		switch role {
+		case "orchestrator":
+			providers.Tier.Orchestrator = tier
+		case "coder":
+			providers.Tier.Coder = tier
+		case "oracle":
+			providers.Tier.Oracle = tier
+		case "security":
+			providers.Tier.Security = tier
+		case "critique":
+			providers.Tier.Critique = tier
+		default:
+			return fmt.Errorf("unknown role %q (valid: orchestrator, coder, oracle, security, critique)", role)
+		}
+		if err := bountyagent.SaveProviderEndpoints(providers); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Set %s tier = %d\n", role, tier)
 		return nil
 	},
 }
@@ -921,4 +1198,13 @@ func init() {
 	modelsCmd.AddCommand(modelsShowCmd)
 	modelsCmd.AddCommand(modelsSetCmd)
 	modelsCmd.AddCommand(modelsExampleCmd)
+	modelsCmd.AddCommand(modelsUrlsCmd)
+
+	providersCmd.AddCommand(providersShowCmd)
+	providersCmd.AddCommand(providersSetCmd)
+	providersCmd.AddCommand(providersEnableCmd)
+	providersCmd.AddCommand(providersDisableCmd)
+	providersCmd.AddCommand(providersTierCmd)
+	providersCmd.AddCommand(providersExampleCmd)
+	bountyCmd.AddCommand(providersCmd)
 }

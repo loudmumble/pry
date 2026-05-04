@@ -4,6 +4,7 @@
 package bountyagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -40,6 +41,8 @@ type BountyAgent struct {
 	toolDeps   ai.ToolDeps
 	knowledge  *KnowledgeBase
 
+	providers *ProviderEndpointsConfig
+
 	mu     sync.Mutex
 	status HuntStatus
 	cancel context.CancelFunc
@@ -47,20 +50,20 @@ type BountyAgent struct {
 
 // Config controls agent behavior.
 type Config struct {
-	MaxExplorationSteps int    `json:"max_exploration_steps"`
-	ValidationRequired  bool   `json:"validation_required"`
-	AutoSubmit          bool   `json:"auto_submit"`
-	CritiqueEnabled     bool   `json:"critique_enabled"`
-	ScanProfile         string `json:"scan_profile"`
-	CrawlDepth          int    `json:"crawl_depth"`
-	MaxCrawlPages       int    `json:"max_crawl_pages"`
-	RateLimit           int    `json:"rate_limit"`
-	PhantomPath         string `json:"phantom_path"`
-	NucleiEnabled       bool   `json:"nuclei_enabled"`
-	NucleiSeverity      string `json:"nuclei_severity"`
-	SubdomainEnum       bool   `json:"subdomain_enum"`
-	DuplicateCheck      bool   `json:"duplicate_check"`
-	ProxyURL            string `json:"proxy_url"`
+	MaxExplorationSteps int      `json:"max_exploration_steps"`
+	ValidationRequired  bool     `json:"validation_required"`
+	AutoSubmit          bool     `json:"auto_submit"`
+	CritiqueEnabled     bool     `json:"critique_enabled"`
+	ScanProfile         string   `json:"scan_profile"`
+	CrawlDepth          int      `json:"crawl_depth"`
+	MaxCrawlPages       int      `json:"max_crawl_pages"`
+	RateLimit           int      `json:"rate_limit"`
+	PhantomPath         string   `json:"phantom_path"`
+	NucleiEnabled       bool     `json:"nuclei_enabled"`
+	NucleiSeverity      string   `json:"nuclei_severity"`
+	SubdomainEnum       bool     `json:"subdomain_enum"`
+	DuplicateCheck      bool     `json:"duplicate_check"`
+	ProxyURL            string   `json:"proxy_url"`
 
 	ScanLimit           int  `json:"scan_limit"`
 	NucleiLimit         int  `json:"nuclei_limit"`
@@ -71,22 +74,16 @@ type Config struct {
 	CheckpointEnabled   bool `json:"checkpoint_enabled"`
 	ParallelAgents      int  `json:"parallel_agents"`
 
+	TieredModels        bool     `json:"tiered_models"`
+	HuntTimeoutMinutes  int      `json:"hunt_timeout_minutes"`
+	MinSeverity         string   `json:"min_severity"`
+	ExcludeChecks       []string `json:"exclude_checks,omitempty"`
+	ExcludeURLPatterns  []string `json:"exclude_url_patterns,omitempty"`
+	WebhookURL          string   `json:"webhook_url,omitempty"`
+	ProviderTimeout     int      `json:"provider_timeout"`
+	ExternalToolRateLimit int    `json:"external_tool_rate_limit"`
+
 	Roles ModelRoles `json:"roles"`
-}
-
-// ModelRoles maps each agent role to a specific provider + model.
-type ModelRoles struct {
-	Orchestrator RoleConfig `json:"orchestrator"`
-	Coder        RoleConfig `json:"coder"`
-	Oracle       RoleConfig `json:"oracle"`
-	Security     RoleConfig `json:"security"`
-	Critique     RoleConfig `json:"critique"`
-}
-
-// RoleConfig specifies which provider and model to use for a role.
-type RoleConfig struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
 }
 
 func DefaultConfig() Config {
@@ -111,17 +108,15 @@ func DefaultConfig() Config {
 		ParamDiscovery:      true,
 		CheckpointEnabled:   true,
 		ParallelAgents:      1,
+		TieredModels:        false,
+		HuntTimeoutMinutes:  180,
+		MinSeverity:         "",
+		ExcludeChecks:       nil,
+		ExcludeURLPatterns:  nil,
+		WebhookURL:          "",
+		ProviderTimeout:     0,
+		ExternalToolRateLimit: 3,
 		Roles:               DefaultModelRoles(),
-	}
-}
-
-func DefaultModelRoles() ModelRoles {
-	return ModelRoles{
-		Orchestrator: RoleConfig{Provider: "ollama", Model: "qwen3.5:35b"},
-		Coder:        RoleConfig{Provider: "ollama", Model: "qwen3-coder:latest"},
-		Oracle:       RoleConfig{Provider: "ollama", Model: "qwen3.5:9b"},
-		Security:     RoleConfig{Provider: "ollama", Model: "qwen3:14b"},
-		Critique:     RoleConfig{Provider: "ollama", Model: "mistral-small3.2:latest"},
 	}
 }
 
@@ -260,9 +255,146 @@ func New(
 		interactsh: oob,
 		toolDeps:   toolDeps,
 		config:     cfg,
+		providers:  LoadProviderEndpoints(),
 		knowledge:  kb,
 		status:     StatusIdle,
 	}
+}
+
+type ProviderStatus struct {
+	Name    string `json:"name"`
+	BaseURL string `json:"base_url"`
+	Online  bool   `json:"online"`
+	Error   string `json:"error,omitempty"`
+}
+
+func (a *BountyAgent) CheckProviders() []ProviderStatus {
+	if a.providers == nil {
+		return nil
+	}
+	var results []ProviderStatus
+	for name, ep := range a.providers.Endpoints {
+		if !ep.Enabled {
+			continue
+		}
+		ps := ProviderStatus{
+			Name:    name,
+			BaseURL: ep.BaseURL,
+			Online:  false,
+		}
+		if err := probeProvider(ep.BaseURL, ep.Type); err != nil {
+			ps.Error = err.Error()
+		} else {
+			ps.Online = true
+		}
+		results = append(results, ps)
+	}
+	return results
+}
+
+func probeProvider(baseURL string, providerType ProviderType) error {
+	client := &http.Client{Timeout: 5 * time.Second}
+	var endpoint string
+	switch providerType {
+	case ProviderOllama:
+		endpoint = baseURL + "/api/tags"
+	case ProviderLlamaCpp:
+		endpoint = baseURL + "/v1/models"
+	default:
+		return fmt.Errorf("unknown provider type: %s", providerType)
+	}
+	req, err := http.NewRequest("GET", endpoint, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("unreachable: %w", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (a *BountyAgent) ResolveProviderForRole(role string) (string, string) {
+	roles := a.config.Roles
+	var rc RoleConfig
+	switch role {
+	case "orchestrator":
+		rc = roles.Orchestrator
+	case "coder":
+		rc = roles.Coder
+	case "oracle":
+		rc = roles.Oracle
+	case "security":
+		rc = roles.Security
+	case "critique":
+		rc = roles.Critique
+	default:
+		return role, ""
+	}
+
+	baseURL, _ := ResolveRoleProviderURL(rc, a.providers.Endpoints)
+	return rc.Provider, baseURL
+}
+
+type HuntNotification struct {
+	Event       string `json:"event"`
+	TargetID    string `json:"target_id"`
+	TargetName  string `json:"target_name"`
+	Status      string `json:"status"`
+	Duration    string `json:"duration"`
+	URLsCrawled int    `json:"urls_crawled"`
+	Findings    int    `json:"findings"`
+	Validated   int    `json:"validated"`
+	Confirmed   int    `json:"confirmed"`
+	Reports     int    `json:"reports"`
+	Submitted   int    `json:"submitted"`
+	Error       string `json:"error,omitempty"`
+}
+
+func (a *BountyAgent) sendWebhookNotification(result *HuntResult) {
+	if a.config.WebhookURL == "" || result == nil {
+		return
+	}
+
+	notification := HuntNotification{
+		Event:       "hunt.complete",
+		TargetID:    result.Target.ID,
+		TargetName:  result.Target.Name,
+		Status:      string(result.Status),
+		Duration:    result.Duration.Round(time.Second).String(),
+		URLsCrawled: len(result.CrawledURLs),
+		Findings:    len(result.RawFindings),
+		Validated:   len(result.ValidatedFindings),
+		Confirmed:   len(result.CritiquedFindings),
+		Reports:     len(result.Reports),
+		Submitted:   len(result.Submissions),
+	}
+	if result.Error != "" {
+		notification.Error = result.Error
+	}
+
+	payload, err := json.Marshal(notification)
+	if err != nil {
+		return
+	}
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Post(a.config.WebhookURL, "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	resp.Body.Close()
+}
+
+func (a *BountyAgent) huntContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if a.config.HuntTimeoutMinutes > 0 {
+		return context.WithTimeout(parent, time.Duration(a.config.HuntTimeoutMinutes)*time.Minute)
+	}
+	return context.WithCancel(parent)
 }
 
 func (a *BountyAgent) Status() HuntStatus {
@@ -281,7 +413,7 @@ func (a *BountyAgent) Stop() {
 }
 
 func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep StepCallback) (*HuntResult, error) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := a.huntContext(ctx)
 	a.mu.Lock()
 	a.cancel = cancel
 	a.status = StatusRecon
@@ -302,6 +434,25 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	}
 
 	rateLimiter := newRateLimiter(a.config.RateLimit)
+
+	if a.config.HuntTimeoutMinutes > 0 {
+		emit(StatusRecon, fmt.Sprintf("Hunt timeout: %d minutes", a.config.HuntTimeoutMinutes))
+	}
+	if a.config.TieredModels {
+		providerStatus := a.CheckProviders()
+		onlineCount := 0
+		for _, ps := range providerStatus {
+			if ps.Online {
+				onlineCount++
+				emit(StatusRecon, fmt.Sprintf("Provider %s online: %s", ps.Name, ps.BaseURL))
+			} else {
+				emit(StatusRecon, fmt.Sprintf("Provider %s OFFLINE: %s — %s", ps.Name, ps.BaseURL, ps.Error))
+			}
+		}
+		if onlineCount < 2 {
+			emit(StatusRecon, "WARNING: Tiered models enabled but fewer than 2 providers online. Falling back to single provider.")
+		}
+	}
 
 	// Check for checkpoint to resume from
 	if a.config.CheckpointEnabled {
@@ -685,6 +836,45 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		}
 	}
 
+	if len(a.config.ExcludeChecks) > 0 || len(a.config.ExcludeURLPatterns) > 0 {
+		var filtered []scanner.Finding
+		excludeCheckSet := make(map[string]bool, len(a.config.ExcludeChecks))
+		for _, c := range a.config.ExcludeChecks {
+			excludeCheckSet[strings.ToLower(c)] = true
+		}
+		var excludeURLPatterns []*regexp.Regexp
+		for _, p := range a.config.ExcludeURLPatterns {
+			if re, err := regexp.Compile(p); err == nil {
+				excludeURLPatterns = append(excludeURLPatterns, re)
+			}
+		}
+		for _, f := range allFindings {
+			if excludeCheckSet[strings.ToLower(f.CheckName)] {
+				continue
+			}
+			matched := false
+			for _, re := range excludeURLPatterns {
+				if re.MatchString(f.URL) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				continue
+			}
+			filtered = append(filtered, f)
+		}
+		allFindings = filtered
+		result.RawFindings = allFindings
+		if len(filtered) == 0 {
+			result.Status = StatusDone
+			result.Duration = time.Since(start)
+			emit(StatusDone, "All findings filtered by exclude rules — hunt complete")
+			return result, nil
+		}
+		emit(StatusValidate, fmt.Sprintf("Exclude filters applied: %d findings remaining", len(filtered)))
+	}
+
 	// PHASE 5: VALIDATE
 	newFindings := make([]scanner.Finding, 0)
 	for _, f := range allFindings {
@@ -889,6 +1079,20 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 		emit(StatusReport, fmt.Sprintf("%d reports ready for human review (formatted for %s)", len(result.Reports), platformName))
 	}
 
+	if a.config.MinSeverity != "" && len(confirmedFindings) > 0 {
+		minLevel := severityLevel(a.config.MinSeverity)
+		var filtered []CritiquedFinding
+		for _, cf := range confirmedFindings {
+			if severityLevel(string(cf.Finding.Severity)) >= minLevel {
+				filtered = append(filtered, cf)
+			}
+		}
+		if len(filtered) < len(confirmedFindings) {
+			emit(StatusReport, fmt.Sprintf("Severity filter >= %s: %d/%d findings retained", a.config.MinSeverity, len(filtered), len(confirmedFindings)))
+			confirmedFindings = filtered
+		}
+	}
+
 	result.Status = StatusDone
 	result.Duration = time.Since(start)
 	emit(StatusDone, fmt.Sprintf("Hunt complete in %s: %d raw → %d validated → %d confirmed → %d reports",
@@ -905,6 +1109,10 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	// Clear checkpoint on successful completion
 	if a.config.CheckpointEnabled {
 		a.clearCheckpoint(target.ID)
+	}
+
+	if a.config.WebhookURL != "" {
+		a.sendWebhookNotification(result)
 	}
 
 	return result, nil
@@ -1555,4 +1763,21 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func severityLevel(s string) int {
+	switch strings.ToLower(s) {
+	case "info":
+		return 0
+	case "low":
+		return 1
+	case "medium":
+		return 2
+	case "high":
+		return 3
+	case "critical":
+		return 4
+	default:
+		return 0
+	}
 }
