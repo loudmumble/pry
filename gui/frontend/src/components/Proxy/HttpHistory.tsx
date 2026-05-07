@@ -345,7 +345,7 @@ export function HttpHistory() {
       size: 80,
       cell: (info) => {
         const body = info.row.original.response_body
-        const len = Array.isArray(body) ? body.length : (typeof body === 'string' ? (body.length * 0.75) : 0) as number
+        const len = Array.isArray(body) ? (body as any).length : (typeof body === 'string' ? (body as string).length * 0.75 : 0)
         return (
           <span className="text-burp-text-muted text-xs font-mono">
             {formatBytes(Math.floor(len))}
@@ -420,14 +420,18 @@ export function HttpHistory() {
     const url = buildUrl(entry)
     const body = decodeBody(entry.request_body)
     const raw = getEntryRawRequest(entry)
-    const headers = buildHeadersObj(entry)
+    const headersMap = buildHeadersObj(entry)
+    const headersFlat: Record<string, string> = Object.entries(headersMap).reduce((acc, [k, vs]) => {
+      acc[k] = vs.join(', ')
+      return acc
+    }, {} as Record<string, string>)
     const toast = useToastStore.getState().addToast
     const highlight = useNavigationStore.getState().highlightTool
 
     return [
       ...clipboardSection(),
       sep(),
-      copyAsSubmenu(entry.method, url, headers, body),
+      copyAsSubmenu(entry.method, url, headersFlat, body),
       sep(),
       ...sendToSection(raw, url, entry.method),
       sep(),
@@ -439,7 +443,7 @@ export function HttpHistory() {
       sep(),
       convertSelectionSubmenu(),
       sep(),
-      engagementToolsSubmenu(url, entry.method, headers, body),
+      engagementToolsSubmenu(url, entry.method, headersFlat, body),
       sep(),
       ...scopeSection(url),
       highlightSubmenu(entry.id),
