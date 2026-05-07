@@ -1509,7 +1509,7 @@ function LoggingSettings() {
 
 function AISettings() {
   const { config, loadConfig, saveConfig, listModels } = useAiStore()
-  const [editingProviderId, setEditingProviderId] = useState<string>('ollama')
+  const [activeTab, setActiveTab] = useState<string | null>(null)
   const [localConfig, setLocalConfig] = useState<any>(null)
 
   useEffect(() => {
@@ -1517,7 +1517,7 @@ function AISettings() {
       const cfg = useAiStore.getState().config
       if (cfg) {
         setLocalConfig(JSON.parse(JSON.stringify(cfg)))
-        setEditingProviderId(cfg.active_provider || 'ollama')
+        setActiveTab(cfg.active_provider || 'ollama')
       }
     })
   }, [loadConfig])
@@ -1548,7 +1548,7 @@ function AISettings() {
   }
 
   const addProvider = () => {
-    const id = `custom_${Date.now().toString().slice(-4)}`
+    const id = `provider_${Date.now()}`
     setLocalConfig((prev: any) => ({
       ...prev,
       providers: {
@@ -1561,7 +1561,7 @@ function AISettings() {
         }
       }
     }))
-    setEditingProviderId(id)
+    setActiveTab(id)
   }
 
   const removeProvider = (id: string) => {
@@ -1573,162 +1573,175 @@ function AISettings() {
       providers: updated,
       active_provider: localConfig.active_provider === id ? Object.keys(updated)[0] : localConfig.active_provider
     })
-    if (editingProviderId === id) {
-      setEditingProviderId(Object.keys(updated)[0])
+    if (activeTab === id) {
+      setActiveTab(Object.keys(updated)[0])
     }
   }
 
-  const currentProvider = localConfig.providers[editingProviderId]
-
   return (
-    <div className="max-w-2xl space-y-8 pb-8">
-      <div>
-        <SectionTitle>AI Engine Selection</SectionTitle>
-        <SettingRow label="Active Provider">
-          <div className="flex items-center gap-2">
-            <select
-              value={localConfig.active_provider}
-              onChange={(e) => setLocalConfig({ ...localConfig, active_provider: e.target.value })}
-              className="burp-input text-xs w-64"
-            >
-              {providers.map(id => (
-                <option key={id} value={id}>{id}</option>
-              ))}
-            </select>
-            <span className="text-[10px] text-burp-text-muted italic">(Global provider for chat and analysis)</span>
+    <div className="flex flex-col h-full space-y-6 max-w-4xl pb-8">
+      <div className="flex gap-6 h-[450px]">
+        {/* Provider Sidebar */}
+        <div className="w-52 shrink-0 flex flex-col border border-burp-border rounded bg-burp-sidebar overflow-hidden shadow-inner">
+          <div className="px-3 py-2 border-b border-burp-border bg-burp-panel flex items-center justify-between">
+            <span className="text-[10px] font-bold text-burp-text-muted uppercase tracking-wider">AI Profiles</span>
+            <button onClick={addProvider} className="text-burp-text-muted hover:text-burp-accent transition-colors">
+              <Plus size={14} />
+            </button>
           </div>
-        </SettingRow>
-      </div>
-
-      <div>
-        <div className="flex items-center justify-between mb-4 border-b border-burp-border pb-1">
-          <SectionTitle>Provider Configuration Registry</SectionTitle>
-          <button onClick={addProvider} className="text-[10px] text-burp-accent hover:underline flex items-center gap-1 mb-2">
-            <Plus size={12} /> Add New Profile
-          </button>
-        </div>
-
-        <SettingRow label="Select Profile to Edit">
-          <div className="flex items-center gap-2">
-            <select
-              value={editingProviderId}
-              onChange={(e) => setEditingProviderId(e.target.value)}
-              className="burp-input text-xs w-64"
-            >
-              {providers.map(id => (
-                <option key={id} value={id}>{id}</option>
-              ))}
-            </select>
-            {providers.length > 1 && (
-              <button 
-                onClick={() => removeProvider(editingProviderId)}
-                className="text-burp-method-delete hover:text-red-400 p-1 transition-colors"
-                title="Remove this profile"
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-          </div>
-        </SettingRow>
-
-        {currentProvider && (
-          <div className="mt-4 p-4 rounded border border-burp-border bg-burp-bg/30 space-y-4">
-            <SettingRow label="Backend Protocol">
-              <select
-                value={currentProvider.type}
-                onChange={(e) => updateProvider(editingProviderId, 'type', e.target.value)}
-                className="burp-input text-xs w-48"
-              >
-                <option value="ollama">Ollama</option>
-                <option value="openai">OpenAI / Compatible</option>
-                <option value="anthropic">Anthropic</option>
-                <option value="llama.cpp">Llama.cpp</option>
-              </select>
-            </SettingRow>
-
-            <SettingRow label="Endpoint URL">
-              <input
-                value={currentProvider.base_url}
-                onChange={(e) => updateProvider(editingProviderId, 'base_url', e.target.value)}
-                className="burp-input text-xs w-full font-mono"
-                placeholder="http://localhost:11434"
-              />
-            </SettingRow>
-
-            <SettingRow label="API Key / Token">
-              <input
-                type="password"
-                value={currentProvider.api_key || ''}
-                onChange={(e) => updateProvider(editingProviderId, 'api_key', e.target.value)}
-                className="burp-input text-xs w-full font-mono"
-                placeholder="Optional (Bearer token)"
-              />
-            </SettingRow>
-
-            <SettingRow label="Default Model">
-              <div className="flex gap-2">
-                <input
-                  value={currentProvider.model}
-                  onChange={(e) => updateProvider(editingProviderId, 'model', e.target.value)}
-                  className="burp-input text-xs flex-1 font-mono"
-                  placeholder="e.g. gpt-4o, llama3:7b"
-                />
+          <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+            {providers.map(id => (
+              <div key={id} className="relative group">
                 <button
-                  onClick={async () => {
-                    try {
-                      await listModels(editingProviderId)
-                      useToastStore.getState().addToast(`Connected to ${editingProviderId} successfully`, 'success')
-                    } catch (e) {
-                      useToastStore.getState().addToast(`Connection test failed: ${e}`, 'error')
-                    }
-                  }}
-                  className="burp-btn text-[10px] px-3 font-semibold"
+                  onClick={() => setActiveTab(id)}
+                  className={clsx(
+                    "w-full text-left px-3 py-2.5 rounded text-xs transition-all flex items-center justify-between border",
+                    activeTab === id 
+                      ? "bg-burp-accent border-burp-accent/30 text-white shadow-sm" 
+                      : "text-burp-text border-transparent hover:bg-burp-panel hover:border-burp-border/50"
+                  )}
                 >
-                  Test Connection
+                  <span className="truncate pr-4 font-medium">{id.charAt(0).toUpperCase() + id.slice(1)}</span>
+                  {localConfig.active_provider === id && (
+                    <div className="w-2 h-2 rounded-full bg-white ring-4 ring-white/10" />
+                  )}
                 </button>
+                {providers.length > 1 && (
+                  <button 
+                    onClick={(e) => { e.stopPropagation(); removeProvider(id) }}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 p-1.5 text-burp-method-delete hover:bg-red-500/20 rounded transition-all"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                )}
               </div>
-            </SettingRow>
+            ))}
           </div>
-        )}
-      </div>
-
-      <div className="space-y-6">
-        <SectionTitle>Global Engine Configuration</SectionTitle>
-        <div className="grid grid-cols-2 gap-x-8">
-          <SettingRow label="Max Findings Context">
-            <input
-              type="number"
-              value={localConfig.max_findings}
-              onChange={(e) => setLocalConfig({ ...localConfig, max_findings: parseInt(e.target.value, 10) || 50 })}
-              className="burp-input text-xs w-24"
-              min={1}
-              max={500}
-            />
-          </SettingRow>
-          <SettingRow label="Max Traffic Context">
-            <input
-              type="number"
-              value={localConfig.max_traffic}
-              onChange={(e) => setLocalConfig({ ...localConfig, max_traffic: parseInt(e.target.value, 10) || 100 })}
-              className="burp-input text-xs w-24"
-              min={1}
-              max={1000}
-            />
-          </SettingRow>
         </div>
 
-        <SettingRow label="System Prompt">
+        {/* Configuration Panel */}
+        <div className="flex-1 flex flex-col border border-burp-border rounded bg-burp-panel overflow-hidden shadow-sm">
+          {activeTab && localConfig.providers[activeTab] ? (
+            <>
+              <div className="px-4 py-3 border-b border-burp-border bg-burp-bg/50 flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-bold text-burp-text-bright">
+                    {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Settings
+                  </h4>
+                  <p className="text-[10px] text-burp-text-muted">Configure backend endpoint and authentication</p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={async () => {
+                      try {
+                        await listModels(activeTab)
+                        useToastStore.getState().addToast(`Connected to ${activeTab} successfully`, 'success')
+                      } catch (e) {
+                        useToastStore.getState().addToast(`Failed to connect: ${e}`, 'error')
+                      }
+                    }}
+                    className="burp-btn text-[10px] py-1 px-3 font-medium"
+                  >
+                    Test
+                  </button>
+                  <button
+                    onClick={() => setLocalConfig({ ...localConfig, active_provider: activeTab })}
+                    disabled={localConfig.active_provider === activeTab}
+                    className="burp-btn-accent text-[10px] py-1 px-3 disabled:opacity-40 font-bold"
+                  >
+                    {localConfig.active_provider === activeTab ? 'Active' : 'Use as Engine'}
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                <SettingRow label="Provider Type">
+                  <select
+                    value={localConfig.providers[activeTab].type}
+                    onChange={(e) => updateProvider(activeTab, 'type', e.target.value)}
+                    className="burp-input text-xs w-full"
+                  >
+                    <option value="ollama">Ollama</option>
+                    <option value="openai">OpenAI / Compatible</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="llama.cpp">Llama.cpp</option>
+                  </select>
+                </SettingRow>
+
+                <SettingRow label="Base URL">
+                  <input
+                    value={localConfig.providers[activeTab].base_url}
+                    onChange={(e) => updateProvider(activeTab, 'base_url', e.target.value)}
+                    className="burp-input text-xs w-full font-mono"
+                    placeholder="http://localhost:11434"
+                  />
+                </SettingRow>
+
+                <SettingRow label="API Key">
+                  <input
+                    type="password"
+                    value={localConfig.providers[activeTab].api_key || ''}
+                    onChange={(e) => updateProvider(activeTab, 'api_key', e.target.value)}
+                    className="burp-input text-xs w-full font-mono"
+                    placeholder="Optional token for authentication"
+                  />
+                </SettingRow>
+
+                <SettingRow label="Default Model">
+                  <input
+                    value={localConfig.providers[activeTab].model}
+                    onChange={(e) => updateProvider(activeTab, 'model', e.target.value)}
+                    className="burp-input text-xs w-full font-mono"
+                    placeholder="gpt-4o, qwen2.5-coder, etc."
+                  />
+                </SettingRow>
+              </div>
+            </>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center text-burp-text-muted gap-3 bg-burp-bg/20">
+              <Brain size={32} className="opacity-20" />
+              <p className="text-xs">Select an AI profile to configure</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-6 pt-4 border-t border-burp-border">
+        <div>
+          <SectionTitle>Global Context Limits</SectionTitle>
+          <div className="grid grid-cols-2 gap-x-12">
+            <SettingRow label="Max Findings Context">
+              <input
+                type="number"
+                value={localConfig.max_findings}
+                onChange={(e) => setLocalConfig({ ...localConfig, max_findings: parseInt(e.target.value, 10) || 50 })}
+                className="burp-input text-xs w-28"
+                min={1} max={500}
+              />
+            </SettingRow>
+            <SettingRow label="Max Traffic Context">
+              <input
+                type="number"
+                value={localConfig.max_traffic}
+                onChange={(e) => setLocalConfig({ ...localConfig, max_traffic: parseInt(e.target.value, 10) || 100 })}
+                className="burp-input text-xs w-28"
+                min={1} max={1000}
+              />
+            </SettingRow>
+          </div>
+        </div>
+
+        <SettingRow label="Global System Prompt">
           <textarea
             value={localConfig.system_prompt}
             onChange={(e) => setLocalConfig({ ...localConfig, system_prompt: e.target.value })}
-            rows={8}
+            rows={10}
             className="burp-input text-xs w-full font-mono resize-y mt-2 leading-relaxed"
-            placeholder="Define the AI's persona and core instructions..."
+            placeholder="Define the AI's core security persona..."
           />
         </SettingRow>
       </div>
 
-      <div className="pt-4 border-t border-burp-border flex justify-end">
+      <div className="flex justify-end pt-4">
         <SaveButton onSave={handleSave} />
       </div>
     </div>
