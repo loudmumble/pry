@@ -353,7 +353,7 @@ export function Results() {
       )}
 
       {/* Results split pane */}
-      <div className="flex-1 min-h-0">
+      <div className="flex-1 min-h-0 flex flex-col">
         <SplitPane vertical defaultSizes={[60, 40]}>
           {/* Table (virtualized) */}
           <IntruderTableVirtualized
@@ -389,7 +389,7 @@ export function Results() {
                       <div className="flex-1" />
                       <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
                     </div>
-                    <div className="flex-1 min-h-0">
+                    <div className="h-full relative">
                       {activeReqTab === 'raw' && (
                         <MonacoEditor
                           value={respShowNonprint ? showNonPrintable(selectedResult.request || '') : (selectedResult.request || '')}
@@ -458,7 +458,7 @@ export function Results() {
                         ¶
                       </button>
                     </div>
-                    <div className="flex-1 min-h-0">
+                    <div className="h-full relative">
                       {activeRespTab === 'raw' && (
                         <MonacoEditor
                           value={respShowNonprint ? showNonPrintable(selectedResult.response || '') : (selectedResult.response || '')}

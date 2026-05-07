@@ -14,14 +14,28 @@ export function SplitPane({ children, vertical = false, direction, minSize = 100
   const isVertical = direction ? direction === 'vertical' : vertical
   const validChildren = React.Children.toArray(children).filter(child => React.isValidElement(child))
   
+  if (validChildren.length < 2) {
+    return <div className="h-full w-full">{validChildren}</div>
+  }
+
   return (
-    <Allotment key={isVertical ? 'v' : 'h'} vertical={isVertical} defaultSizes={defaultSizes}>
-      <Allotment.Pane minSize={minSize}>
-        {validChildren[0]}
-      </Allotment.Pane>
-      <Allotment.Pane minSize={minSize}>
-        {validChildren[1]}
-      </Allotment.Pane>
-    </Allotment>
+    <div className="h-full w-full overflow-hidden flex">
+      <Allotment 
+        key={isVertical ? 'v' : 'h'} 
+        vertical={isVertical} 
+        defaultSizes={defaultSizes}
+      >
+        <Allotment.Pane minSize={minSize}>
+          <div className="h-full w-full overflow-hidden">
+            {validChildren[0]}
+          </div>
+        </Allotment.Pane>
+        <Allotment.Pane minSize={minSize}>
+          <div className="h-full w-full overflow-hidden">
+            {validChildren[1]}
+          </div>
+        </Allotment.Pane>
+      </Allotment>
+    </div>
   )
 }

@@ -440,7 +440,7 @@ export function RepeaterTool() {
           </div>
 
           {/* Content: sequence mode or single mode */}
-          <div className="flex-1 min-h-0">
+          <div className="flex-1 min-h-0 flex flex-col">
             {activeTab.sequenceMode ? (
               /* Sequence mode */
               <div className="h-full flex flex-col">
@@ -519,7 +519,7 @@ export function RepeaterTool() {
                     <div className="flex-1" />
                     <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Request</span>
                   </div>
-                  <div className="flex-1 min-h-0 relative">
+                  <div className="h-full relative">
                     {activeTab.activeReqTab === 'raw' && (
                       <MonacoEditor
                         value={showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest}
@@ -589,7 +589,7 @@ export function RepeaterTool() {
                     </button>
                     <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Response</span>
                   </div>
-                  <div className="flex-1 min-h-0 relative">
+                  <div className="h-full relative">
                     {activeTab.loading ? (
                       <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
                         <div className="flex flex-col items-center gap-2">

@@ -1031,7 +1031,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
                 <div className="flex-1" />
                 <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request (Evidence)</div>
               </div>
-              <div className="flex-1 min-h-0 relative">
+              <div className="h-full relative">
                 {activeReqTab === 'raw' && (
                   <MonacoEditor
                     value={finding.raw_request || buildRawRequest(finding)}
@@ -1089,7 +1089,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
                 <div className="flex-1" />
                 <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response (Evidence)</div>
               </div>
-              <div className="flex-1 min-h-0 relative">
+              <div className="h-full relative">
                 {activeRespTab === 'raw' && (
                   <MonacoEditor
                     value={finding.raw_response || finding.evidence || ''}

@@ -634,7 +634,7 @@ export function HttpHistory() {
                     </button>
                   </div>
                 </div>
-                <div className="flex-1 min-h-0">
+                <div className="flex-1 min-h-0 flex flex-col">
                   <SplitPane direction={detailLayout} defaultSizes={[50, 50]}>
                     <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden">
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
@@ -655,7 +655,7 @@ export function HttpHistory() {
                         <div className="flex-1" />
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
                       </div>
-                      <div className="flex-1 min-h-0 relative">
+                      <div className="h-full relative">
                         {activeReqTab === 'raw' && (
                           <MonacoEditor
                             value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)}
@@ -716,7 +716,7 @@ export function HttpHistory() {
                         <div className="flex-1" />
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
                       </div>
-                      <div className="flex-1 min-h-0 relative">
+                      <div className="h-full relative">
                         {activeRespTab === 'raw' && (
                           <MonacoEditor
                             value={respShowNonprint ? showNonPrintable(getEntryRawResponse(selectedEntry)) : getEntryRawResponse(selectedEntry)}
