@@ -298,7 +298,7 @@ export function CollaboratorTool() {
                           <span className="text-xs text-burp-text-muted font-mono">{selectedInteraction.remote_address}</span>
                         </div>
                       </div>
-                      <div className="flex-1 min-h-0">
+                      <div className="flex-1 min-h-0 relative">
                         <MonacoEditor
                           value={activeDetailTab === 'request'
                             ? (selectedInteraction.raw_request || 'No request data')

@@ -297,7 +297,7 @@ export function LoggerTool() {
             formatLength={formatLength}
           />
 
-          <div className="h-full flex flex-col border-t border-burp-border">
+          <div className="flex-1 flex flex-col min-h-0 border-t border-burp-border">
             {selectedEntry ? (
               <>
                 <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
@@ -327,7 +327,7 @@ export function LoggerTool() {
                     </div>
                   )}
                 </div>
-                <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
+                <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
                   {loggerViewStyle === 'raw' && (
                     activePane === 'request' ? (
                       <MonacoEditor

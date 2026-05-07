@@ -1000,7 +1000,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
       </div>
 
       {/* Request / Response — full content with evidence highlighting */}
-      <div className="border border-burp-border rounded overflow-hidden">
+      <div className="h-[600px] flex flex-col border border-burp-border rounded overflow-hidden">
         <div className="px-3 py-1.5 bg-burp-sidebar text-xs font-semibold text-burp-text-bright border-b border-burp-border flex items-center justify-between">
           <span>Request / Response</span>
           <button

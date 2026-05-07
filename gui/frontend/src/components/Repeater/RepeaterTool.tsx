@@ -598,7 +598,7 @@ export function RepeaterTool() {
                         </div>
                       </div>
                     ) : activeTab.response ? (
-                      <div className="flex-1 h-full relative">
+                      <div className="h-full relative">
                         {activeTab.activeRespTab === 'raw' && (
                           <MonacoEditor
                             value={showNonprint ? showNonPrintable(decodeBody(activeTab.response.body)) : decodeBody(activeTab.response.body)}

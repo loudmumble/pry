@@ -160,7 +160,7 @@ export function Positions() {
             Clear §
           </button>
         </div>
-        <div className="flex-1 min-h-0" onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY }) }}>
+        <div className="flex-1 min-h-0 relative" onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY }) }}>
           <MonacoEditor
             value={template}
             onChange={handleTemplateChange}

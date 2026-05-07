@@ -723,7 +723,7 @@ export function SiteMap() {
                             ))}
                             <button onClick={() => setReqShowNonprint(!reqShowNonprint)} className={clsx('px-2 py-1 text-xs', reqShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
                           </div>
-                          <div className="flex-1 min-h-0" onContextMenu={handleDetailPaneContextMenu}>
+                          <div className="flex-1 min-h-0 relative" onContextMenu={handleDetailPaneContextMenu}>
                             {reqViewStyle === 'raw' && <MonacoEditor value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)} language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))} readOnly height="100%" />}
                             {reqViewStyle === 'pretty' && (() => {
                               const raw = getEntryRawRequest(selectedEntry)
@@ -756,7 +756,7 @@ export function SiteMap() {
                             <button onClick={() => setRespShowNonprint(!respShowNonprint)} className={clsx('px-2 py-1 text-xs', respShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
                             <button onClick={() => setRespShowInspector(!respShowInspector)} className={clsx('px-2 py-1 text-xs', respShowInspector && 'text-burp-accent')}>Insp</button>
                           </div>
-                          <div className="flex-1 min-h-0 flex" onContextMenu={handleDetailPaneContextMenu}>
+                          <div className="flex-1 min-h-0 relative flex" onContextMenu={handleDetailPaneContextMenu}>
                             {respViewStyle === 'raw' && <MonacoEditor value={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : getEntryRawResponse(selectedEntry)} language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))} readOnly height="100%" />}
                             {respViewStyle === 'pretty' && (() => {
                               const raw = getEntryRawResponse(selectedEntry)
