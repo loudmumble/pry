@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
-import { FolderOpen, FolderPlus, FolderX, Save, RefreshCw, Info, Calendar, Database } from 'lucide-react'
+import { FolderOpen, FolderPlus, FolderX, Save, RefreshCw, Info, Calendar, Database, FileText } from 'lucide-react'
 import { useProjectStore, type ProjectInfo } from '../../store/projectStore'
+import { NotebookPanel } from './NotebookPanel'
 
 function ProjectInfoCard({ info }: { info: ProjectInfo }) {
   return (
@@ -136,6 +137,8 @@ function ProjectDialog({
   )
 }
 
+type ProjectTab = 'project' | 'notebook'
+
 export function ProjectTool() {
   const {
     projectInfo,
@@ -151,6 +154,7 @@ export function ProjectTool() {
 
   const [dialogMode, setDialogMode] = useState<DialogMode>(null)
   const [savingHistory, setSavingHistory] = useState(false)
+  const [activeTab, setActiveTab] = useState<ProjectTab>('project')
 
   useEffect(() => {
     getInfo()
@@ -173,7 +177,19 @@ export function ProjectTool() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Status bar */}
+      <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+        {(['project', 'notebook'] as const).map((tab) => (
+          <button key={tab} onClick={() => setActiveTab(tab)} className={clsx('tool-tab', activeTab === tab && 'active')}>
+            {tab === 'project' ? 'Project' : 'Notebook'}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'notebook' ? (
+        <div className="flex-1 min-h-0"><NotebookPanel /></div>
+      ) : (
+        <>
+          {/* Status bar */}
       <div className="flex items-center gap-3 px-4 py-2.5 bg-burp-panel border-b border-burp-border shrink-0">
         <div className="flex items-center gap-2">
           <div
@@ -284,6 +300,8 @@ export function ProjectTool() {
         onCancel={() => setDialogMode(null)}
         loading={loading}
       />
+        </>
+      )}
     </div>
   )
 }

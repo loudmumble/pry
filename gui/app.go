@@ -29,6 +29,8 @@ import (
 	"github.com/loudmumble/pry/pkg/logger"
 	"github.com/loudmumble/pry/pkg/macro"
 	"github.com/loudmumble/pry/pkg/mcp"
+	"github.com/loudmumble/pry/pkg/notebook"
+	"github.com/loudmumble/pry/pkg/pipeline"
 	"github.com/loudmumble/pry/pkg/project"
 	"github.com/loudmumble/pry/pkg/proxy"
 	"github.com/loudmumble/pry/pkg/recon"
@@ -203,6 +205,8 @@ type App struct {
 
 	tracker      *tracker.Tracker
 	trackerMu    sync.Mutex
+	notebook     *notebook.Notebook
+	notebookMu   sync.Mutex
 	macroHandler *macro.SessionHandler
 	settings     AppSettings
 
@@ -2939,8 +2943,27 @@ func (a *App) SaveBountyModelRoles(roles bountyagent.ModelRoles) error {
 	return bountyagent.SaveModelRoles(roles)
 }
 
-// RunSubdomainScan runs a standalone subdomain enumeration for a given domain.
-// Results are streamed via "scanner:discovery" events.
+func (a *App) ReconStart(domain string, subdomainEnum bool, techDetect bool, concurrency int) error {
+	reconCfg := recon.Config{
+		Domain:        domain,
+		SubdomainEnum: subdomainEnum,
+		TechDetect:    techDetect,
+		Concurrency:   concurrency,
+		OnSubdomainFound: func(sub string) {
+			runtime.EventsEmit(a.ctx, "recon:subdomain", sub)
+		},
+	}
+	go func() {
+		result, err := recon.Run(context.Background(), reconCfg)
+		if err != nil {
+			runtime.EventsEmit(a.ctx, "recon:done", map[string]interface{}{"error": err.Error()})
+			return
+		}
+		runtime.EventsEmit(a.ctx, "recon:done", result)
+	}()
+	return nil
+}
+
 func (a *App) RunSubdomainScan(domain string) error {
 	reconCfg := recon.Config{
 		Domain:        domain,
@@ -3726,10 +3749,85 @@ func (a *App) TrackerClear() error {
 	return a.tracker.Clear()
 }
 
-func (a *App) ClearFindings() {
-	if a.historyDB != nil {
-		a.historyDB.ClearFindings()
+// ========== NOTEBOOK ==========
+
+func (a *App) NotebookOpen(dbPath string) error {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook != nil {
+		a.notebook.Close()
 	}
+	n, err := notebook.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	a.notebook = n
+	return nil
+}
+
+func (a *App) NotebookClose() error {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook == nil {
+		return nil
+	}
+	err := a.notebook.Close()
+	a.notebook = nil
+	return err
+}
+
+func (a *App) NotebookList(tag string) ([]notebook.Note, error) {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook == nil {
+		return nil, fmt.Errorf("no notebook open")
+	}
+	return a.notebook.List(tag)
+}
+
+func (a *App) NotebookGet(id string) (*notebook.Note, error) {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook == nil {
+		return nil, fmt.Errorf("no notebook open")
+	}
+	return a.notebook.Get(id)
+}
+
+func (a *App) NotebookCreate(note notebook.Note) (string, error) {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook == nil {
+		return "", fmt.Errorf("no notebook open")
+	}
+	return a.notebook.Create(note)
+}
+
+func (a *App) NotebookUpdate(id string, note notebook.Note) error {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook == nil {
+		return fmt.Errorf("no notebook open")
+	}
+	return a.notebook.Update(id, note)
+}
+
+func (a *App) NotebookDelete(id string) error {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook == nil {
+		return fmt.Errorf("no notebook open")
+	}
+	return a.notebook.Delete(id)
+}
+
+func (a *App) NotebookSearch(query string) ([]notebook.Note, error) {
+	a.notebookMu.Lock()
+	defer a.notebookMu.Unlock()
+	if a.notebook == nil {
+		return nil, fmt.Errorf("no notebook open")
+	}
+	return a.notebook.Search(query)
 }
 
 // ========== REPORT ==========
@@ -3835,6 +3933,86 @@ func (a *App) ReportGenerateEx(configJSON string, format string) (string, error)
 		return "", err
 	}
 	return string(output), nil
+}
+
+func (a *App) CIRun(targetURL string, profile string, crawl bool, depth int, authHeader string, cookie string, outputFormat string, failOn string, baseline string) (map[string]interface{}, error) {
+	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
+		targetURL = "https://" + targetURL
+	}
+
+	var auth *scanner.AuthConfig
+	if authHeader != "" || cookie != "" {
+		auth = &scanner.AuthConfig{Headers: make(map[string]string)}
+		if authHeader != "" {
+			auth.Headers["Authorization"] = authHeader
+		}
+		if cookie != "" {
+			auth.Headers["Cookie"] = cookie
+		}
+	}
+
+	p := &pipeline.Pipeline{
+		CrawlEnabled: crawl,
+		ScanProfile:  profile,
+		Auth:         auth,
+	}
+	if crawl {
+		p.CrawlConfig = &crawler.CrawlConfig{
+			Seeds:       []string{targetURL},
+			MaxDepth:    depth,
+			MaxPages:    500,
+			Concurrency: 5,
+		}
+	}
+
+	result, err := p.Run(context.Background(), targetURL)
+	if err != nil {
+		return nil, err
+	}
+
+	output := map[string]interface{}{
+		"crawled_urls":    len(result.CrawledURLs),
+		"total_findings":  len(result.Findings),
+		"duration_ms":     result.Duration.Milliseconds(),
+		"findings":        result.Findings,
+		"crawled_list":    result.CrawledURLs,
+	}
+
+	if failOn != "" {
+		threshold := parseSeverityThreshold(failOn)
+		failCount := 0
+		for _, f := range result.Findings {
+			if severityRank(string(f.Severity)) >= threshold {
+				failCount++
+			}
+		}
+		output["fail_on"] = failOn
+		output["fail_count"] = failCount
+		output["passed"] = failCount == 0
+	}
+
+	return output, nil
+}
+
+func parseSeverityThreshold(sev string) int {
+	switch strings.ToLower(sev) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	case "info":
+		return 0
+	default:
+		return -1
+	}
+}
+
+func severityRank(sev string) int {
+	return parseSeverityThreshold(sev)
 }
 
 // ========== WEBSOCKET ==========

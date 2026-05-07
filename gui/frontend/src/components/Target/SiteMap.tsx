@@ -5,6 +5,7 @@ import { useProxyStore } from '../../store/proxyStore'
 import { useToastStore } from '../../store/toastStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { useScannerStore } from '../../store/scannerStore'
+import { ReconPanel } from './ReconPanel'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
@@ -354,7 +355,7 @@ export function SiteMap() {
   const [respViewStyle, setRespViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render'>('pretty')
   const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [respShowInspector, setRespShowInspector] = useState(false)
-  const [view, setView] = useState<'sitemap' | 'scope'>('sitemap')
+  const [view, setView] = useState<'sitemap' | 'scope' | 'recon'>('sitemap')
   const [searchFilter, setSearchFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
@@ -532,7 +533,7 @@ export function SiteMap() {
       <div className="section-header flex items-center justify-between">
         <span>Site Map — {siteMap.size} hosts</span>
         <div className="flex gap-1">
-          {(['sitemap', 'scope'] as const).map((v) => (
+          {(['sitemap', 'scope', 'recon'] as const).map((v) => (
             <button
               key={v}
               onClick={() => setView(v)}
@@ -543,7 +544,7 @@ export function SiteMap() {
                   : 'text-burp-text-muted hover:text-burp-text hover:bg-burp-selected'
               )}
             >
-              {v === 'sitemap' ? 'Site Map' : 'Scope'}
+              {v === 'sitemap' ? 'Site Map' : v === 'scope' ? 'Scope' : 'Recon'}
             </button>
           ))}
         </div>
@@ -569,6 +570,12 @@ export function SiteMap() {
               setExcludeRules(updated)
             }}
           />
+        </div>
+      )}
+
+      {view === 'recon' && (
+        <div className="flex-1 min-h-0">
+          <ReconPanel />
         </div>
       )}
 

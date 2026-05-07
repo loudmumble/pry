@@ -16,6 +16,19 @@ export interface ReportConfig {
 interface ReportGoApp {
   ReportGenerate?: (title: string, author: string, target: string, format: string) => Promise<string>
   ReportGenerateEx?: (configJSON: string, format: string) => Promise<string>
+  CIRun?: (targetURL: string, profile: string, crawl: boolean, depth: number, authHeader: string, cookie: string, outputFormat: string, failOn: string, baseline: string) => Promise<CIResult>
+}
+
+export interface CIResult {
+  crawled_urls: number
+  total_findings: number
+  duration_ms: number
+  findings: Array<{ severity: string; check_name: string; url: string; description: string }>
+  crawled_list: string[]
+  fail_on?: string
+  fail_count?: number
+  passed?: boolean
+  error?: string
 }
 
 function getGoApp(): ReportGoApp {
@@ -34,6 +47,12 @@ interface ReportStore {
   clearReport: () => void
   generateReport: (title: string, author: string, target: string, format: ReportFormat) => Promise<void>
   generateReportEx: (config: ReportConfig, format: ReportFormat) => Promise<void>
+
+  ciRunning: boolean
+  ciResult: CIResult | null
+  ciError: string | null
+  runCI: (targetURL: string, profile: string, crawl: boolean, depth: number, authHeader: string, cookie: string, outputFormat: string, failOn: string, baseline: string) => Promise<void>
+  clearCI: () => void
 }
 
 export const useReportStore = create<ReportStore>((set) => ({
@@ -42,8 +61,13 @@ export const useReportStore = create<ReportStore>((set) => ({
   loading: false,
   error: null,
 
+  ciRunning: false,
+  ciResult: null,
+  ciError: null,
+
   setFormat: (format) => set({ format }),
   clearReport: () => set({ reportContent: null, error: null }),
+  clearCI: () => set({ ciResult: null, ciError: null }),
 
   generateReport: async (title, author, target, format) => {
     if (!isWailsReady()) return
@@ -77,6 +101,22 @@ export const useReportStore = create<ReportStore>((set) => ({
       }
     } catch (e) {
       set({ error: String(e), loading: false })
+    }
+  },
+
+  runCI: async (targetURL, profile, crawl, depth, authHeader, cookie, outputFormat, failOn, baseline) => {
+    if (!isWailsReady()) return
+    try {
+      set({ ciRunning: true, ciError: null, ciResult: null })
+      const app = getGoApp()
+      if (!app.CIRun) {
+        set({ ciError: 'CI not available', ciRunning: false })
+        return
+      }
+      const result = await app.CIRun(targetURL, profile, crawl, depth, authHeader, cookie, outputFormat, failOn, baseline)
+      set({ ciResult: result, ciRunning: false })
+    } catch (e) {
+      set({ ciError: String(e), ciRunning: false })
     }
   },
 }))

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { FileBarChart, Download, Trash2, RefreshCw, FileText, Shield, ClipboardCheck, Eye, EyeOff } from 'lucide-react'
+import { FileBarChart, Download, Trash2, RefreshCw, FileText, Shield, ClipboardCheck, Eye, EyeOff, Terminal } from 'lucide-react'
 import { useReportStore, type ReportFormat, type ReportConfig } from '../../store/reportStore'
+import { CIPanel } from './CIPanel'
 
 const FORMAT_OPTIONS: { value: ReportFormat; label: string; mime: string; ext: string; icon: string }[] = [
   { value: 'html', label: 'HTML', mime: 'text/html', ext: 'html', icon: '🌐' },
@@ -69,9 +70,12 @@ const SEV_COLORS: Record<string, string> = {
   info: 'text-burp-text-muted border-burp-border',
 }
 
+type ReportTab = 'report' | 'ci'
+
 export function ReportTool() {
   const { reportContent, format, loading, error, clearReport, generateReportEx } = useReportStore()
 
+  const [activeTab, setActiveTab] = useState<ReportTab>('report')
   const [title, setTitle] = useState('Security Assessment Report')
   const [author, setAuthor] = useState('')
   const [target, setTarget] = useState('')
@@ -122,6 +126,18 @@ export function ReportTool() {
 
   return (
     <div className="flex flex-col h-full">
+      <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+        {(['report', 'ci'] as const).map((tab) => (
+          <button key={tab} onClick={() => setActiveTab(tab)} className={clsx('tool-tab', activeTab === tab && 'active')}>
+            {tab === 'report' ? 'Report' : 'CI Pipeline'}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'ci' ? (
+        <div className="flex-1 min-h-0"><CIPanel /></div>
+      ) : (
+        <>
       {/* Toolbar */}
       <div className="flex items-center gap-3 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0">
         <FileBarChart size={14} className="text-burp-accent shrink-0" />
@@ -343,6 +359,8 @@ export function ReportTool() {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   )
 }
