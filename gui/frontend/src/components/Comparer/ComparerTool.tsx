@@ -8,7 +8,7 @@ import { useComparerStore } from '../../store/comparerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { parseRawRequest, writeClipboard, extractUrlFromRaw } from '../../utils/copyAs'
+import { parseRawRequest, writeClipboard, extractUrlFromRaw, copyAsCurl } from '../../utils/copyAs'
 
 export function ComparerTool() {
   const [textA, setTextA] = useState('')
@@ -95,14 +95,7 @@ export function ComparerTool() {
           label: 'Copy as curl',
           icon: <Terminal size={12} />,
           action: () => {
-            let cmd = `curl -X ${parsed.method}`
-            Object.entries(parsed.headers || {}).forEach(([k, v]) => {
-              if (k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length') {
-                cmd += ` -H '${k}: ${v}'`
-              }
-            })
-            cmd += ` '${url}'`
-            if (parsed.body) cmd += ` -d '${parsed.body}'`
+            const cmd = copyAsCurl(parsed.method, url, parsed.headers, parsed.body)
             void navigator.clipboard.writeText(cmd)
             toast('Copied as curl', 'success')
           },

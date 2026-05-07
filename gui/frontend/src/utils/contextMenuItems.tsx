@@ -92,7 +92,7 @@ export function clipboardSection(): ContextMenuItem[] {
 export function copyAsSubmenu(
   method: string,
   url: string,
-  headers?: Record<string, string>,
+  headers?: Record<string, string[]>,
   body?: string
 ): ContextMenuItem {
   const toast = useToastStore.getState().addToast
@@ -117,7 +117,7 @@ export function copyAsSubmenu(
         action: () => {
           let cmd = `sqlmap -u '${url}'`
           if (body) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
-          const cookie = headers?.Cookie
+          const cookie = headers?.Cookie?.[0] || headers?.cookie?.[0]
           if (cookie) cmd += ` --cookie='${cookie}'`
           cmd += ' --batch --random-agent'
           writeClipboard(cmd)
@@ -165,7 +165,7 @@ export function copyAsSubmenu(
         action: () => {
           const lines = [
             `${method} ${url} HTTP/1.1`,
-            ...(headers ? Object.entries(headers).map(([k, v]) => `${k}: ${v}`) : []),
+            ...(headers ? Object.entries(headers).flatMap(([k, vals]) => (vals || []).map(v => `${k}: ${v}`)) : []),
             '',
             body || '',
           ]
@@ -498,7 +498,7 @@ export function convertSelectionSubmenu(): ContextMenuItem {
   }
 }
 
-export function engagementToolsSubmenu(url: string, method?: string, _headers?: Record<string, string>, body?: string): ContextMenuItem {
+export function engagementToolsSubmenu(url: string, method?: string, _headers?: Record<string, string[]>, body?: string): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
   return {

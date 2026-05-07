@@ -499,8 +499,8 @@ export function SiteMap() {
     const method = entry.method
     const headers = Object.entries(entry.request_headers || {})
       .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
-      .reduce<Record<string, string>>((acc, [k, vs]) => {
-        acc[k] = (vs || []).join(', ')
+      .reduce<Record<string, string[]>>((acc, [k, vs]) => {
+        acc[k] = vs || []
         return acc
       }, {})
 

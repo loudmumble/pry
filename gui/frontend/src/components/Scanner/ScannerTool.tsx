@@ -26,7 +26,10 @@ import {
   clipboardSection, sep, copyAsSubmenu, sendToSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
 } from '../../utils/contextMenuItems'
-import { writeClipboard, copyAsCurl } from '../../utils/copyAs'
+import { detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
+import {
+  parseRawRequest, parseRawResponse, writeClipboard, copyAsCurl,
+} from '../../utils/copyAs'
 import { scanner } from '../../../wailsjs/go/models'
 
 // ---------------------------------------------------------------------------
@@ -1007,121 +1010,130 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
             \n
           </button>
         </div>
-        <div className="grid grid-cols-2 gap-0" style={{ minHeight: '400px' }}>
-          {/* Request Panel */}
-          <div className="border-r border-burp-border flex flex-col">
-            <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-              {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setActiveReqTab(tab)}
-                  className={clsx(
-                    'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
-                    activeReqTab === tab
-                      ? 'text-burp-accent border-burp-accent'
-                      : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                  )}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-            <div className="flex-1 min-h-0">
-              {activeReqTab === 'raw' && (
-                <MonacoEditor
-                  value={showNonprint ? showNonPrintable(rawRequest) : rawRequest}
-                  language="http"
-                  readOnly
-                  height="400px"
-                />
-              )}
-              {activeReqTab === 'pretty' && (
-                <MonacoEditor
-                  value={prettify(rawRequest, 'application/http')}
-                  language="http"
-                  readOnly
-                  height="400px"
-                />
-              )}
-              {activeReqTab === 'hex' && (
-                <MonacoEditor
-                  value={toHex(rawRequest)}
-                  language="text"
-                  readOnly
-                  height="400px"
-                />
-              )}
-              {activeReqTab === 'inspector' && (
-                <div className="p-2 h-full overflow-auto bg-burp-panel">
-                  <InspectorView
-                    method="GET"
-                    url={finding.url}
-                    protocol="HTTP/1.1"
-                    headers={{}}
-                    body={decodeBody(finding.payload)}
+        <div className="h-[calc(100%-32px)]">
+          <SplitPane vertical defaultSizes={[50, 50]}>
+            <div className="flex-1 flex flex-col border-b border-burp-border overflow-hidden">
+              <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
+                {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setActiveReqTab(tab)}
+                    className={clsx(
+                      'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                      activeReqTab === tab
+                        ? 'text-burp-accent border-burp-accent'
+                        : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                    )}
+                  >
+                    {tab}
+                  </button>
+                ))}
+                <div className="flex-1" />
+                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request (Evidence)</div>
+              </div>
+              <div className="flex-1 min-h-0 relative">
+                {activeReqTab === 'raw' && (
+                  <MonacoEditor
+                    value={finding.raw_request || buildRawRequest(finding)}
+                    language={detectRawRequestLanguage(finding.raw_request || buildRawRequest(finding))}
+                    readOnly
+                    height="100%"
                   />
-                </div>
-              )}
+                )}
+                {activeReqTab === 'pretty' && (
+                  <MonacoEditor
+                    value={prettify(finding.raw_request || buildRawRequest(finding), 'application/http')}
+                    language="http"
+                    readOnly
+                    height="100%"
+                  />
+                )}
+                {activeReqTab === 'hex' && (
+                  <MonacoEditor
+                    value={toHex(finding.raw_request || buildRawRequest(finding))}
+                    language="text"
+                    readOnly
+                    height="100%"
+                  />
+                )}
+                {activeReqTab === 'inspector' && (
+                  <div className="h-full overflow-auto bg-burp-panel">
+                    <InspectorView
+                      method="GET"
+                      url={finding.url}
+                      protocol="HTTP/1.1"
+                      headers={{}}
+                      body={decodeBody(finding.payload)}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Response Panel */}
-          <div className="flex flex-col">
-            <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-              {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setActiveRespTab(tab)}
-                  className={clsx(
-                    'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
-                    activeRespTab === tab
-                      ? 'text-burp-accent border-burp-accent'
-                      : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                  )}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-            <div className="flex-1 min-h-0">
-              {activeRespTab === 'raw' && (
-                <MonacoEditor
-                  value={showNonprint ? showNonPrintable(finding.raw_response || finding.evidence || '') : (finding.raw_response || finding.evidence || '')}
-                  language="http"
-                  readOnly
-                  height="400px"
-                />
-              )}
-              {activeRespTab === 'pretty' && (
-                <MonacoEditor
-                  value={prettify(finding.raw_response || finding.evidence || '', 'text/html')}
-                  language="http"
-                  readOnly
-                  height="400px"
-                />
-              )}
-              {activeRespTab === 'hex' && (
-                <MonacoEditor
-                  value={toHex(finding.raw_response || finding.evidence || '')}
-                  language="text"
-                  readOnly
-                  height="400px"
-                />
-              )}
-              {activeRespTab === 'inspector' && (
-                <div className="p-2 h-full overflow-auto bg-burp-panel">
-                  <InspectorView
-                    method=""
-                    url=""
-                    protocol="HTTP/1.1 200 OK"
-                    headers={{}}
-                    body={finding.raw_response || finding.evidence || ''}
-                    isResponse
+            <div className="flex-1 flex flex-col overflow-hidden">
+              <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
+                {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setActiveRespTab(tab)}
+                    className={clsx(
+                      'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                      activeRespTab === tab
+                        ? 'text-burp-accent border-burp-accent'
+                        : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                    )}
+                  >
+                    {tab}
+                  </button>
+                ))}
+                <div className="flex-1" />
+                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response (Evidence)</div>
+              </div>
+              <div className="flex-1 min-h-0 relative">
+                {activeRespTab === 'raw' && (
+                  <MonacoEditor
+                    value={finding.raw_response || finding.evidence || ''}
+                    language={detectRawResponseLanguage(finding.raw_response || finding.evidence || '')}
+                    readOnly
+                    height="100%"
                   />
-                </div>
-              )}
+                )}
+                {activeRespTab === 'pretty' && (
+                  <MonacoEditor
+                    value={prettify(finding.raw_response || finding.evidence || '', extractContentType(finding.raw_response || finding.evidence || ''))}
+                    language="http"
+                    readOnly
+                    height="100%"
+                  />
+                )}
+                {activeRespTab === 'hex' && (
+                  <MonacoEditor
+                    value={toHex(finding.raw_response || finding.evidence || '')}
+                    language="text"
+                    readOnly
+                    height="100%"
+                  />
+                )}
+                {activeRespTab === 'inspector' && (
+                  <div className="h-full overflow-auto bg-burp-panel">
+                    {(() => {
+                      const res = parseRawResponse(finding.raw_response || finding.evidence || '')
+                      return (
+                        <InspectorView
+                          method=""
+                          url=""
+                          protocol={res.statusLine || "HTTP/1.1 200 OK"}
+                          headers={res.headers}
+                          body={res.body}
+                          isResponse
+                        />
+                      )
+                    })()}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          </SplitPane>
         </div>
       </div>
     </div>

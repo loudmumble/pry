@@ -44,9 +44,7 @@ export function Positions() {
   const parsedRequest = useMemo(() => {
     const p = parseRawRequest(template, undefined, scheme)
     const url = p.url || extractUrlFromRaw(template, scheme)
-    const headers: Record<string, string[]> = {}
-    for (const [k, v] of Object.entries(p.headers || {})) headers[k] = [v as string]
-    return { method: p.method || 'GET', url, headers, body: p.body || '' }
+    return { method: p.method || 'GET', url, headers: p.headers || {}, body: p.body || '' }
   }, [template, scheme])
 
   const getEditorContextItems = useCallback((): ContextMenuItem[] => {

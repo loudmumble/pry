@@ -17,7 +17,7 @@ import { MonacoEditor } from '../Common/MonacoEditor'
 import { InspectorView } from '../Common/InspectorView'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
-import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
+import { parseRawRequest, parseRawResponse, extractUrlFromRaw } from '../../utils/copyAs'
 import { prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
@@ -368,9 +368,9 @@ export function Results() {
           <div className="h-full flex flex-col">
             {selectedResult ? (
               <>
-                <div className="flex-1 flex min-h-0 bg-burp-bg">
+                <div className="flex-1 flex min-h-0 bg-burp-bg overflow-hidden">
                   {/* Request Panel */}
-                  <div className="flex-1 flex flex-col border-r border-burp-border">
+                  <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden">
                     <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
                       {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                         <button
@@ -415,31 +415,16 @@ export function Results() {
                         />
                       )}
                       {activeReqTab === 'inspector' && (
-                        <div className="p-2 h-full overflow-auto bg-burp-panel">
+                        <div className="h-full overflow-auto bg-burp-panel">
                           {(() => {
-                            const raw = selectedResult.request || ''
-                            const lines = raw.split(/\r?\n/)
-                            const firstLine = lines[0] || ''
-                            const parts = firstLine.split(/\s+/)
-                            const method = parts[0] || 'GET'
-                            const path = parts[1] || '/'
-                            const proto = parts[2] || 'HTTP/1.1'
-                            const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                            const hdrs: Record<string, string[]> = {}
-                            for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
-                              const ci = hl.indexOf(':')
-                              if (ci > 0) {
-                                const k = hl.slice(0, ci).trim()
-                                const v = hl.slice(ci + 1).trim()
-                                if (!hdrs[k]) hdrs[k] = []
-                                hdrs[k].push(v)
-                              }
-                            }
-                            const host = hdrs['Host']?.[0] || ''
-                            const reqUrl = host ? `${scheme}://${host}${path}` : path
-                            const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
-                            const body = lines.slice(bodyStart).join('\n')
-                            return <InspectorView method={method} url={reqUrl} protocol={proto} headers={hdrs} body={body} />
+                            const parsed = parseRawRequest(selectedResult.request || '', '', scheme)
+                            return <InspectorView
+                              method={parsed.method}
+                              url={parsed.url}
+                              protocol="HTTP/1.1"
+                              headers={parsed.headers || {}}
+                              body={parsed.body || ''}
+                            />
                           })()}
                         </div>
                       )}
@@ -447,7 +432,7 @@ export function Results() {
                   </div>
 
                   {/* Response Panel */}
-                  <div className="flex-1 flex flex-col">
+                  <div className="flex-1 flex flex-col overflow-hidden">
                     <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
                       {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                         <button
@@ -470,7 +455,7 @@ export function Results() {
                         className={clsx('px-2 py-1 text-[10px] transition-colors', respShowNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
                         title="Show non-printable"
                       >
-                        \n
+                        ¶
                       </button>
                     </div>
                     <div className="flex-1 min-h-0">
@@ -503,27 +488,18 @@ export function Results() {
                         />
                       )}
                       {activeRespTab === 'inspector' && (
-                        <div className="p-2 h-full overflow-auto bg-burp-panel">
+                        <div className="h-full overflow-auto bg-burp-panel">
                           {(() => {
-                            const raw = selectedResult.response || ''
-                            const lines = raw.split(/\r?\n/)
-                            const statusLine = lines[0] || ''
-                            const parts = statusLine.split(/\s+/)
-                            const proto = parts[0] || 'HTTP/1.1'
-                            const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                            const hdrs: Record<string, string[]> = {}
-                            for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
-                              const ci = hl.indexOf(':')
-                              if (ci > 0) {
-                                const k = hl.slice(0, ci).trim()
-                                const v = hl.slice(ci + 1).trim()
-                                if (!hdrs[k]) hdrs[k] = []
-                                hdrs[k].push(v)
-                              }
-                            }
-                            const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
-                            const body = lines.slice(bodyStart).join('\n')
-                            return <InspectorView method="" url={statusLine} protocol={proto} headers={hdrs} body={body} isResponse />
+                            const res = parseRawResponse(selectedResult.response || '')
+                            return <InspectorView 
+                              method="" 
+                              url="" 
+                              protocol={res.statusLine || "HTTP/1.1"} 
+                              headers={res.headers} 
+                              body={res.body} 
+                              isResponse 
+                              statusCode={selectedResult.status}
+                            />
                           })()}
                         </div>
                       )}

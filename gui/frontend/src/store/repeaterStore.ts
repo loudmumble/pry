@@ -47,6 +47,8 @@ export interface RepeaterTab {
   sequenceMode: boolean
   sequenceSteps: SequenceStep[]
   sequenceRunning: boolean
+  activeReqTab: 'pretty' | 'raw' | 'hex' | 'inspector'
+  activeRespTab: 'pretty' | 'raw' | 'hex' | 'inspector'
   extractedVariables: Record<string, string>
   followRedirects: FollowRedirectsMode
   timeout: number
@@ -110,6 +112,8 @@ const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
     sequenceMode: false,
     sequenceSteps: [],
     sequenceRunning: false,
+    activeReqTab: 'raw',
+    activeRespTab: 'raw',
     extractedVariables: {},
     followRedirects: 'always',
     timeout: 30,
@@ -170,7 +174,7 @@ function parseRawRequest(rawRequest: string, fallbackUrl: string) {
   const method = parts[0] || 'GET'
   const path = parts[1] || '/'
 
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string[]> = {}
   let bodyStart = -1
   let host = ''
 
@@ -183,7 +187,8 @@ function parseRawRequest(rawRequest: string, fallbackUrl: string) {
     if (colonIdx > 0) {
       const key = lines[i].substring(0, colonIdx).trim()
       const value = lines[i].substring(colonIdx + 1).trim()
-      headers[key] = value
+      if (!headers[key]) headers[key] = []
+      headers[key].push(value)
       if (key.toLowerCase() === 'host') {
         host = value
       }

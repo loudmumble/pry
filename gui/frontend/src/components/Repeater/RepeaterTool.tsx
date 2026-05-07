@@ -146,8 +146,12 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const updateActiveReqTab = (tab: 'pretty' | 'raw' | 'hex' | 'inspector') => {
+    if (activeTabId) updateTab(activeTabId, { activeReqTab: tab })
+  }
+  const updateActiveRespTab = (tab: 'pretty' | 'raw' | 'hex' | 'inspector') => {
+    if (activeTabId) updateTab(activeTabId, { activeRespTab: tab })
+  }
   const [showNonprint, setShowNonprint] = useState(false)
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
@@ -501,10 +505,10 @@ export function RepeaterTool() {
                     {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                       <button
                         key={tab}
-                        onClick={() => setActiveReqTab(tab)}
+                        onClick={() => updateActiveReqTab(tab)}
                         className={clsx(
                           'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
-                          activeReqTab === tab
+                          activeTab.activeReqTab === tab
                             ? 'text-burp-accent border-burp-accent'
                             : 'text-burp-text-muted border-transparent hover:text-burp-text'
                         )}
@@ -515,8 +519,8 @@ export function RepeaterTool() {
                     <div className="flex-1" />
                     <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Request</span>
                   </div>
-                  <div className="flex-1 min-h-0">
-                    {activeReqTab === 'raw' && (
+                  <div className="flex-1 min-h-0 relative">
+                    {activeTab.activeReqTab === 'raw' && (
                       <MonacoEditor
                         value={showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest}
                         onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
@@ -524,7 +528,7 @@ export function RepeaterTool() {
                         height="100%"
                       />
                     )}
-                    {activeReqTab === 'pretty' && (
+                    {activeTab.activeReqTab === 'pretty' && (
                       <MonacoEditor
                         value={prettify(activeTab.rawRequest, 'application/http')}
                         onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
@@ -532,7 +536,7 @@ export function RepeaterTool() {
                         height="100%"
                       />
                     )}
-                    {activeReqTab === 'hex' && (
+                    {activeTab.activeReqTab === 'hex' && (
                       <MonacoEditor
                         value={toHex(activeTab.rawRequest)}
                         readOnly
@@ -540,23 +544,16 @@ export function RepeaterTool() {
                         height="100%"
                       />
                     )}
-                    {activeReqTab === 'inspector' && (
-                      <div className="p-2 h-full overflow-auto bg-burp-panel">
+                    {activeTab.activeReqTab === 'inspector' && (
+                      <div className="h-full overflow-auto bg-burp-panel">
                         {(() => {
                           const parsed = parseRawRequest(activeTab.rawRequest, activeTab.url)
-                          // Convert Record<string, string> to Record<string, string[]> for InspectorView
-                          const hdrs: Record<string, string[]> = {}
-                          if (parsed.headers) {
-                            Object.entries(parsed.headers).forEach(([k, v]) => {
-                              hdrs[k] = [v]
-                            })
-                          }
                           return (
                             <InspectorView
                               method={parsed.method}
                               url={parsed.url}
                               protocol="HTTP/1.1"
-                              headers={hdrs}
+                              headers={parsed.headers || {}}
                               body={parsed.body || ''}
                             />
                           )
@@ -571,10 +568,10 @@ export function RepeaterTool() {
                     {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                       <button
                         key={tab}
-                        onClick={() => setActiveRespTab(tab)}
+                        onClick={() => updateActiveRespTab(tab)}
                         className={clsx(
                           'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
-                          activeRespTab === tab
+                          activeTab.activeRespTab === tab
                             ? 'text-burp-accent border-burp-accent'
                             : 'text-burp-text-muted border-transparent hover:text-burp-text'
                         )}
@@ -592,7 +589,7 @@ export function RepeaterTool() {
                     </button>
                     <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Response</span>
                   </div>
-                  <div className="flex-1 min-h-0">
+                  <div className="flex-1 min-h-0 relative">
                     {activeTab.loading ? (
                       <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
                         <div className="flex flex-col items-center gap-2">
@@ -601,8 +598,8 @@ export function RepeaterTool() {
                         </div>
                       </div>
                     ) : activeTab.response ? (
-                      <div className="flex-1 h-full">
-                        {activeRespTab === 'raw' && (
+                      <div className="flex-1 h-full relative">
+                        {activeTab.activeRespTab === 'raw' && (
                           <MonacoEditor
                             value={showNonprint ? showNonPrintable(decodeBody(activeTab.response.body)) : decodeBody(activeTab.response.body)}
                             language={detectRawResponseLanguage(decodeBody(activeTab.response.body))}
@@ -610,7 +607,7 @@ export function RepeaterTool() {
                             height="100%"
                           />
                         )}
-                        {activeRespTab === 'pretty' && (() => {
+                        {activeTab.activeRespTab === 'pretty' && (() => {
                           const headers = activeTab.response.headers as Record<string, string[]> | undefined
                           const contentType = headers?.['content-type']?.[0] || ''
                           const decodedBody = decodeBody(activeTab.response.body)
@@ -623,7 +620,7 @@ export function RepeaterTool() {
                             />
                           )
                         })()}
-                        {activeRespTab === 'hex' && (
+                        {activeTab.activeRespTab === 'hex' && (
                           <MonacoEditor
                             value={toHex(decodeBody(activeTab.response.body))}
                             readOnly
@@ -631,8 +628,8 @@ export function RepeaterTool() {
                             height="100%"
                           />
                         )}
-                        {activeRespTab === 'inspector' && (
-                          <div className="p-2 h-full overflow-auto bg-burp-panel">
+                        {activeTab.activeRespTab === 'inspector' && (
+                          <div className="h-full overflow-auto bg-burp-panel">
                             <InspectorView
                               method=""
                               url=""

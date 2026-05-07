@@ -1318,8 +1318,3 @@ func (pf *ProjectFile) LoadRepeaterTabs() ([]any, error) {
 	}
 	return results, rows.Err()
 }
-
-// touch updates the modified timestamp of the project.
-func (pf *ProjectFile) touch() {
-	pf.Modified = time.Now().UTC()
-}

@@ -12,13 +12,15 @@ interface Props {
 
 export function SplitPane({ children, vertical = false, direction, minSize = 100, defaultSizes }: Props) {
   const isVertical = direction ? direction === 'vertical' : vertical
+  const validChildren = React.Children.toArray(children).filter(child => React.isValidElement(child))
+  
   return (
     <Allotment key={isVertical ? 'v' : 'h'} vertical={isVertical} defaultSizes={defaultSizes}>
       <Allotment.Pane minSize={minSize}>
-        {children[0]}
+        {validChildren[0]}
       </Allotment.Pane>
       <Allotment.Pane minSize={minSize}>
-        {children[1]}
+        {validChildren[1]}
       </Allotment.Pane>
     </Allotment>
   )

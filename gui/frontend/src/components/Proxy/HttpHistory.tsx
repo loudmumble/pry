@@ -421,17 +421,13 @@ export function HttpHistory() {
     const body = decodeBody(entry.request_body)
     const raw = getEntryRawRequest(entry)
     const headersMap = buildHeadersObj(entry)
-    const headersFlat: Record<string, string> = Object.entries(headersMap).reduce((acc, [k, vs]) => {
-      acc[k] = vs.join(', ')
-      return acc
-    }, {} as Record<string, string>)
     const toast = useToastStore.getState().addToast
     const highlight = useNavigationStore.getState().highlightTool
 
     return [
       ...clipboardSection(),
       sep(),
-      copyAsSubmenu(entry.method, url, headersFlat, body),
+      copyAsSubmenu(entry.method, url, headersMap, body),
       sep(),
       ...sendToSection(raw, url, entry.method),
       sep(),
@@ -443,7 +439,7 @@ export function HttpHistory() {
       sep(),
       convertSelectionSubmenu(),
       sep(),
-      engagementToolsSubmenu(url, entry.method, headersFlat, body),
+      engagementToolsSubmenu(url, entry.method, headersMap, body),
       sep(),
       ...scopeSection(url),
       highlightSubmenu(entry.id),
@@ -640,8 +636,7 @@ export function HttpHistory() {
                 </div>
                 <div className="flex-1 min-h-0">
                   <SplitPane direction={detailLayout} defaultSizes={[50, 50]}>
-                    {/* Request Panel */}
-                    <div className="flex-1 flex flex-col border-r border-burp-border">
+                    <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden">
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
                         {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                           <button
@@ -659,15 +654,8 @@ export function HttpHistory() {
                         ))}
                         <div className="flex-1" />
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
-                        <button
-                          onClick={() => setReqShowNonprint(!reqShowNonprint)}
-                          className={clsx('px-2 py-1 text-[10px] transition-colors', reqShowNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
-                          title="Show non-printable"
-                        >
-                          \n
-                        </button>
                       </div>
-                      <div className="flex-1 min-h-0">
+                      <div className="flex-1 min-h-0 relative">
                         {activeReqTab === 'raw' && (
                           <MonacoEditor
                             value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)}
@@ -692,11 +680,11 @@ export function HttpHistory() {
                             language="text"
                             readOnly
                             height="100%"
-                            wordWrap={false}
+                            wordWrap={wordWrap}
                           />
                         )}
                         {activeReqTab === 'inspector' && (
-                          <div className="p-2 h-full overflow-auto bg-burp-panel">
+                          <div className="h-full overflow-auto bg-burp-panel">
                             <InspectorView
                               method={selectedEntry.method}
                               url={`${entryScheme(selectedEntry)}://${selectedEntry.host}${selectedEntry.path}`}
@@ -709,8 +697,7 @@ export function HttpHistory() {
                       </div>
                     </div>
 
-                    {/* Response Panel */}
-                    <div className="flex-1 flex flex-col">
+                    <div className="flex-1 flex flex-col overflow-hidden">
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
                         {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                           <button
@@ -728,15 +715,8 @@ export function HttpHistory() {
                         ))}
                         <div className="flex-1" />
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
-                        <button
-                          onClick={() => setRespShowNonprint(!respShowNonprint)}
-                          className={clsx('px-2 py-1 text-[10px] transition-colors', respShowNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
-                          title="Show non-printable"
-                        >
-                          \n
-                        </button>
                       </div>
-                      <div className="flex-1 min-h-0">
+                      <div className="flex-1 min-h-0 relative">
                         {activeRespTab === 'raw' && (
                           <MonacoEditor
                             value={respShowNonprint ? showNonPrintable(getEntryRawResponse(selectedEntry)) : getEntryRawResponse(selectedEntry)}
@@ -761,15 +741,15 @@ export function HttpHistory() {
                             language="text"
                             readOnly
                             height="100%"
-                            wordWrap={false}
+                            wordWrap={wordWrap}
                           />
                         )}
                         {activeRespTab === 'inspector' && (
-                          <div className="p-2 h-full overflow-auto bg-burp-panel">
+                          <div className="h-full overflow-auto bg-burp-panel">
                             <InspectorView
                               method=""
                               url=""
-                              protocol={`${protoVersion(selectedEntry)} ${selectedEntry.response_status}`}
+                              protocol={protoVersion(selectedEntry) + ' ' + selectedEntry.response_status}
                               headers={selectedEntry.response_headers || {}}
                               body={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : decodeBody(selectedEntry.response_body)}
                               isResponse

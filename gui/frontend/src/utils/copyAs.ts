@@ -6,7 +6,7 @@
 interface CopyParams {
   method: string
   url: string
-  headers?: Record<string, string>
+  headers?: Record<string, string[]>
   body?: string
 }
 
@@ -18,7 +18,7 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
   const method = parts[0] || 'GET'
   const path = parts[1] || '/'
 
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string[]> = {}
   let bodyStart = -1
   let host = ''
 
@@ -31,7 +31,8 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
     if (colonIdx > 0) {
       const key = lines[i].substring(0, colonIdx).trim()
       const value = lines[i].substring(colonIdx + 1).trim()
-      headers[key] = value
+      if (!headers[key]) headers[key] = []
+      headers[key].push(value)
       if (key.toLowerCase() === 'host') {
         host = value
       }
@@ -44,12 +45,40 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
   return { method, url, headers, body }
 }
 
-export function copyAsCurl(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+/** Parse raw HTTP response into structured params */
+export function parseRawResponse(raw: string) {
+  const lines = raw.split(/\r?\n/)
+  const firstLine = lines[0] || ''
+  
+  const headers: Record<string, string[]> = {}
+  let bodyStart = -1
+
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i] === '') {
+      bodyStart = i + 1
+      break
+    }
+    const colonIdx = lines[i].indexOf(':')
+    if (colonIdx > 0) {
+      const key = lines[i].substring(0, colonIdx).trim()
+      const value = lines[i].substring(colonIdx + 1).trim()
+      if (!headers[key]) headers[key] = []
+      headers[key].push(value)
+    }
+  }
+
+  const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
+  return { statusLine: firstLine, headers, body }
+}
+
+export function copyAsCurl(method: string, url: string, headers?: Record<string, string[]>, body?: string): string {
   const parts: string[] = [`curl -X ${method}`]
 
   if (headers) {
-    for (const [key, value] of Object.entries(headers)) {
-      parts.push(`-H '${key}: ${value}'`)
+    for (const [key, values] of Object.entries(headers)) {
+      for (const value of (values || [])) {
+        parts.push(`-H '${key}: ${value}'`)
+      }
     }
   }
 
@@ -61,14 +90,17 @@ export function copyAsCurl(method: string, url: string, headers?: Record<string,
   return parts.join(' \\\n  ')
 }
 
-export function copyAsFetch(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+export function copyAsFetch(method: string, url: string, headers?: Record<string, string[]>, body?: string): string {
   const opts: string[] = [`  method: "${method}"`]
 
   if (headers && Object.keys(headers).length > 0) {
-    const hdrs = Object.entries(headers)
-      .map(([k, v]) => `    "${k}": "${v}"`)
-      .join(',\n')
-    opts.push(`  headers: {\n${hdrs}\n  }`)
+    const hdrLines: string[] = []
+    Object.entries(headers).forEach(([k, values]) => {
+      (values || []).forEach(v => {
+        hdrLines.push(`    "${k}": "${v}"`)
+      })
+    })
+    opts.push(`  headers: {\n${hdrLines.join(',\n')}\n  }`)
   }
 
   if (body && body.trim()) {
@@ -78,12 +110,14 @@ export function copyAsFetch(method: string, url: string, headers?: Record<string
   return `fetch("${url}", {\n${opts.join(',\n')}\n})\n.then(r => r.text())\n.then(console.log)`
 }
 
-export function copyAsWget(url: string, headers?: Record<string, string>): string {
+export function copyAsWget(url: string, headers?: Record<string, string[]>): string {
   const parts: string[] = ['wget']
 
   if (headers) {
-    for (const [key, value] of Object.entries(headers)) {
-      parts.push(`--header='${key}: ${value}'`)
+    for (const [key, values] of Object.entries(headers)) {
+      for (const value of (values || [])) {
+        parts.push(`--header='${key}: ${value}'`)
+      }
     }
   }
 
@@ -91,12 +125,16 @@ export function copyAsWget(url: string, headers?: Record<string, string>): strin
   return parts.join(' \\\n  ')
 }
 
-export function copyAsPowershell(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+export function copyAsPowershell(method: string, url: string, headers?: Record<string, string[]>, body?: string): string {
   const lines: string[] = []
 
   if (headers && Object.keys(headers).length > 0) {
     lines.push('$headers = @{')
-    for (const [key, value] of Object.entries(headers)) {
+    for (const [key, values] of Object.entries(headers)) {
+      // PowerShell hashtables don't support duplicate keys easily, 
+      // but usually we can join them with a comma or just use the last one.
+      // For accuracy, we'll just pick the first one or join them if it's common.
+      const value = (values || []).join(', ')
       lines.push(`    "${key}" = "${value}"`)
     }
     lines.push('}')
@@ -116,7 +154,7 @@ export function copyAsPowershell(method: string, url: string, headers?: Record<s
   return lines.join('\n')
 }
 
-export function copyAsPython(method: string, url: string, headers?: Record<string, string>, body?: string): string {
+export function copyAsPython(method: string, url: string, headers?: Record<string, string[]>, body?: string): string {
   const lines: string[] = ['import requests', '']
 
   const methodLower = method.toLowerCase()
