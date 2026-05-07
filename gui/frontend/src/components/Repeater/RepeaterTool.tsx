@@ -544,13 +544,20 @@ export function RepeaterTool() {
                       <div className="p-2 h-full overflow-auto bg-burp-panel">
                         {(() => {
                           const parsed = parseRawRequest(activeTab.rawRequest, activeTab.url)
+                          // Convert Record<string, string> to Record<string, string[]> for InspectorView
+                          const hdrs: Record<string, string[]> = {}
+                          if (parsed.headers) {
+                            Object.entries(parsed.headers).forEach(([k, v]) => {
+                              hdrs[k] = [v]
+                            })
+                          }
                           return (
                             <InspectorView
                               method={parsed.method}
                               url={parsed.url}
                               protocol="HTTP/1.1"
-                              headers={parsed.headers}
-                              body={parsed.body}
+                              headers={hdrs}
+                              body={parsed.body || ''}
                             />
                           )
                         })()}

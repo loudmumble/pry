@@ -345,7 +345,7 @@ export function HttpHistory() {
       size: 80,
       cell: (info) => {
         const body = info.row.original.response_body
-        const len = Array.isArray(body) ? body.length : (typeof body === 'string' ? (body.length * 0.75) : 0) // rough estimate for base64
+        const len = Array.isArray(body) ? body.length : (typeof body === 'string' ? (body.length * 0.75) : 0) as number
         return (
           <span className="text-burp-text-muted text-xs font-mono">
             {formatBytes(Math.floor(len))}
@@ -406,13 +406,15 @@ export function HttpHistory() {
   const buildUrl = (e: proxy.RequestEntry): string =>
     `${entryScheme(e)}://${e.host}${e.path}`
 
-  const buildHeadersObj = (entry: proxy.RequestEntry) =>
-    Object.entries(entry.request_headers || {})
-      .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
-      .reduce<Record<string, string>>((acc, [k, vs]) => {
-        acc[k] = (vs || []).join(', ')
-        return acc
-      }, {})
+  const buildHeadersObj = (entry: proxy.RequestEntry): Record<string, string[]> => {
+    const hdrs: Record<string, string[]> = {}
+    Object.entries(entry.request_headers || {}).forEach(([k, vs]) => {
+      if (k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length') {
+        hdrs[k] = vs || []
+      }
+    })
+    return hdrs
+  }
 
   const getContextItems = (entry: proxy.RequestEntry): ContextMenuItem[] => {
     const url = buildUrl(entry)
