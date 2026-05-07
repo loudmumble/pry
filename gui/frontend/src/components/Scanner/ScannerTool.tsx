@@ -18,7 +18,8 @@ import { SeverityBadge } from '../Common/SeverityBadge'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
-import { prettify } from '../../utils/decodeBody'
+import { InspectorView } from '../Common/InspectorView'
+import { decodeBody, prettify, toHex, showNonPrintable } from '../../utils/decodeBody'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import {
@@ -479,7 +480,7 @@ function DetailSection({ title, defaultOpen = true, children }: {
   )
 }
 
-function ScanStatisticsBar({ findings }: { findings: scanner.Finding[] }) {
+function ScanStatisticsBar({ findings, checkCount }: { findings: scanner.Finding[]; checkCount: number }) {
   const counts = useMemo(() => {
     const c: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 }
     for (const f of findings) {
@@ -500,7 +501,7 @@ function ScanStatisticsBar({ findings }: { findings: scanner.Finding[] }) {
       <span className="text-burp-text-muted mx-1">│</span>
       <span className="text-burp-text">Total: {findings.length}</span>
       <span className="text-burp-text-muted mx-1">│</span>
-      <span className="text-burp-text-muted">Active Checks: 147</span>
+      <span className="text-burp-text-muted">Active Checks: {checkCount > 0 ? checkCount : '—'}</span>
     </div>
   )
 }
@@ -741,6 +742,10 @@ function FindingsTree({ findings, selectedFinding, onSelect }: {
 }
 
 function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner.Finding; onDismiss?: (f: scanner.Finding) => void; onDismissType?: (checkName: string) => void }) {
+  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const [showNonprint, setShowNonprint] = useState(false)
+
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
 
@@ -886,7 +891,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
           )}
           <div>
             <span className="text-[10px] text-burp-text-muted uppercase tracking-wider">Method</span>
-            <div className="text-xs font-mono text-burp-text mt-0.5">GET</div>
+            <div className="text-xs font-mono text-burp-text mt-0.5">{finding.check_name.includes('passive') ? 'N/A' : 'GET'}</div>
           </div>
         </div>
       </DetailSection>
@@ -993,41 +998,128 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
 
       {/* Request / Response — full content with evidence highlighting */}
       <div className="border border-burp-border rounded overflow-hidden">
-        <div className="px-3 py-1.5 bg-burp-sidebar text-xs font-semibold text-burp-text-bright border-b border-burp-border">
-          Request / Response
+        <div className="px-3 py-1.5 bg-burp-sidebar text-xs font-semibold text-burp-text-bright border-b border-burp-border flex items-center justify-between">
+          <span>Request / Response</span>
+          <button
+            onClick={() => setShowNonprint(!showNonprint)}
+            className={clsx('text-[10px] px-1.5 py-0.5 rounded transition-colors', showNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted')}
+          >
+            \n
+          </button>
         </div>
-        <div className="grid grid-cols-2 gap-0" style={{ minHeight: '300px' }}>
+        <div className="grid grid-cols-2 gap-0" style={{ minHeight: '400px' }}>
+          {/* Request Panel */}
           <div className="border-r border-burp-border flex flex-col">
-            <div className="px-2 py-1 text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider bg-burp-bg border-b border-burp-border">
-              Request
+            <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+              {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveReqTab(tab)}
+                  className={clsx(
+                    'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                    activeReqTab === tab
+                      ? 'text-burp-accent border-burp-accent'
+                      : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                  )}
+                >
+                  {tab}
+                </button>
+              ))}
             </div>
             <div className="flex-1 min-h-0">
-              <MonacoEditor
-                value={rawRequest}
-                language="http"
-                readOnly
-                height="300px"
-              />
-            </div>
-          </div>
-          <div className="flex flex-col">
-            <div className="flex items-center justify-between px-2 py-1 bg-burp-bg border-b border-burp-border">
-              <span className="text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider">
-                Response {finding.evidence ? `— evidence: "${finding.evidence.slice(0, 60)}${finding.evidence.length > 60 ? '...' : ''}"` : ''}
-              </span>
-              {finding.evidence && (
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-900/30 text-yellow-400 border border-yellow-800/40">
-                  Use Ctrl+F to find evidence in response
-                </span>
+              {activeReqTab === 'raw' && (
+                <MonacoEditor
+                  value={showNonprint ? showNonPrintable(rawRequest) : rawRequest}
+                  language="http"
+                  readOnly
+                  height="400px"
+                />
+              )}
+              {activeReqTab === 'pretty' && (
+                <MonacoEditor
+                  value={prettify(rawRequest, 'application/http')}
+                  language="http"
+                  readOnly
+                  height="400px"
+                />
+              )}
+              {activeReqTab === 'hex' && (
+                <MonacoEditor
+                  value={toHex(rawRequest)}
+                  language="text"
+                  readOnly
+                  height="400px"
+                />
+              )}
+              {activeReqTab === 'inspector' && (
+                <div className="p-2 h-full overflow-auto bg-burp-panel">
+                  <InspectorView
+                    method="GET"
+                    url={finding.url}
+                    protocol="HTTP/1.1"
+                    headers={{}}
+                    body={decodeBody(finding.payload)}
+                  />
+                </div>
               )}
             </div>
+          </div>
+
+          {/* Response Panel */}
+          <div className="flex flex-col">
+            <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
+              {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveRespTab(tab)}
+                  className={clsx(
+                    'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                    activeRespTab === tab
+                      ? 'text-burp-accent border-burp-accent'
+                      : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                  )}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
             <div className="flex-1 min-h-0">
-              <MonacoEditor
-                value={finding.raw_response || finding.evidence || 'No response data captured. Use Ctrl+F in proxy history to locate this finding.'}
-                language="http"
-                readOnly
-                height="300px"
-              />
+              {activeRespTab === 'raw' && (
+                <MonacoEditor
+                  value={showNonprint ? showNonPrintable(finding.raw_response || finding.evidence || '') : (finding.raw_response || finding.evidence || '')}
+                  language="http"
+                  readOnly
+                  height="400px"
+                />
+              )}
+              {activeRespTab === 'pretty' && (
+                <MonacoEditor
+                  value={prettify(finding.raw_response || finding.evidence || '', 'text/html')}
+                  language="http"
+                  readOnly
+                  height="400px"
+                />
+              )}
+              {activeRespTab === 'hex' && (
+                <MonacoEditor
+                  value={toHex(finding.raw_response || finding.evidence || '')}
+                  language="text"
+                  readOnly
+                  height="400px"
+                />
+              )}
+              {activeRespTab === 'inspector' && (
+                <div className="p-2 h-full overflow-auto bg-burp-panel">
+                  <InspectorView
+                    method=""
+                    url=""
+                    protocol="HTTP/1.1 200 OK"
+                    headers={{}}
+                    body={finding.raw_response || finding.evidence || ''}
+                    isResponse
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1108,6 +1200,7 @@ export function ScannerTool() {
     discoveryRunning,
     startDiscovery,
     clearDiscovery,
+    subscribe,
   } = useScannerStore()
 
   const [activeTab, setActiveTab] = useState<'findings' | 'discovery'>('findings')
@@ -1146,6 +1239,9 @@ export function ScannerTool() {
   }, [])
 
   useEffect(() => { fetchProfiles() }, [fetchProfiles])
+
+  // Subscribe to real-time scanner events (findings, progress, completion)
+  useEffect(() => { return subscribe() }, [subscribe])
 
   useEffect(() => {
     const hasRunning = scanQueue.some((t) => t.status === 'running')
@@ -1353,7 +1449,7 @@ export function ScannerTool() {
       <ScanQueueTable scanQueue={scanQueue} onRemove={removeScanTask} />
 
       {/* ─── Statistics Bar ─── */}
-      <ScanStatisticsBar findings={findings} />
+      <ScanStatisticsBar findings={findings} checkCount={profiles?.reduce((acc, p) => acc + (p.Checks?.length || 0), 0) || 0} />
 
       {/* ─── Tab Switcher ─── */}
       <div className="flex items-center gap-2 px-2 py-1 bg-burp-bg border-b border-burp-border">
@@ -1495,7 +1591,7 @@ export function ScannerTool() {
                 onChange={(e) => setSelectedProfile(e.target.value || null)}
                 className="burp-input w-full text-xs"
               >
-                <option value="">Default — all 147 checks</option>
+                <option value="">Default — all checks</option>
                 {profiles.map((p) => (
                   <option key={p.Name} value={p.Name}>
                     {p.Name}{p.Description ? ` — ${p.Description}` : ''}
@@ -1623,7 +1719,7 @@ export function ScannerTool() {
               ) : (
                 <Search size={12} />
               )}
-              {selectedProfile ? `Scan (${selectedProfile})` : 'Scan (147 checks)'}
+              {selectedProfile ? `Scan (${selectedProfile})` : 'Scan'}
             </button>
           </div>
         </div>

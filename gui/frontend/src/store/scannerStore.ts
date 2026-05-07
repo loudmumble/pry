@@ -42,8 +42,20 @@ function getProfileGoApp(): ScannerProfileGoApp {
   return w.go.main.App as ScannerProfileGoApp
 }
 
-/** Module-level map to track progress simulation intervals per scan task */
+/** Module-level map from opId → taskId for event routing */
+const opIdToTaskId = new Map<string, string>()
+
+/** Module-level map to track progress simulation intervals per scan task — ONLY used when no events arrive */
 const progressIntervals = new Map<string, ReturnType<typeof setInterval>>()
+
+type WailsRuntime = {
+  EventsOn: (event: string, callback: (...args: unknown[]) => void) => () => void
+}
+
+function getRuntime(): WailsRuntime | null {
+  if (typeof window === 'undefined' || !('runtime' in window)) return null
+  return (window as unknown as { runtime: WailsRuntime }).runtime
+}
 
 interface ScannerStore {
   findings: scanner.Finding[]
@@ -94,6 +106,7 @@ interface ScannerStore {
   toggleAutoFuzz: (enabled: boolean) => Promise<void>
   fetchProfiles: () => Promise<void>
   scanWithProfile: (url: string, profileName: string) => Promise<void>
+  subscribe: () => () => void
 }
 
 /** Generate a unique ID for a finding based on its key fields */
@@ -202,75 +215,75 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
       error: null,
     }))
 
-    const interval = setInterval(() => {
-      const current = get().scanQueue.find((t) => t.id === id)
-      if (!current || current.status !== 'running') {
-        clearInterval(interval)
-        progressIntervals.delete(id)
-        return
-      }
-      const increment = Math.random() * 6 + 1
-      set((state) => ({
-        scanQueue: state.scanQueue.map((t) =>
-          t.id === id && t.status === 'running'
-            ? { ...t, progress: Math.min(t.progress + increment, 92) }
-            : t
-        ),
-      }))
-    }, 600)
-    progressIntervals.set(id, interval)
-
     try {
-      let findings: scanner.Finding[] = []
+      let opId: string | undefined
       if (profile) {
         const app = getProfileGoApp()
         if (app.ScanWithProfile) {
-          findings = (await app.ScanWithProfile(url, profile)) || []
+          const findings = (await app.ScanWithProfile(url, profile)) || []
+          // Profile scan returns findings directly
+          set((state) => ({
+            scanQueue: state.scanQueue.map((t) =>
+              t.id === id
+                ? { ...t, status: 'complete' as const, progress: 100, findingsCount: findings.length, endTime: Date.now() }
+                : t
+            ),
+            findings: [...findings, ...(state.findings || [])],
+            scanning: state.scanQueue.some((t) => t.id !== id && t.status === 'running'),
+          }))
         }
       } else {
         const result = await ScanURL(url)
-        // ScanURL now returns an opID string; findings arrive via scanner:complete event
-        findings = Array.isArray(result) ? result : []
+        // ScanURL returns an opID string; findings arrive via scanner:finding / scanner:complete events
+        if (typeof result === 'string' && result) {
+          opId = result
+          opIdToTaskId.set(opId, id)
+        } else if (Array.isArray(result) && result.length > 0) {
+          // Legacy path: findings returned directly
+          const findings = result as scanner.Finding[]
+          set((state) => ({
+            scanQueue: state.scanQueue.map((t) =>
+              t.id === id
+                ? { ...t, status: 'complete' as const, progress: 100, findingsCount: findings.length, endTime: Date.now() }
+                : t
+            ),
+            findings: [...findings, ...(state.findings || [])],
+            scanning: state.scanQueue.some((t) => t.id !== id && t.status === 'running'),
+          }))
+        }
+        // If opId was registered, events handle the rest. Fall back to a
+        // gentle progress ticker that caps at 90% so the bar doesn't stall.
+        if (opId) {
+          const interval = setInterval(() => {
+            const current = get().scanQueue.find((t) => t.id === id)
+            if (!current || current.status !== 'running') {
+              clearInterval(interval)
+              progressIntervals.delete(id)
+              return
+            }
+            set((state) => ({
+              scanQueue: state.scanQueue.map((t) =>
+                t.id === id && t.status === 'running'
+                  ? { ...t, progress: Math.min(t.progress + Math.random() * 3 + 0.5, 90) }
+                  : t
+              ),
+            }))
+          }, 1200)
+          progressIntervals.set(id, interval)
+        }
       }
-
-      clearInterval(interval)
-      progressIntervals.delete(id)
-
-      set((state) => ({
-        scanQueue: state.scanQueue.map((t) =>
-          t.id === id
-            ? {
-                ...t,
-                status: 'complete' as const,
-                progress: 100,
-                findingsCount: findings.length,
-                endTime: Date.now(),
-              }
-            : t
-        ),
-        findings: [...findings, ...(state.findings || [])],
-        scanning: state.scanQueue.some(
-          (t) => t.id !== id && t.status === 'running'
-        ),
-      }))
     } catch (e) {
-      clearInterval(interval)
-      progressIntervals.delete(id)
+      // Clear any pending interval
+      const existing = progressIntervals.get(id)
+      if (existing) { clearInterval(existing); progressIntervals.delete(id) }
 
       set((state) => ({
         scanQueue: state.scanQueue.map((t) =>
           t.id === id
-            ? {
-                ...t,
-                status: 'failed' as const,
-                error: String(e),
-                endTime: Date.now(),
-              }
+            ? { ...t, status: 'failed' as const, error: String(e), endTime: Date.now() }
             : t
         ),
-        scanning: state.scanQueue.some(
-          (t) => t.id !== id && t.status === 'running'
-        ),
+        scanning: state.scanQueue.some((t) => t.id !== id && t.status === 'running'),
         error: String(e),
       }))
     }
@@ -387,4 +400,90 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
   },
 
   clearDiscovery: () => set({ discoveryResults: [] }),
+
+  subscribe: () => {
+    const rt = getRuntime()
+    if (!rt) return () => {}
+    const unsubs: (() => void)[] = []
+
+    // Real-time individual findings as they arrive
+    unsubs.push(rt.EventsOn('scanner:finding', (data: unknown) => {
+      const finding = data as scanner.Finding | null
+      if (!finding) return
+      set((state) => ({
+        findings: [finding, ...(state.findings || [])],
+        // Bump findingsCount on the running task
+        scanQueue: state.scanQueue.map((t) =>
+          t.status === 'running'
+            ? { ...t, findingsCount: t.findingsCount + 1 }
+            : t
+        ),
+      }))
+    }))
+
+    // Real progress updates keyed by opId
+    unsubs.push(rt.EventsOn('scanner:progress', (data: unknown) => {
+      const prog = data as { op_id?: string; completed?: number; total?: number } | null
+      if (!prog) return
+      const taskId = prog.op_id ? opIdToTaskId.get(prog.op_id) : undefined
+      set((state) => ({
+        scanQueue: state.scanQueue.map((t) => {
+          if (taskId && t.id !== taskId) return t
+          if (!taskId && t.status !== 'running') return t
+          const pct = (prog.total ?? 0) > 0
+            ? Math.round(((prog.completed ?? 0) / (prog.total ?? 1)) * 100)
+            : t.progress
+          // Cancel fake ticker if we're getting real progress
+          const interval = progressIntervals.get(t.id)
+          if (interval) { clearInterval(interval); progressIntervals.delete(t.id) }
+          return { ...t, progress: Math.min(pct, 99) }
+        }),
+      }))
+    }))
+
+    // Scan complete — carries any final findings
+    unsubs.push(rt.EventsOn('scanner:complete', (data: unknown) => {
+      const result = data as { op_id?: string; findings?: scanner.Finding[] } | null
+      if (!result) return
+      const taskId = result.op_id ? opIdToTaskId.get(result.op_id) : undefined
+      const findings = result.findings || []
+      // Clean up opId mapping
+      if (result.op_id) opIdToTaskId.delete(result.op_id)
+
+      set((state) => {
+        let updatedQueue = state.scanQueue.map((t) => {
+          if (taskId && t.id !== taskId) return t
+          if (!taskId && t.status !== 'running') return t
+          // Cancel fake ticker
+          const interval = progressIntervals.get(t.id)
+          if (interval) { clearInterval(interval); progressIntervals.delete(t.id) }
+          return {
+            ...t,
+            status: 'complete' as const,
+            progress: 100,
+            findingsCount: t.findingsCount + findings.length,
+            endTime: Date.now(),
+          }
+        })
+        return {
+          scanQueue: updatedQueue,
+          findings: [...findings, ...(state.findings || [])],
+          scanning: updatedQueue.some((t) => t.status === 'running'),
+        }
+      })
+    }))
+
+    // Discovery results streamed back
+    unsubs.push(rt.EventsOn('scanner:subdomain', (data: unknown) => {
+      const sub = typeof data === 'string' ? data : String(data ?? '')
+      if (!sub) return
+      set((state) => ({ discoveryResults: [...state.discoveryResults, sub] }))
+    }))
+
+    unsubs.push(rt.EventsOn('scanner:discovery:done', () => {
+      set({ discoveryRunning: false })
+    }))
+
+    return () => unsubs.forEach((fn) => fn())
+  },
 }))

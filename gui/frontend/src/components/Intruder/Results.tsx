@@ -120,8 +120,8 @@ export function Results() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
-  const [detailTab, setDetailTab] = useState<'raw' | 'pretty' | 'headers' | 'render' | 'inspector'>('raw')
-  const [respViewStyle, setRespViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render'>('pretty')
+  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
   const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
@@ -368,137 +368,168 @@ export function Results() {
           <div className="h-full flex flex-col">
             {selectedResult ? (
               <>
-                <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                  {(['raw', 'pretty', 'headers', 'render', 'inspector'] as const).map((tab) => (
-                    <button key={tab} onClick={() => setDetailTab(tab)} className={clsx('tool-tab text-xs', detailTab === tab && 'active')}>{tab}</button>
-                  ))}
-                </div>
-                {detailTab === 'raw' ? (
-                  <div className="flex h-full flex-1 min-h-0">
-                    <div className="flex-1 flex flex-col border-r border-burp-border">
-                      <div className="section-header">Request</div>
-                      <div className="flex-1 min-h-0">
+                <div className="flex-1 flex min-h-0 bg-burp-bg">
+                  {/* Request Panel */}
+                  <div className="flex-1 flex flex-col border-r border-burp-border">
+                    <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
+                      {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                        <button
+                          key={tab}
+                          onClick={() => setActiveReqTab(tab)}
+                          className={clsx(
+                            'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                            activeReqTab === tab
+                              ? 'text-burp-accent border-burp-accent'
+                              : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                          )}
+                        >
+                          {tab}
+                        </button>
+                      ))}
+                      <div className="flex-1" />
+                      <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
+                    </div>
+                    <div className="flex-1 min-h-0">
+                      {activeReqTab === 'raw' && (
                         <MonacoEditor
-                          value={selectedResult.request || 'Request data not available'}
+                          value={respShowNonprint ? showNonPrintable(selectedResult.request || '') : (selectedResult.request || '')}
                           language={detectRawRequestLanguage(selectedResult.request || '')}
                           readOnly
                           height="100%"
                         />
-                      </div>
-                    </div>
-                    <div className="flex-1 flex flex-col">
-                      <div className="flex items-center section-header">
-                        Response
-                        {selectedResult.status > 0 && <span className="ml-2 font-normal"><StatusBadge status={selectedResult.status} /></span>}
-                        <div className="ml-auto flex">
-                          {(['pretty', 'raw', 'headers', 'render'] as const).map((v) => (
-                            <button key={v} onClick={() => setRespViewStyle(v)} className={clsx('px-2 py-0.5 text-xs', respViewStyle === v && 'text-burp-accent')}>{v}</button>
-                          ))}
-                          <button onClick={() => setRespShowNonprint(!respShowNonprint)} className={clsx('px-2 py-0.5 text-xs', respShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
+                      )}
+                      {activeReqTab === 'pretty' && (
+                        <MonacoEditor
+                          value={prettify(selectedResult.request || '', 'application/http')}
+                          language="http"
+                          readOnly
+                          height="100%"
+                        />
+                      )}
+                      {activeReqTab === 'hex' && (
+                        <MonacoEditor
+                          value={toHex(selectedResult.request || '')}
+                          language="text"
+                          readOnly
+                          height="100%"
+                        />
+                      )}
+                      {activeReqTab === 'inspector' && (
+                        <div className="p-2 h-full overflow-auto bg-burp-panel">
+                          {(() => {
+                            const raw = selectedResult.request || ''
+                            const lines = raw.split(/\r?\n/)
+                            const firstLine = lines[0] || ''
+                            const parts = firstLine.split(/\s+/)
+                            const method = parts[0] || 'GET'
+                            const path = parts[1] || '/'
+                            const proto = parts[2] || 'HTTP/1.1'
+                            const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                            const hdrs: Record<string, string[]> = {}
+                            for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
+                              const ci = hl.indexOf(':')
+                              if (ci > 0) {
+                                const k = hl.slice(0, ci).trim()
+                                const v = hl.slice(ci + 1).trim()
+                                if (!hdrs[k]) hdrs[k] = []
+                                hdrs[k].push(v)
+                              }
+                            }
+                            const host = hdrs['Host']?.[0] || ''
+                            const reqUrl = host ? `${scheme}://${host}${path}` : path
+                            const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
+                            const body = lines.slice(bodyStart).join('\n')
+                            return <InspectorView method={method} url={reqUrl} protocol={proto} headers={hdrs} body={body} />
+                          })()}
                         </div>
-                      </div>
-                      <div className="flex-1 min-h-0">
-                        {respViewStyle === 'raw' && (
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Response Panel */}
+                  <div className="flex-1 flex flex-col">
+                    <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
+                      {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                        <button
+                          key={tab}
+                          onClick={() => setActiveRespTab(tab)}
+                          className={clsx(
+                            'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                            activeRespTab === tab
+                              ? 'text-burp-accent border-burp-accent'
+                              : 'text-burp-text-muted border-transparent hover:text-burp-text'
+                          )}
+                        >
+                          {tab}
+                        </button>
+                      ))}
+                      <div className="flex-1" />
+                      <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
+                      <button
+                        onClick={() => setRespShowNonprint(!respShowNonprint)}
+                        className={clsx('px-2 py-1 text-[10px] transition-colors', respShowNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
+                        title="Show non-printable"
+                      >
+                        \n
+                      </button>
+                    </div>
+                    <div className="flex-1 min-h-0">
+                      {activeRespTab === 'raw' && (
+                        <MonacoEditor
+                          value={respShowNonprint ? showNonPrintable(selectedResult.response || '') : (selectedResult.response || '')}
+                          language={detectRawResponseLanguage(selectedResult.response || '')}
+                          readOnly
+                          height="100%"
+                        />
+                      )}
+                      {activeRespTab === 'pretty' && (() => {
+                        const raw = selectedResult.response || ''
+                        const ct = extractContentType(raw)
+                        return (
                           <MonacoEditor
-                            value={respShowNonprint ? showNonPrintable(selectedResult.response || '') : (selectedResult.response || 'Response data not available')}
-                            language={detectRawResponseLanguage(selectedResult.response || '')}
-                            readOnly
-                            height="100%"
-                          />
-                        )}
-                        {respViewStyle === 'pretty' && (() => {
-                          const raw = selectedResult.response || ''
-                          const lines = raw.split(/\r?\n/)
-                          const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
-                          const statusLine = lines[0] || ''
-                          const headerLines = lines.slice(1, headerEnd > 0 ? headerEnd : lines.length).join('\n')
-                          const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
-                          const ct = extractContentType(raw)
-                          return <MonacoEditor value={`${statusLine}\n${headerLines}\n\n${respShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
-                        })()}
-                        {respViewStyle === 'headers' && (
-                          <MonacoEditor
-                            value={(() => {
-                              const raw = selectedResult.response || ''
-                              const lines = raw.split(/\r?\n/)
-                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
-                              const hdrLines = lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)
-                              return hdrLines.join('\n')
-                            })()}
+                            value={prettify(raw, 'application/http')}
                             language="http"
                             readOnly
                             height="100%"
                           />
-                        )}
-                        {respViewStyle === 'render' && (() => {
-                          const body = selectedResult.response || ''
-                          const trimmed = body.trimStart().toLowerCase()
-                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
-                            return <div className="h-full overflow-auto bg-white"><iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" /></div>
-                          }
-                          return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
-                        })()}
-                      </div>
+                        )
+                      })()}
+                      {activeRespTab === 'hex' && (
+                        <MonacoEditor
+                          value={toHex(selectedResult.response || '')}
+                          language="text"
+                          readOnly
+                          height="100%"
+                        />
+                      )}
+                      {activeRespTab === 'inspector' && (
+                        <div className="p-2 h-full overflow-auto bg-burp-panel">
+                          {(() => {
+                            const raw = selectedResult.response || ''
+                            const lines = raw.split(/\r?\n/)
+                            const statusLine = lines[0] || ''
+                            const parts = statusLine.split(/\s+/)
+                            const proto = parts[0] || 'HTTP/1.1'
+                            const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
+                            const hdrs: Record<string, string[]> = {}
+                            for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
+                              const ci = hl.indexOf(':')
+                              if (ci > 0) {
+                                const k = hl.slice(0, ci).trim()
+                                const v = hl.slice(ci + 1).trim()
+                                if (!hdrs[k]) hdrs[k] = []
+                                hdrs[k].push(v)
+                              }
+                            }
+                            const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
+                            const body = lines.slice(bodyStart).join('\n')
+                            return <InspectorView method="" url={statusLine} protocol={proto} headers={hdrs} body={body} isResponse />
+                          })()}
+                        </div>
+                      )}
                     </div>
                   </div>
-                ) : (
-                  <div className="flex-1 min-h-0 flex">
-                    {/* Request Inspector */}
-                    <div className="flex-1 border-r border-burp-border overflow-auto">
-                      <div className="section-header">Request Inspector</div>
-                      {(() => {
-                        const raw = selectedResult.request || ''
-                        const lines = raw.split(/\r?\n/)
-                        const firstLine = lines[0] || ''
-                        const parts = firstLine.split(/\s+/)
-                        const method = parts[0] || 'GET'
-                        const path = parts[1] || '/'
-                        const proto = parts[2] || 'HTTP/1.1'
-                        const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                        const hdrs: Record<string, string[]> = {}
-                        for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
-                          const ci = hl.indexOf(':')
-                          if (ci > 0) {
-                            const k = hl.slice(0, ci).trim()
-                            const v = hl.slice(ci + 1).trim()
-                            if (!hdrs[k]) hdrs[k] = []
-                            hdrs[k].push(v)
-                          }
-                        }
-                        const host = hdrs['Host']?.[0] || ''
-                        const reqUrl = host ? `${scheme}://${host}${path}` : path
-                        const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
-                        const body = lines.slice(bodyStart).join('\n')
-                        return <InspectorView method={method} url={reqUrl} protocol={proto} headers={hdrs} body={body} />
-                      })()}
-                    </div>
-                    {/* Response Inspector */}
-                    <div className="flex-1 overflow-auto">
-                      <div className="section-header">Response Inspector</div>
-                      {(() => {
-                        const raw = selectedResult.response || ''
-                        const lines = raw.split(/\r?\n/)
-                        const statusLine = lines[0] || ''
-                        const parts = statusLine.split(/\s+/)
-                        const proto = parts[0] || 'HTTP/1.1'
-                        const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                        const hdrs: Record<string, string[]> = {}
-                        for (const hl of lines.slice(1, headerEnd > 0 ? headerEnd : lines.length)) {
-                          const ci = hl.indexOf(':')
-                          if (ci > 0) {
-                            const k = hl.slice(0, ci).trim()
-                            const v = hl.slice(ci + 1).trim()
-                            if (!hdrs[k]) hdrs[k] = []
-                            hdrs[k].push(v)
-                          }
-                        }
-                        const bodyStart = headerEnd > 0 ? headerEnd + 1 : lines.length
-                        const body = lines.slice(bodyStart).join('\n')
-                        return <InspectorView method="" url={statusLine} protocol={proto} headers={hdrs} body={body} isResponse />
-                      })()}
-                    </div>
-                  </div>
-                )}
+                </div>
               </>
             ) : (
               <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">

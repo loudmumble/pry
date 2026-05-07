@@ -26,6 +26,7 @@ import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { decodeBody, prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { parseRequestParams, parseResponseParams } from '../../utils/parseParams'
 import { changeMethodInRaw } from '../../utils/copyAs'
 import {
   sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
@@ -218,12 +219,11 @@ export function HttpHistory() {
   const { includeRules } = useScopeStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
-const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
-  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'headers' | 'inspector'>('pretty')
+  const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
+  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
   const [reqShowNonprint, setReqShowNonprint] = useState(false)
-  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'headers' | 'render' | 'inspector'>('pretty')
   const [respShowNonprint, setRespShowNonprint] = useState(false)
-  const [respShowInspector, setRespShowInspector] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
   const [mimeFilter, setMimeFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
@@ -305,6 +305,35 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
       cell: (info) => <StatusBadge status={info.getValue<number>()} />,
     },
     {
+      id: 'params',
+      header: 'Params',
+      size: 60,
+      cell: (info) => {
+        const e = info.row.original
+        const hasQuery = e.path && e.path.includes('?')
+        const hasBody = e.request_body && (Array.isArray(e.request_body) ? e.request_body.length > 0 : String(e.request_body).length > 0)
+        const hasCookie = e.request_headers && (e.request_headers['Cookie'] || e.request_headers['cookie'])
+        if (!hasQuery && !hasBody && !hasCookie) return null
+        return (
+          <div className="flex gap-0.5">
+            {hasQuery && <span className="text-[10px] bg-blue-500/20 text-blue-400 px-0.5 rounded" title="Query params">Q</span>}
+            {hasBody && <span className="text-[10px] bg-green-500/20 text-green-400 px-0.5 rounded" title="Body params">B</span>}
+            {hasCookie && <span className="text-[10px] bg-yellow-500/20 text-yellow-400 px-0.5 rounded" title="Cookies">C</span>}
+          </div>
+        )
+      }
+    },
+    {
+      id: 'title',
+      header: 'Title',
+      size: 150,
+      cell: (info) => {
+        const body = decodeBody(info.row.original.response_body)
+        const m = /<title>(.*?)<\/title>/i.exec(body)
+        return m ? <span className="text-burp-text-muted text-[10px] truncate">{m[1]}</span> : null
+      }
+    },
+    {
       accessorKey: 'was_modified',
       header: '\u270E',
       size: 35,
@@ -314,11 +343,15 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
       id: 'length',
       header: 'Length',
       size: 80,
-      cell: (info) => (
-        <span className="text-burp-text-muted text-xs font-mono">
-          {formatBytes(decodeBody(info.row.original.response_body).length)}
-        </span>
-      ),
+      cell: (info) => {
+        const body = info.row.original.response_body
+        const len = Array.isArray(body) ? body.length : (typeof body === 'string' ? (body.length * 0.75) : 0) // rough estimate for base64
+        return (
+          <span className="text-burp-text-muted text-xs font-mono">
+            {formatBytes(Math.floor(len))}
+          </span>
+        )
+      },
     },
     {
       accessorKey: 'duration_ms',
@@ -601,14 +634,15 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                 </div>
                 <div className="flex-1 min-h-0">
                   <SplitPane direction={detailLayout} defaultSizes={[50, 50]}>
-                    <div className="h-full flex flex-col">
-                      <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                        {(['pretty', 'raw', 'headers', 'inspector'] as const).map((tab) => (
+                    {/* Request Panel */}
+                    <div className="flex-1 flex flex-col border-r border-burp-border">
+                      <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
+                        {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                           <button
                             key={tab}
                             onClick={() => setActiveReqTab(tab)}
                             className={clsx(
-                              'px-3 py-1 text-xs capitalize transition-colors border-b-2',
+                              'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
                               activeReqTab === tab
                                 ? 'text-burp-accent border-burp-accent'
                                 : 'text-burp-text-muted border-transparent hover:text-burp-text'
@@ -617,19 +651,18 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                             {tab}
                           </button>
                         ))}
+                        <div className="flex-1" />
+                        <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
                         <button
                           onClick={() => setReqShowNonprint(!reqShowNonprint)}
-                          className={clsx(
-                            'px-2 py-1 text-xs',
-                            reqShowNonprint && 'text-burp-accent'
-                          )}
+                          className={clsx('px-2 py-1 text-[10px] transition-colors', reqShowNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
                           title="Show non-printable"
                         >
                           \n
                         </button>
                       </div>
-                      <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
-{activeReqTab === 'raw' && (
+                      <div className="flex-1 min-h-0">
+                        {activeReqTab === 'raw' && (
                           <MonacoEditor
                             value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)}
                             language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
@@ -638,46 +671,47 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                             wordWrap={wordWrap}
                           />
                         )}
-                        {activeReqTab === 'pretty' && (() => {
-                          const raw = getEntryRawRequest(selectedEntry)
-                          const lines = raw.split(/\r?\n/)
-                          const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                          const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
-                          const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
-                          let ct = ''
-                          for (const h of lines.slice(0, headerEnd > 0 ? headerEnd : lines.length)) {
-                            const m = h.replace(/\r$/, '').match(/^content-type:\s*(.+)$/i)
-                            if (m) { ct = m[1].trim(); break }
-                          }
-                          return (
-                            <MonacoEditor value={`${headers}\n\n${reqShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" wordWrap={wordWrap} />
-                          )
-                        })()}
-                        {activeReqTab === 'headers' && (() => {
-                          const raw = getEntryRawRequest(selectedEntry)
-                          const lines = raw.split('\n')
-                          const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                          return <MonacoEditor value={lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')} language="http" readOnly height="100%" wordWrap={wordWrap} />
-                        })()}
-                        {activeReqTab === 'inspector' && (
-                          <InspectorView
-                            method={selectedEntry.method}
-                            url={`${entryScheme(selectedEntry)}://${selectedEntry.host}${selectedEntry.path}`}
-                            protocol={protoVersion(selectedEntry)}
-                            headers={selectedEntry.request_headers || {}}
-                            body={reqShowNonprint ? showNonPrintable(decodeBody(selectedEntry.request_body)) : decodeBody(selectedEntry.request_body)}
+                        {activeReqTab === 'pretty' && (
+                          <MonacoEditor
+                            value={prettify(getEntryRawRequest(selectedEntry), 'application/http')}
+                            language="http"
+                            readOnly
+                            height="100%"
+                            wordWrap={wordWrap}
                           />
+                        )}
+                        {activeReqTab === 'hex' && (
+                          <MonacoEditor
+                            value={toHex(getEntryRawRequest(selectedEntry))}
+                            language="text"
+                            readOnly
+                            height="100%"
+                            wordWrap={false}
+                          />
+                        )}
+                        {activeReqTab === 'inspector' && (
+                          <div className="p-2 h-full overflow-auto bg-burp-panel">
+                            <InspectorView
+                              method={selectedEntry.method}
+                              url={`${entryScheme(selectedEntry)}://${selectedEntry.host}${selectedEntry.path}`}
+                              protocol={protoVersion(selectedEntry)}
+                              headers={buildHeadersObj(selectedEntry)}
+                              body={reqShowNonprint ? showNonPrintable(decodeBody(selectedEntry.request_body)) : decodeBody(selectedEntry.request_body)}
+                            />
+                          </div>
                         )}
                       </div>
                     </div>
-                    <div className="h-full flex flex-col">
-                      <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                        {(['pretty', 'raw', 'headers', 'render', 'inspector'] as const).map((tab) => (
+
+                    {/* Response Panel */}
+                    <div className="flex-1 flex flex-col">
+                      <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
+                        {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                           <button
                             key={tab}
                             onClick={() => setActiveRespTab(tab)}
                             className={clsx(
-                              'px-3 py-1 text-xs capitalize transition-colors border-b-2',
+                              'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
                               activeRespTab === tab
                                 ? 'text-burp-accent border-burp-accent'
                                 : 'text-burp-text-muted border-transparent hover:text-burp-text'
@@ -686,93 +720,56 @@ const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('hor
                             {tab}
                           </button>
                         ))}
+                        <div className="flex-1" />
+                        <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
                         <button
                           onClick={() => setRespShowNonprint(!respShowNonprint)}
-                          className={clsx(
-                            'px-2 py-1 text-xs',
-                            respShowNonprint && 'text-burp-accent'
-                          )}
+                          className={clsx('px-2 py-1 text-[10px] transition-colors', respShowNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
                           title="Show non-printable"
                         >
                           \n
                         </button>
                       </div>
-                      <div className="flex-1 min-h-0" onContextMenu={handleEditorContextMenu}>
+                      <div className="flex-1 min-h-0">
                         {activeRespTab === 'raw' && (
                           <MonacoEditor
-                            value={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : getEntryRawResponse(selectedEntry)}
+                            value={respShowNonprint ? showNonPrintable(getEntryRawResponse(selectedEntry)) : getEntryRawResponse(selectedEntry)}
                             language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
                             readOnly
                             height="100%"
                             wordWrap={wordWrap}
                           />
                         )}
-                        {activeRespTab === 'pretty' && (() => {
-                          const body = decodeBody(selectedEntry.response_body)
-                          const ct = selectedEntry.response_headers?.['Content-Type'] || selectedEntry.response_headers?.['content-type'] || ['']
-                          const headerLines = Object.entries(selectedEntry.response_headers || {})
-                            .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
-                            .join('\n')
-                          return (
-                            <MonacoEditor
-                              value={`HTTP/1.1 ${selectedEntry.response_status}\n${headerLines}\n\n${prettify(body, ct[0] || '')}`}
-                              language={detectBodyLanguage(ct[0] || '', body)}
-                              readOnly
-                              height="100%"
-                              wordWrap={wordWrap}
-                            />
-                          )
-                        })()}
-                        {activeRespTab === 'headers' && (
+                        {activeRespTab === 'pretty' && (
                           <MonacoEditor
-                            value={Object.entries(selectedEntry.response_headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
+                            value={prettify(getEntryRawResponse(selectedEntry), 'application/http')}
                             language="http"
                             readOnly
                             height="100%"
                             wordWrap={wordWrap}
                           />
                         )}
-                        {activeRespTab === 'render' && (() => {
-                          const body = decodeBody(selectedEntry.response_body)
-                          const trimmed = body.trimStart().toLowerCase()
-                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
-                            return (
-                              <div className="h-full overflow-auto bg-white">
-                                <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
-                              </div>
-                            )
-                          }
-                          return (
-                            <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
-                              Response is not HTML — render not available.
-                            </div>
-                          )
-                        })()}
-                        {activeRespTab === 'pretty' && (() => {
-                          const body = decodeBody(selectedEntry.response_body)
-                          const ct = selectedEntry.response_headers?.['Content-Type'] || selectedEntry.response_headers?.['content-type'] || ['']
-                          const headerLines = Object.entries(selectedEntry.response_headers || {})
-                            .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
-                            .join('\n')
-                          return (
-                            <MonacoEditor
-                              value={`HTTP/1.1 ${selectedEntry.response_status}\n${headerLines}\n\n${respShowNonprint ? showNonPrintable(body) : prettify(body, ct[0] || '')}`}
-                              language={detectBodyLanguage(ct[0] || '', body)}
-                              readOnly
-                              height="100%"
-                              wordWrap={wordWrap}
-                            />
-                          )
-                        })()}
-                        {activeRespTab === 'inspector' && (
-                          <InspectorView
-                            method=""
-                            url=""
-                            protocol={`${protoVersion(selectedEntry)} ${selectedEntry.response_status}`}
-                            headers={selectedEntry.response_headers || {}}
-                            body={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : decodeBody(selectedEntry.response_body)}
-                            isResponse
+                        {activeRespTab === 'hex' && (
+                          <MonacoEditor
+                            value={toHex(getEntryRawResponse(selectedEntry))}
+                            language="text"
+                            readOnly
+                            height="100%"
+                            wordWrap={false}
                           />
+                        )}
+                        {activeRespTab === 'inspector' && (
+                          <div className="p-2 h-full overflow-auto bg-burp-panel">
+                            <InspectorView
+                              method=""
+                              url=""
+                              protocol={`${protoVersion(selectedEntry)} ${selectedEntry.response_status}`}
+                              headers={selectedEntry.response_headers || {}}
+                              body={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : decodeBody(selectedEntry.response_body)}
+                              isResponse
+                              statusCode={selectedEntry.response_status}
+                            />
+                          </div>
                         )}
                       </div>
                     </div>
