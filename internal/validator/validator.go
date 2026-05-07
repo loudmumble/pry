@@ -6,6 +6,8 @@ package validator
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -35,12 +37,18 @@ const (
 
 // ValidationResult holds the outcome of a deterministic validation.
 type ValidationResult struct {
-	Validated   bool              `json:"validated"`    // Did deterministic proof succeed?
-	ValidatorID ValidatorType     `json:"validator_id"` // Which validator ran
-	Evidence    string            `json:"evidence"`     // Human-readable proof (timing data, canary, etc.)
-	Confidence  float64           `json:"confidence"`   // 1.0 for deterministic, lower for probabilistic
-	RawProof    []byte            `json:"raw_proof,omitempty"` // Raw data (screenshot, response body)
-	Metadata    map[string]string `json:"metadata,omitempty"`  // Validator-specific metadata
+	Validated   bool              `json:"validated"`
+	ValidatorID ValidatorType     `json:"validator_id"`
+	Evidence    string            `json:"evidence"`
+	Confidence  float64           `json:"confidence"`
+	RawProof    []byte            `json:"raw_proof,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+	EvidenceChecksum string       `json:"evidence_checksum,omitempty"`
+}
+
+func ComputeEvidenceChecksum(evidence string) string {
+	h := sha256.Sum256([]byte(evidence))
+	return fmt.Sprintf("%x", h)
 }
 
 // Validator is a deterministic proof engine for a specific vulnerability class.

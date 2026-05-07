@@ -204,6 +204,7 @@ type HuntResult struct {
 	Status             HuntStatus                `json:"status"`
 	Error              string                    `json:"error,omitempty"`
 	Steps              []HuntStep                `json:"steps"`
+	Metadata           map[string]string         `json:"metadata,omitempty"`
 }
 
 type ValidatedFinding struct {
@@ -470,6 +471,33 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 
 	var allURLs []string
 	var techStack map[string]string
+
+	if target.DockerImage != "" {
+		emit(StatusRecon, fmt.Sprintf("Docker target detected: %s — planting canaries...", target.DockerImage))
+		dockerMgr := targets.NewDockerManager()
+		if dockerMgr.IsAvailable() {
+			rt, dockerErr := dockerMgr.StartTarget(ctx, target.DockerImage)
+			if dockerErr != nil {
+				emit(StatusRecon, fmt.Sprintf("Docker start error: %v (continuing without canary)", dockerErr))
+			} else {
+				canaryUUID, plantErr := dockerMgr.PlantCanary(rt.ID, "/flag.txt")
+				if plantErr != nil {
+					emit(StatusRecon, fmt.Sprintf("Canary plant error: %v", plantErr))
+				} else {
+					emit(StatusRecon, fmt.Sprintf("Canary planted at /flag.txt: %s", canaryUUID))
+					if result.Metadata == nil {
+						result.Metadata = make(map[string]string)
+					}
+					result.Metadata["canary_uuid"] = canaryUUID
+					result.Metadata["canary_path"] = "/flag.txt"
+					result.Metadata["docker_container"] = rt.ID
+					result.Metadata["docker_base_url"] = rt.BaseURL
+				}
+			}
+		} else {
+			emit(StatusRecon, "Docker not available — skipping canary planting")
+		}
+	}
 
 	inScopeSeeds := make([]string, 0)
 	for _, seedURL := range target.URLs {
@@ -1031,12 +1059,9 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 
 	for _, cf := range confirmedFindings {
 		report := generateReport(target, cf)
+		qualityScore := scoreReportQuality(cf)
+		emit(StatusReport, fmt.Sprintf("Report: %s (quality: %.0f%%)", truncate(report.Title, 80), qualityScore*100))
 		result.Reports = append(result.Reports, report)
-
-		formatted := bounty.FormatReport(&report, platformName)
-		if formatted != "" {
-			emit(StatusReport, fmt.Sprintf("Report formatted for %s: %s", platformName, truncate(report.Title, 80)))
-		}
 	}
 
 	// PHASE 8: DUPLICATE CHECK + SUBMIT
@@ -1098,6 +1123,15 @@ func (a *BountyAgent) Hunt(ctx context.Context, target targets.Target, onStep St
 	emit(StatusDone, fmt.Sprintf("Hunt complete in %s: %d raw → %d validated → %d confirmed → %d reports",
 		result.Duration.Round(time.Second), len(allFindings),
 		len(result.ValidatedFindings), len(confirmedFindings), len(result.Reports)))
+
+	if containerID, ok := result.Metadata["docker_container"]; ok && containerID != "" {
+		dockerMgr := targets.NewDockerManager()
+		if stopErr := dockerMgr.StopTarget(containerID); stopErr != nil {
+			emit(StatusDone, fmt.Sprintf("Docker cleanup warning: %v", stopErr))
+		} else {
+			emit(StatusDone, fmt.Sprintf("Docker container %s stopped", containerID))
+		}
+	}
 
 	// Post-hunt learning: record success rates
 	if a.knowledge != nil {
@@ -1780,4 +1814,30 @@ func severityLevel(s string) int {
 	default:
 		return 0
 	}
+}
+
+func scoreReportQuality(cf CritiquedFinding) float64 {
+	score := 0.0
+	maxScore := 5.0
+
+	if cf.Validation.Validated {
+		score += 1.0
+	}
+	if cf.Validation.Confidence >= 0.9 {
+		score += 1.0
+	}
+	if cf.Critique.Reproduced {
+		score += 1.0
+	}
+	if cf.Finding.URL != "" && cf.Finding.CheckName != "" {
+		score += 0.5
+	}
+	if cf.Finding.Payload != "" || cf.Finding.Evidence != "" {
+		score += 0.5
+	}
+	if cf.POC != nil && len(cf.POC.Steps) > 0 {
+		score += 1.0
+	}
+
+	return score / maxScore
 }
