@@ -229,6 +229,8 @@ function ConfigPanel({
       active_provider: providerKey,
       providers,
       system_prompt: systemPrompt,
+      max_findings: config?.max_findings ?? 50,
+      max_traffic: config?.max_traffic ?? 100,
     })
   }
 
