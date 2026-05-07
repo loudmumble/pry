@@ -10,8 +10,8 @@ export interface ProjectInfo {
 }
 
 interface ProjectGoApp {
-  ProjectCreate?: (path: string, name: string) => Promise<ProjectInfo>
-  ProjectOpen?: (path: string) => Promise<ProjectInfo>
+  ProjectCreate?: (path: string, name: string) => Promise<void>
+  ProjectOpen?: (path: string) => Promise<void>
   ProjectClose?: () => Promise<void>
   ProjectGetInfo?: () => Promise<ProjectInfo>
   ProjectSaveHistory?: () => Promise<void>
@@ -66,15 +66,19 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         set({ error: 'ProjectCreate not available', loading: false })
         return
       }
-      const info = await app.ProjectCreate(path, name)
-      set({ projectInfo: info, isOpen: true, loading: false })
+      await app.ProjectCreate(path, name)
       
-      // Load tool data
+      const infoApp = getGoApp()
+      if (infoApp.ProjectGetInfo) {
+        const info = await infoApp.ProjectGetInfo()
+        set({ projectInfo: info, isOpen: true, loading: false })
+      } else {
+        set({ isOpen: true, loading: false })
+      }
+      
       const { loadHistory } = get()
       await loadHistory()
       
-      // We'll call other store loads here or via subscribers
-      // For now, let's just trigger them if the stores are available
       const { fetchFindings } = (await import('./scannerStore')).useScannerStore.getState()
       await fetchFindings()
     } catch (e) {
@@ -91,14 +95,19 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
         set({ error: 'ProjectOpen not available', loading: false })
         return
       }
-      const info = await app.ProjectOpen(path)
-      set({ projectInfo: info, isOpen: true, loading: false })
+      await app.ProjectOpen(path)
       
-      // Load tool data
+      const infoApp = getGoApp()
+      if (infoApp.ProjectGetInfo) {
+        const info = await infoApp.ProjectGetInfo()
+        set({ projectInfo: info, isOpen: true, loading: false })
+      } else {
+        set({ isOpen: true, loading: false })
+      }
+      
       const { loadHistory } = get()
       await loadHistory()
 
-      // Trigger loads for other stores
       const scannerStore = (await import('./scannerStore')).useScannerStore.getState()
       await scannerStore.fetchFindings()
       
