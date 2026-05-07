@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, Brain } from 'lucide-react'
 import {
   GetCACertPEM, GetCAFingerprint, ExportCACert, SaveSettings, LoadSettings,
   GetMatchReplaceRules, AddMatchReplaceRule, DeleteMatchReplaceRule, ToggleMatchReplaceRule,
