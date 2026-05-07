@@ -20,6 +20,8 @@ export interface AiConfig {
   active_provider: string
   providers: Record<string, AiProviderConfig>
   system_prompt: string
+  max_findings: number
+  max_traffic: number
 }
 
 interface AiGoApp {

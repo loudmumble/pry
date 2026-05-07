@@ -27,13 +27,13 @@ import { InvestigationPanel } from './InvestigationPanel'
 import { ProviderDropdown, ModelDropdown, PROVIDERS } from '../Common/AiDropdowns'
 
 
-function buildScannerContext(): string {
+function buildScannerContext(limit: number = 20): string {
   const findings = useScannerStore.getState().findings
   if (findings.length === 0) return ''
   return (
-    `Current scan findings (${findings.length} total):\n` +
+    `Current scan findings (${findings.length} total, showing top ${limit}):\n` +
     findings
-      .slice(0, 20)
+      .slice(0, limit)
       .map(
         (f) =>
           `- [${f.severity}] ${f.check_name}: ${f.url}${f.parameter ? ` (param: ${f.parameter})` : ''} — ${f.description?.slice(0, 100) ?? ''}`
@@ -42,25 +42,25 @@ function buildScannerContext(): string {
   )
 }
 
-function buildTrafficContext(): string {
+function buildTrafficContext(limit: number = 10): string {
   const entries = useProxyStore.getState().history
   if (entries.length === 0) return ''
   return (
-    `Recent proxy traffic (last 10):\n` +
+    `Recent proxy traffic (last ${limit}):\n` +
     entries
-      .slice(-10)
+      .slice(-limit)
       .map((e) => `- ${e.method} ${e.url} → ${e.response_status}`)
       .join('\n')
   )
 }
 
-function buildTrackerContext(): string {
+function buildTrackerContext(limit: number = 15): string {
   const issues = useTrackerStore.getState().issues
   if (issues.length === 0) return ''
   return (
-    `Tracker Issues (${issues.length}):\n` +
+    `Tracker Issues (${issues.length}, showing top ${limit}):\n` +
     issues
-      .slice(0, 15)
+      .slice(0, limit)
       .map((i) => `- [${i.severity}] ${i.check_name}: ${i.url}`)
       .join('\n')
   )
@@ -562,16 +562,20 @@ export function AiTool() {
     if (!text || streaming) return
 
     const contextParts: string[] = []
+    const cfg = useAiStore.getState().config
+    const findingsLimit = cfg?.max_findings ?? 20
+    const trafficLimit = cfg?.max_traffic ?? 10
+
     if (contextEnabled) {
-      const scanCtx = buildScannerContext()
+      const scanCtx = buildScannerContext(findingsLimit)
       if (scanCtx) contextParts.push(scanCtx)
     }
     if (trafficContextEnabled) {
-      const trafficCtx = buildTrafficContext()
+      const trafficCtx = buildTrafficContext(trafficLimit)
       if (trafficCtx) contextParts.push(trafficCtx)
     }
     if (trackerContextEnabled) {
-      const trackerCtx = buildTrackerContext()
+      const trackerCtx = buildTrackerContext(findingsLimit)
       if (trackerCtx) contextParts.push(trackerCtx)
     }
 

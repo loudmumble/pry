@@ -11,6 +11,7 @@ import type { InterceptRule } from '../../store/proxyStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { useToastStore } from '../../store/toastStore'
 import { Modal } from '../Common/Modal'
+import { useAiStore } from '../../store/aiStore'
 
 interface RequestFilterRule {
   enabled: boolean
@@ -59,13 +60,8 @@ interface AppSettings {
   max_log_size?: number
   log_request_bodies?: boolean
   log_response_bodies?: boolean
-  macro_execution?: boolean
-  ai_provider?: string
-  ai_model?: string
-  ai_system_prompt?: string
-  ai_max_findings?: number
-  ai_max_traffic?: number
-  dom_auto_apply?: boolean
+  macro_execution?: boolean,
+  dom_auto_apply?: boolean,
   dom_default_ruleset?: string
   tracker_db_path?: string
   tracker_auto_open?: boolean
@@ -1512,100 +1508,229 @@ function LoggingSettings() {
 // ─── AI Settings ──────────────────────────────────────────────────────────────
 
 function AISettings() {
-  const [provider, setProvider] = useState('openai')
-  const [model, setModel] = useState('gpt-4')
-  const [systemPrompt, setSystemPrompt] = useState('')
-  const [maxFindings, setMaxFindings] = useState(50)
-  const [maxTraffic, setMaxTraffic] = useState(100)
+  const { config, loadConfig, saveConfig, listModels } = useAiStore()
+  const [editingProviderId, setEditingProviderId] = useState<string>('ollama')
+  const [localConfig, setLocalConfig] = useState<any>(null)
 
   useEffect(() => {
-    (LoadSettings() as Promise<AppSettings>).then((s) => {
-      if (s.ai_provider) setProvider(s.ai_provider)
-      if (s.ai_model) setModel(s.ai_model)
-      if (s.ai_system_prompt) setSystemPrompt(s.ai_system_prompt)
-      if (s.ai_max_findings) setMaxFindings(s.ai_max_findings)
-      if (s.ai_max_traffic) setMaxTraffic(s.ai_max_traffic)
-    }).catch(() => {})
-  }, [])
+    loadConfig().then(() => {
+      const cfg = useAiStore.getState().config
+      if (cfg) {
+        setLocalConfig(JSON.parse(JSON.stringify(cfg)))
+        setEditingProviderId(cfg.active_provider || 'ollama')
+      }
+    })
+  }, [loadConfig])
 
-  const handleSave = async () => {
-    const current = await LoadSettings() as AppSettings
-    const updated: AppSettings = {
-      ...current,
-      ai_provider: provider,
-      ai_model: model,
-      ai_system_prompt: systemPrompt,
-      ai_max_findings: maxFindings,
-      ai_max_traffic: maxTraffic,
-    }
-    await SaveSettings(updated)
+  if (!localConfig) {
+    return <div className="p-4 text-burp-text-muted text-xs font-mono">Loading AI configuration...</div>
   }
 
+  const handleSave = async () => {
+    if (localConfig) {
+      await saveConfig(localConfig)
+    }
+  }
+
+  const providers = Object.keys(localConfig.providers || {})
+
+  const updateProvider = (id: string, field: string, value: any) => {
+    setLocalConfig((prev: any) => ({
+      ...prev,
+      providers: {
+        ...prev.providers,
+        [id]: {
+          ...prev.providers[id],
+          [field]: value
+        }
+      }
+    }))
+  }
+
+  const addProvider = () => {
+    const id = `custom_${Date.now().toString().slice(-4)}`
+    setLocalConfig((prev: any) => ({
+      ...prev,
+      providers: {
+        ...prev.providers,
+        [id]: {
+          type: 'openai',
+          base_url: 'http://localhost:8080/v1',
+          api_key: '',
+          model: 'gpt-4o'
+        }
+      }
+    }))
+    setEditingProviderId(id)
+  }
+
+  const removeProvider = (id: string) => {
+    if (providers.length <= 1) return
+    const updated = { ...localConfig.providers }
+    delete updated[id]
+    setLocalConfig({
+      ...localConfig,
+      providers: updated,
+      active_provider: localConfig.active_provider === id ? Object.keys(updated)[0] : localConfig.active_provider
+    })
+    if (editingProviderId === id) {
+      setEditingProviderId(Object.keys(updated)[0])
+    }
+  }
+
+  const currentProvider = localConfig.providers[editingProviderId]
+
   return (
-    <div className="max-w-xl space-y-6">
+    <div className="max-w-2xl space-y-8 pb-8">
       <div>
-        <SectionTitle>AI Configuration</SectionTitle>
+        <SectionTitle>AI Engine Selection</SectionTitle>
+        <SettingRow label="Active Provider">
+          <div className="flex items-center gap-2">
+            <select
+              value={localConfig.active_provider}
+              onChange={(e) => setLocalConfig({ ...localConfig, active_provider: e.target.value })}
+              className="burp-input text-xs w-64"
+            >
+              {providers.map(id => (
+                <option key={id} value={id}>{id}</option>
+              ))}
+            </select>
+            <span className="text-[10px] text-burp-text-muted italic">(Global provider for chat and analysis)</span>
+          </div>
+        </SettingRow>
+      </div>
 
-        <SettingRow label="Default Provider">
-          <select
-            value={provider}
-            onChange={(e) => setProvider(e.target.value)}
-            className="burp-input text-xs w-48"
-          >
-            <option value="openai">OpenAI</option>
-            <option value="anthropic">Anthropic</option>
-            <option value="ollama">Ollama (Local)</option>
-            <option value="custom">Custom Endpoint</option>
-          </select>
+      <div>
+        <div className="flex items-center justify-between mb-4 border-b border-burp-border pb-1">
+          <SectionTitle>Provider Configuration Registry</SectionTitle>
+          <button onClick={addProvider} className="text-[10px] text-burp-accent hover:underline flex items-center gap-1 mb-2">
+            <Plus size={12} /> Add New Profile
+          </button>
+        </div>
+
+        <SettingRow label="Select Profile to Edit">
+          <div className="flex items-center gap-2">
+            <select
+              value={editingProviderId}
+              onChange={(e) => setEditingProviderId(e.target.value)}
+              className="burp-input text-xs w-64"
+            >
+              {providers.map(id => (
+                <option key={id} value={id}>{id}</option>
+              ))}
+            </select>
+            {providers.length > 1 && (
+              <button 
+                onClick={() => removeProvider(editingProviderId)}
+                className="text-burp-method-delete hover:text-red-400 p-1 transition-colors"
+                title="Remove this profile"
+              >
+                <Trash2 size={14} />
+              </button>
+            )}
+          </div>
         </SettingRow>
 
-        <SettingRow label="Default Model">
-          <input
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="burp-input text-xs w-48"
-            placeholder="gpt-4"
-          />
-        </SettingRow>
+        {currentProvider && (
+          <div className="mt-4 p-4 rounded border border-burp-border bg-burp-bg/30 space-y-4">
+            <SettingRow label="Backend Protocol">
+              <select
+                value={currentProvider.type}
+                onChange={(e) => updateProvider(editingProviderId, 'type', e.target.value)}
+                className="burp-input text-xs w-48"
+              >
+                <option value="ollama">Ollama</option>
+                <option value="openai">OpenAI / Compatible</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="llama.cpp">Llama.cpp</option>
+              </select>
+            </SettingRow>
+
+            <SettingRow label="Endpoint URL">
+              <input
+                value={currentProvider.base_url}
+                onChange={(e) => updateProvider(editingProviderId, 'base_url', e.target.value)}
+                className="burp-input text-xs w-full font-mono"
+                placeholder="http://localhost:11434"
+              />
+            </SettingRow>
+
+            <SettingRow label="API Key / Token">
+              <input
+                type="password"
+                value={currentProvider.api_key || ''}
+                onChange={(e) => updateProvider(editingProviderId, 'api_key', e.target.value)}
+                className="burp-input text-xs w-full font-mono"
+                placeholder="Optional (Bearer token)"
+              />
+            </SettingRow>
+
+            <SettingRow label="Default Model">
+              <div className="flex gap-2">
+                <input
+                  value={currentProvider.model}
+                  onChange={(e) => updateProvider(editingProviderId, 'model', e.target.value)}
+                  className="burp-input text-xs flex-1 font-mono"
+                  placeholder="e.g. gpt-4o, llama3:7b"
+                />
+                <button
+                  onClick={async () => {
+                    try {
+                      await listModels(editingProviderId)
+                      useToastStore.getState().addToast(`Connected to ${editingProviderId} successfully`, 'success')
+                    } catch (e) {
+                      useToastStore.getState().addToast(`Connection test failed: ${e}`, 'error')
+                    }
+                  }}
+                  className="burp-btn text-[10px] px-3 font-semibold"
+                >
+                  Test Connection
+                </button>
+              </div>
+            </SettingRow>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-6">
+        <SectionTitle>Global Engine Configuration</SectionTitle>
+        <div className="grid grid-cols-2 gap-x-8">
+          <SettingRow label="Max Findings Context">
+            <input
+              type="number"
+              value={localConfig.max_findings}
+              onChange={(e) => setLocalConfig({ ...localConfig, max_findings: parseInt(e.target.value, 10) || 50 })}
+              className="burp-input text-xs w-24"
+              min={1}
+              max={500}
+            />
+          </SettingRow>
+          <SettingRow label="Max Traffic Context">
+            <input
+              type="number"
+              value={localConfig.max_traffic}
+              onChange={(e) => setLocalConfig({ ...localConfig, max_traffic: parseInt(e.target.value, 10) || 100 })}
+              className="burp-input text-xs w-24"
+              min={1}
+              max={1000}
+            />
+          </SettingRow>
+        </div>
 
         <SettingRow label="System Prompt">
           <textarea
-            value={systemPrompt}
-            onChange={(e) => setSystemPrompt(e.target.value)}
-            rows={4}
-            className="burp-input text-xs w-full font-mono resize-y"
-            placeholder="You are a security analysis assistant..."
+            value={localConfig.system_prompt}
+            onChange={(e) => setLocalConfig({ ...localConfig, system_prompt: e.target.value })}
+            rows={8}
+            className="burp-input text-xs w-full font-mono resize-y mt-2 leading-relaxed"
+            placeholder="Define the AI's persona and core instructions..."
           />
         </SettingRow>
       </div>
 
-      <div>
-        <SectionTitle>Context Injection Limits</SectionTitle>
-
-        <SettingRow label="Max Findings">
-          <input
-            type="number"
-            value={maxFindings}
-            onChange={(e) => setMaxFindings(Number(e.target.value))}
-            min={1}
-            max={500}
-            className="burp-input text-xs w-24"
-          />
-        </SettingRow>
-
-        <SettingRow label="Max Traffic Entries">
-          <input
-            type="number"
-            value={maxTraffic}
-            onChange={(e) => setMaxTraffic(Number(e.target.value))}
-            min={1}
-            max={1000}
-            className="burp-input text-xs w-24"
-          />
-        </SettingRow>
+      <div className="pt-4 border-t border-burp-border flex justify-end">
+        <SaveButton onSave={handleSave} />
       </div>
-
-      <SaveButton onSave={handleSave} />
     </div>
   )
 }

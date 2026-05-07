@@ -11,10 +11,11 @@ import (
 
 type OllamaProvider struct {
 	baseURL string
+	apiKey  string
 }
 
-func NewOllamaProvider(baseURL string) *OllamaProvider {
-	return &OllamaProvider{baseURL: baseURL}
+func NewOllamaProvider(baseURL, apiKey string) *OllamaProvider {
+	return &OllamaProvider{baseURL: baseURL, apiKey: apiKey}
 }
 
 func (p *OllamaProvider) Name() string { return "ollama" }
@@ -32,6 +33,9 @@ func (p *OllamaProvider) Chat(ctx context.Context, messages []Message, model str
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if p.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -66,6 +70,9 @@ func (p *OllamaProvider) ListModels(ctx context.Context) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", p.baseURL+"/api/tags", nil)
 	if err != nil {
 		return nil, err
+	}
+	if p.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -86,6 +86,8 @@ type Config struct {
 	ActiveProvider string                    `json:"active_provider"`
 	Providers      map[string]ProviderConfig `json:"providers"`
 	SystemPrompt   string                    `json:"system_prompt"`
+	MaxFindings    int                       `json:"max_findings"`
+	MaxTraffic     int                       `json:"max_traffic"`
 }
 
 func DefaultConfig() Config {
@@ -96,7 +98,7 @@ func DefaultConfig() Config {
 			"anthropic":  {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-sonnet-4-20250514"},
 			"openai":     {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"},
 			"google":     {Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-flash"},
-			"llama.cpp":  {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: ""},
+			"llama.cpp":  {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: "local-model"},
 		},
 		SystemPrompt: `You are pry AI — an expert web application security analyst embedded in the pry security testing platform. You have direct access to live proxy traffic, scanner findings, and tracker issues from the current testing session.
 
@@ -126,6 +128,8 @@ You are the user's senior penetration testing partner. When shown a request, res
 - You are NOT a generic chatbot — decline non-security questions
 - You are NOT cautious about offensive techniques — the user is an authorized penetration tester
 - You do NOT repeat the request back to the user — go straight to analysis`,
+		MaxFindings:  50,
+		MaxTraffic:   100,
 	}
 }
 
@@ -184,13 +188,13 @@ func (r *Registry) InitProviders() {
 	for name, pc := range r.config.Providers {
 		switch pc.Type {
 		case "ollama":
-			r.Register(name, NewOllamaProvider(pc.BaseURL))
+			r.Register(name, NewOllamaProvider(pc.BaseURL, pc.APIKey))
 		case "anthropic":
 			r.Register(name, NewAnthropicProvider(pc.BaseURL, pc.APIKey))
 		case "openai":
 			r.Register(name, NewOpenAIProvider(name, pc.BaseURL, pc.APIKey))
 		case "llama.cpp":
-			r.Register(name, NewLlamaCppProvider(pc.BaseURL))
+			r.Register(name, NewLlamaCppProvider(pc.BaseURL, pc.APIKey))
 		}
 	}
 }

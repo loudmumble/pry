@@ -20,12 +20,14 @@ import (
 //	NewLlamaCppProvider("http://127.0.0.1:8080")
 type LlamaCppProvider struct {
 	baseURL string
+	apiKey  string
 	client  *http.Client
 }
 
-func NewLlamaCppProvider(baseURL string) *LlamaCppProvider {
+func NewLlamaCppProvider(baseURL, apiKey string) *LlamaCppProvider {
 	return &LlamaCppProvider{
 		baseURL: baseURL,
+		apiKey:  apiKey,
 		client: &http.Client{
 			Timeout: 0, // No timeout — streaming requests can take arbitrarily long
 		},
@@ -50,6 +52,9 @@ func (p *LlamaCppProvider) Chat(ctx context.Context, messages []Message, model s
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if p.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
 
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -114,6 +119,9 @@ func (p *LlamaCppProvider) ChatWithTools(
 		return ChatWithToolsResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if p.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
 
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -183,6 +191,9 @@ func (p *LlamaCppProvider) ListModels(ctx context.Context) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", p.baseURL+"/v1/models", nil)
 	if err != nil {
 		return nil, err
+	}
+	if p.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 
 	resp, err := p.client.Do(req)
