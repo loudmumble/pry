@@ -226,7 +226,7 @@ function ConfigPanel({
       [providerKey]: { type: providerKey, base_url: baseUrl, api_key: apiKey, model },
     }
     onSave({
-      active_provider: providerKey,
+      active_provider: config?.active_provider ?? providerKey,
       providers,
       system_prompt: systemPrompt,
       max_findings: config?.max_findings ?? 50,
@@ -287,12 +287,10 @@ function ConfigPanel({
           <span className="text-[10px] font-semibold text-burp-text-bright">MCP Server</span>
           <p className="text-[9px] text-burp-text-muted">Expose pry tools to external AI agents via Model Context Protocol</p>
         </div>
-        <button
-          disabled
-          className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium bg-burp-sidebar text-burp-muted border border-burp-border cursor-not-allowed"
-        >
-          MCP Server — Coming Soon
-        </button>
+        <div className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium bg-burp-sidebar text-burp-accent border border-burp-accent/30">
+          <Radio size={10} />
+          <span>Available via CLI: <code className="text-[10px]">pry mcp</code></span>
+        </div>
       </div>
 
       <div className="flex justify-end">

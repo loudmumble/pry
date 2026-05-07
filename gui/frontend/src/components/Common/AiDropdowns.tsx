@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { ChevronDown } from 'lucide-react'
 import { AiConfig } from '../../store/aiStore'
 
-export const PROVIDERS = ['ollama', 'anthropic', 'openai', 'google', 'custom'] as const
+export const PROVIDERS = ['ollama', 'anthropic', 'openai', 'google', 'llama.cpp', 'custom'] as const
 
 interface ProviderDropdownProps {
   value: string

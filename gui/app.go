@@ -2923,6 +2923,22 @@ func (a *App) SetBountyHuntConfig(cfg BountyHuntConfig) error {
 	return os.WriteFile(filepath.Join(dir, "bounty_hunt_config.json"), data, 0644)
 }
 
+func (a *App) GetBountyProviderEndpoints() *bountyagent.ProviderEndpointsConfig {
+	return bountyagent.LoadProviderEndpoints()
+}
+
+func (a *App) SaveBountyProviderEndpoints(cfg *bountyagent.ProviderEndpointsConfig) error {
+	return bountyagent.SaveProviderEndpoints(cfg)
+}
+
+func (a *App) GetBountyPresets() []bountyagent.EngagementPreset {
+	return bountyagent.DefaultPresets()
+}
+
+func (a *App) SaveBountyModelRoles(roles bountyagent.ModelRoles) error {
+	return bountyagent.SaveModelRoles(roles)
+}
+
 // RunSubdomainScan runs a standalone subdomain enumeration for a given domain.
 // Results are streamed via "scanner:discovery" events.
 func (a *App) RunSubdomainScan(domain string) error {

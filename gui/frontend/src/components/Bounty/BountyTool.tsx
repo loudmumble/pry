@@ -24,6 +24,7 @@ export function BountyTool() {
   const tabs: { id: BountyTab; label: string; icon: React.ReactNode }[] = [
     { id: 'targets', label: 'Targets', icon: <Globe size={13} /> },
     { id: 'hunt', label: 'Hunt', icon: <Zap size={13} /> },
+    { id: 'models', label: 'Models', icon: <Settings2 size={13} /> },
     { id: 'validation', label: 'Validation', icon: <Shield size={13} /> },
     { id: 'platforms', label: 'Platforms', icon: <Trophy size={13} /> },
   ]
@@ -62,6 +63,7 @@ export function BountyTool() {
           <>
             {activeTab === 'targets' && <TargetsPanel />}
             {activeTab === 'hunt' && <HuntPanel />}
+            {activeTab === 'models' && <ModelsPanel />}
             {activeTab === 'validation' && <ValidationPanel />}
             {activeTab === 'platforms' && <PlatformsPanel />}
           </>
@@ -77,7 +79,7 @@ export function BountyTool() {
 
 function GuidePanel({ onClose }: { onClose: () => void }) {
   return (
-    <div className="flex-1 overflow-y-auto p-4 text-xs">
+    <div className="flex-1 min-h-0 overflow-y-auto p-4 text-xs">
       <div className="mx-auto space-y-4" style={{ maxWidth: '128rem' }}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-bold text-burp-text-bright">
@@ -193,7 +195,7 @@ function GuideSection({ num, title, color, children }: { num: string; title: str
 
 function StrategyPanel({ onClose }: { onClose: () => void }) {
   return (
-    <div className="flex-1 overflow-y-auto p-4 text-xs">
+    <div className="flex-1 min-h-0 overflow-y-auto p-4 text-xs">
       <div className="mx-auto space-y-4" style={{ maxWidth: '128rem' }}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-bold text-green-400">
@@ -640,13 +642,129 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+// MODELS PANEL — 5-role model configuration + presets + provider endpoints
+// ═══════════════════════════════════════════════════════════════════════
+
+const ROLE_META: { key: string; label: string; desc: string }[] = [
+  { key: 'orchestrator', label: 'Orchestrator', desc: 'Plans attacks, generates hypotheses, drives the hunt loop. Needs strong reasoning.' },
+  { key: 'coder', label: 'Coder', desc: 'Writes payloads, generates exploit code, crafts HTTP requests. Needs code generation.' },
+  { key: 'oracle', label: 'Oracle', desc: 'Fast yes/no validation decisions. Needs speed over depth.' },
+  { key: 'security', label: 'Security', desc: 'Vulnerability analysis, attack chain reasoning. Fine-tune candidate.' },
+  { key: 'critique', label: 'Critique', desc: 'Independent reproduction on clean session. MUST differ from orchestrator.' },
+]
+
+function ModelsPanel() {
+  const { modelRoles, loadModelRoles, saveModelRoles, presets, loadPresets, applyPreset, providerEndpoints, loadProviderEndpoints, saveProviderEndpoints } = useBountyStore()
+  const { config, listModels } = useAiStore()
+  const toast = useToastStore((s) => s.addToast)
+  const [roleModels, setRoleModels] = useState<Record<string, string[]>>({})
+  const [showProviders, setShowProviders] = useState(false)
+
+  useEffect(() => { loadModelRoles(); loadPresets(); loadProviderEndpoints() }, [loadModelRoles, loadPresets, loadProviderEndpoints])
+
+  const fetchModels = async (provider: string, roleKey: string) => {
+    await listModels(provider)
+    const m = useAiStore.getState().models
+    setRoleModels(prev => ({ ...prev, [roleKey]: m }))
+  }
+
+  const updateRole = (roleKey: string, field: 'provider' | 'model', value: string) => {
+    if (!modelRoles) return
+    const updated = { ...modelRoles, [roleKey]: { ...modelRoles[roleKey as keyof typeof modelRoles], [field]: value } }
+    saveModelRoles(updated)
+  }
+
+  const currentRole = (roleKey: string) => {
+    if (!modelRoles) return { provider: 'ollama', model: '' }
+    return modelRoles[roleKey as keyof typeof modelRoles] || { provider: 'ollama', model: '' }
+  }
+
+  return (
+    <div className="flex flex-col h-full overflow-y-auto p-4 space-y-6">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-bold text-burp-text-bright flex items-center gap-2"><Settings2 size={14} className="text-burp-accent" /> Model Configuration</h2>
+        <div className="flex gap-2">
+          {presets.length > 0 && (
+            <select className="burp-input text-xs w-52" value="" onChange={e => { if (e.target.value) { applyPreset(e.target.value); toast('Preset applied', 'success') } }}>
+              <option value="">-- Apply Engagement Preset --</option>
+              {presets.map(p => <option key={p.id} value={p.id}>{p.name} — {p.description.slice(0, 50)}...</option>)}
+            </select>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {ROLE_META.map(({ key, label, desc }) => {
+          const role = currentRole(key)
+          const models = roleModels[key] || []
+          return (
+            <div key={key} className="border border-burp-border rounded bg-burp-panel p-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-burp-text-bright">{label}</h3>
+                <p className="text-[10px] text-burp-text-muted mt-0.5">{desc}</p>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-burp-text-muted w-16">Provider</span>
+                  <div className="flex-1">
+                    <ProviderDropdown value={role.provider} onChange={(v) => { updateRole(key, 'provider', v); fetchModels(v, key) }} config={config} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-burp-text-muted w-16">Model</span>
+                  <div className="flex-1 flex items-center gap-1">
+                    <ModelDropdown value={role.model} models={models} onChange={(v) => updateRole(key, 'model', v)} />
+                    <button onClick={() => fetchModels(role.provider, key)} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh models"><RefreshCw size={10} /></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="border border-burp-border rounded bg-burp-panel">
+        <button onClick={() => setShowProviders(!showProviders)} className="flex items-center justify-between w-full px-4 py-3 text-xs font-bold text-burp-text-bright">
+          <span className="flex items-center gap-2"><Globe size={12} /> Provider Endpoints</span>
+          <ChevronDown size={14} className={clsx('transition-transform', showProviders && 'rotate-180')} />
+        </button>
+        {showProviders && providerEndpoints && (
+          <div className="px-4 pb-4 space-y-3 border-t border-burp-border pt-3">
+            {Object.entries(providerEndpoints.endpoints).map(([name, ep]) => (
+              <div key={name} className="flex items-center gap-3 bg-burp-bg rounded p-3 border border-burp-border">
+                <span className="text-xs font-bold text-burp-text-bright w-20">{name}</span>
+                <input value={ep.base_url} onChange={e => {
+                  const updated = { ...providerEndpoints, endpoints: { ...providerEndpoints.endpoints, [name]: { ...ep, base_url: e.target.value } } }
+                  saveProviderEndpoints(updated)
+                }} className="burp-input text-[10px] flex-1 font-mono" placeholder="http://127.0.0.1:11434" />
+                <input type="number" value={ep.timeout} onChange={e => {
+                  const updated = { ...providerEndpoints, endpoints: { ...providerEndpoints.endpoints, [name]: { ...ep, timeout: Number(e.target.value) } } }
+                  saveProviderEndpoints(updated)
+                }} className="burp-input text-[10px] w-16" title="Timeout (seconds)" />
+                <label className="flex items-center gap-1 text-[10px] text-burp-text cursor-pointer">
+                  <input type="checkbox" checked={ep.enabled} onChange={e => {
+                    const updated = { ...providerEndpoints, endpoints: { ...providerEndpoints.endpoints, [name]: { ...ep, enabled: e.target.checked } } }
+                    saveProviderEndpoints(updated)
+                  }} className="accent-burp-accent" />
+                  On
+                </label>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════
 // HUNT PANEL — Target selector + config + real-time streaming
 // ═══════════════════════════════════════════════════════════════════════
 
 function HuntPanel() {
   const { 
     targets, huntRunning, huntSteps, huntSummary, startHunt, stopHunt, clearHunt, exportFindings,
-    huntConfig, updateHuntConfig
+    huntConfig, updateHuntConfig, presets, loadPresets, applyPreset
   } = useBountyStore()
   const {
     config, models, selectedProvider, selectedModel,
@@ -684,6 +802,8 @@ function HuntPanel() {
   useEffect(() => {
     if (targets.length > 0 && !selectedTargetId) setSelectedTargetId(targets[0].id)
   }, [targets, selectedTargetId])
+
+  useEffect(() => { loadPresets() }, [loadPresets])
 
   // Fetch models for providers
   useEffect(() => {
@@ -738,6 +858,15 @@ function HuntPanel() {
           <option value="quick">Quick</option><option value="normal">Normal</option>
           <option value="deep">Deep</option><option value="api">API</option>
         </select>
+
+        {presets.length > 0 && (
+          <div className="flex items-center gap-1">
+            <select className="burp-input text-xs w-44" value="" onChange={e => { if (e.target.value) { applyPreset(e.target.value); toast('Preset applied', 'success') } }} disabled={huntRunning}>
+              <option value="">-- Apply Preset --</option>
+              {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+        )}
 
         <div className="flex items-center gap-1 border border-burp-border rounded bg-burp-bg p-0.5">
           <span className="text-[9px] text-burp-text-muted px-1 uppercase font-bold">Orch</span>

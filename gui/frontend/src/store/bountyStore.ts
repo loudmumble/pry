@@ -79,6 +79,12 @@ interface BountyGoApp {
   SetBountyHuntConfig?: (cfg: BountyHuntConfig) => Promise<void>
   SavePlatformAPIKey?: (platform: string, apiKey: string, username: string) => Promise<void>
   SetDefaultPlatform?: (platform: string) => Promise<void>
+  GetBountyModelRoles?: () => Promise<BountyModelRoles>
+  SaveBountyModelRoles?: (roles: BountyModelRoles) => Promise<void>
+  SetBountyModelRole?: (role: string, provider: string, model: string) => Promise<void>
+  GetBountyProviderEndpoints?: () => Promise<BountyProviderEndpointsConfig>
+  SaveBountyProviderEndpoints?: (cfg: BountyProviderEndpointsConfig) => Promise<void>
+  GetBountyPresets?: () => Promise<BountyEngagementPreset[]>
 }
 
 export interface BountyHuntConfig {
@@ -98,6 +104,48 @@ export interface BountyHuntConfig {
 	provider_timeout: number
 }
 
+export interface BountyRoleConfig {
+	provider: string
+	model: string
+	base_url?: string
+}
+
+export interface BountyModelRoles {
+	orchestrator: BountyRoleConfig
+	coder: BountyRoleConfig
+	oracle: BountyRoleConfig
+	security: BountyRoleConfig
+	critique: BountyRoleConfig
+}
+
+export interface BountyProviderEndpoint {
+	type: string
+	base_url: string
+	api_token?: string
+	timeout: number
+	max_tokens?: number
+	enabled: boolean
+}
+
+export interface BountyProviderEndpointsConfig {
+	endpoints: Record<string, BountyProviderEndpoint>
+	tier: {
+		orchestrator: number
+		coder: number
+		oracle: number
+		security: number
+		critique: number
+	}
+}
+
+export interface BountyEngagementPreset {
+	id: string
+	name: string
+	description: string
+	scan_profile: string
+	roles: BountyModelRoles
+}
+
 function getApp(): BountyGoApp {
   if (!isWailsReady()) return {}
   const w = window as unknown as { go: { main: { App: unknown } } }
@@ -114,7 +162,7 @@ function getRuntime(): WailsRuntime | null {
 
 // ─── Store ───────────────────────────────────────────────────────────
 
-export type BountyTab = 'targets' | 'hunt' | 'validation' | 'platforms'
+export type BountyTab = 'targets' | 'hunt' | 'validation' | 'platforms' | 'models'
 
 interface BountyStore {
   activeTab: BountyTab
@@ -152,6 +200,22 @@ interface BountyStore {
   huntConfig: BountyHuntConfig
   loadHuntConfig: () => Promise<void>
   updateHuntConfig: (updates: Partial<BountyHuntConfig>) => Promise<void>
+
+  // Model roles
+  modelRoles: BountyModelRoles | null
+  loadModelRoles: () => Promise<void>
+  saveModelRoles: (roles: BountyModelRoles) => Promise<void>
+  setModelRole: (role: string, provider: string, model: string) => Promise<void>
+
+  // Provider endpoints
+  providerEndpoints: BountyProviderEndpointsConfig | null
+  loadProviderEndpoints: () => Promise<void>
+  saveProviderEndpoints: (cfg: BountyProviderEndpointsConfig) => Promise<void>
+
+  // Engagement presets
+  presets: BountyEngagementPreset[]
+  loadPresets: () => Promise<void>
+  applyPreset: (presetId: string) => Promise<void>
 
   // Event subscription
   subscribe: () => () => void
@@ -316,5 +380,86 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
         await app.SetBountyHuntConfig(newCfg)
       } catch { /* ignore */ }
     }
+  },
+
+  modelRoles: null,
+
+  loadModelRoles: async () => {
+    const app = getApp()
+    if (!app.GetBountyModelRoles) return
+    try {
+      const roles = await app.GetBountyModelRoles()
+      if (roles) set({ modelRoles: roles })
+    } catch { /* ignore */ }
+  },
+
+  saveModelRoles: async (roles) => {
+    set({ modelRoles: roles })
+    const app = getApp()
+    if (app.SaveBountyModelRoles) {
+      try { await app.SaveBountyModelRoles(roles) } catch { /* ignore */ }
+    }
+  },
+
+  setModelRole: async (role, provider, model) => {
+    const app = getApp()
+    if (app.SetBountyModelRole) {
+      try {
+        await app.SetBountyModelRole(role, provider, model)
+        await get().loadModelRoles()
+      } catch { /* ignore */ }
+    }
+  },
+
+  providerEndpoints: null,
+
+  loadProviderEndpoints: async () => {
+    const app = getApp()
+    if (!app.GetBountyProviderEndpoints) return
+    try {
+      const ep = await app.GetBountyProviderEndpoints()
+      if (ep) set({ providerEndpoints: ep })
+    } catch { /* ignore */ }
+  },
+
+  saveProviderEndpoints: async (cfg) => {
+    set({ providerEndpoints: cfg })
+    const app = getApp()
+    if (app.SaveBountyProviderEndpoints) {
+      try { await app.SaveBountyProviderEndpoints(cfg) } catch { /* ignore */ }
+    }
+  },
+
+  presets: [],
+
+  loadPresets: async () => {
+    const app = getApp()
+    if (!app.GetBountyPresets) return
+    try {
+      const p = await app.GetBountyPresets()
+      if (p) set({ presets: p })
+    } catch { /* ignore */ }
+  },
+
+  applyPreset: async (presetId) => {
+    const { presets } = get()
+    const preset = presets.find((p) => p.id === presetId)
+    if (!preset) return
+    const roles: BountyModelRoles = {
+      orchestrator: { ...preset.roles.orchestrator },
+      coder: { ...preset.roles.coder },
+      oracle: { ...preset.roles.oracle },
+      security: { ...preset.roles.security },
+      critique: { ...preset.roles.critique },
+    }
+    await get().saveModelRoles(roles)
+    const updates: Partial<BountyHuntConfig> = {
+      profile: preset.scan_profile,
+      orch_provider: preset.roles.orchestrator.provider,
+      orch_model: preset.roles.orchestrator.model,
+      crit_provider: preset.roles.critique.provider,
+      crit_model: preset.roles.critique.model,
+    }
+    await get().updateHuntConfig(updates)
   },
 }))

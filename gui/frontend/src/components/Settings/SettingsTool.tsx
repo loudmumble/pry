@@ -1663,6 +1663,7 @@ function AISettings() {
                     <option value="ollama">Ollama</option>
                     <option value="openai">OpenAI / Compatible</option>
                     <option value="anthropic">Anthropic</option>
+                    <option value="google">Google Gemini</option>
                     <option value="llama.cpp">Llama.cpp</option>
                   </select>
                 </SettingRow>

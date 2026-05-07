@@ -132,7 +132,7 @@ export function AppShell() {
       case 'dom': component = <DomEditorTool />; break
       case 'extensions': component = <ExtensionsTool />; break
       case 'logger': component = <LoggerTool />; break
-      case 'project': component = <Dashboard onNavigate={(t: string) => handleSetActiveTool(t as ToolId)} />; break
+      case 'project': component = <ProjectTool />; break
       case 'report': component = <ReportTool />; break
       case 'ai': component = <AiTool />; break
       case 'bounty': component = <BountyTool />; break
