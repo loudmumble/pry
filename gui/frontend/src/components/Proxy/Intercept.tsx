@@ -488,7 +488,7 @@ export function Intercept() {
                     </button>
                   </div>
                 </div>
-                <div className="h-full relative flex-1">
+                <div className="flex-1 min-h-0 relative">
                   {(() => {
                     const raw = editedRequest || (currentItem ? getRawRequest(currentItem) : '')
                     if (reqViewStyle === 'raw') return <MonacoEditor value={reqShowNonprint ? showNonPrintable(raw) : raw} onChange={setEditedRequest} language="http" height="100%" />
@@ -634,7 +634,7 @@ export function Intercept() {
                     </button>
                   </div>
                 </div>
-                <div className="h-full relative flex-1 flex">
+                <div className="flex-1 min-h-0 relative flex">
                   {(() => {
                     const rawValue = editedResponse || (currentResponseItem ? getRawResponse(currentResponseItem) : '')
                     const entry = currentResponseItem?.entry

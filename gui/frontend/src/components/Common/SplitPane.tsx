@@ -19,19 +19,19 @@ export function SplitPane({ children, vertical = false, direction, minSize = 100
   }
 
   return (
-    <div className="h-full w-full overflow-hidden flex">
+    <div className="h-full w-full overflow-hidden" style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <Allotment 
         key={isVertical ? 'v' : 'h'} 
         vertical={isVertical} 
         defaultSizes={defaultSizes}
       >
         <Allotment.Pane minSize={minSize}>
-          <div className="h-full w-full overflow-hidden">
+          <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column' }}>
             {validChildren[0]}
           </div>
         </Allotment.Pane>
         <Allotment.Pane minSize={minSize}>
-          <div className="h-full w-full overflow-hidden">
+          <div style={{ height: '100%', width: '100%', display: 'flex', flexDirection: 'column' }}>
             {validChildren[1]}
           </div>
         </Allotment.Pane>

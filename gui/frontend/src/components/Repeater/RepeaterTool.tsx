@@ -500,7 +500,7 @@ export function RepeaterTool() {
               /* Single request mode */
               <SplitPane defaultSizes={[50, 50]}>
                 {/* Request */}
-                <div className="h-full flex flex-col" onContextMenu={(e) => handleEditorContextMenu(e, 'request')}>
+                <div className="flex-1 flex flex-col min-h-0" onContextMenu={(e) => handleEditorContextMenu(e, 'request')}>
                   <div className="flex items-center section-header gap-2 overflow-x-auto">
                     {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                       <button
@@ -519,7 +519,7 @@ export function RepeaterTool() {
                     <div className="flex-1" />
                     <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Request</span>
                   </div>
-                  <div className="h-full relative">
+                  <div className="flex-1 min-h-0 relative">
                     {activeTab.activeReqTab === 'raw' && (
                       <MonacoEditor
                         value={showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest}
@@ -563,7 +563,7 @@ export function RepeaterTool() {
                   </div>
                 </div>
 
-                <div className="h-full flex flex-col" onContextMenu={(e) => handleEditorContextMenu(e, 'response')}>
+                <div className="flex-1 flex flex-col min-h-0" onContextMenu={(e) => handleEditorContextMenu(e, 'response')}>
                   <div className="flex items-center section-header gap-2 overflow-x-auto">
                     {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                       <button
@@ -589,7 +589,7 @@ export function RepeaterTool() {
                     </button>
                     <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Response</span>
                   </div>
-                  <div className="h-full relative">
+                  <div className="flex-1 min-h-0 relative">
                     {activeTab.loading ? (
                       <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
                         <div className="flex flex-col items-center gap-2">

@@ -655,7 +655,7 @@ export function HttpHistory() {
                         <div className="flex-1" />
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
                       </div>
-                      <div className="h-full relative">
+                      <div className="flex-1 min-h-0 relative">
                         {activeReqTab === 'raw' && (
                           <MonacoEditor
                             value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)}
@@ -716,7 +716,7 @@ export function HttpHistory() {
                         <div className="flex-1" />
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
                       </div>
-                      <div className="h-full relative">
+                      <div className="flex-1 min-h-0 relative">
                         {activeRespTab === 'raw' && (
                           <MonacoEditor
                             value={respShowNonprint ? showNonPrintable(getEntryRawResponse(selectedEntry)) : getEntryRawResponse(selectedEntry)}
