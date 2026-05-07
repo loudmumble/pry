@@ -71,6 +71,8 @@ interface RepeaterStore {
   removeSequenceStep: (tabId: string, stepId: string) => void
   updateSequenceStep: (tabId: string, stepId: string, updates: Partial<SequenceStep>) => void
   runSequence: (tabId: string) => Promise<void>
+  saveToProject: () => Promise<void>
+  loadFromProject: () => Promise<void>
 }
 
 let tabCounter = 0
@@ -204,6 +206,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       tabs: [...state.tabs, tab],
       activeTabId: tab.id,
     }))
+    get().saveToProject()
     return tab.id
   },
 
@@ -216,6 +219,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
           : state.activeTabId
       return { tabs: filtered, activeTabId: newActive }
     })
+    get().saveToProject()
   },
 
   setActiveTab: (id) => set({ activeTabId: id }),
@@ -224,12 +228,14 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, ...updates } : t)),
     }))
+    get().saveToProject()
   },
 
   renameTab: (tabId, name) => {
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, name } : t)),
     }))
+    get().saveToProject()
   },
 
   setTabFollowRedirects: (tabId, mode) => {
@@ -333,6 +339,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
           history: [...tab.history, historyEntry],
           historyIndex: tab.history.length,
         })
+        get().saveToProject()
       }
       // If string (opID), the repeater:complete event handler will update the tab
     } catch (e) {
@@ -390,5 +397,64 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     }
 
     updateTab(tabId, { sequenceRunning: false })
+  },
+
+  saveToProject: async () => {
+    if (!isWailsReady()) return
+    const app = (window as any).go.main.App
+    if (!app.SaveRepeaterTabs) return
+
+    const { tabs } = get()
+    const data = tabs.map(t => ({
+      id: t.id,
+      name: t.name,
+      request_raw: t.rawRequest,
+      response_raw: t.response ? `${t.response.status}\n${JSON.stringify(t.response.headers)}\n\n${t.response.body}` : '', // Simplified for now
+      url: t.url,
+      method: t.method,
+    }))
+
+    try {
+      await app.SaveRepeaterTabs(data)
+    } catch (e) {
+      console.error('[repeater] SaveRepeaterTabs failed:', e)
+    }
+  },
+
+  loadFromProject: async () => {
+    if (!isWailsReady()) return
+    const app = (window as any).go.main.App
+    if (!app.LoadRepeaterTabs) return
+
+    try {
+      const results = await app.LoadRepeaterTabs()
+      if (results && results.length > 0) {
+        const loadedTabs = results.map((r: any) => {
+          // Parse response if present (hacky for now)
+          let response: RepeatResponse | null = null
+          if (r.response_raw) {
+             try {
+               const lines = r.response_raw.split('\n')
+               const status = parseInt(lines[0])
+               const headers = JSON.parse(lines[1])
+               const body = lines.slice(3).join('\n')
+               response = { status, headers, body, duration_ms: 0, size: body.length }
+             } catch { /* ignore parse errors */ }
+          }
+
+          return createTab({
+            id: r.id,
+            name: r.name,
+            rawRequest: r.request_raw,
+            url: r.url,
+            method: r.method,
+            response,
+          })
+        })
+        set({ tabs: loadedTabs, activeTabId: loadedTabs[0].id })
+      }
+    } catch (e) {
+      console.error('[repeater] LoadRepeaterTabs failed:', e)
+    }
   },
 }))

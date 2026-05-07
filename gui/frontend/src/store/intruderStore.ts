@@ -181,6 +181,8 @@ interface IntruderStore {
   loadAttack: (name: string) => void
   listSavedAttacks: () => Promise<string[]>
   deleteSavedAttack: (name: string) => void
+  loadAttacksFromProject: () => Promise<void>
+  loadResultsFromProject: (attackId: string) => Promise<void>
 }
 
 const defaultPayloadSet = (): PayloadSet => ({
@@ -957,5 +959,45 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     const saved = JSON.parse(localStorage.getItem('pry-saved-attacks') || '{}') as Record<string, unknown>
     delete saved[name]
     localStorage.setItem('pry-saved-attacks', JSON.stringify(saved))
+  },
+
+  loadAttacksFromProject: async () => {
+    if (!isWailsReady()) return
+    const app = (window as any).go.main.App
+    if (!app.LoadIntruderAttacks) return
+
+    try {
+      const attacks = await app.LoadIntruderAttacks()
+      // For now, if there's any attack, we just pick the latest one to show
+      const ids = Object.keys(attacks)
+      if (ids.length > 0) {
+        const latestId = ids[ids.length - 1]
+        const cfg = attacks[latestId]
+        // Map backend config back to store state (this is a bit manual)
+        set({
+          attackId: latestId,
+          template: cfg.template,
+          attackType: cfg.attack_type,
+          isRunning: false, // Assume not running unless we had a way to track
+        })
+        // Also load results for this attack
+        await get().loadResultsFromProject(latestId)
+      }
+    } catch (e) {
+      console.error('[intruder] LoadIntruderAttacks failed:', e)
+    }
+  },
+
+  loadResultsFromProject: async (attackId: string) => {
+    if (!isWailsReady()) return
+    const app = (window as any).go.main.App
+    if (!app.LoadIntruderResults) return
+
+    try {
+      const results = await app.LoadIntruderResults(attackId)
+      set({ results: results || [], progress: results?.length || 0 })
+    } catch (e) {
+      console.error('[intruder] LoadIntruderResults failed:', e)
+    }
   },
 }))

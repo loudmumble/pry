@@ -119,6 +119,29 @@ CREATE TABLE IF NOT EXISTS macros (
 	description TEXT DEFAULT '',
 	data_json   TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS intruder_attacks (
+	id          TEXT PRIMARY KEY,
+	config_json TEXT NOT NULL,
+	created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS intruder_results (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	attack_id   TEXT NOT NULL,
+	result_json TEXT NOT NULL,
+	FOREIGN KEY(attack_id) REFERENCES intruder_attacks(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS repeater_tabs (
+	id           TEXT PRIMARY KEY,
+	name         TEXT NOT NULL,
+	request_raw  TEXT NOT NULL,
+	response_raw TEXT DEFAULT '',
+	url          TEXT NOT NULL,
+	method       TEXT NOT NULL,
+	order_idx    INTEGER DEFAULT 0
+);
 `
 
 // ProjectFile represents an open .pry project backed by SQLite.
@@ -1139,4 +1162,164 @@ func Merge(dst, src string) error {
 	}
 
 	return nil
+}
+
+// SaveIntruderAttack persists an intruder attack configuration.
+func (pf *ProjectFile) SaveIntruderAttack(id string, cfg any) error {
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("marshal intruder config: %w", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = pf.db.Exec(`
+		INSERT OR REPLACE INTO intruder_attacks (id, config_json, created_at)
+		VALUES (?, ?, ?)`, id, string(data), now)
+	if err != nil {
+		return fmt.Errorf("insert intruder attack: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadIntruderAttacks returns all persisted intruder attacks.
+func (pf *ProjectFile) LoadIntruderAttacks() (map[string]any, error) {
+	rows, err := pf.db.Query(`SELECT id, config_json FROM intruder_attacks ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query intruder attacks: %w", err)
+	}
+	defer rows.Close()
+
+	results := make(map[string]any)
+	for rows.Next() {
+		var id, dataJSON string
+		if err := rows.Scan(&id, &dataJSON); err != nil {
+			return nil, fmt.Errorf("scan intruder attack: %w", err)
+		}
+		var cfg any
+		if err := json.Unmarshal([]byte(dataJSON), &cfg); err != nil {
+			continue
+		}
+		results[id] = cfg
+	}
+	return results, rows.Err()
+}
+
+// SaveIntruderResult persists a single result for an intruder attack.
+func (pf *ProjectFile) SaveIntruderResult(attackID string, result any) error {
+	data, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("marshal intruder result: %w", err)
+	}
+	_, err = pf.db.Exec(`
+		INSERT INTO intruder_results (attack_id, result_json)
+		VALUES (?, ?)`, attackID, string(data))
+	if err != nil {
+		return fmt.Errorf("insert intruder result: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadIntruderResults returns all results for a specific intruder attack.
+func (pf *ProjectFile) LoadIntruderResults(attackID string) ([]any, error) {
+	rows, err := pf.db.Query(`SELECT result_json FROM intruder_results WHERE attack_id = ? ORDER BY id ASC`, attackID)
+	if err != nil {
+		return nil, fmt.Errorf("query intruder results: %w", err)
+	}
+	defer rows.Close()
+
+	var results []any
+	for rows.Next() {
+		var dataJSON string
+		if err := rows.Scan(&dataJSON); err != nil {
+			return nil, fmt.Errorf("scan intruder result: %w", err)
+		}
+		var res any
+		if err := json.Unmarshal([]byte(dataJSON), &res); err != nil {
+			continue
+		}
+		results = append(results, res)
+	}
+	return results, rows.Err()
+}
+
+// SaveRepeaterTabs replaces all persisted repeater tabs with the given set.
+func (pf *ProjectFile) SaveRepeaterTabs(tabs []any) error {
+	tx, err := pf.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec("DELETE FROM repeater_tabs"); err != nil {
+		return fmt.Errorf("clear repeater tabs: %w", err)
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO repeater_tabs (id, name, request_raw, response_raw, url, method, order_idx)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for i, t := range tabs {
+		m, ok := t.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := m["id"].(string)
+		name, _ := m["name"].(string)
+		req, _ := m["request_raw"].(string)
+		resp, _ := m["response_raw"].(string)
+		url, _ := m["url"].(string)
+		method, _ := m["method"].(string)
+
+		if id == "" {
+			continue
+		}
+		if _, err := stmt.Exec(id, name, req, resp, url, method, i); err != nil {
+			return fmt.Errorf("insert repeater tab %s: %w", id, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	pf.touch()
+	return nil
+}
+
+// LoadRepeaterTabs returns all persisted repeater tabs.
+func (pf *ProjectFile) LoadRepeaterTabs() ([]any, error) {
+	rows, err := pf.db.Query(`
+		SELECT id, name, request_raw, response_raw, url, method
+		FROM repeater_tabs
+		ORDER BY order_idx ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("query repeater tabs: %w", err)
+	}
+	defer rows.Close()
+
+	var results []any
+	for rows.Next() {
+		var id, name, req, resp, url, method string
+		if err := rows.Scan(&id, &name, &req, &resp, &url, &method); err != nil {
+			return nil, fmt.Errorf("scan repeater tab: %w", err)
+		}
+		results = append(results, map[string]any{
+			"id":           id,
+			"name":         name,
+			"request_raw":  req,
+			"response_raw": resp,
+			"url":          url,
+			"method":       method,
+		})
+	}
+	return results, rows.Err()
+}
+
+// touch updates the modified timestamp of the project.
+func (pf *ProjectFile) touch() {
+	pf.Modified = time.Now().UTC()
 }

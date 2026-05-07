@@ -1549,6 +1549,13 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 			a.attacksMu.Unlock()
 		}()
 
+		// Save attack config to project if open
+		a.projectMu.Lock()
+		if a.projectFile != nil {
+			a.projectFile.SaveIntruderAttack(attackID, cfg)
+		}
+		a.projectMu.Unlock()
+
 		go proxy.RunIntruder(ctx, cfg, resultCh)
 
 		for {
@@ -1563,6 +1570,14 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 					return
 				}
 				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, result)
+
+				// Save result to project if open
+				a.projectMu.Lock()
+				if a.projectFile != nil {
+					a.projectFile.SaveIntruderResult(attackID, result)
+				}
+				a.projectMu.Unlock()
+
 				a.logger.Log(logger.LogEntry{
 					Tool:     "intruder",
 					Status:   result.Status,
@@ -1878,6 +1893,13 @@ func (a *App) persistFinding(f scanner.Finding, source string) {
 		source,
 	); err != nil {
 		runtime.LogErrorf(a.ctx, "persist finding: %v", err)
+	}
+
+	// Save to project if open
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+	if a.projectFile != nil {
+		a.projectFile.SaveFindings([]scanner.Finding{f})
 	}
 }
 
@@ -3224,6 +3246,56 @@ func (a *App) ProjectGetInfo() (*project.ProjectInfo, error) {
 	}
 	info := a.projectFile.GetInfo()
 	return &info, nil
+}
+
+// SaveRepeaterTabs persists the state of all repeater tabs.
+func (a *App) SaveRepeaterTabs(tabs []any) error {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+	if a.projectFile == nil {
+		return nil // No project open, just don't save
+	}
+	return a.projectFile.SaveRepeaterTabs(tabs)
+}
+
+// LoadRepeaterTabs restores repeater tabs from the project.
+func (a *App) LoadRepeaterTabs() ([]any, error) {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+	if a.projectFile == nil {
+		return []any{}, nil
+	}
+	return a.projectFile.LoadRepeaterTabs()
+}
+
+// LoadIntruderAttacks returns all persisted intruder attacks.
+func (a *App) LoadIntruderAttacks() (map[string]any, error) {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+	if a.projectFile == nil {
+		return map[string]any{}, nil
+	}
+	return a.projectFile.LoadIntruderAttacks()
+}
+
+// LoadIntruderResults returns all results for a specific intruder attack.
+func (a *App) LoadIntruderResults(attackID string) ([]any, error) {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+	if a.projectFile == nil {
+		return []any{}, nil
+	}
+	return a.projectFile.LoadIntruderResults(attackID)
+}
+
+// LoadProjectFindings returns scanner findings from the project.
+func (a *App) LoadProjectFindings() ([]scanner.Finding, error) {
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+	if a.projectFile == nil {
+		return []scanner.Finding{}, nil
+	}
+	return a.projectFile.LoadFindings()
 }
 
 // ProjectSaveHistory saves proxy history entries to the project.

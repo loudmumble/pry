@@ -16,6 +16,9 @@ interface ProjectGoApp {
   ProjectGetInfo?: () => Promise<ProjectInfo>
   ProjectSaveHistory?: () => Promise<void>
   ProjectLoadHistory?: (limit: number, offset: number) => Promise<proxy.RequestEntry[]>
+  LoadRepeaterTabs?: () => Promise<any[]>
+  LoadIntruderAttacks?: () => Promise<Record<string, any>>
+  LoadProjectFindings?: () => Promise<any[]>
 }
 
 function getGoApp(): ProjectGoApp {
@@ -43,7 +46,7 @@ interface ProjectStore {
   loadHistory: (limit?: number, offset?: number) => Promise<void>
 }
 
-export const useProjectStore = create<ProjectStore>((set) => ({
+export const useProjectStore = create<ProjectStore>((set, get) => ({
   projectInfo: null,
   isOpen: false,
   loading: false,
@@ -65,6 +68,15 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       }
       const info = await app.ProjectCreate(path, name)
       set({ projectInfo: info, isOpen: true, loading: false })
+      
+      // Load tool data
+      const { loadHistory } = get()
+      await loadHistory()
+      
+      // We'll call other store loads here or via subscribers
+      // For now, let's just trigger them if the stores are available
+      const { fetchFindings } = (await import('./scannerStore')).useScannerStore.getState()
+      await fetchFindings()
     } catch (e) {
       set({ error: String(e), loading: false })
     }
@@ -81,6 +93,24 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       }
       const info = await app.ProjectOpen(path)
       set({ projectInfo: info, isOpen: true, loading: false })
+      
+      // Load tool data
+      const { loadHistory } = get()
+      await loadHistory()
+
+      // Trigger loads for other stores
+      const scannerStore = (await import('./scannerStore')).useScannerStore.getState()
+      await scannerStore.fetchFindings()
+      
+      const repeaterStore = (await import('./repeaterStore')).useRepeaterStore.getState()
+      if ((repeaterStore as any).loadFromProject) {
+        await (repeaterStore as any).loadFromProject()
+      }
+
+      const intruderStore = (await import('./intruderStore')).useIntruderStore.getState()
+      if (intruderStore.loadAttacksFromProject) {
+        await intruderStore.loadAttacksFromProject()
+      }
     } catch (e) {
       set({ error: String(e), loading: false })
     }
