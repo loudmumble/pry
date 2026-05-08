@@ -11,6 +11,7 @@ import type { ScanTask } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
+import { useTrackerStore } from '../../store/trackerStore'
 import { useAiStore } from '../../store/aiStore'
 import { useInvestigationStore } from '../../store/investigationStore'
 import { useNavigationStore } from '../../store/navigationStore'
@@ -791,9 +792,19 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
     toast('AI Investigation started', 'success')
   }
 
-  const handleAddToTracker = () => {
-    highlight('tracker')
-    toast(`Added ${finding.check_name} to issue tracker`, 'success')
+  const handleAddToTracker = async () => {
+    const trackerStore = useTrackerStore.getState()
+    if (!trackerStore.dbOpen) {
+      toast('Open a tracker database first in the Issue Tracker tab', 'warn')
+      return
+    }
+    try {
+      await trackerStore.addIssue(finding)
+      highlight('tracker')
+      toast(`Added ${finding.check_name} to issue tracker`, 'success')
+    } catch (e) {
+      toast(`Failed to add to tracker: ${e}`, 'error')
+    }
   }
 
   const handleCopyAsCurl = () => {

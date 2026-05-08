@@ -3749,6 +3749,25 @@ func (a *App) TrackerClear() error {
 	return a.tracker.Clear()
 }
 
+func (a *App) TrackerAddIssue(finding scanner.Finding) error {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return fmt.Errorf("no tracker open — open a tracker database first in the Tracker tab")
+	}
+	return t.CreateIssue(tracker.Issue{
+		CheckName:   finding.CheckName,
+		Severity:    string(finding.Severity),
+		Confidence:  "certain",
+		URL:         finding.URL,
+		Parameter:   finding.Parameter,
+		Payload:     finding.Payload,
+		Evidence:    finding.Evidence,
+		Description: finding.Description,
+	})
+}
+
 // ========== NOTEBOOK ==========
 
 func (a *App) NotebookOpen(dbPath string) error {

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { isWailsReady } from './wailsEnv'
+import { scanner } from '../../wailsjs/go/models'
 
 export type IssueStatus =
   | 'new'
@@ -45,6 +46,7 @@ interface TrackerGoApp {
   TrackerCountBySeverity?: () => Promise<Record<string, number>>
   TrackerSearch?: (query: string) => Promise<Issue[]>
   TrackerClear?: () => Promise<void>
+  TrackerAddIssue?: (finding: scanner.Finding) => Promise<void>
 }
 
 function getGoApp(): TrackerGoApp {
@@ -77,6 +79,7 @@ interface TrackerStore {
   closeDB: () => Promise<void>
   listIssues: () => Promise<void>
   loadMore: () => Promise<void>
+  addIssue: (finding: scanner.Finding) => Promise<void>
   updateStatus: (id: string, status: IssueStatus, notes: string) => Promise<void>
   markFP: (id: string, reason: string) => Promise<void>
   search: (query: string) => Promise<void>
@@ -184,6 +187,23 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
       })
     } catch (e) {
       set({ error: String(e), loading: false })
+    }
+  },
+
+  addIssue: async (finding) => {
+    if (!isWailsReady()) return
+    try {
+      set({ error: null })
+      const app = getGoApp()
+      if (!app.TrackerAddIssue) {
+        set({ error: 'TrackerAddIssue not available' })
+        return
+      }
+      await app.TrackerAddIssue(finding)
+      await get().listIssues()
+      await get().refreshCounts()
+    } catch (e) {
+      set({ error: String(e) })
     }
   },
 
