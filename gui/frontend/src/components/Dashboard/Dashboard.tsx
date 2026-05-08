@@ -198,12 +198,12 @@ export function Dashboard({ onNavigate }: { onNavigate?: (tool: string) => void 
             </div>
             <div>
               <span className="text-burp-text-muted">Entries</span>
-              <div className="font-mono text-burp-text-bright">{currentProject.entry_count.toLocaleString()}</div>
+              <div className="font-mono text-burp-text-bright">{currentProject.history_count.toLocaleString()}</div>
             </div>
             <div>
               <span className="text-burp-text-muted">Created</span>
               <div className="font-mono text-burp-text-bright">
-                {currentProject.created_at ? (() => { try { return new Date(currentProject.created_at).toLocaleDateString() } catch { return '—' } })() : '—'}
+                {currentProject.created ? (() => { try { return new Date(currentProject.created).toLocaleDateString() } catch { return '—' } })() : '—'}
               </div>
             </div>
           </div>

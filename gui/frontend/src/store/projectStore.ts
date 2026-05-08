@@ -5,8 +5,11 @@ import { proxy } from '../../wailsjs/go/models'
 export interface ProjectInfo {
   name: string
   path: string
-  created_at: string
-  entry_count: number
+  created: string
+  history_count: number
+  finding_count: number
+  scope_count: number
+  rule_count: number
 }
 
 interface ProjectGoApp {

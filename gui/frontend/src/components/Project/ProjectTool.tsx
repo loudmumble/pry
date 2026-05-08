@@ -26,10 +26,10 @@ function ProjectInfoCard({ info }: { info: ProjectInfo }) {
           <div>
             <div className="text-[10px] text-burp-text-muted uppercase tracking-wider">Created</div>
             <div className="text-xs font-mono text-burp-text">
-              {info.created_at
+              {info.created
                 ? (() => {
-                    try { return new Date(info.created_at).toLocaleString() }
-                    catch { return info.created_at }
+                    try { return new Date(info.created).toLocaleString() }
+                    catch { return info.created }
                   })()
                 : '—'}
             </div>
@@ -40,7 +40,7 @@ function ProjectInfoCard({ info }: { info: ProjectInfo }) {
           <Database size={12} className="text-burp-text-muted mt-0.5 shrink-0" />
           <div>
             <div className="text-[10px] text-burp-text-muted uppercase tracking-wider">Entries</div>
-            <div className="text-xs font-mono text-burp-text">{info.entry_count.toLocaleString()}</div>
+            <div className="text-xs font-mono text-burp-text">{info.history_count.toLocaleString()}</div>
           </div>
         </div>
       </div>
@@ -207,7 +207,7 @@ export function ProjectTool() {
 
         {isOpen && projectInfo && (
           <span className="text-xs text-burp-text-muted ml-2">
-            {projectInfo.entry_count.toLocaleString()} entries
+            {projectInfo.history_count.toLocaleString()} entries
           </span>
         )}
 
