@@ -5288,7 +5288,7 @@ func (a *App) PushFindingToSysReptor(findingJSON string, aiAnalysis string) erro
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return fmt.Errorf("SysReptor API returned %d: %s", resp.StatusCode, string(respBody))
 	}
 

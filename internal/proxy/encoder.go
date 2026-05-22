@@ -18,6 +18,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/loudmumble/pry/internal/config"
 )
 
 // Encode encodes input with the specified encoding type.
@@ -182,7 +184,7 @@ func Decode(input, encoding string) (string, error) {
 			return "", err
 		}
 		defer r.Close()
-		b, err := io.ReadAll(r)
+		b, err := io.ReadAll(io.LimitReader(r, config.MaxBodyCaptureSize))
 		if err != nil {
 			return "", err
 		}
@@ -194,7 +196,7 @@ func Decode(input, encoding string) (string, error) {
 		}
 		r := flate.NewReader(bytes.NewReader(decoded))
 		defer r.Close()
-		b, err := io.ReadAll(r)
+		b, err := io.ReadAll(io.LimitReader(r, config.MaxBodyCaptureSize))
 		if err != nil {
 			return "", err
 		}

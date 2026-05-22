@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/loudmumble/pry/internal/config"
 )
 
 // RepeatRequest represents a request to be sent via the repeater.
@@ -117,7 +119,7 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}

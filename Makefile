@@ -1,130 +1,37 @@
-.PHONY: build build-local build-linux build-darwin build-gui build-gui-linux \
-        build-frontend install-gui-deps install-gui-deps-arch install-gui-deps-apt \
-        install install-gui upgrade test clean all
+.PHONY: build build-linux build-darwin build-win build-android build-all test clean
 
-BINARY_NAME  := pry
-GUI_NAME     := pry-gui
-BUILD_DIR    := build
-VERSION      := 0.1.0
-LDFLAGS      := -s -w -X github.com/loudmumble/pry/internal/config.Version=$(VERSION)
-GUI_LDFLAGS  := -s -w -X github.com/loudmumble/pry/internal/config.Version=$(VERSION)
-# Auto-detect webkit2gtk: prefer 4.0, fall back to 4.1 (Kali/Ubuntu 24+)
-HAS_WEBKIT40 := $(shell pkg-config --exists webkit2gtk-4.0 2>/dev/null && echo yes)
-GUI_TAGS_BASE := desktop,production
-ifdef HAS_WEBKIT40
-GUI_TAGS     := $(GUI_TAGS_BASE)
-else
-GUI_TAGS     := $(GUI_TAGS_BASE),webkit2_41
-endif
+BINARY_NAME := pry
+BUILD_DIR   := build
+GO          := $(shell which go)
+VERSION     := $(shell cat VERSION 2>/dev/null || echo "0.1.0")
+LDFLAGS     := -s -w -X main.version=$(VERSION)
 
-# ─────────────────────────────────────────────
-# CLI (CGO_ENABLED=0, fully static)
-# ─────────────────────────────────────────────
-
-build-local:
+build:
 	@mkdir -p $(BUILD_DIR)
-	CGO_ENABLED=0 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME) .
-	@echo "Built: $(BUILD_DIR)/$(BINARY_NAME)"
-
-build: build-local
+	CGO_ENABLED=0 $(GO) build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME) .
 
 build-linux:
 	@mkdir -p $(BUILD_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 .
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 .
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 .
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 .
 
 build-darwin:
 	@mkdir -p $(BUILD_DIR)
-	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-amd64 .
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-arm64 .
+	CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-amd64 .
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-arm64 .
 
-# ─────────────────────────────────────────────
-# GUI (Wails v2 desktop — requires GTK3+WebKit)
-# ─────────────────────────────────────────────
-# System deps (Debian/Ubuntu <24):
-#   sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev
-# System deps (Kali/Ubuntu 24+) — webkit2gtk-4.0 unavailable:
-#   sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev
-#   Build auto-detects and adds -tags webkit2_41
-# macOS: no extra deps needed (WebKit is built-in)
-
-build-frontend:
-	@echo "Building React frontend..."
-	cd gui/frontend && npm install --silent && npm run build
-	@echo "Frontend built: gui/frontend/dist/"
-
-build-gui: build-frontend
+build-win:
 	@mkdir -p $(BUILD_DIR)
-	@echo "Building GUI binary..."
-	cd gui && go build -tags $(GUI_TAGS) -ldflags="$(GUI_LDFLAGS)" -o ../$(BUILD_DIR)/$(GUI_NAME) .
-	@echo "Built: $(BUILD_DIR)/$(GUI_NAME)"
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-win-amd64.exe .
 
-build-gui-linux: build-frontend
+build-android:
 	@mkdir -p $(BUILD_DIR)
-	cd gui && GOOS=linux GOARCH=amd64 go build -tags $(GUI_TAGS) -ldflags="$(GUI_LDFLAGS)" \
-		-o ../$(BUILD_DIR)/$(GUI_NAME)-linux-amd64 .
-	@echo "Built: $(BUILD_DIR)/$(GUI_NAME)-linux-amd64"
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY_NAME)-android-arm64 .
 
-# Install wails CLI (alternative build method)
-install-wails:
-	go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
-	@echo "Run: cd gui && \$$(go env GOPATH)/bin/wails build"
-
-# Install Linux GTK/WebKit system dependencies (auto-detects distro + available webkit version)
-install-gui-deps:
-	@if command -v pacman >/dev/null 2>&1; then \
-		echo "Arch-family detected — running install-gui-deps-arch"; \
-		$(MAKE) install-gui-deps-arch; \
-	elif command -v apt-get >/dev/null 2>&1; then \
-		echo "Debian-family detected — running install-gui-deps-apt"; \
-		$(MAKE) install-gui-deps-apt; \
-	else \
-		echo "Error: unsupported package manager. Install libgtk-3-dev + webkit2gtk manually."; \
-		exit 1; \
-	fi
-
-# Arch/Manjaro/EndeavourOS system deps for GUI
-install-gui-deps-arch:
-	sudo pacman -S --needed webkit2gtk-4.1 gtk3 base-devel nss
-
-# Debian/Ubuntu/Kali system deps for GUI (auto-selects 4.0 vs 4.1)
-install-gui-deps-apt:
-	@if apt-cache show libwebkit2gtk-4.0-dev >/dev/null 2>&1; then \
-		echo "Installing webkit2gtk-4.0-dev..."; \
-		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev; \
-	else \
-		echo "webkit2gtk-4.0 not available — installing 4.1 (Kali/Ubuntu 24+)..."; \
-		sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev; \
-	fi
-
-# Install CLI binary to system PATH
-install: build-local
-	install -m 755 $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/$(BINARY_NAME)
-	@echo "Installed: /usr/local/bin/$(BINARY_NAME)"
-
-# Build GUI + CLI then install both to system with .desktop entry and icon
-# (install.sh handles the full build pipeline before installing)
-install-gui:
-	@bash install.sh --install
-
-# Build GUI (primary) then CLI (secondary)
-all: build-gui build-local
-
-# Upgrade: pull latest, rebuild, reinstall binaries (no dep reinstall)
-upgrade:
-	git pull
-	@$(MAKE) all
-	sudo install -m 755 $(BUILD_DIR)/$(BINARY_NAME) /usr/local/bin/$(BINARY_NAME)
-	sudo install -m 755 $(BUILD_DIR)/$(GUI_NAME) /usr/local/bin/$(GUI_NAME).bin
-	@echo "✓ Upgraded to latest — $(BINARY_NAME) + $(GUI_NAME) installed"
-
-# ─────────────────────────────────────────────
-# Test + clean
-# ─────────────────────────────────────────────
+build-all: build-linux build-darwin build-win build-android
 
 test:
-	go test ./cmd/... ./internal/... ./pkg/... -v -count=1
+	$(GO) test ./... -v -count=1
 
 clean:
 	rm -rf $(BUILD_DIR)
-	rm -rf gui/frontend/dist

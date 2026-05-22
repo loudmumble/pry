@@ -452,7 +452,7 @@ Always:
 
 ## License
 
-Proprietary. Internal use only.
+GNU Affero General Public License v3 (AGPL-3.0)
 
 ## Sprint History
 
