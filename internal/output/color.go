@@ -11,9 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
-	"unsafe"
 )
 
 // ANSI escape codes for terminal formatting.
@@ -111,27 +109,10 @@ func ProgressBar(current, total, width int) string {
 }
 
 // winsize is the struct returned by the TIOCGWINSZ ioctl.
-type winsize struct {
-	Row    uint16
-	Col    uint16
-	Xpixel uint16
-	Ypixel uint16
-}
-
 // TermWidth returns the actual terminal width via ioctl, falls back to
 // $COLUMNS, then defaults to 120.
 func TermWidth() int {
-	var ws winsize
-	_, _, errno := syscall.Syscall(
-		syscall.SYS_IOCTL,
-		uintptr(syscall.Stdout),
-		uintptr(syscall.TIOCGWINSZ),
-		uintptr(unsafe.Pointer(&ws)),
-	)
-	if errno == 0 && ws.Col > 0 {
-		return int(ws.Col)
-	}
-	if w := os.Getenv("COLUMNS"); w != "" {
+		if w := os.Getenv("COLUMNS"); w != "" {
 		if n, err := strconv.Atoi(w); err == nil && n > 0 {
 			return n
 		}

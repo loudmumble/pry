@@ -7,7 +7,7 @@
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "author": {
-    "name": "mumble",
-    "email": "mumble@loudmumble.com"
+    "name": "Loudmumble",
+    "email": "team@loudmumble.com"
   }
 }
