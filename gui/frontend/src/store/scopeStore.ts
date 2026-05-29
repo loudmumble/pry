@@ -72,11 +72,11 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
   },
 
   applyScope: async () => {
-    const { includeRules } = get()
+    const { includeRules, excludeRules } = get()
     try {
       await callBackend<void>('SetScopePatterns', includeRules.filter(Boolean))
+      await callBackend<void>('SetScopeExcludePatterns', excludeRules.filter(Boolean))
     } catch {
-      // silently fail if backend unavailable
     }
   },
 

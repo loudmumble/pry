@@ -23,6 +23,19 @@ type InterceptSubTab = 'request' | 'response'
 // decodeResponseBody is the same — kept for clarity at call sites.
 const decodeResponseBody = decodeBody
 
+function getStatusText(code: number): string {
+  const texts: Record<number, string> = {
+    100: 'Continue', 101: 'Switching Protocols',
+    200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 206: 'Partial Content',
+    301: 'Moved Permanently', 302: 'Found', 303: 'See Other', 304: 'Not Modified', 307: 'Temporary Redirect', 308: 'Permanent Redirect',
+    400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed',
+    408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 413: 'Payload Too Large', 414: 'URI Too Long',
+    415: 'Unsupported Media Type', 418: "I'm a teapot", 422: 'Unprocessable Entity', 429: 'Too Many Requests',
+    500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout',
+  }
+  return texts[code] || ''
+}
+
 interface InterceptContextState {
   x: number
   y: number
@@ -133,7 +146,8 @@ export function Intercept() {
     const proto = (entry.protocol || '').toLowerCase()
     const version = proto === 'h2' ? 'HTTP/2' : 'HTTP/1.1'
 
-    const statusLine = `${version} ${respStatus} OK`
+    const statusText = getStatusText(respStatus)
+    const statusLine = `${version} ${respStatus} ${statusText}`
     const headerLines = Object.entries(headers)
       .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
       .join('\r\n')
@@ -464,27 +478,21 @@ export function Intercept() {
                     </span>
                   )}
                   <div className="ml-auto flex">
-{(['pretty', 'raw', 'headers', 'render'] as const).map((v) => (
+                    {(['pretty', 'raw', 'headers'] as const).map((v) => (
                       <button
                         key={v}
-                        onClick={() => setResponseViewStyle(v)}
-                        className={clsx('burp-btn text-xs py-0.5 px-2', responseViewStyle === v && 'bg-burp-accent text-white')}
+                        onClick={() => setReqViewStyle(v)}
+                        className={clsx('burp-btn text-xs py-0.5 px-2', reqViewStyle === v && 'bg-burp-accent text-white')}
                       >
                         {v}
                       </button>
                     ))}
                     <button
-                      onClick={() => setResponseShowNonprint(!responseShowNonprint)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowNonprint && 'bg-burp-accent text-white')}
+                      onClick={() => setReqShowNonprint(!reqShowNonprint)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', reqShowNonprint && 'bg-burp-accent text-white')}
                       title="Show non-printable"
                     >
                       \n
-                    </button>
-                    <button
-                      onClick={() => setResponseShowInspector(!responseShowInspector)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowInspector && 'bg-burp-accent text-white')}
-                    >
-                      Insp
                     </button>
                   </div>
                 </div>
@@ -616,21 +624,27 @@ export function Intercept() {
                     </span>
                   )}
                   <div className="ml-auto flex">
-{(['pretty', 'raw', 'headers'] as const).map((v) => (
+                    {(['pretty', 'raw', 'headers', 'render'] as const).map((v) => (
                       <button
                         key={v}
-                        onClick={() => setReqViewStyle(v)}
-                        className={clsx('burp-btn text-xs py-0.5 px-2', reqViewStyle === v && 'bg-burp-accent text-white')}
+                        onClick={() => setResponseViewStyle(v)}
+                        className={clsx('burp-btn text-xs py-0.5 px-2', responseViewStyle === v && 'bg-burp-accent text-white')}
                       >
                         {v}
                       </button>
                     ))}
                     <button
-                      onClick={() => setReqShowNonprint(!reqShowNonprint)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', reqShowNonprint && 'bg-burp-accent text-white')}
+                      onClick={() => setResponseShowNonprint(!responseShowNonprint)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowNonprint && 'bg-burp-accent text-white')}
                       title="Show non-printable"
                     >
                       \n
+                    </button>
+                    <button
+                      onClick={() => setResponseShowInspector(!responseShowInspector)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowInspector && 'bg-burp-accent text-white')}
+                    >
+                      Insp
                     </button>
                   </div>
                 </div>

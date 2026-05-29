@@ -156,7 +156,7 @@ type AppSettings struct {
 	OOBServerURL    string   `json:"oob_server_url"`
 	AutoFuzz        bool     `json:"auto_fuzz"`
 	UpstreamProxy   string   `json:"upstream_proxy"`
-	UpstreamType    string   `json:"upstream_type"` // none, http, socks5
+	UpstreamType    string   `json:"upstream_type"`
 	SSLVerify       bool     `json:"ssl_verify"`
 	FollowRedirects bool     `json:"follow_redirects"`
 	MaxRedirects    int      `json:"max_redirects"`
@@ -164,11 +164,67 @@ type AppSettings struct {
 	SessionTokens   []string `json:"session_tokens"`
 	RequestTimeout  int      `json:"request_timeout"`
 	MaxConnections  int      `json:"max_connections"`
-	DNSMode         string   `json:"dns_mode"` // system, custom
+	DNSMode         string   `json:"dns_mode"`
 	CustomDNS       string   `json:"custom_dns"`
 	FontSize        int      `json:"font_size"`
 	ShowTimestamps  bool     `json:"show_timestamps"`
 	AutoScroll      bool     `json:"auto_scroll"`
+
+	InterceptRequests  bool                   `json:"intercept_requests"`
+	InterceptResponses bool                   `json:"intercept_responses"`
+	RequestFilterRules []RequestFilterRule    `json:"request_filter_rules"`
+	ResponseFilterRules []ResponseFilterRule  `json:"response_filter_rules"`
+
+	LogTraffic         bool   `json:"log_traffic"`
+	LogPath            string `json:"log_path"`
+	LogFormat          string `json:"log_format"`
+	MaxLogSize         int    `json:"max_log_size"`
+	LogRequestBodies   bool   `json:"log_request_bodies"`
+	LogResponseBodies  bool   `json:"log_response_bodies"`
+
+	MacroExecution bool   `json:"macro_execution"`
+	MacroStepTimeout int  `json:"macro_step_timeout"`
+	MacroCookieJarPath string `json:"macro_cookie_jar_path"`
+
+	DomAutoApply      bool   `json:"dom_auto_apply"`
+	DomDefaultRuleset string `json:"dom_default_ruleset"`
+
+	TrackerDBPath         string `json:"tracker_db_path"`
+	TrackerAutoOpen       bool   `json:"tracker_auto_open"`
+	TrackerSeverityFilter string `json:"tracker_severity_filter"`
+
+	CrawlerMaxDepth      int    `json:"crawler_max_depth"`
+	CrawlerMaxPages      int    `json:"crawler_max_pages"`
+	CrawlerConcurrency   int    `json:"crawler_concurrency"`
+	CrawlerUserAgent     string `json:"crawler_user_agent"`
+	CrawlerRespectRobots bool   `json:"crawler_respect_robots"`
+
+	ExtensionsDirs         []string `json:"extensions_dirs"`
+	ExtensionsAutoUpdate   bool     `json:"extensions_auto_update"`
+	ExtensionsMarketplaceURL string `json:"extensions_marketplace_url"`
+
+	IntruderAttackType  string `json:"intruder_attack_type"`
+	IntruderThrottle    int    `json:"intruder_throttle"`
+	IntruderConcurrency int    `json:"intruder_concurrency"`
+
+	ReportOutputDir        string `json:"report_output_dir"`
+	ReportTemplate         string `json:"report_template"`
+	ReportExecutiveSummary bool   `json:"report_executive_summary"`
+}
+
+type RequestFilterRule struct {
+	Enabled     bool   `json:"enabled"`
+	Method      string `json:"method"`
+	Host        string `json:"host"`
+	Path        string `json:"path"`
+	ContentType string `json:"contentType"`
+}
+
+type ResponseFilterRule struct {
+	Enabled     bool   `json:"enabled"`
+	StatusFrom  int    `json:"statusFrom"`
+	StatusTo    int    `json:"statusTo"`
+	ContentType string `json:"contentType"`
 }
 
 // App is the main application struct bound to the Wails frontend.
@@ -2255,6 +2311,62 @@ func (a *App) SetScopeEnforced(enforced bool) {
 	if a.proxyInst != nil {
 		a.proxyInst.SetScopeEnforced(enforced)
 	}
+}
+
+// GetScopeEnforced returns whether scope enforcement is enabled.
+func (a *App) GetScopeEnforced() bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.proxyInst != nil {
+		return a.proxyInst.ScopeEnforced()
+	}
+	return false
+}
+
+// GetScopeExcludePatterns returns the current scope exclude patterns.
+func (a *App) GetScopeExcludePatterns() []string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.scope != nil {
+		patterns := a.scope.Patterns()
+		excludes := make([]string, 0)
+		for _, p := range patterns {
+			if len(p) > 0 && p[0] == '!' {
+				excludes = append(excludes, p[1:])
+			}
+		}
+		return excludes
+	}
+	return []string{}
+}
+
+// SetScopeExcludePatterns replaces all scope exclude patterns.
+func (a *App) SetScopeExcludePatterns(patterns []string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.scope == nil {
+		a.scope = proxy.NewScope()
+	}
+
+	newScope := proxy.NewScope()
+	for _, p := range a.scope.Patterns() {
+		if len(p) > 0 && p[0] != '!' {
+			if err := newScope.AddInclude(p); err != nil {
+				return fmt.Errorf("invalid include pattern %q: %w", p, err)
+			}
+		}
+	}
+	for _, p := range patterns {
+		if err := newScope.AddExclude(p); err != nil {
+			return fmt.Errorf("invalid exclude pattern %q: %w", p, err)
+		}
+	}
+	a.scope = newScope
+	if a.proxyInst != nil {
+		a.proxyInst.SetScope(newScope)
+	}
+	return nil
 }
 
 // TestScope tests whether a URL is in scope.

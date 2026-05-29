@@ -3,13 +3,6 @@ import { persist } from 'zustand/middleware'
 import { main, proxy } from '../../wailsjs/go/models'
 import { isWailsReady } from './wailsEnv'
 import { decodeBody } from '../utils/decodeBody'
-
-/** Normalize a RequestEntry from the Wails API so bodies are always decoded strings. */
-export function normalizeEntry(entry: proxy.RequestEntry): proxy.RequestEntry {
-  entry.request_body = decodeBody(entry.request_body) as unknown as number[]
-  entry.response_body = decodeBody(entry.response_body) as unknown as number[]
-  return entry
-}
 import {
   GetProxyStatus,
   GetHistory,
@@ -28,6 +21,12 @@ import {
   SetInterceptEnabled,
   SetResponseInterceptEnabled,
 } from '../../wailsjs/go/main/App'
+
+export function normalizeEntry(entry: proxy.RequestEntry): proxy.RequestEntry {
+  entry.request_body = decodeBody(entry.request_body) as unknown as number[]
+  entry.response_body = decodeBody(entry.response_body) as unknown as number[]
+  return entry
+}
 
 export interface InterceptRule {
   id: string

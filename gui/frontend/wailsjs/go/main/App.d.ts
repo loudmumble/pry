@@ -177,6 +177,10 @@ export function GetResponseInterceptQueue():Promise<Array<main.ResponseIntercept
 
 export function GetScanProfiles():Promise<Array<scanner.ScanProfile>>;
 
+export function GetScopeExcludePatterns():Promise<Array<string>>;
+
+export function GetScopeEnforced():Promise<boolean>;
+
 export function GetScopePatterns():Promise<Array<string>>;
 
 export function GetSysReptorConfig():Promise<main.SysReptorConfig>;
@@ -318,6 +322,8 @@ export function SetPassiveScanEnabled(arg1:boolean):Promise<void>;
 export function SetResponseInterceptEnabled(arg1:boolean):Promise<void>;
 
 export function SetScopeEnforced(arg1:boolean):Promise<void>;
+
+export function SetScopeExcludePatterns(arg1:Array<string>):Promise<void>;
 
 export function SetScopePatterns(arg1:Array<string>):Promise<void>;
 

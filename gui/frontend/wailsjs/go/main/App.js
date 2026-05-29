@@ -326,6 +326,14 @@ export function GetScanProfiles() {
   return window['go']['main']['App']['GetScanProfiles']();
 }
 
+export function GetScopeExcludePatterns() {
+  return window['go']['main']['App']['GetScopeExcludePatterns']();
+}
+
+export function GetScopeEnforced() {
+  return window['go']['main']['App']['GetScopeEnforced']();
+}
+
 export function GetScopePatterns() {
   return window['go']['main']['App']['GetScopePatterns']();
 }
@@ -608,6 +616,10 @@ export function SetResponseInterceptEnabled(arg1) {
 
 export function SetScopeEnforced(arg1) {
   return window['go']['main']['App']['SetScopeEnforced'](arg1);
+}
+
+export function SetScopeExcludePatterns(arg1) {
+  return window['go']['main']['App']['SetScopeExcludePatterns'](arg1);
 }
 
 export function SetScopePatterns(arg1) {

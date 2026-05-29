@@ -11,6 +11,9 @@ import {
   GetScopePatterns,
   SetScopePatterns,
   SetScopeEnforced,
+  GetScopeEnforced,
+  GetScopeExcludePatterns,
+  SetScopeExcludePatterns,
   TestScope,
   GetCACertPEM,
   GetCAFingerprint,
@@ -85,6 +88,8 @@ export function ProxyOptions() {
   useEffect(() => {
     loadMatchRules()
     loadScopePatterns()
+    loadScopeEnforced()
+    loadScopeExcludePatterns()
     loadCertInfo()
   }, [])
 
@@ -100,6 +105,20 @@ export function ProxyOptions() {
       const patterns = await GetScopePatterns()
       setScopePatterns((patterns || []).join('\n'))
     } catch (e) { showError(`Failed to load scope patterns: ${e}`) }
+  }
+
+  const loadScopeEnforced = async () => {
+    try {
+      const enforced = await GetScopeEnforced()
+      setScopeEnforced(enforced)
+    } catch (e) { showError(`Failed to load scope enforcement: ${e}`) }
+  }
+
+  const loadScopeExcludePatterns = async () => {
+    try {
+      const patterns = await GetScopeExcludePatterns()
+      setExcludePatterns((patterns || []).join('\n'))
+    } catch (e) { showError(`Failed to load exclude patterns: ${e}`) }
   }
 
   const loadCertInfo = async () => {
@@ -137,8 +156,11 @@ export function ProxyOptions() {
 
   const handleSaveScope = async () => {
     try {
-      const patterns = scopePatterns.split('\n').filter(Boolean)
-      await SetScopePatterns(patterns)
+      const includePatterns = scopePatterns.split('\n').filter(Boolean)
+      const excludePatternsList = excludePatterns.split('\n').filter(Boolean)
+      await SetScopePatterns(includePatterns)
+      await SetScopeExcludePatterns(excludePatternsList)
+      showSuccess('Scope patterns saved')
     } catch (e) { showError(`Failed to save scope: ${e}`) }
   }
 

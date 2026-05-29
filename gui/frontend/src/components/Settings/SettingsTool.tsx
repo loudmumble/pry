@@ -1187,6 +1187,10 @@ function ScopeSettings() {
     setExcludeRules(excRules)
     await setEnforced(!includeAll)
     await applyScope()
+    const app = (window as any).go?.main?.App
+    if (app?.SetScopeExcludePatterns) {
+      try { await app.SetScopeExcludePatterns(excRules) } catch {}
+    }
   }
 
   return (

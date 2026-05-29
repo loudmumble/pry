@@ -757,6 +757,13 @@ func (p *Proxy) SetScopeEnforced(enforced bool) {
 	p.scopeEnforced = enforced
 }
 
+// ScopeEnforced returns whether scope enforcement is enabled.
+func (p *Proxy) ScopeEnforced() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.scopeEnforced
+}
+
 // SetPassiveScan enables or disables passive scanning at runtime.
 func (p *Proxy) SetPassiveScan(enabled bool) {
 	p.mu.Lock()
@@ -1340,6 +1347,8 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		}
 		proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
 		proxyReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+		proxyReq.Header.Del("If-None-Match")
+		proxyReq.Header.Del("If-Modified-Since")
 
 		transport := p.getTransport()
 		resp, err := transport.RoundTrip(proxyReq)
@@ -1474,6 +1483,8 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 			return
 		}
 		proxyReq.Header = req.Header.Clone()
+		proxyReq.Header.Del("If-None-Match")
+		proxyReq.Header.Del("If-Modified-Since")
 		resp, err := transport.RoundTrip(proxyReq)
 		if err != nil {
 			p.logger.Printf("out-of-scope proxy request error: %v", err)
@@ -1561,6 +1572,8 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	}
 	proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
 	proxyReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+	proxyReq.Header.Del("If-None-Match")
+	proxyReq.Header.Del("If-Modified-Since")
 
 	resp, err := transport.RoundTrip(proxyReq)
 	if err != nil {
