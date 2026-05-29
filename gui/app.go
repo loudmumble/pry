@@ -2903,9 +2903,20 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 			return string(data), nil
 		},
 		RunExtension: func(extID, url string) (string, error) {
-			// This would require more wiring, for now we run all enabled
-			// scanner checks if no extID is given.
-			return "", fmt.Errorf("not implemented")
+			if extID == "" {
+				results := a.RunExtensionScansOnURL(url)
+				if len(results) == 0 {
+					return "No findings from extension scans.", nil
+				}
+				data, _ := json.MarshalIndent(results, "", "  ")
+				return string(data), nil
+			}
+			results := a.RunSingleExtensionOnURL(extID, url)
+			if len(results) == 0 {
+				return fmt.Sprintf("Extension %s found no issues.", extID), nil
+			}
+			data, _ := json.MarshalIndent(results, "", "  ")
+			return string(data), nil
 		},
 		ListExtensions: func() (string, error) {
 			exts := a.GetExtensions()
@@ -2913,7 +2924,8 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 			return string(data), nil
 		},
 		RunExternalTools: func(url string) (string, error) {
-			return "", fmt.Errorf("not implemented")
+			opID := a.RunExternalTools(url)
+			return fmt.Sprintf("External tools scan started (operation: %s).", opID), nil
 		},
 	}
 

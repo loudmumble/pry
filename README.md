@@ -453,16 +453,3 @@ Always:
 ## License
 
 GNU Affero General Public License v3 (AGPL-3.0)
-
-## Sprint History
-
-| Sprint | Changes |
-|--------|---------|
-| 1 | Proxy engine, interceptor, repeater, intruder, passive scanner, Wails GUI (46 bound methods) |
-| 2 | BCheck YAML runner, goja JS extension runtime, extension marketplace client |
-| 3 | SQLite-backed historydb for persistent proxy request/response storage (modernc.org/sqlite, CGO_ENABLED=0 safe) |
-| 4 | Sequencer (token randomness analysis), scanner expansion (36 active checks), intruder enhancements (cluster-bomb, pitchfork), project save/load (SQLite), cross-tool logger |
-| 5 | Sprint 1 frontend — full GUI panels for Proxy, Intruder, Repeater, Scanner, Decoder, Comparer, Sequencer, Target SiteMap, Extensions, Logger, Project (84 bound methods) |
-| 6 | Crawler/spider, session macros, HTTP/2 MITM, WebSocket frame editing, issue tracker, report generation, scan profiles (Quick/Normal/Deep/API), GraphQL introspection scanner |
-| 7 | Sprint 2 frontend — Crawler, Macro, Tracker, Report panels, WebSocket history tab, scan profiles dropdown |
-| 8 | Extensions drawer (always-visible TitleBar dropdown with toggles, profile selector, output log); unified context menus across all tools — "Extensions >" submenu, "Open in DOM-Editor", working Discover Content / Generate PoC / Open in Browser; bambda import fix (Burp .js/.bambda format); scanner profile descriptions/tooltips (toolbar + Configure Scan modal); `RunExtensionScansOnURL` + `DiscoverContent` backend methods; BChecks auto-run in passive proxy pipeline; bambda auto-evaluation on every proxied request (matching entries highlighted yellow); system installer (`./install.sh --install` / `make install-gui`) with `.desktop` entry, icon, and `update-desktop-database` registration; Hyprland/panel shortcut support |
