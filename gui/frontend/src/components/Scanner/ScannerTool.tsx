@@ -745,7 +745,7 @@ function FindingsTree({ findings, selectedFinding, onSelect }: {
   )
 }
 
-function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner.Finding; onDismiss?: (f: scanner.Finding) => void; onDismissType?: (checkName: string) => void }) {
+function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu }: { finding: scanner.Finding; onDismiss?: (f: scanner.Finding) => void; onDismissType?: (checkName: string) => void; onEditorContextMenu?: (e: React.MouseEvent) => void }) {
   const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
   const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
   const [showNonprint, setShowNonprint] = useState(false)
@@ -1042,7 +1042,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
                 <div className="flex-1" />
                 <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request (Evidence)</div>
               </div>
-              <div className="flex-1 min-h-0 relative">
+              <div className="flex-1 min-h-0 relative" onContextMenu={onEditorContextMenu}>
                 {activeReqTab === 'raw' && (
                   <MonacoEditor
                     value={finding.raw_request || buildRawRequest(finding)}
@@ -1100,7 +1100,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
                 <div className="flex-1" />
                 <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response (Evidence)</div>
               </div>
-              <div className="flex-1 min-h-0 relative">
+              <div className="flex-1 min-h-0 relative" onContextMenu={onEditorContextMenu}>
                 {activeRespTab === 'raw' && (
                   <MonacoEditor
                     value={finding.raw_response || finding.evidence || ''}
@@ -1260,6 +1260,12 @@ export function ScannerTool() {
       openInDomEditorItem(finding.url),
     ]
   }, [])
+
+  const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {
+    if (!selectedFinding) return
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, finding: selectedFinding })
+  }, [selectedFinding])
 
   useEffect(() => { fetchProfiles() }, [fetchProfiles])
 
@@ -1518,7 +1524,7 @@ export function ScannerTool() {
 
             <div className="h-full flex flex-col">
               {selectedFinding ? (
-                <FindingDetail finding={selectedFinding} onDismiss={dismissFinding} onDismissType={dismissCheckType} />
+                <FindingDetail finding={selectedFinding} onDismiss={dismissFinding} onDismissType={dismissCheckType} onEditorContextMenu={handleEditorContextMenu} />
               ) : (
                 <div className="flex flex-col items-center justify-center h-full text-burp-text-muted text-xs gap-2">
                   <ScanSearch size={32} className="opacity-20" />

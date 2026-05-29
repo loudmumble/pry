@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useCallback } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -148,6 +148,12 @@ export function Results() {
     e.preventDefault()
     setContextMenu({ x: e.clientX, y: e.clientY, result })
   }
+
+  const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {
+    if (!selectedResult) return
+    e.preventDefault()
+    setContextMenu({ x: e.clientX, y: e.clientY, result: selectedResult })
+  }, [selectedResult])
 
   const getResultContextItems = (result: IntruderResult): ContextMenuItem[] => {
     const parsed = result.request ? parseRawRequest(result.request, undefined, scheme) : null
@@ -389,7 +395,7 @@ export function Results() {
                       <div className="flex-1" />
                       <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
                     </div>
-                    <div className="flex-1 min-h-0 relative">
+                    <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
                       {activeReqTab === 'raw' && (
                         <MonacoEditor
                           value={respShowNonprint ? showNonPrintable(selectedResult.request || '') : (selectedResult.request || '')}
@@ -458,7 +464,7 @@ export function Results() {
                         ¶
                       </button>
                     </div>
-                    <div className="flex-1 min-h-0 relative">
+                    <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
                       {activeRespTab === 'raw' && (
                         <MonacoEditor
                           value={respShowNonprint ? showNonPrintable(selectedResult.response || '') : (selectedResult.response || '')}

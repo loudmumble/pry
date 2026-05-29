@@ -636,7 +636,7 @@ export function HttpHistory() {
                 </div>
                 <div className="flex-1 min-h-0 flex flex-col">
                   <SplitPane direction={detailLayout} defaultSizes={[50, 50]}>
-                    <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden">
+                    <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden" onContextMenu={handleEditorContextMenu}>
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
                         {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                           <button
@@ -696,7 +696,7 @@ export function HttpHistory() {
                       </div>
                     </div>
 
-                    <div className="flex-1 flex flex-col overflow-hidden">
+                    <div className="flex-1 flex flex-col overflow-hidden" onContextMenu={handleEditorContextMenu}>
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
                         {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
                           <button
