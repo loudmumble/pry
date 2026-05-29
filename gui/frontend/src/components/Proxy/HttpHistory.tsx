@@ -25,7 +25,7 @@ import { InspectorView } from '../Common/InspectorView'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
-import { decodeBody, prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 import { parseRequestParams, parseResponseParams } from '../../utils/parseParams'
 import { changeMethodInRaw } from '../../utils/copyAs'
 import {
@@ -667,11 +667,10 @@ export function HttpHistory() {
                         )}
                         {activeReqTab === 'pretty' && (
                           <MonacoEditor
-                            value={prettify(getEntryRawRequest(selectedEntry), 'application/http')}
+                            value={prettifyHttpMessage(getEntryRawRequest(selectedEntry)).value}
                             language="http"
                             readOnly
                             height="100%"
-                            wordWrap={wordWrap}
                           />
                         )}
                         {activeReqTab === 'hex' && (
@@ -728,11 +727,10 @@ export function HttpHistory() {
                         )}
                         {activeRespTab === 'pretty' && (
                           <MonacoEditor
-                            value={prettify(getEntryRawResponse(selectedEntry), 'application/http')}
+                            value={prettifyHttpMessage(getEntryRawResponse(selectedEntry)).value}
                             language="http"
                             readOnly
                             height="100%"
-                            wordWrap={wordWrap}
                           />
                         )}
                         {activeRespTab === 'hex' && (

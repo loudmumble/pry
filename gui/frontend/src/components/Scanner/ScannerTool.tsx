@@ -20,7 +20,7 @@ import { MonacoEditor } from '../Common/MonacoEditor'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
 import { InspectorView } from '../Common/InspectorView'
-import { decodeBody, prettify, toHex, showNonPrintable } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, toHex, showNonPrintable } from '../../utils/decodeBody'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import {
@@ -1053,7 +1053,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
                 )}
                 {activeReqTab === 'pretty' && (
                   <MonacoEditor
-                    value={prettify(finding.raw_request || buildRawRequest(finding), 'application/http')}
+                    value={prettifyHttpMessage(finding.raw_request || buildRawRequest(finding)).value}
                     language="http"
                     readOnly
                     height="100%"
@@ -1111,7 +1111,7 @@ function FindingDetail({ finding, onDismiss, onDismissType }: { finding: scanner
                 )}
                 {activeRespTab === 'pretty' && (
                   <MonacoEditor
-                    value={prettify(finding.raw_response || finding.evidence || '', extractContentType(finding.raw_response || finding.evidence || ''))}
+                    value={prettifyHttpMessage(finding.raw_response || finding.evidence || '').value}
                     language="http"
                     readOnly
                     height="100%"

@@ -16,7 +16,7 @@ import { main } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody, prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
 
@@ -501,16 +501,7 @@ export function Intercept() {
                     const raw = editedRequest || (currentItem ? getRawRequest(currentItem) : '')
                     if (reqViewStyle === 'raw') return <MonacoEditor value={reqShowNonprint ? showNonPrintable(raw) : raw} onChange={setEditedRequest} language="http" height="100%" />
                     if (reqViewStyle === 'pretty') {
-                      const lines = raw.split('\n')
-                      const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                      const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
-                      const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
-                      let ct = ''
-                      for (const h of lines.slice(0, headerEnd > 0 ? headerEnd : lines.length)) {
-                        const m = h.match(/^content-type:\s*(.+)$/i)
-                        if (m) { ct = m[1].trim(); break }
-                      }
-                      return <MonacoEditor value={`${headers}\n\n${reqShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} onChange={setEditedRequest} height="100%" />
+                      return <MonacoEditor value={prettifyHttpMessage(raw).value} language="http" onChange={setEditedRequest} height="100%" />
                     }
                     if (reqViewStyle === 'headers') {
                       const lines = raw.split('\n')
@@ -662,8 +653,8 @@ export function Intercept() {
                       return <MonacoEditor value={responseShowNonprint ? showNonPrintable(body) : rawValue} onChange={setEditedResponse} language="http" height="100%" />
                     }
                     if (responseViewStyle === 'pretty') {
-                      const prettyBody = prettify(body, contentType)
-                      return <MonacoEditor value={`HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${responseShowNonprint ? showNonPrintable(body) : prettyBody}`} language={detectBodyLanguage(contentType, body)} onChange={setEditedResponse} height="100%" />
+                      const rawHttp = `HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${body}`
+                      return <MonacoEditor value={prettifyHttpMessage(rawHttp).value} language="http" onChange={setEditedResponse} height="100%" />
                     }
                     if (responseViewStyle === 'headers') {
                       return <MonacoEditor value={headerLines} language="http" readOnly height="100%" />

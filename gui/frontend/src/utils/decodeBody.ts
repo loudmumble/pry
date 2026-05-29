@@ -93,11 +93,142 @@ export function formatXML(body: string, indent: number = 2): string {
   }
 }
 
+export function formatHTML(body: string, indent: number = 2): string {
+  try {
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(body, 'text/html')
+
+    const voidElements = new Set([
+      'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+      'link', 'meta', 'param', 'source', 'track', 'wbr'
+    ])
+
+    const inlineElements = new Set([
+      'a', 'abbr', 'b', 'bdo', 'br', 'button', 'cite', 'code', 'dfn',
+      'em', 'i', 'img', 'input', 'kbd', 'label', 'map', 'object',
+      'output', 'q', 'samp', 'select', 'small', 'span', 'strong',
+      'sub', 'sup', 'textarea', 'time', 'var'
+    ])
+
+    const serialize = (node: Node, level: number): string => {
+      const indentStr = ' '.repeat(level * indent)
+
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.textContent?.trim()
+        return text ? `${indentStr}${text}\n` : ''
+      }
+
+      if (node.nodeType === Node.COMMENT_NODE) {
+        return `${indentStr}<!--${node.textContent}-->\n`
+      }
+
+      if (node.nodeType !== Node.ELEMENT_NODE) return ''
+
+      const el = node as Element
+      const tagName = el.tagName.toLowerCase()
+      const attrs: string[] = []
+      for (const attr of Array.from(el.attributes)) {
+        if (attr.value === '') {
+          attrs.push(attr.name)
+        } else {
+          attrs.push(`${attr.name}="${attr.value}"`)
+        }
+      }
+      const attrStr = attrs.length > 0 ? ' ' + attrs.join(' ') : ''
+
+      if (voidElements.has(tagName)) {
+        return `${indentStr}<${tagName}${attrStr}>\n`
+      }
+
+      const children = Array.from(node.childNodes)
+      const hasOnlyInlineChildren = children.length > 0 &&
+        children.every(c =>
+          c.nodeType === Node.TEXT_NODE ||
+          (c.nodeType === Node.ELEMENT_NODE && inlineElements.has((c as Element).tagName.toLowerCase()))
+        )
+
+      if (hasOnlyInlineChildren) {
+        const inlineContent = children.map(c => {
+          if (c.nodeType === Node.TEXT_NODE) return c.textContent || ''
+          if (c.nodeType === Node.ELEMENT_NODE) {
+            const childEl = c as Element
+            const childAttrs: string[] = []
+            for (const attr of Array.from(childEl.attributes)) {
+              childAttrs.push(`${attr.name}="${attr.value}"`)
+            }
+            const childAttrStr = childAttrs.length > 0 ? ' ' + childAttrs.join(' ') : ''
+            return `<${childEl.tagName.toLowerCase()}${childAttrStr}>${childEl.textContent}</${childEl.tagName.toLowerCase()}>`
+          }
+          return ''
+        }).join('')
+        return `${indentStr}<${tagName}${attrStr}>${inlineContent}</${tagName}>\n`
+      }
+
+      const childContent = children.map(child => serialize(child, level + 1)).join('')
+
+      if (!childContent.trim()) {
+        return `${indentStr}<${tagName}${attrStr}></${tagName}>\n`
+      }
+
+      return `${indentStr}<${tagName}${attrStr}>\n${childContent}${indentStr}</${tagName}>\n`
+    }
+
+    let result = ''
+    if (doc.doctype) {
+      result += '<!DOCTYPE html>\n'
+    }
+    const html = doc.documentElement
+    if (html) {
+      result += serialize(html, 0)
+    }
+    return result.trim() || body
+  } catch {
+    return body
+  }
+}
+
 export function prettify(body: string, contentType: string = ''): string {
   const ct = contentType.toLowerCase()
   if (ct.includes('json')) return formatJSON(body)
-  if (ct.includes('xml') || ct.includes('html')) return formatXML(body)
+  if (ct.includes('html')) return formatHTML(body)
+  if (ct.includes('xml')) return formatXML(body)
   return body
+}
+
+export function prettifyHttpMessage(rawHttp: string): { value: string; language: string } {
+  if (!rawHttp) return { value: '', language: 'plaintext' }
+
+  const lines = rawHttp.split(/\r?\n/)
+
+  let headerEndIdx = -1
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === '') {
+      headerEndIdx = i
+      break
+    }
+  }
+
+  if (headerEndIdx === -1) {
+    return { value: rawHttp, language: 'http' }
+  }
+
+  const headerLines = lines.slice(0, headerEndIdx)
+  const bodyLines = lines.slice(headerEndIdx + 1)
+  const body = bodyLines.join('\n')
+
+  let contentType = ''
+  for (const h of headerLines) {
+    const m = h.match(/^content-type:\s*(.+)$/i)
+    if (m) {
+      contentType = m[1].trim()
+      break
+    }
+  }
+
+  const prettyBody = prettify(body, contentType)
+  const result = headerLines.join('\n') + '\n\n' + prettyBody
+
+  return { value: result, language: 'http' }
 }
 
 function hexChar(c: string): string {

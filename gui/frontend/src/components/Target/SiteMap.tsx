@@ -17,7 +17,7 @@ import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody, prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 
 function protoVersion(entry: proxy.RequestEntry): string {
   const p = (entry.protocol || '').toLowerCase()
@@ -734,16 +734,7 @@ export function SiteMap() {
                             {reqViewStyle === 'raw' && <MonacoEditor value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)} language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))} readOnly height="100%" />}
                             {reqViewStyle === 'pretty' && (() => {
                               const raw = getEntryRawRequest(selectedEntry)
-                              const lines = raw.split('\n')
-                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                              const headers = lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')
-                              const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
-                              let ct = ''
-                              for (const h of lines.slice(0, headerEnd > 0 ? headerEnd : lines.length)) {
-                                const m = h.match(/^content-type:\s*(.+)$/i)
-                                if (m) { ct = m[1].trim(); break }
-                              }
-                              return <MonacoEditor value={`${headers}\n\n${reqShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                              return <MonacoEditor value={prettifyHttpMessage(raw).value} language="http" readOnly height="100%" />
                             })()}
                             {reqViewStyle === 'headers' && (() => {
                               const raw = getEntryRawRequest(selectedEntry)
@@ -767,12 +758,7 @@ export function SiteMap() {
                             {respViewStyle === 'raw' && <MonacoEditor value={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : getEntryRawResponse(selectedEntry)} language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))} readOnly height="100%" />}
                             {respViewStyle === 'pretty' && (() => {
                               const raw = getEntryRawResponse(selectedEntry)
-                              const lines = raw.split(/\r?\n/)
-                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
-                              const headerLines = lines.slice(0, headerEnd).join('\n')
-                              const body = lines.slice(headerEnd > 0 ? headerEnd + 1 : lines.length).join('\n')
-                              const ct = selectedEntry.response_headers?.['content-type']?.[0] || ''
-                              return <MonacoEditor value={`${headerLines}\n\n${respShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                              return <MonacoEditor value={prettifyHttpMessage(raw).value} language="http" readOnly height="100%" />
                             })()}
                             {respViewStyle === 'headers' && (() => {
                               const raw = getEntryRawResponse(selectedEntry)

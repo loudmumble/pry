@@ -18,7 +18,7 @@ import { InspectorView } from '../Common/InspectorView'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
 import { parseRawRequest, parseRawResponse, extractUrlFromRaw } from '../../utils/copyAs'
-import { prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu,
@@ -400,7 +400,7 @@ export function Results() {
                       )}
                       {activeReqTab === 'pretty' && (
                         <MonacoEditor
-                          value={prettify(selectedResult.request || '', 'application/http')}
+                          value={prettifyHttpMessage(selectedResult.request || '').value}
                           language="http"
                           readOnly
                           height="100%"
@@ -469,10 +469,9 @@ export function Results() {
                       )}
                       {activeRespTab === 'pretty' && (() => {
                         const raw = selectedResult.response || ''
-                        const ct = extractContentType(raw)
                         return (
                           <MonacoEditor
-                            value={prettify(raw, 'application/http')}
+                            value={prettifyHttpMessage(raw).value}
                             language="http"
                             readOnly
                             height="100%"

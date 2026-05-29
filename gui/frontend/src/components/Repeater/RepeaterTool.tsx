@@ -10,7 +10,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw } from '../../utils/copyAs'
-import { prettify, showNonPrintable, toHex, decodeBody } from '../../utils/decodeBody'
+import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -530,9 +530,9 @@ export function RepeaterTool() {
                     )}
                     {activeTab.activeReqTab === 'pretty' && (
                       <MonacoEditor
-                        value={prettify(activeTab.rawRequest, 'application/http')}
-                        onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
+                        value={prettifyHttpMessage(activeTab.rawRequest).value}
                         language="http"
+                        readOnly
                         height="100%"
                       />
                     )}
@@ -611,10 +611,11 @@ export function RepeaterTool() {
                           const headers = activeTab.response.headers as Record<string, string[]> | undefined
                           const contentType = headers?.['content-type']?.[0] || ''
                           const decodedBody = decodeBody(activeTab.response.body)
+                          const rawHttp = `HTTP/1.1 ${activeTab.response.status}\n${Object.entries(headers || {}).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('\n')}\n\n${decodedBody}`
                           return (
                             <MonacoEditor
-                              value={prettify(decodedBody, contentType)}
-                              language={detectBodyLanguage(contentType, decodedBody)}
+                              value={prettifyHttpMessage(rawHttp).value}
+                              language="http"
                               readOnly
                               height="100%"
                             />

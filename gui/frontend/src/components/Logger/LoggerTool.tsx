@@ -18,7 +18,7 @@ import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, extensionsSubmenu,
 } from '../../utils/contextMenuItems'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
-import { prettify, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
 const METHOD_OPTIONS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']
@@ -347,18 +347,7 @@ export function LoggerTool() {
                   )}
                   {loggerViewStyle === 'pretty' && (() => {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
-                    const lines = raw.split(/\r?\n/)
-                    const bodyStart = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
-                    const headerLines = lines.slice(0, bodyStart).join('\n')
-                    const body = lines.slice(bodyStart).join('\n')
-                    let ct = activePane === 'response' ? (selectedEntry.resp_headers?.['content-type']?.[0] || '') : ''
-                    if (!ct && activePane === 'request') {
-                      for (const h of lines.slice(0, bodyStart)) {
-                        const m = h.match(/^content-type:\s*(.+)$/i)
-                        if (m) { ct = m[1].trim(); break }
-                      }
-                    }
-                    return <MonacoEditor value={`${headerLines}\n\n${loggerShowNonprint ? showNonPrintable(body) : prettify(body, ct)}`} language={detectBodyLanguage(ct, body)} readOnly height="100%" />
+                    return <MonacoEditor value={prettifyHttpMessage(raw).value} language="http" readOnly height="100%" />
                   })()}
                   {loggerViewStyle === 'headers' && (() => {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
