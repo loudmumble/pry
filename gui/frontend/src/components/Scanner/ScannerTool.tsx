@@ -746,9 +746,10 @@ function FindingsTree({ findings, selectedFinding, onSelect }: {
 }
 
 function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu }: { finding: scanner.Finding; onDismiss?: (f: scanner.Finding) => void; onDismissType?: (checkName: string) => void; onEditorContextMenu?: (e: React.MouseEvent) => void }) {
-  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector'>('raw')
   const [showNonprint, setShowNonprint] = useState(false)
+  const [wordWrap, setWordWrap] = useState(true)
 
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
@@ -1025,7 +1026,7 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
           <SplitPane vertical defaultSizes={[50, 50]}>
             <div className="flex-1 flex flex-col border-b border-burp-border overflow-hidden">
               <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => setActiveReqTab(tab)}
@@ -1040,7 +1041,14 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                   </button>
                 ))}
                 <div className="flex-1" />
-                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request (Evidence)</div>
+                <button
+                  onClick={() => setWordWrap(!wordWrap)}
+                  className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
+                  title="Toggle Word Wrap"
+                >
+                  Wrap
+                </button>
+                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
               </div>
               <div className="flex-1 min-h-0 relative" onContextMenu={onEditorContextMenu}>
                 {activeReqTab === 'raw' && (
@@ -1049,14 +1057,29 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                     language={detectRawRequestLanguage(finding.raw_request || buildRawRequest(finding))}
                     readOnly
                     height="100%"
+                    wordWrap={wordWrap}
                   />
                 )}
+                {activeReqTab === 'headers' && (() => {
+                  const req = finding.raw_request || buildRawRequest(finding);
+                  const parsed = parseRawRequest(req, finding.url);
+                  return (
+                    <MonacoEditor
+                      value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
+                      language="http"
+                      readOnly
+                      height="100%"
+                      wordWrap={wordWrap}
+                    />
+                  );
+                })()}
                 {activeReqTab === 'pretty' && (
                   <MonacoEditor
                     value={prettifyHttpMessage(finding.raw_request || buildRawRequest(finding)).value}
                     language="http"
                     readOnly
                     height="100%"
+                    wordWrap={wordWrap}
                   />
                 )}
                 {activeReqTab === 'hex' && (
@@ -1065,6 +1088,7 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                     language="text"
                     readOnly
                     height="100%"
+                    wordWrap={false}
                   />
                 )}
                 {activeReqTab === 'inspector' && (
@@ -1083,7 +1107,7 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
 
             <div className="flex-1 flex flex-col overflow-hidden">
               <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((tab) => (
                   <button
                     key={tab}
                     onClick={() => setActiveRespTab(tab)}
@@ -1098,8 +1122,25 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                   </button>
                 ))}
                 <div className="flex-1" />
-                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response (Evidence)</div>
+                <button
+                  onClick={() => setWordWrap(!wordWrap)}
+                  className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
+                  title="Toggle Word Wrap"
+                >
+                  Wrap
+                </button>
+                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
               </div>
+              {finding.evidence && (
+                <div className="flex items-center justify-between px-2 py-1 bg-burp-bg border-b border-burp-border shrink-0">
+                  <span className="text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider">
+                    Response — evidence: "{finding.evidence.slice(0, 60)}{finding.evidence.length > 60 ? '...' : ''}"
+                  </span>
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-900/30 text-yellow-400 border border-yellow-800/40">
+                    Use Ctrl+F to find evidence in response
+                  </span>
+                </div>
+              )}
               <div className="flex-1 min-h-0 relative" onContextMenu={onEditorContextMenu}>
                 {activeRespTab === 'raw' && (
                   <MonacoEditor
@@ -1107,14 +1148,47 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                     language={detectRawResponseLanguage(finding.raw_response || finding.evidence || '')}
                     readOnly
                     height="100%"
+                    wordWrap={wordWrap}
                   />
                 )}
+                {activeRespTab === 'headers' && (() => {
+                  const res = finding.raw_response || finding.evidence || '';
+                  const parsed = parseRawResponse(res);
+                  return (
+                    <MonacoEditor
+                      value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
+                      language="http"
+                      readOnly
+                      height="100%"
+                      wordWrap={wordWrap}
+                    />
+                  );
+                })()}
+                {activeRespTab === 'render' && (() => {
+                  const res = finding.raw_response || finding.evidence || '';
+                  const parsed = parseRawResponse(res);
+                  const body = decodeBody(parsed.body);
+                  const trimmed = body.trimStart().toLowerCase();
+                  if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                    return (
+                      <div className="h-full overflow-auto bg-white">
+                        <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                      Response is not HTML — render not available.
+                    </div>
+                  );
+                })()}
                 {activeRespTab === 'pretty' && (
                   <MonacoEditor
                     value={prettifyHttpMessage(finding.raw_response || finding.evidence || '').value}
                     language="http"
                     readOnly
                     height="100%"
+                    wordWrap={wordWrap}
                   />
                 )}
                 {activeRespTab === 'hex' && (
@@ -1123,6 +1197,7 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                     language="text"
                     readOnly
                     height="100%"
+                    wordWrap={false}
                   />
                 )}
                 {activeRespTab === 'inspector' && (

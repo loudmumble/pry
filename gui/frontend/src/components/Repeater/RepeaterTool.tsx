@@ -146,13 +146,14 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const updateActiveReqTab = (tab: 'pretty' | 'raw' | 'hex' | 'inspector') => {
+  const updateActiveReqTab = (tab: 'pretty' | 'raw' | 'headers' | 'hex' | 'inspector') => {
     if (activeTabId) updateTab(activeTabId, { activeReqTab: tab })
   }
-  const updateActiveRespTab = (tab: 'pretty' | 'raw' | 'hex' | 'inspector') => {
+  const updateActiveRespTab = (tab: 'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector') => {
     if (activeTabId) updateTab(activeTabId, { activeRespTab: tab })
   }
   const [showNonprint, setShowNonprint] = useState(false)
+  const [wordWrap, setWordWrap] = useState(true)
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
@@ -502,7 +503,7 @@ export function RepeaterTool() {
                 {/* Request */}
                 <div className="flex-1 flex flex-col min-h-0" onContextMenu={(e) => handleEditorContextMenu(e, 'request')}>
                   <div className="flex items-center section-header gap-2 overflow-x-auto">
-                    {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                    {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((tab) => (
                       <button
                         key={tab}
                         onClick={() => updateActiveReqTab(tab)}
@@ -517,6 +518,20 @@ export function RepeaterTool() {
                       </button>
                     ))}
                     <div className="flex-1" />
+                    <button
+                      onClick={() => setWordWrap(!wordWrap)}
+                      className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
+                      title="Toggle Word Wrap"
+                    >
+                      Wrap
+                    </button>
+                    <button
+                      onClick={() => setShowNonprint(!showNonprint)}
+                      className={`px-2 py-1 text-[10px] transition-colors ${showNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
+                      title="Show non-printable"
+                    >
+                      \n
+                    </button>
                     <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Request</span>
                   </div>
                   <div className="flex-1 min-h-0 relative">
@@ -526,14 +541,28 @@ export function RepeaterTool() {
                         onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
                         language={detectRawRequestLanguage(showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest)}
                         height="100%"
+                        wordWrap={wordWrap}
                       />
                     )}
+                    {activeTab.activeReqTab === 'headers' && (() => {
+                      const parsed = parseRawRequest(activeTab.rawRequest, activeTab.url);
+                      return (
+                        <MonacoEditor
+                          value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
+                          language="http"
+                          readOnly
+                          height="100%"
+                          wordWrap={wordWrap}
+                        />
+                      );
+                    })()}
                     {activeTab.activeReqTab === 'pretty' && (
                       <MonacoEditor
                         value={prettifyHttpMessage(activeTab.rawRequest).value}
                         language="http"
                         readOnly
                         height="100%"
+                        wordWrap={wordWrap}
                       />
                     )}
                     {activeTab.activeReqTab === 'hex' && (
@@ -542,6 +571,7 @@ export function RepeaterTool() {
                         readOnly
                         language="text"
                         height="100%"
+                        wordWrap={false}
                       />
                     )}
                     {activeTab.activeReqTab === 'inspector' && (
@@ -565,7 +595,7 @@ export function RepeaterTool() {
 
                 <div className="flex-1 flex flex-col min-h-0" onContextMenu={(e) => handleEditorContextMenu(e, 'response')}>
                   <div className="flex items-center section-header gap-2 overflow-x-auto">
-                    {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                    {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((tab) => (
                       <button
                         key={tab}
                         onClick={() => updateActiveRespTab(tab)}
@@ -581,8 +611,15 @@ export function RepeaterTool() {
                     ))}
                     <div className="flex-1" />
                     <button
+                      onClick={() => setWordWrap(!wordWrap)}
+                      className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
+                      title="Toggle Word Wrap"
+                    >
+                      Wrap
+                    </button>
+                    <button
                       onClick={() => setShowNonprint(!showNonprint)}
-                      className={clsx('px-2 py-1 text-[10px] transition-colors', showNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
+                      className={`px-2 py-1 text-[10px] transition-colors ${showNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
                       title="Show non-printable"
                     >
                       \n
@@ -605,8 +642,36 @@ export function RepeaterTool() {
                             language={detectRawResponseLanguage(decodeBody(activeTab.response.body))}
                             readOnly
                             height="100%"
+                            wordWrap={wordWrap}
                           />
                         )}
+                        {activeTab.activeRespTab === 'headers' && (() => {
+                          return (
+                            <MonacoEditor
+                              value={Object.entries(activeTab.response.headers || {}).flatMap(([k, vs]) => (vs as string[] || []).map(v => `${k}: ${v}`)).join('\n')}
+                              language="http"
+                              readOnly
+                              height="100%"
+                              wordWrap={wordWrap}
+                            />
+                          );
+                        })()}
+                        {activeTab.activeRespTab === 'render' && (() => {
+                          const body = decodeBody(activeTab.response.body);
+                          const trimmed = body.trimStart().toLowerCase();
+                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                            return (
+                              <div className="h-full overflow-auto bg-white">
+                                <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                              Response is not HTML — render not available.
+                            </div>
+                          );
+                        })()}
                         {activeTab.activeRespTab === 'pretty' && (() => {
                           const headers = activeTab.response.headers as Record<string, string[]> | undefined
                           const contentType = headers?.['content-type']?.[0] || ''
@@ -618,6 +683,7 @@ export function RepeaterTool() {
                               language="http"
                               readOnly
                               height="100%"
+                              wordWrap={wordWrap}
                             />
                           )
                         })()}
@@ -627,6 +693,7 @@ export function RepeaterTool() {
                             readOnly
                             language="text"
                             height="100%"
+                            wordWrap={false}
                           />
                         )}
                         {activeTab.activeRespTab === 'inspector' && (

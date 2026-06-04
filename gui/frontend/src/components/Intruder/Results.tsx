@@ -120,8 +120,8 @@ export function Results() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
-  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector'>('raw')
   const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
@@ -378,7 +378,7 @@ export function Results() {
                   {/* Request Panel */}
                   <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden">
                     <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                      {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                      {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((tab) => (
                         <button
                           key={tab}
                           onClick={() => setActiveReqTab(tab)}
@@ -440,7 +440,7 @@ export function Results() {
                   {/* Response Panel */}
                   <div className="flex-1 flex flex-col overflow-hidden">
                     <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                      {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                      {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((tab) => (
                         <button
                           key={tab}
                           onClick={() => setActiveRespTab(tab)}

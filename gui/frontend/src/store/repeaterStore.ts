@@ -47,8 +47,8 @@ export interface RepeaterTab {
   sequenceMode: boolean
   sequenceSteps: SequenceStep[]
   sequenceRunning: boolean
-  activeReqTab: 'pretty' | 'raw' | 'hex' | 'inspector'
-  activeRespTab: 'pretty' | 'raw' | 'hex' | 'inspector'
+  activeReqTab: 'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'
+  activeRespTab: 'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector'
   extractedVariables: Record<string, string>
   followRedirects: FollowRedirectsMode
   timeout: number

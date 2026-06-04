@@ -27,7 +27,7 @@ import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 import { parseRequestParams, parseResponseParams } from '../../utils/parseParams'
-import { changeMethodInRaw } from '../../utils/copyAs'
+import { changeMethodInRaw, parseRawRequest, parseRawResponse } from '../../utils/copyAs'
 import {
   sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
@@ -220,8 +220,8 @@ export function HttpHistory() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
-  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'hex' | 'inspector'>('raw')
+  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector'>('raw')
   const [reqShowNonprint, setReqShowNonprint] = useState(false)
   const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
@@ -638,7 +638,7 @@ export function HttpHistory() {
                   <SplitPane direction={detailLayout} defaultSizes={[50, 50]}>
                     <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden" onContextMenu={handleEditorContextMenu}>
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                        {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                        {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((tab) => (
                           <button
                             key={tab}
                             onClick={() => setActiveReqTab(tab)}
@@ -653,6 +653,20 @@ export function HttpHistory() {
                           </button>
                         ))}
                         <div className="flex-1" />
+                        <button
+                          onClick={() => setWordWrap(!wordWrap)}
+                          className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
+                          title="Toggle Word Wrap"
+                        >
+                          Wrap
+                        </button>
+                        <button
+                          onClick={() => setReqShowNonprint(!reqShowNonprint)}
+                          className={`px-2 py-1 text-[10px] transition-colors ${reqShowNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
+                          title="Show non-printable"
+                        >
+                          \n
+                        </button>
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
                       </div>
                       <div className="flex-1 min-h-0 relative">
@@ -665,6 +679,19 @@ export function HttpHistory() {
                             wordWrap={wordWrap}
                           />
                         )}
+                        {activeReqTab === 'headers' && (() => {
+                          const req = getEntryRawRequest(selectedEntry);
+                          const parsed = parseRawRequest(req, buildUrl(selectedEntry));
+                          return (
+                            <MonacoEditor
+                              value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs as string[] || []).map(v => `${k}: ${v}`)).join('\n')}
+                              language="http"
+                              readOnly
+                              height="100%"
+                              wordWrap={wordWrap}
+                            />
+                          );
+                        })()}
                         {activeReqTab === 'pretty' && (
                           <MonacoEditor
                             value={prettifyHttpMessage(getEntryRawRequest(selectedEntry)).value}
@@ -698,7 +725,7 @@ export function HttpHistory() {
 
                     <div className="flex-1 flex flex-col overflow-hidden" onContextMenu={handleEditorContextMenu}>
                       <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                        {(['pretty', 'raw', 'hex', 'inspector'] as const).map((tab) => (
+                        {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((tab) => (
                           <button
                             key={tab}
                             onClick={() => setActiveRespTab(tab)}
@@ -713,6 +740,20 @@ export function HttpHistory() {
                           </button>
                         ))}
                         <div className="flex-1" />
+                        <button
+                          onClick={() => setWordWrap(!wordWrap)}
+                          className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
+                          title="Toggle Word Wrap"
+                        >
+                          Wrap
+                        </button>
+                        <button
+                          onClick={() => setRespShowNonprint(!respShowNonprint)}
+                          className={`px-2 py-1 text-[10px] transition-colors ${respShowNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
+                          title="Show non-printable"
+                        >
+                          \n
+                        </button>
                         <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
                       </div>
                       <div className="flex-1 min-h-0 relative">
@@ -725,6 +766,35 @@ export function HttpHistory() {
                             wordWrap={wordWrap}
                           />
                         )}
+                        {activeRespTab === 'headers' && (() => {
+                          const res = getEntryRawResponse(selectedEntry);
+                          const parsed = parseRawResponse(res);
+                          return (
+                            <MonacoEditor
+                              value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs as string[] || []).map(v => `${k}: ${v}`)).join('\n')}
+                              language="http"
+                              readOnly
+                              height="100%"
+                              wordWrap={wordWrap}
+                            />
+                          );
+                        })()}
+                        {activeRespTab === 'render' && (() => {
+                          const body = decodeBody(selectedEntry.response_body);
+                          const trimmed = body.trimStart().toLowerCase();
+                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                            return (
+                              <div className="h-full overflow-auto bg-white">
+                                <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                              Response is not HTML — render not available.
+                            </div>
+                          );
+                        })()}
                         {activeRespTab === 'pretty' && (
                           <MonacoEditor
                             value={prettifyHttpMessage(getEntryRawResponse(selectedEntry)).value}

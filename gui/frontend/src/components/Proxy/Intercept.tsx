@@ -77,6 +77,7 @@ export function Intercept() {
   const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers'>('pretty')
   const [reqShowNonprint, setReqShowNonprint] = useState(false)
   const [respView, setRespView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
+  const [wordWrap, setWordWrap] = useState(true)
 
   const currentItem = selectedQueueItem ?? interceptQueue[0] ?? null
   const currentResponseItem = selectedResponseItem ?? responseInterceptQueue[0] ?? null
@@ -487,6 +488,13 @@ export function Intercept() {
                         {v}
                       </button>
                     ))}
+                    <button
+                      onClick={() => setWordWrap(!wordWrap)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', wordWrap && 'bg-burp-accent text-white')}
+                      title="Toggle Word Wrap"
+                    >
+                      Wrap
+                    </button>
                     <button
                       onClick={() => setReqShowNonprint(!reqShowNonprint)}
                       className={clsx('burp-btn text-xs py-0.5 px-2', reqShowNonprint && 'bg-burp-accent text-white')}

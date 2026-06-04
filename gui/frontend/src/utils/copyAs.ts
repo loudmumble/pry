@@ -12,21 +12,32 @@ interface CopyParams {
 
 /** Parse raw HTTP request into structured CopyParams */
 export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackScheme?: string): CopyParams {
-  const lines = raw.split(/\r?\n/)
+  const headerEndRN = raw.indexOf('\r\n\r\n')
+  const headerEndN = raw.indexOf('\n\n')
+  
+  let headerEnd = -1
+  let bodyStart = -1
+  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
+    headerEnd = headerEndRN
+    bodyStart = headerEndRN + 4
+  } else if (headerEndN !== -1) {
+    headerEnd = headerEndN
+    bodyStart = headerEndN + 2
+  }
+
+  const headerRaw = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
+  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
+
+  const lines = headerRaw.split(/\r?\n/)
   const firstLine = lines[0] || ''
   const parts = firstLine.split(' ')
   const method = parts[0] || 'GET'
   const path = parts[1] || '/'
 
   const headers: Record<string, string[]> = {}
-  let bodyStart = -1
   let host = ''
 
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i] === '') {
-      bodyStart = i + 1
-      break
-    }
     const colonIdx = lines[i].indexOf(':')
     if (colonIdx > 0) {
       const key = lines[i].substring(0, colonIdx).trim()
@@ -39,7 +50,6 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
     }
   }
 
-  const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
   const url = fallbackUrl || (host ? `${fallbackScheme ?? 'http'}://${host}${path}` : path)
 
   return { method, url, headers, body }
@@ -47,17 +57,28 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
 
 /** Parse raw HTTP response into structured params */
 export function parseRawResponse(raw: string) {
-  const lines = raw.split(/\r?\n/)
+  const headerEndRN = raw.indexOf('\r\n\r\n')
+  const headerEndN = raw.indexOf('\n\n')
+  
+  let headerEnd = -1
+  let bodyStart = -1
+  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
+    headerEnd = headerEndRN
+    bodyStart = headerEndRN + 4
+  } else if (headerEndN !== -1) {
+    headerEnd = headerEndN
+    bodyStart = headerEndN + 2
+  }
+
+  const headerRaw = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
+  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
+
+  const lines = headerRaw.split(/\r?\n/)
   const firstLine = lines[0] || ''
   
   const headers: Record<string, string[]> = {}
-  let bodyStart = -1
 
   for (let i = 1; i < lines.length; i++) {
-    if (lines[i] === '') {
-      bodyStart = i + 1
-      break
-    }
     const colonIdx = lines[i].indexOf(':')
     if (colonIdx > 0) {
       const key = lines[i].substring(0, colonIdx).trim()
@@ -67,7 +88,6 @@ export function parseRawResponse(raw: string) {
     }
   }
 
-  const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
   return { statusLine: firstLine, headers, body }
 }
 
