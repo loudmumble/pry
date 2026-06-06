@@ -323,10 +323,16 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     try {
       const { method, url, headers, body } = parseRawRequest(tab.rawRequest, tab.url)
 
+      // Flatten string[] values to single string for the Go backend (map[string]string)
+      const flatHeaders: Record<string, string> = {}
+      for (const [k, v] of Object.entries(headers)) {
+        flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
+      }
+
       const req = new main.RepeatRequest({
         method,
         url,
-        headers,
+        headers: flatHeaders,
         body,
         timeout: tab.timeout,
       })
@@ -372,12 +378,18 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       const interpolated = applyVariables(step.rawRequest, variables)
       const { method, url, headers, body } = parseRawRequest(interpolated, step.url)
 
+      // Flatten string[] values to single string for the Go backend (map[string]string)
+      const flatHeaders: Record<string, string> = {}
+      for (const [k, v] of Object.entries(headers)) {
+        flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
+      }
+
       try {
         const currentTab = get().tabs.find((t) => t.id === tabId)
         const req = new main.RepeatRequest({
           method,
           url: applyVariables(url, variables),
-          headers,
+          headers: flatHeaders,
           body,
           timeout: currentTab?.timeout ?? 30,
         })
