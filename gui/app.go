@@ -2431,6 +2431,9 @@ func (a *App) RunSingleExtensionOnURL(extID, targetURL string) []ExtensionFindin
 		if reqInfo.Path == "" {
 			reqInfo.Path = "/"
 		}
+		if parsedURL.RawQuery != "" {
+			reqInfo.Path += "?" + parsedURL.RawQuery
+		}
 	}
 	// Fetch the actual page
 	httpResp, fetchErr := proxy.Repeat(proxy.RepeatRequest{
@@ -5074,6 +5077,9 @@ func (a *App) RunExtensionScansOnURL(targetURL string) []ExtensionFinding {
 		reqInfo.Path = parsedURL.Path
 		if reqInfo.Path == "" {
 			reqInfo.Path = "/"
+		}
+		if parsedURL.RawQuery != "" {
+			reqInfo.Path += "?" + parsedURL.RawQuery
 		}
 	}
 

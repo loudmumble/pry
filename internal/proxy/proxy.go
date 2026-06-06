@@ -29,6 +29,16 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+// requestPath returns the full request path including query string.
+// net/url.URL.Path omits query parameters, but the HTTP request line
+// must include them (e.g. "GET /login?user=admin HTTP/1.1").
+func requestPath(u *url.URL) string {
+	if u.RawQuery != "" {
+		return u.Path + "?" + u.RawQuery
+	}
+	return u.Path
+}
+
 // Pre-compiled regexes for response modifications (avoid hot-path compilation).
 var (
 	reMaxLength    = regexp.MustCompile(`(?i)\s*maxlength=["']?\d+["']?`)
@@ -1282,7 +1292,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			Method:         req.Method,
 			URL:            targetURL,
 			Host:           hostOnly,
-			Path:           req.URL.Path,
+			Path:           requestPath(req.URL),
 			Protocol:       "https",
 			RequestHeaders: headersWithHost(req.Header, hostOnly),
 			RequestBody:    reqBody,
@@ -1506,7 +1516,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		Method:         req.Method,
 		URL:            targetURL,
 		Host:           req.Host,
-		Path:           req.URL.Path,
+		Path:           requestPath(req.URL),
 		Protocol:       "http",
 		RequestHeaders: headersWithHost(req.Header, req.Host),
 		RequestBody:    reqBody,
@@ -1799,7 +1809,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				Method:         req.Method,
 				URL:            targetURL,
 				Host:           host,
-				Path:           req.URL.Path,
+				Path:           requestPath(req.URL),
 				Protocol:       "h2",
 				RequestHeaders: headersWithHost(req.Header, host),
 				RequestBody:    reqBody,
