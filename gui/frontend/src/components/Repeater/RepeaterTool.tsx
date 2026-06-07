@@ -558,9 +558,9 @@ export function RepeaterTool() {
                     })()}
                     {activeTab.activeReqTab === 'pretty' && (
                       <MonacoEditor
-                        value={prettifyHttpMessage(showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest).value}
+                        value={prettifyHttpMessage(activeTab.rawRequest, { showNonPrintable: showNonprint }).value}
                         language="http"
-                        onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
+                        readOnly
                         height="100%"
                         wordWrap={wordWrap}
                       />

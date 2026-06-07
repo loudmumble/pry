@@ -737,10 +737,10 @@ export function SiteMap() {
                               const raw = getEntryRawRequest(selectedEntry)
                               return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" readOnly height="100%" />
                             })()}
-{reqViewStyle === 'headers' && (() => {
-                               const raw = getEntryRawRequest(selectedEntry)
-                               return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
-                             })()}
+                            {reqViewStyle === 'headers' && (() => {
+                              const raw = getEntryRawRequest(selectedEntry)
+                              return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
+                            })()}
                           </div>
                         </div>
                       )}
@@ -755,15 +755,15 @@ export function SiteMap() {
                           </div>
                           <div className="flex-1 min-h-0 relative flex" onContextMenu={handleDetailPaneContextMenu}>
                             {respViewStyle === 'raw' && <MonacoEditor value={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : getEntryRawResponse(selectedEntry)} language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))} readOnly height="100%" />}
-{respViewStyle === 'pretty' && (() => {
-                               const raw = getEntryRawResponse(selectedEntry)
-                               return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value} language="http" readOnly height="100%" />
+                            {respViewStyle === 'pretty' && (() => {
+                              const raw = getEntryRawResponse(selectedEntry)
+                              return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value} language="http" readOnly height="100%" />
                             })()}
-{respViewStyle === 'headers' && (() => {
-                               const raw = getEntryRawResponse(selectedEntry)
-                               const headersOnly = getHeaderLines(raw).split('\n').slice(1).join('\n')
-                               return <MonacoEditor value={headersOnly} language="http" readOnly height="100%" />
-                             })()}
+                            {respViewStyle === 'headers' && (() => {
+                              const raw = getEntryRawResponse(selectedEntry)
+                              const headersOnly = getHeaderLines(raw).split('\n').slice(1).join('\n')
+                              return <MonacoEditor value={headersOnly} language="http" readOnly height="100%" />
+                            })()}
                             {respViewStyle === 'render' && (() => {
                               const body = decodeBody(selectedEntry.response_body)
                               const trimmed = body.trimStart().toLowerCase()
