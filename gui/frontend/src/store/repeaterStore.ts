@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { main } from '../../wailsjs/go/models'
 import { SendRepeat } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
+import { parseRawRequest } from '../utils/copyAs'
 
 // RepeatResponse — local type since SendRepeat now returns opID string,
 // with the actual response delivered via repeater:complete Wails event.
@@ -167,39 +168,7 @@ function extractVariables(body: string, extractions: VariableExtraction[]): Reco
   return vars
 }
 
-function parseRawRequest(rawRequest: string, fallbackUrl: string) {
-  const lines = rawRequest.split(/\r?\n/)
-  const firstLine = lines[0] || ''
-  const parts = firstLine.split(' ')
-  const method = parts[0] || 'GET'
-  const path = parts[1] || '/'
 
-  const headers: Record<string, string[]> = {}
-  let bodyStart = -1
-  let host = ''
-
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i] === '') {
-      bodyStart = i + 1
-      break
-    }
-    const colonIdx = lines[i].indexOf(':')
-    if (colonIdx > 0) {
-      const key = lines[i].substring(0, colonIdx).trim()
-      const value = lines[i].substring(colonIdx + 1).trim()
-      if (!headers[key]) headers[key] = []
-      headers[key].push(value)
-      if (key.toLowerCase() === 'host') {
-        host = value
-      }
-    }
-  }
-
-  const body = bodyStart >= 0 ? lines.slice(bodyStart).join('\n') : ''
-  const url = fallbackUrl || `http://${host}${path}`
-
-  return { method, url, headers, body }
-}
 
 export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
   tabs: [createTab()],
@@ -321,11 +290,11 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     updateTab(id, { loading: true, error: null })
 
     try {
-      const { method, url, headers, body } = parseRawRequest(tab.rawRequest, tab.url)
+      const { method, url, headers: rawHeaders, body } = parseRawRequest(tab.rawRequest, tab.url)
 
       // Flatten string[] values to single string for the Go backend (map[string]string)
       const flatHeaders: Record<string, string> = {}
-      for (const [k, v] of Object.entries(headers)) {
+      for (const [k, v] of Object.entries(rawHeaders ?? {})) {
         flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
       }
 
@@ -376,11 +345,11 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       }
 
       const interpolated = applyVariables(step.rawRequest, variables)
-      const { method, url, headers, body } = parseRawRequest(interpolated, step.url)
+      const { method, url, headers: rawHeaders, body } = parseRawRequest(interpolated, step.url)
 
       // Flatten string[] values to single string for the Go backend (map[string]string)
       const flatHeaders: Record<string, string> = {}
-      for (const [k, v] of Object.entries(headers)) {
+      for (const [k, v] of Object.entries(rawHeaders ?? {})) {
         flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
       }
 
