@@ -4,7 +4,7 @@ import { StartIntruderAttack, StopIntruderAttack } from '../../wailsjs/go/main/A
 import { isWailsReady } from './wailsEnv'
 
 export interface IntruderResult {
-  index: number
+  id: number
   payload: string
   status: number
   error: string
@@ -794,7 +794,21 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       }
     }
 
-    const totalPayloads = payloadSets.reduce((sum, s) => sum + s.length, 0)
+    const positions = (state.template.match(/§/g) || []).length / 2
+
+    let totalRequests: number
+    if (state.attackType === 'sniper') {
+      totalRequests = positions * (payloadSets[0]?.length || 0)
+    } else if (state.attackType === 'cluster_bomb') {
+      totalRequests = payloadSets.reduce((product, s) => product * Math.max(1, s.length), 1)
+    } else if (state.attackType === 'pitchfork') {
+      totalRequests = Math.min(...payloadSets.map(s => s.length))
+    } else {
+      totalRequests = payloadSets[0]?.length || 0
+    }
+    if (state.requestGroup.length > 0) {
+      totalRequests *= (1 + state.requestGroup.length)
+    }
 
     const allExtracts: { name: string; pattern: string; is_regex: boolean; group: number; use_offsets?: boolean; start_offset?: number; end_offset?: number }[] = []
     // Store-level grep extracts (from Options tab)
@@ -870,7 +884,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     }
 
     try {
-      set({ isRunning: true, results: [], progress: 0, total: totalPayloads || 100, error: null, activeTab: 'results' })
+      set({ isRunning: true, results: [], progress: 0, total: totalRequests || 100, error: null, activeTab: 'results' })
       const attackId = await StartIntruderAttack(cfg)
       set({ attackId })
     } catch (e) {

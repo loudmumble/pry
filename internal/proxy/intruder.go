@@ -1726,11 +1726,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					// Build full response with status line + headers + body
 					var respBuf strings.Builder
 					respBuf.WriteString(httpResp.Proto + " " + httpResp.Status + "\r\n")
-					for hk, hvals := range httpResp.Header {
-						for _, hv := range hvals {
-							respBuf.WriteString(hk + ": " + hv + "\r\n")
-						}
-					}
+					httpResp.Header.Write(&respBuf)
 					respBuf.WriteString("\r\n")
 					respBuf.Write(respBody)
 					result.Response = respBuf.String()
@@ -1932,11 +1928,7 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 					result.Length = len(respBody)
 					var respBuf strings.Builder
 					respBuf.WriteString(httpResp.Proto + " " + httpResp.Status + "\r\n")
-					for hk, hvals := range httpResp.Header {
-						for _, hv := range hvals {
-							respBuf.WriteString(hk + ": " + hv + "\r\n")
-						}
-					}
+					httpResp.Header.Write(&respBuf)
 					respBuf.WriteString("\r\n")
 					respBuf.Write(respBody)
 					result.Response = respBuf.String()

@@ -17,7 +17,7 @@ import { MonacoEditor } from '../Common/MonacoEditor'
 import { InspectorView } from '../Common/InspectorView'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
-import { parseRawRequest, parseRawResponse, extractUrlFromRaw } from '../../utils/copyAs'
+import { parseRawRequest, parseRawResponse, extractUrlFromRaw, getHeaderLines } from '../../utils/copyAs'
 import { prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
@@ -83,7 +83,7 @@ function IntruderTableVirtualized({
                 role="row"
                 className={clsx(
                   'flex border-b border-burp-border/30 cursor-pointer transition-colors hover:bg-burp-selected/60 text-xs',
-                  selectedResult?.index === row.original.index && 'bg-burp-selected border-l-2 border-l-burp-accent'
+                  selectedResult?.id === row.original.id && 'bg-burp-selected border-l-2 border-l-burp-accent'
                 )}
                 style={{
                   position: 'absolute',
@@ -195,7 +195,7 @@ export function Results() {
 
   const columns: ColumnDef<IntruderResult>[] = [
     {
-      accessorKey: 'index',
+      accessorKey: 'id',
       header: '#',
       size: 50,
       cell: (info) => <span className="text-burp-text-muted font-mono text-xs">{info.getValue<number>()}</span>,
@@ -412,6 +412,14 @@ export function Results() {
                           height="100%"
                         />
                       )}
+                      {activeReqTab === 'headers' && (
+                        <MonacoEditor
+                          value={getHeaderLines(selectedResult.request || '')}
+                          language="http"
+                          readOnly
+                          height="100%"
+                        />
+                      )}
                       {activeReqTab === 'hex' && (
                         <MonacoEditor
                           value={toHex(selectedResult.request || '')}
@@ -478,6 +486,18 @@ export function Results() {
                         return (
                           <MonacoEditor
                             value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value}
+                            language="http"
+                            readOnly
+                            height="100%"
+                          />
+                        )
+                      })()}
+                      {activeRespTab === 'headers' && (() => {
+                        const raw = selectedResult.response || ''
+                        const headersOnly = getHeaderLines(raw).split('\n').slice(1).join('\n')
+                        return (
+                          <MonacoEditor
+                            value={headersOnly}
                             language="http"
                             readOnly
                             height="100%"
