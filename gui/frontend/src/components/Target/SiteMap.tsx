@@ -18,6 +18,7 @@ import { proxy } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { getHeaderLines } from '../../utils/copyAs'
 
 function protoVersion(entry: proxy.RequestEntry): string {
   const p = (entry.protocol || '').toLowerCase()
@@ -736,12 +737,10 @@ export function SiteMap() {
                               const raw = getEntryRawRequest(selectedEntry)
                               return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" readOnly height="100%" />
                             })()}
-                            {reqViewStyle === 'headers' && (() => {
-                              const raw = getEntryRawRequest(selectedEntry)
-                              const lines = raw.split('\n')
-                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                              return <MonacoEditor value={lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')} language="http" readOnly height="100%" />
-                            })()}
+{reqViewStyle === 'headers' && (() => {
+                               const raw = getEntryRawRequest(selectedEntry)
+                               return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
+                             })()}
                           </div>
                         </div>
                       )}
@@ -760,12 +759,11 @@ export function SiteMap() {
                                const raw = getEntryRawResponse(selectedEntry)
                                return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value} language="http" readOnly height="100%" />
                             })()}
-                            {respViewStyle === 'headers' && (() => {
-                              const raw = getEntryRawResponse(selectedEntry)
-                              const lines = raw.split(/\r?\n/)
-                              const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
-                              return <MonacoEditor value={lines.slice(1, headerEnd > 0 ? headerEnd : lines.length).join('\n')} language="http" readOnly height="100%" />
-                            })()}
+{respViewStyle === 'headers' && (() => {
+                               const raw = getEntryRawResponse(selectedEntry)
+                               const headersOnly = getHeaderLines(raw).split('\n').slice(1).join('\n')
+                               return <MonacoEditor value={headersOnly} language="http" readOnly height="100%" />
+                             })()}
                             {respViewStyle === 'render' && (() => {
                               const body = decodeBody(selectedEntry.response_body)
                               const trimmed = body.trimStart().toLowerCase()

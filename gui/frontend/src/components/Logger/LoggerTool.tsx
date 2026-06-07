@@ -19,6 +19,7 @@ import {
 } from '../../utils/contextMenuItems'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { getHeaderLines } from '../../utils/copyAs'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
 const METHOD_OPTIONS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']
@@ -349,12 +350,10 @@ export function LoggerTool() {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
                     return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: loggerShowNonprint }).value} language="http" readOnly height="100%" />
                   })()}
-                  {loggerViewStyle === 'headers' && (() => {
-                    const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
-                    const lines = raw.split(/\r?\n/)
-                    const bodyStart = lines.findIndex((l, i) => i > 0 && l.trim() === '') || lines.length
-                    return <MonacoEditor value={lines.slice(0, bodyStart).join('\n')} language="http" readOnly height="100%" />
-                  })()}
+{loggerViewStyle === 'headers' && (() => {
+                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
+                     return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
+                   })()}
                 </div>
               </>
             ) : (

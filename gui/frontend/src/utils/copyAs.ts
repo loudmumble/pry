@@ -91,6 +91,21 @@ export function parseRawResponse(raw: string) {
   return { statusLine: firstLine, headers, body }
 }
 
+/** Extract the header lines from a raw HTTP message (request or response).
+ *  Uses indexOf-based boundary detection to avoid truncating bodies with blank lines. */
+export function getHeaderLines(raw: string): string {
+  const headerEndRN = raw.indexOf('\r\n\r\n')
+  const headerEndN = raw.indexOf('\n\n')
+  let headerEnd = -1
+  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
+    headerEnd = headerEndRN
+  } else if (headerEndN !== -1) {
+    headerEnd = headerEndN
+  }
+  const headerRaw = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
+  return headerRaw.split(/\r?\n/).join('\n')
+}
+
 export function copyAsCurl(method: string, url: string, headers?: Record<string, string[]>, body?: string): string {
   const parts: string[] = [`curl -X ${method}`]
 

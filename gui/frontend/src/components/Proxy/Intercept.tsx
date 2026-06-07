@@ -14,7 +14,7 @@ import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { main } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
-import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
+import { parseRawRequest, writeClipboard, changeMethodInRaw, getHeaderLines } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
 import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
 
@@ -512,9 +512,7 @@ export function Intercept() {
                       return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" onChange={setEditedRequest} height="100%" />
                     }
                     if (reqViewStyle === 'headers') {
-                      const lines = raw.split('\n')
-                      const headerEnd = lines.findIndex((l, i) => i > 0 && l.trim() === '')
-                      return <MonacoEditor value={lines.slice(0, headerEnd > 0 ? headerEnd : lines.length).join('\n')} language="http" readOnly height="100%" />
+                      return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
                     }
                     return null
                   })()}

@@ -535,11 +535,21 @@ function buildPayloadList(set: PayloadSet): string[] {
  * Cookie header values. Uses §value§ notation.
  */
 export function autoMarkPositions(raw: string): string {
-  const lines = raw.split(/\r?\n/)
-  const headerEnd = lines.findIndex((l) => l.trim() === '')
-  const headerLines = headerEnd >= 0 ? lines.slice(0, headerEnd) : lines
-  const bodyLines = headerEnd >= 0 ? lines.slice(headerEnd + 1) : []
-  const body = bodyLines.join('\n')
+  const headerEndRN = raw.indexOf('\r\n\r\n')
+  const headerEndN = raw.indexOf('\n\n')
+  let boundaryIdx = -1
+  let bodyStart = -1
+  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
+    boundaryIdx = headerEndRN
+    bodyStart = headerEndRN + 4
+  } else if (headerEndN !== -1) {
+    boundaryIdx = headerEndN
+    bodyStart = headerEndN + 2
+  }
+
+  const headerRaw = boundaryIdx !== -1 ? raw.substring(0, boundaryIdx) : raw
+  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
+  const headerLines = headerRaw.split(/\r?\n/)
 
   let requestLine = headerLines[0] || ''
 

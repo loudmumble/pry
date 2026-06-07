@@ -234,7 +234,12 @@ export function prettifyHttpMessage(rawHttp: string, options?: { showNonPrintabl
 
   const result = headerLines.join('\n') + '\n\n' + displayBody
 
-  return { value: result, language: 'http' }
+  const language = contentType.toLowerCase().includes('json') ? 'json'
+    : contentType.toLowerCase().includes('html') ? 'html'
+    : contentType.toLowerCase().includes('xml') ? 'xml'
+    : 'http'
+
+  return { value: result, language }
 }
 
 function hexChar(c: string): string {
