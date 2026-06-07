@@ -694,7 +694,7 @@ export function HttpHistory() {
                         })()}
                         {activeReqTab === 'pretty' && (
                           <MonacoEditor
-                            value={prettifyHttpMessage(getEntryRawRequest(selectedEntry)).value}
+                            value={prettifyHttpMessage(getEntryRawRequest(selectedEntry), { showNonPrintable: reqShowNonprint }).value}
                             language="http"
                             readOnly
                             height="100%"
@@ -797,7 +797,7 @@ export function HttpHistory() {
                         })()}
                         {activeRespTab === 'pretty' && (
                           <MonacoEditor
-                            value={prettifyHttpMessage(getEntryRawResponse(selectedEntry)).value}
+                            value={prettifyHttpMessage(getEntryRawResponse(selectedEntry), { showNonPrintable: respShowNonprint }).value}
                             language="http"
                             readOnly
                             height="100%"

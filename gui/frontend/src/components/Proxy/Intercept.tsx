@@ -509,7 +509,7 @@ export function Intercept() {
                     const raw = editedRequest || (currentItem ? getRawRequest(currentItem) : '')
                     if (reqViewStyle === 'raw') return <MonacoEditor value={reqShowNonprint ? showNonPrintable(raw) : raw} onChange={setEditedRequest} language="http" height="100%" />
                     if (reqViewStyle === 'pretty') {
-                      return <MonacoEditor value={prettifyHttpMessage(raw).value} language="http" onChange={setEditedRequest} height="100%" />
+                      return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" onChange={setEditedRequest} height="100%" />
                     }
                     if (reqViewStyle === 'headers') {
                       const lines = raw.split('\n')
@@ -662,7 +662,7 @@ export function Intercept() {
                     }
                     if (responseViewStyle === 'pretty') {
                       const rawHttp = `HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${body}`
-                      return <MonacoEditor value={prettifyHttpMessage(rawHttp).value} language="http" onChange={setEditedResponse} height="100%" />
+                      return <MonacoEditor value={prettifyHttpMessage(rawHttp, { showNonPrintable: responseShowNonprint }).value} language="http" onChange={setEditedResponse} height="100%" />
                     }
                     if (responseViewStyle === 'headers') {
                       return <MonacoEditor value={headerLines} language="http" readOnly height="100%" />

@@ -195,26 +195,29 @@ export function prettify(body: string, contentType: string = ''): string {
   return body
 }
 
-export function prettifyHttpMessage(rawHttp: string): { value: string; language: string } {
+export function prettifyHttpMessage(rawHttp: string, options?: { showNonPrintable?: boolean }): { value: string; language: string } {
   if (!rawHttp) return { value: '', language: 'plaintext' }
 
-  const lines = rawHttp.split(/\r?\n/)
+  const headerEndRN = rawHttp.indexOf('\r\n\r\n')
+  const headerEndN = rawHttp.indexOf('\n\n')
 
-  let headerEndIdx = -1
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === '') {
-      headerEndIdx = i
-      break
-    }
+  let boundaryIdx = -1
+  let bodyStart = -1
+  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
+    boundaryIdx = headerEndRN
+    bodyStart = headerEndRN + 4
+  } else if (headerEndN !== -1) {
+    boundaryIdx = headerEndN
+    bodyStart = headerEndN + 2
   }
 
-  if (headerEndIdx === -1) {
+  if (boundaryIdx === -1) {
     return { value: rawHttp, language: 'http' }
   }
 
-  const headerLines = lines.slice(0, headerEndIdx)
-  const bodyLines = lines.slice(headerEndIdx + 1)
-  const body = bodyLines.join('\n')
+  const headerRaw = rawHttp.substring(0, boundaryIdx)
+  const body = bodyStart !== -1 ? rawHttp.substring(bodyStart) : ''
+  const headerLines = headerRaw.split(/\r?\n/)
 
   let contentType = ''
   for (const h of headerLines) {
@@ -225,8 +228,11 @@ export function prettifyHttpMessage(rawHttp: string): { value: string; language:
     }
   }
 
-  const prettyBody = prettify(body, contentType)
-  const result = headerLines.join('\n') + '\n\n' + prettyBody
+  const displayBody = options?.showNonPrintable
+    ? showNonPrintable(body)
+    : prettify(body, contentType)
+
+  const result = headerLines.join('\n') + '\n\n' + displayBody
 
   return { value: result, language: 'http' }
 }

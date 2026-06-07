@@ -558,9 +558,9 @@ export function RepeaterTool() {
                     })()}
                     {activeTab.activeReqTab === 'pretty' && (
                       <MonacoEditor
-                        value={prettifyHttpMessage(activeTab.rawRequest).value}
+                        value={prettifyHttpMessage(showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest).value}
                         language="http"
-                        readOnly
+                        onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
                         height="100%"
                         wordWrap={wordWrap}
                       />
@@ -672,21 +672,21 @@ export function RepeaterTool() {
                             </div>
                           );
                         })()}
-                        {activeTab.activeRespTab === 'pretty' && (() => {
-                          const headers = activeTab.response.headers as Record<string, string[]> | undefined
-                          const contentType = headers?.['content-type']?.[0] || ''
-                          const decodedBody = decodeBody(activeTab.response.body)
-                          const rawHttp = `HTTP/1.1 ${activeTab.response.status}\n${Object.entries(headers || {}).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('\n')}\n\n${decodedBody}`
-                          return (
-                            <MonacoEditor
-                              value={prettifyHttpMessage(rawHttp).value}
-                              language="http"
-                              readOnly
-                              height="100%"
-                              wordWrap={wordWrap}
-                            />
-                          )
-                        })()}
+{activeTab.activeRespTab === 'pretty' && (() => {
+                           const headers = activeTab.response.headers as Record<string, string[]> | undefined
+                           const contentType = headers?.['content-type']?.[0] || ''
+                           const decodedBody = decodeBody(activeTab.response.body)
+                           const rawHttp = `HTTP/1.1 ${activeTab.response.status}\n${Object.entries(headers || {}).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('\n')}\n\n${decodedBody}`
+                           return (
+                             <MonacoEditor
+                               value={prettifyHttpMessage(rawHttp, { showNonPrintable: showNonprint }).value}
+                               language="http"
+                               readOnly
+                               height="100%"
+                               wordWrap={wordWrap}
+                             />
+                           )
+                         })()}
                         {activeTab.activeRespTab === 'hex' && (
                           <MonacoEditor
                             value={toHex(decodeBody(activeTab.response.body))}

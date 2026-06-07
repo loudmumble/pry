@@ -1075,7 +1075,7 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                 })()}
                 {activeReqTab === 'pretty' && (
                   <MonacoEditor
-                    value={prettifyHttpMessage(finding.raw_request || buildRawRequest(finding)).value}
+                    value={prettifyHttpMessage(finding.raw_request || buildRawRequest(finding), { showNonPrintable: showNonprint }).value}
                     language="http"
                     readOnly
                     height="100%"
@@ -1184,7 +1184,7 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                 })()}
                 {activeRespTab === 'pretty' && (
                   <MonacoEditor
-                    value={prettifyHttpMessage(finding.raw_response || finding.evidence || '').value}
+                    value={prettifyHttpMessage(finding.raw_response || finding.evidence || '', { showNonPrintable: showNonprint }).value}
                     language="http"
                     readOnly
                     height="100%"

@@ -347,7 +347,7 @@ export function LoggerTool() {
                   )}
                   {loggerViewStyle === 'pretty' && (() => {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
-                    return <MonacoEditor value={prettifyHttpMessage(raw).value} language="http" readOnly height="100%" />
+                    return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: loggerShowNonprint }).value} language="http" readOnly height="100%" />
                   })()}
                   {loggerViewStyle === 'headers' && (() => {
                     const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)

@@ -406,7 +406,7 @@ export function Results() {
                       )}
                       {activeReqTab === 'pretty' && (
                         <MonacoEditor
-                          value={prettifyHttpMessage(selectedResult.request || '').value}
+                          value={prettifyHttpMessage(selectedResult.request || '', { showNonPrintable: respShowNonprint }).value}
                           language="http"
                           readOnly
                           height="100%"
@@ -477,7 +477,7 @@ export function Results() {
                         const raw = selectedResult.response || ''
                         return (
                           <MonacoEditor
-                            value={prettifyHttpMessage(raw).value}
+                            value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value}
                             language="http"
                             readOnly
                             height="100%"
