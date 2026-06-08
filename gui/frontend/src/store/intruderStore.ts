@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { proxy } from '../../wailsjs/go/models'
-import { StartIntruderAttack, StopIntruderAttack } from '../../wailsjs/go/main/App'
+import { StartIntruderAttack, StopIntruderAttack, GetIntruderResult, CleanupIntruderResults } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
 
 export interface IntruderResult {
@@ -171,6 +171,7 @@ interface IntruderStore {
   syncPayloadSetCount: (positionCount: number) => void
   addResult: (result: IntruderResult) => void
   setSelectedResult: (result: IntruderResult | null) => void
+  fetchResultDetail: (attackId: string, resultId: number) => Promise<void>
   setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo') => void
   setError: (error: string | null) => void
   setIsRunning: (running: boolean) => void
@@ -674,13 +675,12 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   setTargetHost: (host: string) => set({ targetHost: host }),
   setTargetPort: (port: number) => set({ targetPort: port }),
   setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => {
-    const marked = autoMarkPositions(rawRequest)
-    const count = (marked.match(/§/g) || []).length / 2
+    const count = (rawRequest.match(/§/g) || []).length / 2
     const state = get()
     const needed = Math.max(1, count)
     const sets = [...state.payloadSets]
     while (sets.length < needed) sets.push(defaultPayloadSet())
-    const update: Partial<IntruderStore> = { template: marked, payloadSets: sets.slice(0, needed), activePayloadSetIndex: 0 }
+    const update: Partial<IntruderStore> = { template: rawRequest, payloadSets: sets.slice(0, needed), activePayloadSetIndex: 0 }
     if (scheme) update.scheme = scheme
     // Extract target host from Host header for the TCP target (user can change independently later)
     const hostMatch = rawRequest.match(/Host:\s*([^\r\n]+)/i)
@@ -741,6 +741,24 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       progress: state.progress + 1,
     })),
   setSelectedResult: (result: IntruderResult | null) => set({ selectedResult: result }),
+  fetchResultDetail: async (attackId: string, resultId: number) => {
+    if (!isWailsReady()) return
+    try {
+      const full = await GetIntruderResult(attackId, resultId)
+      if (full) {
+        set((state) => ({
+          selectedResult: state.selectedResult?.id === resultId
+            ? { ...state.selectedResult, request: full.request, response: full.response }
+            : state.selectedResult,
+          results: state.results.map((r) =>
+            r.id === resultId ? { ...r, request: full.request, response: full.response } : r
+          ),
+        }))
+      }
+    } catch (e) {
+      console.error('[intruder] GetIntruderResult failed:', e)
+    }
+  },
   setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo') => set({ activeTab: tab }),
   setError: (error: string | null) => set({ error }),
   setIsRunning: (running: boolean) => set({ isRunning: running, attackId: running ? get().attackId : null }),

@@ -71,6 +71,8 @@ export function BurrowListSessions():Promise<Array<Record<string, any>>>;
 
 export function BurrowStatus():Promise<Record<string, any>>;
 
+export function CleanupIntruderResults(arg1:string):Promise<void>;
+
 export function ClearFindings():Promise<void>;
 
 export function ClearHistory():Promise<void>;
@@ -160,6 +162,8 @@ export function GetHistory(arg1:number,arg2:number):Promise<Array<proxy.RequestE
 export function GetInterceptQueue():Promise<Array<main.InterceptQueueItem>>;
 
 export function GetIntruderPositions(arg1:string):Promise<Array<proxy.IntruderPosition>>;
+
+export function GetIntruderResult(arg1:string, arg2:number):Promise<proxy.IntruderResult|null>;
 
 export function GetMarketplace():Promise<Array<marketplace.MarketplaceItem>>;
 

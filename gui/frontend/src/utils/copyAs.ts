@@ -252,3 +252,67 @@ export function extractUrlFromRaw(raw: string, scheme?: string): string {
 export function changeMethodInRaw(raw: string, newMethod: string): string {
   return raw.replace(/^(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s/, `${newMethod} `)
 }
+
+/** Update the URL (scheme+host+path) in a raw HTTP request string.
+ *  Rewrites the request line path and the Host header to match the new URL. */
+export function updateUrlInRaw(raw: string, newUrl: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(newUrl)
+  } catch {
+    return raw
+  }
+  const newPath = parsed.pathname + parsed.search
+  const newHost = parsed.host
+
+  const headerEndRN = raw.indexOf('\r\n\r\n')
+  const headerEndN = raw.indexOf('\n\n')
+  let headerEnd = -1
+  let bodyStart = -1
+  let sep = '\r\n'
+  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
+    headerEnd = headerEndRN
+    bodyStart = headerEndRN + 4
+    sep = '\r\n'
+  } else if (headerEndN !== -1) {
+    headerEnd = headerEndN
+    bodyStart = headerEndN + 2
+    sep = '\n'
+  }
+
+  const headerSection = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
+  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
+  const lines = headerSection.split(/\r?\n/)
+
+  if (lines.length > 0) {
+    const parts = lines[0].split(' ')
+    if (parts.length >= 3) {
+      parts[1] = newPath
+    } else if (parts.length === 2) {
+      parts[1] = newPath
+    }
+    lines[0] = parts.join(' ')
+  }
+
+  let hostFound = false
+  for (let i = 1; i < lines.length; i++) {
+    const colonIdx = lines[i].indexOf(':')
+    if (colonIdx > 0) {
+      const key = lines[i].substring(0, colonIdx).trim()
+      if (key.toLowerCase() === 'host') {
+        lines[i] = `Host: ${newHost}`
+        hostFound = true
+        break
+      }
+    }
+  }
+  if (!hostFound && lines.length > 1) {
+    lines.splice(1, 0, `Host: ${newHost}`)
+  }
+
+  const newHeaders = lines.join(sep)
+  if (body) {
+    return newHeaders + sep + sep + body
+  }
+  return newHeaders + sep + sep
+}

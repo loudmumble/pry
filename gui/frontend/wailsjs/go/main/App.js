@@ -114,6 +114,10 @@ export function BurrowStatus() {
   return window['go']['main']['App']['BurrowStatus']();
 }
 
+export function CleanupIntruderResults(arg1) {
+  return window['go']['main']['App']['CleanupIntruderResults'](arg1);
+}
+
 export function ClearFindings() {
   return window['go']['main']['App']['ClearFindings']();
 }
@@ -292,6 +296,10 @@ export function GetInterceptQueue() {
 
 export function GetIntruderPositions(arg1) {
   return window['go']['main']['App']['GetIntruderPositions'](arg1);
+}
+
+export function GetIntruderResult(arg1, arg2) {
+  return window['go']['main']['App']['GetIntruderResult'](arg1, arg2);
 }
 
 export function GetMarketplace() {

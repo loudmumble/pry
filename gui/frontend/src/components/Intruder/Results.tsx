@@ -115,7 +115,7 @@ function IntruderTableVirtualized({
 }
 
 export function Results() {
-  const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, attackId, scheme } =
+  const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, fetchResultDetail, attackId, scheme } =
     useIntruderStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
@@ -130,19 +130,47 @@ export function Results() {
   const [filterMaxLength, setFilterMaxLength] = useState('')
   const [filterGrepOnly, setFilterGrepOnly] = useState(false)
   const [filterErrorOnly, setFilterErrorOnly] = useState(false)
+  const [notPayload, setNotPayload] = useState(false)
+  const [notStatus, setNotStatus] = useState(false)
+  const [notLength, setNotLength] = useState(false)
+  const [filterResponseBody, setFilterResponseBody] = useState('')
+  const [notResponseBody, setNotResponseBody] = useState(false)
+  const [filterPayloadRegex, setFilterPayloadRegex] = useState(false)
+  const [showMismatchesOnly, setShowMismatchesOnly] = useState(false)
 
   const filteredResults = useMemo(() => {
     return results.filter(r => {
-      if (filterPayload && !r.payload.toLowerCase().includes(filterPayload.toLowerCase())) return false
-      if (filterMinStatus && r.status < Number(filterMinStatus)) return false
-      if (filterMaxStatus && r.status > Number(filterMaxStatus)) return false
-      if (filterMinLength && r.length < Number(filterMinLength)) return false
-      if (filterMaxLength && r.length > Number(filterMaxLength)) return false
+      if (filterPayload) {
+        let matches: boolean
+        if (filterPayloadRegex) {
+          try { matches = new RegExp(filterPayload, 'i').test(r.payload) } catch { matches = r.payload.toLowerCase().includes(filterPayload.toLowerCase()) }
+        } else {
+          matches = r.payload.toLowerCase().includes(filterPayload.toLowerCase())
+        }
+        if (notPayload ? matches : !matches) return false
+      }
+      if (filterMinStatus || filterMaxStatus) {
+        const inRange = (!filterMinStatus || r.status >= Number(filterMinStatus)) && (!filterMaxStatus || r.status <= Number(filterMaxStatus))
+        if (notStatus ? inRange : !inRange) return false
+      }
+      if (filterMinLength || filterMaxLength) {
+        const inRange = (!filterMinLength || r.length >= Number(filterMinLength)) && (!filterMaxLength || r.length <= Number(filterMaxLength))
+        if (notLength ? inRange : !inRange) return false
+      }
+      if (filterResponseBody) {
+        const resp = (r.response || '').toLowerCase()
+        const matches = resp.includes(filterResponseBody.toLowerCase())
+        if (notResponseBody ? matches : !matches) return false
+      }
       if (filterGrepOnly && (!r.grep_matches || !Object.values(r.grep_matches).some(v => v))) return false
       if (filterErrorOnly && !r.error) return false
+      if (showMismatchesOnly && r.grep_matches) {
+        const vals = Object.values(r.grep_matches)
+        if (vals.length > 0 && vals.every(v => v)) return false
+      }
       return true
     })
-  }, [results, filterPayload, filterMinStatus, filterMaxStatus, filterMinLength, filterMaxLength, filterGrepOnly, filterErrorOnly])
+  }, [results, filterPayload, filterMinStatus, filterMaxStatus, filterMinLength, filterMaxLength, filterGrepOnly, filterErrorOnly, notPayload, notStatus, notLength, filterResponseBody, notResponseBody, filterPayloadRegex, showMismatchesOnly])
 
   const handleRowContextMenu = (e: React.MouseEvent, result: IntruderResult) => {
     e.preventDefault()
@@ -329,8 +357,8 @@ export function Results() {
         <button onClick={() => setShowFilters(!showFilters)} className={clsx('flex items-center gap-1 text-xs py-0.5 px-2 rounded', showFilters ? 'bg-burp-accent text-white' : 'text-burp-text-muted hover:text-burp-text')}>
           <Filter size={11} /> Filters
         </button>
-        {(filterPayload || filterMinStatus || filterMaxStatus || filterMinLength || filterMaxLength || filterGrepOnly || filterErrorOnly) && (
-          <button onClick={() => { setFilterPayload(''); setFilterMinStatus(''); setFilterMaxStatus(''); setFilterMinLength(''); setFilterMaxLength(''); setFilterGrepOnly(false); setFilterErrorOnly(false) }} className="text-[10px] text-red-400 hover:text-red-300">
+        {(filterPayload || filterMinStatus || filterMaxStatus || filterMinLength || filterMaxLength || filterGrepOnly || filterErrorOnly || notPayload || notStatus || notLength || filterResponseBody || notResponseBody || filterPayloadRegex || showMismatchesOnly) && (
+          <button onClick={() => { setFilterPayload(''); setFilterMinStatus(''); setFilterMaxStatus(''); setFilterMinLength(''); setFilterMaxLength(''); setFilterGrepOnly(false); setFilterErrorOnly(false); setNotPayload(false); setNotStatus(false); setNotLength(false); setFilterResponseBody(''); setNotResponseBody(false); setFilterPayloadRegex(false); setShowMismatchesOnly(false) }} className="text-[10px] text-red-400 hover:text-red-300">
             <X size={10} className="inline" /> Clear filters
           </button>
         )}
@@ -338,15 +366,29 @@ export function Results() {
       </div>
       {showFilters && (
         <div className="flex items-center gap-2 px-3 py-1.5 bg-burp-bg border-b border-burp-border flex-wrap shrink-0">
-          <input value={filterPayload} onChange={e => setFilterPayload(e.target.value)} placeholder="Payload contains..." className="burp-input text-xs py-1 w-36" />
+          <div className="flex items-center gap-1">
+            <input value={filterPayload} onChange={e => setFilterPayload(e.target.value)} placeholder="Payload contains..." className="burp-input text-xs py-1 w-36" />
+            <button onClick={() => setNotPayload(!notPayload)} className={clsx('text-[9px] font-bold px-1 rounded', notPayload ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')} title="NOT — exclude payload matches">NOT</button>
+            <button onClick={() => setFilterPayloadRegex(!filterPayloadRegex)} className={clsx('text-[9px] font-mono px-1 rounded', filterPayloadRegex ? 'bg-burp-accent/30 text-burp-accent' : 'text-burp-text-muted hover:text-burp-text')} title="Regex mode">.*</button>
+          </div>
           <span className="text-[10px] text-burp-text-muted">Status:</span>
-          <input type="number" value={filterMinStatus} onChange={e => setFilterMinStatus(e.target.value)} placeholder="Min" className="burp-input text-xs py-1 w-16" />
-          <span className="text-[10px] text-burp-text-muted">–</span>
-          <input type="number" value={filterMaxStatus} onChange={e => setFilterMaxStatus(e.target.value)} placeholder="Max" className="burp-input text-xs py-1 w-16" />
+          <div className="flex items-center gap-1">
+            <input type="number" value={filterMinStatus} onChange={e => setFilterMinStatus(e.target.value)} placeholder="Min" className="burp-input text-xs py-1 w-16" />
+            <span className="text-[10px] text-burp-text-muted">–</span>
+            <input type="number" value={filterMaxStatus} onChange={e => setFilterMaxStatus(e.target.value)} placeholder="Max" className="burp-input text-xs py-1 w-16" />
+            <button onClick={() => setNotStatus(!notStatus)} className={clsx('text-[9px] font-bold px-1 rounded', notStatus ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')} title="NOT — exclude status range">NOT</button>
+          </div>
           <span className="text-[10px] text-burp-text-muted">Length:</span>
-          <input type="number" value={filterMinLength} onChange={e => setFilterMinLength(e.target.value)} placeholder="Min" className="burp-input text-xs py-1 w-16" />
-          <span className="text-[10px] text-burp-text-muted">–</span>
-          <input type="number" value={filterMaxLength} onChange={e => setFilterMaxLength(e.target.value)} placeholder="Max" className="burp-input text-xs py-1 w-16" />
+          <div className="flex items-center gap-1">
+            <input type="number" value={filterMinLength} onChange={e => setFilterMinLength(e.target.value)} placeholder="Min" className="burp-input text-xs py-1 w-16" />
+            <span className="text-[10px] text-burp-text-muted">–</span>
+            <input type="number" value={filterMaxLength} onChange={e => setFilterMaxLength(e.target.value)} placeholder="Max" className="burp-input text-xs py-1 w-16" />
+            <button onClick={() => setNotLength(!notLength)} className={clsx('text-[9px] font-bold px-1 rounded', notLength ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')} title="NOT — exclude length range">NOT</button>
+          </div>
+          <div className="flex items-center gap-1">
+            <input value={filterResponseBody} onChange={e => setFilterResponseBody(e.target.value)} placeholder="Response body..." className="burp-input text-xs py-1 w-32" />
+            <button onClick={() => setNotResponseBody(!notResponseBody)} className={clsx('text-[9px] font-bold px-1 rounded', notResponseBody ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')} title="NOT — exclude body matches">NOT</button>
+          </div>
           <label className="flex items-center gap-1 text-xs text-burp-text">
             <input type="checkbox" checked={filterGrepOnly} onChange={e => setFilterGrepOnly(e.target.checked)} className="accent-burp-accent" />
             Grep match
@@ -354,6 +396,10 @@ export function Results() {
           <label className="flex items-center gap-1 text-xs text-burp-text">
             <input type="checkbox" checked={filterErrorOnly} onChange={e => setFilterErrorOnly(e.target.checked)} className="accent-burp-accent" />
             Errors
+          </label>
+          <label className="flex items-center gap-1 text-xs text-burp-text">
+            <input type="checkbox" checked={showMismatchesOnly} onChange={e => setShowMismatchesOnly(e.target.checked)} className="accent-burp-accent" />
+            Mismatches
           </label>
         </div>
       )}
@@ -366,13 +412,24 @@ export function Results() {
             table={table}
             isRunning={isRunning}
             selectedResult={selectedResult}
-            onSelectResult={setSelectedResult}
+            onSelectResult={(r) => {
+              setSelectedResult(r)
+              if (attackId) void fetchResultDetail(attackId, r.id)
+            }}
             onRowContextMenu={handleRowContextMenu}
           />
 
           {/* Detail pane with Raw / Inspector tabs */}
           <div className="flex-1 flex flex-col min-h-0">
             {selectedResult ? (
+              selectedResult.request === undefined ? (
+                <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
+                  <div className="flex flex-col items-center gap-2">
+                    <div className="w-6 h-6 border-2 border-burp-accent border-t-transparent rounded-full animate-spin" />
+                    Loading request details...
+                  </div>
+                </div>
+              ) : (
               <>
                 <div className="flex-1 flex min-h-0 bg-burp-bg overflow-hidden">
                   {/* Request Panel */}
@@ -532,6 +589,7 @@ export function Results() {
                   </div>
                 </div>
               </>
+              )
             ) : (
               <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
                 Select a result to view request/response

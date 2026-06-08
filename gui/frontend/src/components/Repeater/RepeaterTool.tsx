@@ -9,7 +9,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
-import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw } from '../../utils/copyAs'
+import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw, updateUrlInRaw } from '../../utils/copyAs'
 import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
@@ -303,7 +303,13 @@ export function RepeaterTool() {
               <>
                 <select
                   value={activeTab.method}
-                  onChange={(e) => updateTab(activeTab.id, { method: e.target.value })}
+                  onChange={(e) => {
+                    const m = e.target.value
+                    updateTab(activeTab.id, {
+                      method: m,
+                      rawRequest: changeMethodInRaw(activeTab.rawRequest, m),
+                    })
+                  }}
                   className="burp-input text-xs py-1 w-24"
                 >
                   {['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'].map((m) => (
@@ -312,7 +318,13 @@ export function RepeaterTool() {
                 </select>
                 <input
                   value={activeTab.url}
-                  onChange={(e) => updateTab(activeTab.id, { url: e.target.value })}
+                  onChange={(e) => {
+                    const newUrl = e.target.value
+                    updateTab(activeTab.id, {
+                      url: newUrl,
+                      rawRequest: updateUrlInRaw(activeTab.rawRequest, newUrl),
+                    })
+                  }}
                   placeholder="https://example.com/api"
                   className="burp-input flex-1 text-xs py-1 font-mono"
                 />
@@ -538,7 +550,10 @@ export function RepeaterTool() {
                     {activeTab.activeReqTab === 'raw' && (
                       <MonacoEditor
                         value={showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest}
-                        onChange={(v) => updateTab(activeTab.id, { rawRequest: v })}
+                        onChange={(v) => {
+                          const parsed = parseRawRequest(v)
+                          updateTab(activeTab.id, { rawRequest: v, url: parsed.url, method: parsed.method })
+                        }}
                         language={detectRawRequestLanguage(showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest)}
                         height="100%"
                         wordWrap={wordWrap}

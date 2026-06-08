@@ -213,7 +213,7 @@ function TableVirtualized({
 }
 
 export function HttpHistory() {
-  const { history, selectedEntry, setSelectedEntry, filter, setFilter, searchHistory, clearHistory, annotations } = useProxyStore()
+  const { history, selectedEntry, setSelectedEntry, filter, setFilter, searchHistory, fetchHistory, clearHistory, annotations } = useProxyStore()
   const { addTab } = useRepeaterStore()
   const { setTemplateFromRequest } = useIntruderStore()
   const { includeRules } = useScopeStore()
@@ -228,29 +228,84 @@ export function HttpHistory() {
   const [mimeFilter, setMimeFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
   const [bodySearch, setBodySearch] = useState('')
+  const [notQuery, setNotQuery] = useState(false)
+  const [notHost, setNotHost] = useState(false)
+  const [notBody, setNotBody] = useState(false)
+  const [notMime, setNotMime] = useState(false)
+  const [queryRegex, setQueryRegex] = useState(false)
+  const [hostRegex, setHostRegex] = useState(false)
+  const [bodyRegex, setBodyRegex] = useState(false)
+
+  const hasAnyFilter = !!(filter.query || filter.method || filter.host || filter.min_status || filter.max_status || mimeFilter || inScopeOnly || bodySearch)
+  const hasNotFilter = notQuery || notHost || notBody || notMime
+  const hasRegexFilter = queryRegex || hostRegex || bodyRegex
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      searchHistory()
+      if (hasNotFilter || hasRegexFilter) {
+        fetchHistory()
+      } else if (hasAnyFilter) {
+        searchHistory()
+      } else {
+        fetchHistory()
+      }
     }, 300)
     return () => clearTimeout(timer)
   }, [filter.query, filter.method, filter.host, filter.min_status, filter.max_status, bodySearch])
 
   const filteredHistory = useMemo(() => {
     let result = history
-    if (mimeFilter) result = result.filter(e => getMimeCategory(e) === mimeFilter)
+
+    if (mimeFilter) {
+      result = notMime
+        ? result.filter(e => getMimeCategory(e) !== mimeFilter)
+        : result.filter(e => getMimeCategory(e) === mimeFilter)
+    }
+
     if (inScopeOnly && includeRules.length > 0) {
       result = result.filter(e => includeRules.some(p => { try { return new RegExp(p).test(e.url) } catch { return false } }))
     }
+
     if (bodySearch) {
-      const lower = bodySearch.toLowerCase()
       result = result.filter(e => {
         const body = decodeBody(e.response_body)
-        return body.toLowerCase().includes(lower)
+        let matches: boolean
+        if (bodyRegex) {
+          try { matches = new RegExp(bodySearch, 'i').test(body) } catch { matches = body.toLowerCase().includes(bodySearch.toLowerCase()) }
+        } else {
+          matches = body.toLowerCase().includes(bodySearch.toLowerCase())
+        }
+        return notBody ? !matches : matches
       })
     }
+
+    if (filter.query && (notQuery || queryRegex)) {
+      result = result.filter(e => {
+        const target = `${e.method} ${e.host}${e.path}`
+        let matches: boolean
+        if (queryRegex) {
+          try { matches = new RegExp(filter.query, 'i').test(target) } catch { matches = target.toLowerCase().includes(filter.query.toLowerCase()) }
+        } else {
+          matches = target.toLowerCase().includes(filter.query.toLowerCase())
+        }
+        return notQuery ? !matches : matches
+      })
+    }
+
+    if (filter.host && (notHost || hostRegex)) {
+      result = result.filter(e => {
+        let matches: boolean
+        if (hostRegex) {
+          try { matches = new RegExp(filter.host, 'i').test(e.host) } catch { matches = e.host.toLowerCase().includes(filter.host.toLowerCase()) }
+        } else {
+          matches = e.host.toLowerCase().includes(filter.host.toLowerCase())
+        }
+        return notHost ? !matches : matches
+      })
+    }
+
     return result
-  }, [history, mimeFilter, inScopeOnly, includeRules, bodySearch])
+  }, [history, mimeFilter, notMime, inScopeOnly, includeRules, bodySearch, notBody, bodyRegex, filter.query, notQuery, queryRegex, filter.host, notHost, hostRegex])
 
   const handleExportCSV = () => {
     const rows = filteredHistory.map(e => [
@@ -485,6 +540,16 @@ export function HttpHistory() {
             onChange={(e) => setFilter({ query: e.target.value })}
             className="bg-transparent text-xs text-burp-text outline-none w-36"
           />
+          <button
+            onClick={() => setNotQuery(!notQuery)}
+            className={clsx('text-[9px] font-bold px-1 rounded', notQuery ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')}
+            title="NOT — exclude matches"
+          >NOT</button>
+          <button
+            onClick={() => setQueryRegex(!queryRegex)}
+            className={clsx('text-[9px] font-mono px-1 rounded', queryRegex ? 'bg-burp-accent/30 text-burp-accent' : 'text-burp-text-muted hover:text-burp-text')}
+            title="Regex mode"
+          >.*</button>
         </div>
         <select
           value={filter.method}
@@ -496,12 +561,24 @@ export function HttpHistory() {
             <option key={m} value={m}>{m}</option>
           ))}
         </select>
-        <input
-          placeholder="Host filter"
-          value={filter.host}
-          onChange={(e) => setFilter({ host: e.target.value })}
-          className="burp-input text-xs py-1 w-36"
-        />
+        <div className="flex items-center gap-1">
+          <input
+            placeholder="Host filter"
+            value={filter.host}
+            onChange={(e) => setFilter({ host: e.target.value })}
+            className="burp-input text-xs py-1 w-32"
+          />
+          <button
+            onClick={() => setNotHost(!notHost)}
+            className={clsx('text-[9px] font-bold px-1 rounded', notHost ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')}
+            title="NOT — exclude matches"
+          >NOT</button>
+          <button
+            onClick={() => setHostRegex(!hostRegex)}
+            className={clsx('text-[9px] font-mono px-1 rounded', hostRegex ? 'bg-burp-accent/30 text-burp-accent' : 'text-burp-text-muted hover:text-burp-text')}
+            title="Regex mode"
+          >.*</button>
+        </div>
         <input
           type="number"
           placeholder="Min status"
@@ -516,31 +593,60 @@ export function HttpHistory() {
           onChange={(e) => setFilter({ max_status: parseInt(e.target.value) || 0 })}
           className="burp-input text-xs py-1 w-24"
         />
-        <select
-          value={mimeFilter}
-          onChange={(e) => setMimeFilter(e.target.value)}
-          className="burp-input text-xs py-1 w-28"
-        >
-          <option value="">All MIME</option>
-          <option value="html">HTML</option>
-          <option value="json">JSON</option>
-          <option value="xml">XML</option>
-          <option value="javascript">Script</option>
-          <option value="css">CSS</option>
-          <option value="image">Images</option>
-          <option value="font">Fonts</option>
-          <option value="other">Other</option>
-        </select>
+        <div className="flex items-center gap-1">
+          <select
+            value={mimeFilter}
+            onChange={(e) => setMimeFilter(e.target.value)}
+            className="burp-input text-xs py-1 w-24"
+          >
+            <option value="">All MIME</option>
+            <option value="html">HTML</option>
+            <option value="json">JSON</option>
+            <option value="xml">XML</option>
+            <option value="javascript">Script</option>
+            <option value="css">CSS</option>
+            <option value="image">Images</option>
+            <option value="font">Fonts</option>
+            <option value="other">Other</option>
+          </select>
+          <button
+            onClick={() => setNotMime(!notMime)}
+            className={clsx('text-[9px] font-bold px-1 rounded', notMime ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')}
+            title="NOT — exclude MIME type"
+          >NOT</button>
+        </div>
         <label className="flex items-center gap-1.5 text-xs text-burp-text cursor-pointer">
           <input type="checkbox" checked={inScopeOnly} onChange={(e) => setInScopeOnly(e.target.checked)} className="accent-burp-accent" />
           In-scope only
         </label>
-        <input
-          value={bodySearch}
-          onChange={(e) => setBodySearch(e.target.value)}
-          placeholder="Body contains..."
-          className="burp-input text-xs py-1 w-32"
-        />
+        <div className="flex items-center gap-1">
+          <input
+            value={bodySearch}
+            onChange={(e) => setBodySearch(e.target.value)}
+            placeholder="Body contains..."
+            className="burp-input text-xs py-1 w-32"
+          />
+          <button
+            onClick={() => setNotBody(!notBody)}
+            className={clsx('text-[9px] font-bold px-1 rounded', notBody ? 'bg-red-500/30 text-red-300' : 'text-burp-text-muted hover:text-burp-text')}
+            title="NOT — exclude body matches"
+          >NOT</button>
+          <button
+            onClick={() => setBodyRegex(!bodyRegex)}
+            className={clsx('text-[9px] font-mono px-1 rounded', bodyRegex ? 'bg-burp-accent/30 text-burp-accent' : 'text-burp-text-muted hover:text-burp-text')}
+            title="Regex mode"
+          >.*</button>
+        </div>
+        <button
+          onClick={() => {
+            setFilter({ query: '', method: '', host: '', min_status: 0, max_status: 0 })
+            setMimeFilter(''); setInScopeOnly(false); setBodySearch('')
+            setNotQuery(false); setNotHost(false); setNotBody(false); setNotMime(false)
+            setQueryRegex(false); setHostRegex(false); setBodyRegex(false)
+          }}
+          className={clsx('text-[10px] py-0.5 px-1.5 rounded', hasAnyFilter || hasNotFilter || hasRegexFilter ? 'text-red-400 hover:text-red-300' : 'text-burp-text-muted')}
+          title="Clear all filters"
+        >✕ Clear</button>
         <button
           onClick={() => clearHistory()}
           className="burp-btn flex items-center gap-1 text-xs py-1 text-burp-method-delete"

@@ -251,6 +251,9 @@ type App struct {
 	attacks     map[string]context.CancelFunc
 	attacksMu   sync.Mutex
 
+	intruderResults   map[string]map[int]proxy.IntruderResult
+	intruderResultsMu sync.RWMutex
+
 	extRegistry  *extensions.ExtensionRegistry
 	marketClient *marketplace.Client
 	bchecks      []*bcheck.BCheck
@@ -321,6 +324,7 @@ func NewApp() *App {
 		interceptQueue:          make(map[string]*interceptPending),
 		responseInterceptQueue:  make(map[string]*responseInterceptPending),
 		attacks:                 make(map[string]context.CancelFunc),
+		intruderResults:         make(map[string]map[int]proxy.IntruderResult),
 		extRegistry:             extensions.NewRegistry(),
 		marketClient:            marketplace.NewClient(&extensions.DefaultExtensions),
 		logger:                  logger.New(10000),
@@ -1629,9 +1633,25 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 					})
 					return
 				}
-				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, result)
 
-				// Save result to project if open
+				a.intruderResultsMu.Lock()
+				if a.intruderResults[attackID] == nil {
+					a.intruderResults[attackID] = make(map[int]proxy.IntruderResult)
+				}
+				a.intruderResults[attackID][result.ID] = result
+				a.intruderResultsMu.Unlock()
+
+				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
+					"id":          result.ID,
+					"payload":     result.Payload,
+					"status":      result.Status,
+					"length":      result.Length,
+					"duration_ms": result.Duration,
+					"error":       result.Error,
+					"grep_matches": result.GrepMatchResults,
+					"extracts":    result.Extracts,
+				})
+
 				a.projectMu.Lock()
 				if a.projectFile != nil {
 					a.projectFile.SaveIntruderResult(attackID, result)
@@ -1664,6 +1684,30 @@ func (a *App) StopIntruderAttack(attackID string) {
 		cancel()
 		delete(a.attacks, attackID)
 	}
+}
+
+// GetIntruderResult returns the full result (including request/response bodies)
+// for a specific result ID. Request/response are omitted from streaming events
+// to avoid OOM on large attacks; the frontend fetches them on demand.
+func (a *App) GetIntruderResult(attackID string, resultID int) *proxy.IntruderResult {
+	a.intruderResultsMu.RLock()
+	defer a.intruderResultsMu.RUnlock()
+	attackResults, ok := a.intruderResults[attackID]
+	if !ok {
+		return nil
+	}
+	result, ok := attackResults[resultID]
+	if !ok {
+		return nil
+	}
+	return &result
+}
+
+// CleanupIntruderResults frees server-side storage for a completed attack.
+func (a *App) CleanupIntruderResults(attackID string) {
+	a.intruderResultsMu.Lock()
+	defer a.intruderResultsMu.Unlock()
+	delete(a.intruderResults, attackID)
 }
 
 // ========== SCANNER ==========
