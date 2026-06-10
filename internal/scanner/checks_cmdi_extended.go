@@ -30,13 +30,13 @@ func (s *Scanner) checkCmdSubshell(target string, client *http.Client) []Finding
 	for _, param := range params {
 		for _, p := range payloads {
 			testURL := injectParam(target, param, p.payload)
-			body, _, err := doGet(client, testURL)
+			body, resp, err := doGet(client, testURL)
 			if err != nil {
 				continue
 			}
 			if strings.Contains(body, "uid=") && strings.Contains(body, "gid=") {
 				cves := LookupCVEs("cmdi-pipe", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "cmdi-subshell",
 					Severity:   SeverityCritical,
 					CVSS:       9.8,
@@ -61,14 +61,14 @@ func (s *Scanner) checkCmdSubshell(target string, client *http.Client) []Finding
 						"https://owasp.org/www-community/attacks/Command_Injection",
 						"https://portswigger.net/web-security/os-command-injection",
 					},
-				}}
+				})}
 			}
 			// POST variant
 			postBody := injectBodyParam(nil, param, p.payload)
-			body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
+			body, postResp, err := doPost(client, target, "application/x-www-form-urlencoded", postBody)
 			if err == nil && strings.Contains(body, "uid=") && strings.Contains(body, "gid=") {
 				cves := LookupCVEs("cmdi-pipe", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(postResp, body, Finding{
 					CheckName:  "cmdi-subshell",
 					Severity:   SeverityCritical,
 					CVSS:       9.8,
@@ -82,7 +82,7 @@ func (s *Scanner) checkCmdSubshell(target string, client *http.Client) []Finding
 					PoC: fmt.Sprintf("curl -X POST -d '%s=%s' '%s'", param, p.payload, target),
 					CVEs: cves,
 					References: []string{"https://portswigger.net/web-security/os-command-injection"},
-				}}
+				})}
 			}
 		}
 	}
@@ -107,13 +107,13 @@ func (s *Scanner) checkCmdWindows(target string, client *http.Client) []Finding 
 	for _, param := range params {
 		for _, p := range payloads {
 			testURL := injectParam(target, param, p.payload)
-			body, _, err := doGet(client, testURL)
+			body, resp, err := doGet(client, testURL)
 			if err != nil {
 				continue
 			}
 			if strings.Contains(body, p.signal) || (strings.Contains(body, "NT AUTHORITY") || strings.Contains(body, "SYSTEM")) {
 				cves := LookupCVEs("cmdi-pipe", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "cmdi-windows",
 					Severity:   SeverityCritical,
 					CVSS:       9.8,
@@ -136,7 +136,7 @@ func (s *Scanner) checkCmdWindows(target string, client *http.Client) []Finding 
 					},
 					CVEs: cves,
 					References: []string{"https://portswigger.net/web-security/os-command-injection"},
-				}}
+				})}
 			}
 		}
 	}

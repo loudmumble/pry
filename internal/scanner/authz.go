@@ -151,7 +151,7 @@ func (t *AuthzTester) Test(ctx context.Context, requests []*http.Request) ([]Aut
 			result.UserBStatus = statusB
 
 			// 3. Replay with no auth
-			statusNoAuth, _, errNoAuth := t.replay(ctx, clientNoAuth, origReq)
+			statusNoAuth, bodyNoAuth, errNoAuth := t.replay(ctx, clientNoAuth, origReq)
 			if errNoAuth != nil {
 				result.Reason = fmt.Sprintf("no_auth error: %v", errNoAuth)
 				results[idx] = result
@@ -162,10 +162,27 @@ func (t *AuthzTester) Test(ctx context.Context, requests []*http.Request) ([]Aut
 			// 4. Compute body similarity between User A and User B
 			result.BodyMatch = bodySimilarity(bodyA, bodyB)
 
-			// 5. Determine vulnerability
-			if statusNoAuth == statusA && statusA >= 200 && statusA < 300 {
+			// 5. Determine vulnerability.
+			// Skip paths that are expected to be public (health, static assets, etc.)
+			rawPath := strings.ToLower(origReq.URL.Path)
+			publicPaths := []string{
+				"/health", "/ping", "/status", "/metrics", "/ready", "/live",
+				"/favicon", "/robots.txt", "/sitemap", "/static/", "/assets/",
+				"/public/", "/.well-known/",
+			}
+			isPublicPath := false
+			for _, p := range publicPaths {
+				if strings.Contains(rawPath, p) {
+					isPublicPath = true
+					break
+				}
+			}
+
+			if !isPublicPath && statusNoAuth == statusA && statusA >= 200 && statusA < 300 &&
+				bodySimilarity(bodyA, bodyNoAuth) > threshold {
+				// No-auth body is functionally equivalent to authenticated body — real auth bypass.
 				result.IsVulnerable = true
-				result.Reason = "missing auth entirely: no-auth gets same status as privileged user"
+				result.Reason = "missing auth: no-auth response is functionally identical to privileged user response"
 			} else if statusB == statusA && statusA >= 200 && statusA < 300 && result.BodyMatch > threshold {
 				result.IsVulnerable = true
 				result.Reason = fmt.Sprintf("potential BOLA: user_b gets same status (%d) with %.0f%% body similarity", statusA, result.BodyMatch*100)

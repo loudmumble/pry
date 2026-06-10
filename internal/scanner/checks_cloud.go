@@ -41,7 +41,7 @@ func (s *Scanner) checkAWSIMDSv1(target string, client *http.Client) []Finding {
 		!strings.Contains(body, "instance-id") && !strings.Contains(body, "local-ipv4") {
 		return nil
 	}
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:   "aws-imds-v1-accessible",
 		Severity:    SeverityCritical,
 		CVSS:        9.8,
@@ -58,7 +58,7 @@ func (s *Scanner) checkAWSIMDSv1(target string, client *http.Client) []Finding {
 			"4. Use credentials: export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_SESSION_TOKEN=...",
 		},
 		References: []string{"https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html"},
-	}}
+	})}
 }
 
 // checkAWSIMDSv2Fallback checks if the IMDSv2 token endpoint is accessible.
@@ -92,7 +92,7 @@ func (s *Scanner) checkAWSIMDSv2Fallback(target string, client *http.Client) []F
 	if !strings.Contains(verifyBody, "ami-id") && !strings.Contains(verifyBody, "hostname") {
 		return nil
 	}
-	return []Finding{{
+	return []Finding{withRaw(verifyResp, verifyBody, Finding{
 		CheckName:   "aws-imds-v2-fallback",
 		Severity:    SeverityHigh,
 		CVSS:        7.5,
@@ -103,7 +103,7 @@ func (s *Scanner) checkAWSIMDSv2Fallback(target string, client *http.Client) []F
 		Remediation: "Restrict IMDS access using iptables or security groups. Set HttpPutResponseHopLimit=1 to prevent SSRF from containers.",
 		PoC:         fmt.Sprintf("TOKEN=$(curl -s -X PUT '%s' -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600') && curl -s -H \"X-aws-ec2-metadata-token: $TOKEN\" http://169.254.169.254/latest/meta-data/", tokenURL),
 		References:  []string{"https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html"},
-	}}
+	})}
 }
 
 // checkAzureMetadata checks if the Azure Instance Metadata Service endpoint is
@@ -120,7 +120,7 @@ func (s *Scanner) checkAzureMetadata(target string, client *http.Client) []Findi
 		!strings.Contains(body, "subscriptionId") && !strings.Contains(body, "resourceGroupName") {
 		return nil
 	}
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:   "azure-metadata-endpoint",
 		Severity:    SeverityCritical,
 		CVSS:        9.8,
@@ -136,7 +136,7 @@ func (s *Scanner) checkAzureMetadata(target string, client *http.Client) []Findi
 			"3. Use token to query Azure Resource Manager API",
 		},
 		References: []string{"https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service"},
-	}}
+	})}
 }
 
 // checkGCPMetadata checks if the GCP metadata server is accessible with the
@@ -153,7 +153,7 @@ func (s *Scanner) checkGCPMetadata(target string, client *http.Client) []Finding
 		!strings.Contains(body, "attributes") {
 		return nil
 	}
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:   "gcp-metadata-endpoint",
 		Severity:    SeverityCritical,
 		CVSS:        9.8,
@@ -169,7 +169,7 @@ func (s *Scanner) checkGCPMetadata(target string, client *http.Client) []Finding
 			"3. Use token to access GCP APIs: curl -H 'Authorization: Bearer <TOKEN>' https://www.googleapis.com/compute/v1/projects/<PROJECT>/zones/<ZONE>/instances",
 		},
 		References: []string{"https://cloud.google.com/compute/docs/metadata/overview"},
-	}}
+	})}
 }
 
 // checkK8sAPIExposed checks for common Kubernetes API paths that may be exposed
@@ -209,7 +209,7 @@ func (s *Scanner) checkK8sAPIExposed(target string, client *http.Client) []Findi
 		if !matched {
 			continue
 		}
-		findings = append(findings, Finding{
+		findings = append(findings, withRaw(resp, body, Finding{
 			CheckName:   "k8s-api-exposed",
 			Severity:    SeverityCritical,
 			CVSS:        9.8,
@@ -220,7 +220,7 @@ func (s *Scanner) checkK8sAPIExposed(target string, client *http.Client) []Findi
 			Remediation: "Restrict Kubernetes API server access to authorized networks. Enable RBAC and require authentication for all API endpoints.",
 			PoC:         fmt.Sprintf("curl -sk '%s'", testURL),
 			References:  []string{"https://kubernetes.io/docs/concepts/security/api-server-authentication/"},
-		})
+		}))
 		// Return on first confirmed path to avoid excessive noise
 		return findings
 	}
@@ -262,7 +262,7 @@ func (s *Scanner) checkDockerAPIExposed(target string, client *http.Client) []Fi
 			if !matched {
 				continue
 			}
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "docker-api-exposed",
 				Severity:    SeverityCritical,
 				CVSS:        9.8,
@@ -278,7 +278,7 @@ func (s *Scanner) checkDockerAPIExposed(target string, client *http.Client) []Fi
 					"3. Create privileged container with host root mount: docker -H tcp://" + host + ":" + port + " run -v /:/mnt --privileged -it alpine sh",
 				},
 				References: []string{"https://docs.docker.com/engine/security/protect-access/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -311,7 +311,7 @@ func (s *Scanner) checkFirebaseMisconfigured(target string, client *http.Client)
 	if trimmed == "null" {
 		severity = SeverityMedium
 	}
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:   "firebase-misconfigured",
 		Severity:    severity,
 		CVSS:        7.5,
@@ -322,7 +322,7 @@ func (s *Scanner) checkFirebaseMisconfigured(target string, client *http.Client)
 		Remediation: "Configure Firebase Security Rules to require authentication. Set read/write rules to false for unauthenticated users.",
 		PoC:         fmt.Sprintf("curl -s '%s'", testURL),
 		References:  []string{"https://firebase.google.com/docs/database/security"},
-	}}
+	})}
 }
 
 // checkAWSS3BucketPublic checks if an S3 bucket allows public listing by trying
@@ -358,7 +358,7 @@ func (s *Scanner) checkAWSS3BucketPublic(target string, client *http.Client) []F
 	if !strings.Contains(body, "ListBucketResult") && !strings.Contains(body, "<Contents>") {
 		return nil
 	}
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:   "aws-s3-bucket-public",
 		Severity:    SeverityHigh,
 		CVSS:        7.5,
@@ -369,7 +369,7 @@ func (s *Scanner) checkAWSS3BucketPublic(target string, client *http.Client) []F
 		Remediation: "Enable S3 Block Public Access at the account level. Review bucket policies and ACLs. Use S3 Access Analyzer to audit public access.",
 		PoC:         fmt.Sprintf("aws s3 ls s3://%s/ --no-sign-request", bucket),
 		References:  []string{"https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"},
-	}}
+	})}
 }
 
 // checkAzureStoragePublic checks if an Azure Blob Storage container allows
@@ -408,7 +408,7 @@ func (s *Scanner) checkAzureStoragePublic(target string, client *http.Client) []
 	if !strings.Contains(body, "EnumerationResults") && !strings.Contains(body, "<Blobs>") {
 		return nil
 	}
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:   "azure-storage-public",
 		Severity:    SeverityHigh,
 		CVSS:        7.5,
@@ -419,7 +419,7 @@ func (s *Scanner) checkAzureStoragePublic(target string, client *http.Client) []
 		Remediation: "Set container access level to Private. Use Shared Access Signatures (SAS) for controlled access. Enable Storage Account firewall rules.",
 		PoC:         fmt.Sprintf("curl -s '%s'", testURL),
 		References:  []string{"https://learn.microsoft.com/en-us/azure/storage/blobs/anonymous-read-access-prevent"},
-	}}
+	})}
 }
 
 // checkGCPBucketPublic checks if a GCP Cloud Storage bucket allows public listing.
@@ -454,7 +454,7 @@ func (s *Scanner) checkGCPBucketPublic(target string, client *http.Client) []Fin
 	if !strings.Contains(body, "ListBucketResult") && !strings.Contains(body, "<Contents>") {
 		return nil
 	}
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:   "gcp-bucket-public",
 		Severity:    SeverityHigh,
 		CVSS:        7.5,
@@ -465,7 +465,7 @@ func (s *Scanner) checkGCPBucketPublic(target string, client *http.Client) []Fin
 		Remediation: "Remove allUsers and allAuthenticatedUsers from bucket IAM policy. Use uniform bucket-level access with specific IAM bindings.",
 		PoC:         fmt.Sprintf("gsutil ls gs://%s/", bucket),
 		References:  []string{"https://cloud.google.com/storage/docs/access-control/making-data-public"},
-	}}
+	})}
 }
 
 // checkExposedEnvVars checks common paths that may expose environment variables
@@ -510,7 +510,7 @@ func (s *Scanner) checkExposedEnvVars(target string, client *http.Client) []Find
 		if !matched {
 			continue
 		}
-		findings = append(findings, Finding{
+		findings = append(findings, withRaw(resp, body, Finding{
 			CheckName:   "exposed-env-vars",
 			Severity:    SeverityHigh,
 			CVSS:        7.5,
@@ -521,7 +521,7 @@ func (s *Scanner) checkExposedEnvVars(target string, client *http.Client) []Find
 			Remediation: "Block access to configuration files in web server config. Move secrets to a secrets manager. Never serve config files from webroot.",
 			PoC:         fmt.Sprintf("curl -s '%s'", testURL),
 			References:  []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-		})
+		}))
 		// Return on first match to avoid excessive noise
 		return findings
 	}
@@ -572,7 +572,7 @@ func (s *Scanner) checkExposedDebugEndpoints(target string, client *http.Client)
 		if !matched {
 			continue
 		}
-		findings = append(findings, Finding{
+		findings = append(findings, withRaw(resp, body, Finding{
 			CheckName:   "exposed-debug-endpoints",
 			Severity:    SeverityHigh,
 			CVSS:        7.5,
@@ -583,7 +583,7 @@ func (s *Scanner) checkExposedDebugEndpoints(target string, client *http.Client)
 			Remediation: "Disable debug endpoints in production. Restrict access to internal networks only. Remove profiling middleware from production builds.",
 			PoC:         fmt.Sprintf("curl -s '%s'", testURL),
 			References:  []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-		})
+		}))
 	}
 	return findings
 }

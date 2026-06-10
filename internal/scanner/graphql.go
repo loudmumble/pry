@@ -128,14 +128,14 @@ func (s *Scanner) checkGraphQLIntrospection(target string, client *http.Client) 
 	}
 
 	var findings []Finding
-	findings = append(findings, Finding{
+	findings = append(findings, withRaw(resp, body, Finding{
 		CheckName:   "graphql-introspection",
 		Severity:    SeverityMedium,
 		URL:         gqlURL,
 		Payload:     truncate(introspectionQuery, 100),
 		Evidence:    fmt.Sprintf("Schema exposed: %d types found", len(intrResp.Data.Schema.Types)),
 		Description: "GraphQL introspection enabled: full schema enumeration possible, should be disabled in production",
-	})
+	}))
 
 	schema := parseSchema(&intrResp)
 	idorFindings := probeGraphQLIDOR(gqlURL, client, schema)
@@ -218,7 +218,7 @@ func probeGraphQLIDOR(gqlURL string, client *http.Client, schema *GraphQLSchema)
 				if resp1.StatusCode == 200 && resp2.StatusCode == 200 &&
 					!strings.Contains(body1, "\"errors\"") && !strings.Contains(body2, "\"errors\"") &&
 					body1 != body2 && len(body1) > 20 && len(body2) > 20 {
-					return []Finding{{
+					return []Finding{withRaw(resp1, body1, Finding{
 						CheckName:   "graphql-idor",
 						Severity:    SeverityHigh,
 						URL:         gqlURL,
@@ -226,7 +226,7 @@ func probeGraphQLIDOR(gqlURL string, client *http.Client, schema *GraphQLSchema)
 						Payload:     "ID enumeration: 1 vs 2",
 						Evidence:    fmt.Sprintf("Different responses for different IDs (%d vs %d bytes)", len(body1), len(body2)),
 						Description: "GraphQL IDOR: object accessible via sequential ID enumeration without authorization",
-					}}
+					})}
 				}
 			}
 		}
@@ -249,14 +249,14 @@ func (s *Scanner) checkGraphQLBatching(target string, client *http.Client) []Fin
 	if resp.StatusCode == 200 {
 		trimmed := strings.TrimSpace(body)
 		if strings.HasPrefix(trimmed, "[") && strings.Contains(trimmed, "__typename") {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "graphql-batching",
 				Severity:    SeverityMedium,
 				URL:         gqlURL,
 				Payload:     truncate(batchQuery, 100),
 				Evidence:    "Server accepted batched GraphQL queries",
 				Description: "GraphQL query batching enabled: allows multiple queries in a single request, potential DoS and brute-force vector",
-			}}
+			})}
 		}
 	}
 	return nil
@@ -277,14 +277,14 @@ func (s *Scanner) checkGraphQLDepthLimit(target string, client *http.Client) []F
 	lower := strings.ToLower(body)
 	if resp.StatusCode == 200 && !strings.Contains(lower, "depth") && !strings.Contains(lower, "complexity") {
 		if strings.Contains(body, "\"data\"") || strings.Contains(body, "types") {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "graphql-depth-limit",
 				Severity:    SeverityMedium,
 				URL:         gqlURL,
 				Payload:     truncate(deepQuery, 100),
 				Evidence:    "Server accepted deeply nested query without depth limit",
 				Description: "No GraphQL query depth limit: server allows deeply nested queries enabling potential DoS via recursive queries",
-			}}
+			})}
 		}
 	}
 	return nil
@@ -305,14 +305,14 @@ func (s *Scanner) checkGraphQLFieldSuggestions(target string, client *http.Clien
 	if resp.StatusCode == 200 || resp.StatusCode == 400 {
 		lower := strings.ToLower(body)
 		if strings.Contains(lower, "did you mean") || strings.Contains(lower, "suggestion") {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "graphql-field-suggestions",
 				Severity:    SeverityLow,
 				URL:         gqlURL,
 				Payload:     query,
 				Evidence:    "Server provides field name suggestions on invalid queries",
 				Description: "GraphQL field suggestions enabled: error messages leak schema information through field name suggestions",
-			}}
+			})}
 		}
 	}
 	return nil
@@ -477,7 +477,7 @@ func analyzeSchemaFuzzResponse(gqlURL, mutationName, argName, argType string, pa
 			if pattern == "syntax error" && strings.Contains(lower, "graphql") {
 				continue
 			}
-			return &Finding{
+			f := withRaw(resp, body, Finding{
 				CheckName:   "graphql-schema-fuzz",
 				Severity:    SeverityHigh,
 				CVSS:        8.6,
@@ -490,7 +490,8 @@ func analyzeSchemaFuzzResponse(gqlURL, mutationName, argName, argType string, pa
 				Remediation: "Use parameterized queries in GraphQL resolvers. Validate and sanitize all mutation arguments before passing to database queries.",
 				PoC:         fmt.Sprintf("curl -s -X POST '%s' -H 'Content-Type: application/json' -d '{\"query\":\"mutation { %s(%s: \\\"%s\\\") { __typename } }\"}'", gqlURL, mutationName, argName, payload.value),
 				References:  []string{"https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection"},
-			}
+			})
+			return &f
 		}
 	}
 
@@ -499,7 +500,7 @@ func analyzeSchemaFuzzResponse(gqlURL, mutationName, argName, argType string, pa
 		patterns := strings.Split(payload.pattern, "|")
 		for _, p := range patterns {
 			if strings.Contains(body, p) {
-				return &Finding{
+				f := withRaw(resp, body, Finding{
 					CheckName:   "graphql-schema-fuzz",
 					Severity:    SeverityMedium,
 					CVSS:        6.1,
@@ -511,7 +512,8 @@ func analyzeSchemaFuzzResponse(gqlURL, mutationName, argName, argType string, pa
 					Description: fmt.Sprintf("Potential XSS via GraphQL mutation %s argument %s: injected payload reflected in response without encoding", mutationName, argName),
 					Remediation: "Encode all output from GraphQL resolvers. Implement input validation on mutation arguments.",
 					References:  []string{"https://owasp.org/www-community/attacks/xss/"},
-				}
+				})
+				return &f
 			}
 		}
 	}
@@ -523,7 +525,7 @@ func analyzeSchemaFuzzResponse(gqlURL, mutationName, argName, argType string, pa
 	}
 	for _, leak := range internalLeaks {
 		if strings.Contains(lower, leak) {
-			return &Finding{
+			f := withRaw(resp, body, Finding{
 				CheckName:   "graphql-schema-fuzz",
 				Severity:    SeverityLow,
 				CVSS:        3.7,
@@ -535,7 +537,8 @@ func analyzeSchemaFuzzResponse(gqlURL, mutationName, argName, argType string, pa
 				Description: fmt.Sprintf("GraphQL mutation %s leaks internal details: error response reveals stack traces or file paths when argument %s receives unexpected input", mutationName, argName),
 				Remediation: "Implement custom error handling in GraphQL resolvers. Never expose stack traces or internal paths in production error responses.",
 				References:  []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-			}
+			})
+			return &f
 		}
 	}
 

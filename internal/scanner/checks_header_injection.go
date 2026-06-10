@@ -37,7 +37,7 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 			}
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
-				return []Finding{{
+				return []Finding{withRaw(resp, "", Finding{
 					CheckName:  "x-original-url-bypass",
 					Severity:   SeverityHigh,
 					CVSS:       8.3,
@@ -63,7 +63,7 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 						"https://portswigger.net/web-security/authentication/other-mechanisms",
 						"https://owasp.org/www-project-web-security-testing-guide/",
 					},
-				}}
+				})}
 			}
 		}
 	}
@@ -103,7 +103,7 @@ func (s *Scanner) checkXForwardedForBypass(target string, client *http.Client) [
 				}
 				resp.Body.Close()
 				if resp.StatusCode == 200 {
-					return []Finding{{
+					return []Finding{withRaw(resp, "", Finding{
 						CheckName:  "xff-bypass",
 						Severity:   SeverityHigh,
 						CVSS:       8.6,
@@ -128,7 +128,7 @@ func (s *Scanner) checkXForwardedForBypass(target string, client *http.Client) [
 							"https://portswigger.net/web-security/authentication/other-mechanisms",
 							"https://owasp.org/www-project-web-security-testing-guide/",
 						},
-					}}
+					})}
 				}
 			}
 		}
@@ -155,7 +155,7 @@ func (s *Scanner) checkHostHeaderPoisoning(target string, client *http.Client) [
 		resp.Body.Close()
 		bodyStr := string(body[:n])
 		if strings.Contains(bodyStr, poison) {
-			return []Finding{{
+			return []Finding{withRaw(resp, bodyStr, Finding{
 				CheckName:  "host-header-poisoning",
 				Severity:   SeverityHigh,
 				CVSS:       7.5,
@@ -180,7 +180,7 @@ func (s *Scanner) checkHostHeaderPoisoning(target string, client *http.Client) [
 					"https://portswigger.net/web-security/host-header",
 					"https://portswigger.net/research/cracking-the-lens-targeting-https-hidden-attack-surface",
 				},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -204,7 +204,7 @@ func (s *Scanner) checkRefererInjection(target string, client *http.Client) []Fi
 	resp.Body.Close()
 	bodyStr := string(body[:n])
 	if strings.Contains(bodyStr, probe) || strings.Contains(bodyStr, "onerror=alert") {
-		return []Finding{{
+		return []Finding{withRaw(resp, bodyStr, Finding{
 			CheckName:  "referer-injection",
 			Severity:   SeverityMedium,
 			CVSS:       5.4,
@@ -219,7 +219,7 @@ func (s *Scanner) checkRefererInjection(target string, client *http.Client) []Fi
 				"Never trust or render HTTP header values without validation and encoding.",
 			PoC: fmt.Sprintf("curl -H 'Referer: %s' '%s'", probe, target),
 			References: []string{"https://owasp.org/www-community/attacks/Cross-site-Scripting-(XSS)"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -256,7 +256,7 @@ func (s *Scanner) checkViaHeaderInjection(target string, client *http.Client) []
 		loc := resp.Header.Get("Location")
 		if loc != baselineLocation && loc != "" {
 			if strings.HasPrefix(loc, "http://") && hdr.value == "http" {
-				return []Finding{{
+				return []Finding{withRaw(resp, "", Finding{
 					CheckName:  "via-header-injection",
 					Severity:   SeverityLow,
 					CVSS:       3.7,
@@ -271,7 +271,7 @@ func (s *Scanner) checkViaHeaderInjection(target string, client *http.Client) []
 						"validated proxy. Use strict HTTPS redirection at the network level.",
 					PoC:        fmt.Sprintf("curl -H '%s: %s' -v '%s'", hdr.name, hdr.value, target),
 					References: []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-				}}
+				})}
 			}
 		}
 	}
@@ -312,7 +312,7 @@ func (s *Scanner) checkArbitraryHeaderReflection(target string, client *http.Cli
 			if reflectedInHeader {
 				location = "response headers"
 			}
-			return []Finding{{
+			return []Finding{withRaw(resp, bodyStr, Finding{
 				CheckName:  "header-reflection",
 				Severity:   SeverityLow,
 				CVSS:       3.1,
@@ -328,7 +328,7 @@ func (s *Scanner) checkArbitraryHeaderReflection(target string, client *http.Cli
 					"Strip internal headers at the edge.",
 				PoC:        fmt.Sprintf("curl -H '%s: %s' '%s'", hdrName, probe, target),
 				References: []string{"https://portswigger.net/research/practical-web-cache-poisoning"},
-			}}
+			})}
 		}
 	}
 	return nil

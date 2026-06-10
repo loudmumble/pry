@@ -40,7 +40,7 @@ func (s *Scanner) checkJWTNoneAlg(target string, client *http.Client) []Finding 
 	defer resp.Body.Close()
 	if resp.StatusCode == 200 {
 		cves := LookupCVEs("jwt-none-alg", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, "", Finding{
 			CheckName:  "jwt-none-alg",
 			Severity:   SeverityCritical,
 			CVSS:       9.8,
@@ -62,13 +62,13 @@ func (s *Scanner) checkJWTNoneAlg(target string, client *http.Client) []Finding 
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/web-security/jwt", "https://auth0.com/blog/critical-vulnerabilities-in-json-web-token-libraries/"},
-		}}
+		})}
 	}
 	return nil
 }
 
 func (s *Scanner) checkJWTRS256HS256(target string, client *http.Client) []Finding {
-	body, _, err := doGet(client, target)
+	body, resp, err := doGet(client, target)
 	if err != nil {
 		return nil
 	}
@@ -88,7 +88,7 @@ func (s *Scanner) checkJWTRS256HS256(target string, client *http.Client) []Findi
 		return nil
 	}
 	cves := LookupCVEs("jwt-rs256-hs256", s.CVEDBPath)
-	return []Finding{{
+	return []Finding{withRaw(resp, body, Finding{
 		CheckName:  "jwt-rs256-hs256",
 		Severity:   SeverityHigh,
 		CVSS:       8.1,
@@ -114,7 +114,7 @@ func (s *Scanner) checkJWTRS256HS256(target string, client *http.Client) []Findi
 		},
 		CVEs:       cves,
 		References: []string{"https://portswigger.net/web-security/jwt/algorithm-confusion"},
-	}}
+	})}
 }
 
 func (s *Scanner) checkJWTKIDInjection(target string, client *http.Client) []Finding {
@@ -148,7 +148,7 @@ func (s *Scanner) checkJWTKIDInjection(target string, client *http.Client) []Fin
 		resp.Body.Close()
 		if resp.StatusCode == 200 {
 			cves := LookupCVEs("jwt-kid-injection", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, "", Finding{
 				CheckName:  "jwt-kid-injection",
 				Severity:   SeverityCritical,
 				CVSS:       9.1,
@@ -169,7 +169,7 @@ func (s *Scanner) checkJWTKIDInjection(target string, client *http.Client) []Fin
 				},
 				CVEs:       cves,
 				References: []string{"https://portswigger.net/web-security/jwt", "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -269,14 +269,14 @@ func (s *Scanner) checkLDAPInjection(target string, client *http.Client) []Findi
 	errorSignals := []string{"ldap_search", "LDAP error", "invalid filter", "javax.naming", "LDAPException"}
 	for _, p := range payloads {
 		testURL := injectParam(target, "user", p)
-		body, _, err := doGet(client, testURL)
+		body, resp, err := doGet(client, testURL)
 		if err != nil {
 			continue
 		}
 		for _, sig := range errorSignals {
 			if strings.Contains(strings.ToLower(body), strings.ToLower(sig)) {
 				cves := LookupCVEs("ldap-injection", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "ldap-injection",
 					Severity:   SeverityHigh,
 					CVSS:       7.5,
@@ -298,7 +298,7 @@ func (s *Scanner) checkLDAPInjection(target string, client *http.Client) []Findi
 					},
 					CVEs:       cves,
 					References: []string{"https://owasp.org/www-community/attacks/LDAP_Injection"},
-				}}
+				})}
 			}
 		}
 	}
@@ -317,7 +317,7 @@ func (s *Scanner) checkPrototypePollution(target string, client *http.Client) []
 		}
 		if resp.StatusCode == 200 && (strings.Contains(body, "polluted") || strings.Contains(body, "__proto__")) {
 			cves := LookupCVEs("prototype-pollution", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "prototype-pollution",
 				Severity:   SeverityMedium,
 				CVSS:       6.5,
@@ -339,7 +339,7 @@ func (s *Scanner) checkPrototypePollution(target string, client *http.Client) []
 				},
 				CVEs:       cves,
 				References: []string{"https://portswigger.net/web-security/prototype-pollution", "https://snyk.io/blog/prototype-pollution-application-vulnerabilities/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -362,7 +362,7 @@ func (s *Scanner) checkMassAssignment(target string, client *http.Client) []Find
 			for _, key := range []string{"role", "is_admin", "admin", "isAdmin", "privilege"} {
 				if strings.Contains(body, "\""+key+"\"") && strings.Contains(body, "admin") {
 					cves := LookupCVEs("mass-assignment", s.CVEDBPath)
-					return []Finding{{
+					return []Finding{withRaw(resp, body, Finding{
 						CheckName:  "mass-assignment",
 						Severity:   SeverityInfo,
 						CVSS:       8.1,
@@ -383,7 +383,7 @@ func (s *Scanner) checkMassAssignment(target string, client *http.Client) []Find
 						},
 						CVEs:       cves,
 						References: []string{"https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/"},
-					}}
+					})}
 				}
 			}
 		}
@@ -402,7 +402,7 @@ func (s *Scanner) checkSSTITwig(target string, client *http.Client) []Finding {
 	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, expected) {
 		cves := LookupCVEs("ssti-twig", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:  "ssti-twig",
 			Severity:   SeverityCritical,
 			CVSS:       9.8,
@@ -411,7 +411,6 @@ func (s *Scanner) checkSSTITwig(target string, client *http.Client) []Finding {
 			Parameter:  "q",
 			Payload:    payload,
 			Evidence:   fmt.Sprintf("Twig expression evaluated: %q → %q", payload, expected),
-			RawResponse: formatResponse(resp, body),
 			Description: "Server-Side Template Injection (Twig/PHP): template expressions are evaluated server-side. " +
 				"Twig SSTI can escalate to RCE via filter chaining or _self.env.registerUndefinedFilterCallback.",
 			Remediation: "Never pass user input directly into template rendering calls. " +
@@ -425,7 +424,7 @@ func (s *Scanner) checkSSTITwig(target string, client *http.Client) []Finding {
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/research/server-side-template-injection", "https://github.com/swisskyrepo/PayloadsAllTheThings/tree/master/Server%20Side%20Template%20Injection"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -437,7 +436,7 @@ func (s *Scanner) checkSSTIVelocity(target string, client *http.Client) []Findin
 	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, expected) {
 		cves := LookupCVEs("ssti-velocity", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:  "ssti-velocity",
 			Severity:   SeverityCritical,
 			CVSS:       9.8,
@@ -446,7 +445,6 @@ func (s *Scanner) checkSSTIVelocity(target string, client *http.Client) []Findin
 			Parameter:  "q",
 			Payload:    payload,
 			Evidence:   fmt.Sprintf("Velocity expression evaluated: %q → %q", payload, expected),
-			RawResponse: formatResponse(resp, body),
 			Description: "SSTI in Apache Velocity: template expressions are evaluated. " +
 				"Velocity SSTI escalates to RCE via Runtime.getRuntime().exec() or class loader gadgets.",
 			Remediation: "Disable Velocity uberspect features that expose Runtime. " +
@@ -460,7 +458,7 @@ func (s *Scanner) checkSSTIVelocity(target string, client *http.Client) []Findin
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/research/server-side-template-injection"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -471,7 +469,7 @@ func (s *Scanner) checkSSTIHandlebars(target string, client *http.Client) []Find
 	body, resp, err := doGet(client, testURL)
 	if err == nil && (strings.Contains(body, "function") || strings.Contains(body, "native code")) {
 		cves := LookupCVEs("ssti-handlebars", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:  "ssti-handlebars",
 			Severity:   SeverityCritical,
 			CVSS:       9.8,
@@ -480,7 +478,6 @@ func (s *Scanner) checkSSTIHandlebars(target string, client *http.Client) []Find
 			Parameter:  "q",
 			Payload:    payload,
 			Evidence:   truncate(body, 200),
-			RawResponse: formatResponse(resp, body),
 			Description: "SSTI in Handlebars.js: template helpers bypass sandbox and expose JavaScript runtime objects. " +
 				"Escalates to RCE via process.mainModule.require('os').execSync().",
 			Remediation: "Update Handlebars to latest version (CVE-2019-19919 patched in 4.5.3+). " +
@@ -494,7 +491,7 @@ func (s *Scanner) checkSSTIHandlebars(target string, client *http.Client) []Find
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/research/server-side-template-injection", "https://nvd.nist.gov/vuln/detail/CVE-2019-19919"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -542,7 +539,7 @@ func (s *Scanner) checkNoSQLMongoDB(target string, client *http.Client) []Findin
 		if resp.StatusCode == 200 && !strings.Contains(strings.ToLower(body), "invalid") &&
 			!strings.Contains(strings.ToLower(body), "incorrect") {
 			cves := LookupCVEs("nosql-injection", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "nosql-mongodb",
 				Severity:   SeverityCritical,
 				CVSS:       9.1,
@@ -563,7 +560,7 @@ func (s *Scanner) checkNoSQLMongoDB(target string, client *http.Client) []Findin
 				},
 				CVEs:       cves,
 				References: []string{"https://owasp.org/www-project-web-security-testing-guide/", "https://portswigger.net/web-security/nosql-injection"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -573,10 +570,10 @@ func (s *Scanner) checkSpringELInjection(target string, client *http.Client) []F
 	payload := "${1291*1291}"
 	expected := "1666681"
 	testURL := injectParam(target, "name", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, expected) {
 		cves := LookupCVEs("spring-el-injection", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:  "spring-el-injection",
 			Severity:   SeverityCritical,
 			CVSS:       9.8,
@@ -599,7 +596,7 @@ func (s *Scanner) checkSpringELInjection(target string, client *http.Client) []F
 			},
 			CVEs:       cves,
 			References: []string{"https://gosecure.ai/blog/2017/12/19/exploiting-spring-mvc-xml-external-entity-injection/"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -619,7 +616,7 @@ func (s *Scanner) checkGitExposure(target string, client *http.Client) []Finding
 		if strings.Contains(body, "ref:") || strings.Contains(body, "[core]") ||
 			strings.Contains(body, "repositoryformatversion") {
 			cves := LookupCVEs("git-exposure", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "git-exposure",
 				Severity:   SeverityHigh,
 				CVSS:       7.5,
@@ -641,7 +638,7 @@ func (s *Scanner) checkGitExposure(target string, client *http.Client) []Finding
 				},
 				CVEs:       cves,
 				References: []string{"https://github.com/arthaud/git-dumper", "https://owasp.org/www-project-web-security-testing-guide/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -659,7 +656,7 @@ func (s *Scanner) checkEnvFileExposure(target string, client *http.Client) []Fin
 			strings.Contains(strings.ToUpper(body), "SECRET") || strings.Contains(strings.ToUpper(body), "PASSWORD") ||
 			strings.Contains(strings.ToUpper(body), "DB_") || strings.Contains(strings.ToUpper(body), "TOKEN")) {
 			cves := LookupCVEs("env-file-exposure", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "env-file-exposure",
 				Severity:   SeverityCritical,
 				CVSS:       9.8,
@@ -680,7 +677,7 @@ func (s *Scanner) checkEnvFileExposure(target string, client *http.Client) []Fin
 				},
 				CVEs:       cves,
 				References: []string{"https://owasp.org/www-project-top-ten/", "https://github.com/rapid7/metasploit-framework/blob/master/modules/auxiliary/scanner/http/env_scanner.rb"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -704,7 +701,7 @@ func (s *Scanner) checkBackupFileExposure(target string, client *http.Client) []
 			continue
 		}
 		if len(body) > 100 {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "backup-file-exposure",
 				Severity:   SeverityMedium,
 				CVSS:       5.3,
@@ -716,7 +713,7 @@ func (s *Scanner) checkBackupFileExposure(target string, client *http.Client) []
 				Remediation: "Remove backup files from web root. Add *.bak, *.old, *.backup to web server deny rules.",
 				PoC:         fmt.Sprintf("curl -s '%s'", testURL),
 				References:  []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -744,7 +741,7 @@ func (s *Scanner) checkCloudMetadata(target string, client *http.Client) []Findi
 			if strings.Contains(body, "ami-") || strings.Contains(body, "instance-id") ||
 				strings.Contains(body, "AccessKeyId") || strings.Contains(body, "project-id") {
 				cves := LookupCVEs("cloud-metadata-ssrf", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "cloud-metadata-ssrf",
 					Severity:   SeverityCritical,
 					CVSS:       9.9,
@@ -769,7 +766,7 @@ func (s *Scanner) checkCloudMetadata(target string, client *http.Client) []Findi
 					},
 					CVEs:       cves,
 					References: []string{"https://portswigger.net/web-security/ssrf", "https://hackingthe.cloud/aws/exploitation/ec2-metadata-ssrf/"},
-				}}
+				})}
 			}
 		}
 	}
@@ -800,7 +797,7 @@ func (s *Scanner) checkSubdomainTakeover(target string, client *http.Client) []F
 	for fp, service := range fingerprints {
 		if strings.Contains(bodyStr, fp) {
 			cves := LookupCVEs("subdomain-takeover", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, bodyStr, Finding{
 				CheckName:  "subdomain-takeover",
 				Severity:   SeverityHigh,
 				CVSS:       8.1,
@@ -822,7 +819,7 @@ func (s *Scanner) checkSubdomainTakeover(target string, client *http.Client) []F
 				},
 				CVEs:       cves,
 				References: []string{"https://github.com/EdOverflow/can-i-take-over-xyz", "https://0xpatrik.com/subdomain-takeover/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -844,7 +841,7 @@ func (s *Scanner) checkTomcatPathConfusion(target string, client *http.Client) [
 		if resp.StatusCode == 200 && (strings.Contains(body, "web-app") || strings.Contains(body, "<servlet>") ||
 			strings.Contains(body, "WEB-INF")) {
 			cves := LookupCVEs("tomcat-path-confusion", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "tomcat-path-confusion",
 				Severity:   SeverityHigh,
 				CVSS:       7.5,
@@ -867,7 +864,7 @@ func (s *Scanner) checkTomcatPathConfusion(target string, client *http.Client) [
 				},
 				CVEs:       cves,
 				References: []string{"https://www.baeldung.com/tomcat-security-considerations", "https://owasp.org/www-project-web-security-testing-guide/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -892,7 +889,7 @@ func (s *Scanner) checkNginxAliasTraversal(target string, client *http.Client) [
 		}
 		if resp.StatusCode == 200 && strings.Contains(body, "root:") {
 			cves := LookupCVEs("nginx-alias-traversal", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "nginx-alias-traversal",
 				Severity:   SeverityHigh,
 				CVSS:       7.5,
@@ -914,7 +911,7 @@ func (s *Scanner) checkNginxAliasTraversal(target string, client *http.Client) [
 				},
 				CVEs:       cves,
 				References: []string{"https://i.blackhat.com/us-18/Wed-August-8/us-18-Orange-Tsai-Breaking-Parser-Logic-Take-Your-Path-Normalization-Off-And-Pop-0days-Out-2.pdf"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -944,7 +941,7 @@ func (s *Scanner) checkHTTPSmugglingCLTE(target string, client *http.Client) []F
 	}
 	if elapsed > 4*time.Second {
 		cves := LookupCVEs("smuggling-clte", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, "", Finding{
 			CheckName:  "smuggling-clte",
 			Severity:   SeverityCritical,
 			CVSS:       9.8,
@@ -966,7 +963,7 @@ func (s *Scanner) checkHTTPSmugglingCLTE(target string, client *http.Client) []F
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/web-security/request-smuggling"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -991,7 +988,7 @@ func (s *Scanner) checkWebSocketHijack(target string, client *http.Client) []Fin
 	defer resp.Body.Close()
 	if resp.StatusCode == 101 {
 		cves := LookupCVEs("websocket-hijack", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, "", Finding{
 			CheckName:  "websocket-hijack",
 			Severity:   SeverityHigh,
 			CVSS:       8.1,
@@ -1017,7 +1014,7 @@ func (s *Scanner) checkWebSocketHijack(target string, client *http.Client) []Fin
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/web-security/websockets/cross-site-websocket-hijacking"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1263,7 +1260,7 @@ func (s *Scanner) checkPHPLFIWrapper(target string, client *http.Client) []Findi
 			// php://filter/base64-encode of /etc/passwd starts with cm9vd (base64 of "root")
 			if strings.Contains(body, "cm9vd") || strings.Contains(body, "ROOT:") {
 				cves := LookupCVEs("php-lfi-wrapper", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "php-lfi-wrapper",
 					Severity:   SeverityCritical,
 					CVSS:       9.1,
@@ -1286,7 +1283,7 @@ func (s *Scanner) checkPHPLFIWrapper(target string, client *http.Client) []Findi
 					},
 					CVEs:       cves,
 					References: []string{"https://www.php.net/manual/en/wrappers.php.php", "https://owasp.org/www-project-web-security-testing-guide/"},
-				}}
+				})}
 			}
 		}
 	}
@@ -1302,7 +1299,7 @@ func (s *Scanner) checkXXEParameterEntity(target string, client *http.Client) []
 	if strings.Contains(body, "ami-") || strings.Contains(body, "instance-id") ||
 		strings.Contains(body, "security-credentials") {
 		cves := LookupCVEs("xxe-parameter-entity", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:  "xxe-parameter-entity",
 			Severity:   SeverityCritical,
 			CVSS:       9.1,
@@ -1324,7 +1321,7 @@ func (s *Scanner) checkXXEParameterEntity(target string, client *http.Client) []
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/web-security/xxe"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1349,7 +1346,7 @@ func (s *Scanner) checkJavaDeserialization(target string, client *http.Client) [
 			strings.Contains(body, "java.io") || strings.Contains(body, "ObjectInputStream") ||
 			strings.Contains(body, "Deserialization")) {
 			cves := LookupCVEs("java-deserialization", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "java-deserialization",
 				Severity:   SeverityCritical,
 				CVSS:       9.8,
@@ -1375,7 +1372,7 @@ func (s *Scanner) checkJavaDeserialization(target string, client *http.Client) [
 				},
 				CVEs:       cves,
 				References: []string{"https://github.com/frohoff/ysoserial", "https://portswigger.net/web-security/deserialization"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -1500,7 +1497,7 @@ func (s *Scanner) checkBusinessLogicNegative(target string, client *http.Client)
 func (s *Scanner) checkXSSPolyglot(target string, client *http.Client) []Finding {
 	polyglot := "jaVasCript:/*-/*`/*`/*'/*\"/**/(/* */onerror=alert('xss') )//%0D%0A%0d%0a//</stYle/</titLe/</teXtarEa/</scRipt/--!>\\x3csVg/<sVg/oNloAd=alert('xss')//>"
 	testURL := injectParam(target, "q", polyglot)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err != nil {
 		return nil
 	}
@@ -1508,7 +1505,7 @@ func (s *Scanner) checkXSSPolyglot(target string, client *http.Client) []Finding
 	for _, ind := range indicators {
 		if strings.Contains(strings.ToLower(body), strings.ToLower(ind)) {
 			cves := LookupCVEs("xss-reflected", s.CVEDBPath)
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "xss-polyglot",
 				Severity:   SeverityHigh,
 				CVSS:       7.4,
@@ -1525,7 +1522,7 @@ func (s *Scanner) checkXSSPolyglot(target string, client *http.Client) []Finding
 				PoC: fmt.Sprintf("curl '%s'", testURL),
 				CVEs:       cves,
 				References: []string{"https://portswigger.net/web-security/cross-site-scripting"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -1534,12 +1531,12 @@ func (s *Scanner) checkXSSPolyglot(target string, client *http.Client) []Finding
 func (s *Scanner) checkHTMLInjection(target string, client *http.Client) []Finding {
 	payload := `<h1>HTMLinjected</h1><a href="https://evil.example.com">click</a>`
 	testURL := injectParam(target, "q", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err != nil {
 		return nil
 	}
 	if strings.Contains(body, "HTMLinjected") && strings.Contains(body, "<h1>") {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:  "html-injection",
 			Severity:   SeverityMedium,
 			CVSS:       5.4,
@@ -1554,7 +1551,7 @@ func (s *Scanner) checkHTMLInjection(target string, client *http.Client) []Findi
 				"Apply Content-Security-Policy to restrict inline HTML.",
 			PoC: fmt.Sprintf("curl '%s'", testURL),
 			References: []string{"https://owasp.org/www-community/attacks/HTML_Injection"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1621,7 +1618,7 @@ func (s *Scanner) checkS3BucketOpen(target string, client *http.Client) []Findin
 			}
 			if strings.Contains(body, "ListBucketResult") || strings.Contains(body, "<Contents>") {
 				cves := LookupCVEs("s3-bucket-open", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "s3-bucket-open",
 					Severity:   SeverityHigh,
 					CVSS:       7.5,
@@ -1642,7 +1639,7 @@ func (s *Scanner) checkS3BucketOpen(target string, client *http.Client) []Findin
 					},
 					CVEs:       cves,
 					References: []string{"https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"},
-				}}
+				})}
 			}
 		}
 	}
@@ -1670,7 +1667,7 @@ func (s *Scanner) checkOpenRedirectProtocol(target string, client *http.Client) 
 			resp.Body.Close()
 			loc := resp.Header.Get("Location")
 			if strings.Contains(loc, "evil.example.com") {
-				return []Finding{{
+				return []Finding{withRaw(resp, "", Finding{
 					CheckName:  "open-redirect-protocol",
 					Severity:   SeverityMedium,
 					CVSS:       6.1,
@@ -1686,7 +1683,7 @@ func (s *Scanner) checkOpenRedirectProtocol(target string, client *http.Client) 
 						"If full URLs needed, validate scheme + host against strict allowlist.",
 					PoC: fmt.Sprintf("curl -v '%s'", testURL),
 					References: []string{"https://portswigger.net/kb/issues/00500100_open-redirection-reflected"},
-				}}
+				})}
 			}
 		}
 	}
@@ -1712,7 +1709,7 @@ func (s *Scanner) checkPathTraversalEncoded(target string, client *http.Client) 
 			}
 			if strings.Contains(body, "root:") || strings.Contains(body, "bin/bash") || strings.Contains(body, "bin/sh") {
 				cves := LookupCVEs("traversal-linux", s.CVEDBPath)
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "path-traversal-encoded",
 					Severity:   SeverityHigh,
 					CVSS:       7.5,
@@ -1735,7 +1732,7 @@ func (s *Scanner) checkPathTraversalEncoded(target string, client *http.Client) 
 					},
 					CVEs:       cves,
 					References: []string{"https://owasp.org/www-community/attacks/Path_Traversal"},
-				}}
+				})}
 			}
 		}
 	}
@@ -1865,7 +1862,7 @@ func (s *Scanner) checkH2CLSmuggling(target string, client *http.Client) []Findi
 		if strings.Contains(bodyStr, "h2cl-probe") {
 			evidence = "Smuggled path 'h2cl-probe' reflected in response body"
 		}
-		return []Finding{{
+		return []Finding{withRaw(resp, bodyStr, Finding{
 			CheckName:  "h2cl-smuggling",
 			Severity:   SeverityMedium,
 			CVSS:       6.5,
@@ -1882,7 +1879,7 @@ func (s *Scanner) checkH2CLSmuggling(target string, client *http.Client) []Findi
 				"https://portswigger.net/research/http2",
 				"https://portswigger.net/web-security/request-smuggling/advanced/http2-exclusive-vectors",
 			},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1917,7 +1914,7 @@ func (s *Scanner) checkH2TESmuggling(target string, client *http.Client) []Findi
 	if resp.StatusCode == 200 && (elapsed > 5*time.Second || strings.Contains(bodyStr, "hello")) {
 		evidence := fmt.Sprintf("Server accepted Transfer-Encoding: chunked (HTTP %d, %.1fs)",
 			resp.StatusCode, elapsed.Seconds())
-		return []Finding{{
+		return []Finding{withRaw(resp, bodyStr, Finding{
 			CheckName:  "h2te-smuggling",
 			Severity:   SeverityMedium,
 			CVSS:       6.5,
@@ -1934,7 +1931,7 @@ func (s *Scanner) checkH2TESmuggling(target string, client *http.Client) []Findi
 				"https://portswigger.net/research/http2",
 				"https://portswigger.net/web-security/request-smuggling/advanced/http2-exclusive-vectors",
 			},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1982,7 +1979,7 @@ func (s *Scanner) checkBFLA(target string, client *http.Client) []Finding {
 		// Report only if the privileged method returns 2xx and is not a
 		// trivial "Method Not Allowed" or "Not Implemented" error.
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			findings = append(findings, Finding{
+			findings = append(findings, withRaw(resp, string(respBody), Finding{
 				CheckName:  "bfla",
 				Severity:   SeverityInfo,
 				CVSS:       3.7,
@@ -2000,7 +1997,7 @@ func (s *Scanner) checkBFLA(target string, client *http.Client) []Finding {
 				References: []string{
 					"https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/",
 				},
-			})
+			}))
 		}
 	}
 	return findings
