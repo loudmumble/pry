@@ -5,8 +5,9 @@ import {
   AlertTriangle, Zap, RefreshCw, Search, Edit3, Save, Key, Star, User,
   Lock, Crosshair, Box, FileCode, ChevronDown, ChevronRight, Settings2,
   HelpCircle, X, DollarSign, TrendingUp, Target, Clock, ArrowRight, Download,
+  Copy, FileText, ListChecks,
 } from 'lucide-react'
-import { useBountyStore, BountyTab, BountyTarget, BountyAuthProfile } from '../../store/bountyStore'
+import { useBountyStore, BountyTab, BountyTarget, BountyAuthProfile, BountyFinding, BountyReportView, BountyHuntResult } from '../../store/bountyStore'
 import { useToastStore } from '../../store/toastStore'
 import { useAiStore } from '../../store/aiStore'
 import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
@@ -762,10 +763,12 @@ function ModelsPanel() {
 // ═══════════════════════════════════════════════════════════════════════
 
 function HuntPanel() {
-  const { 
-    targets, huntRunning, huntSteps, huntSummary, startHunt, stopHunt, clearHunt, exportFindings,
+  const {
+    targets, huntRunning, huntSteps, huntSummary, huntResult, startHunt, stopHunt, clearHunt, exportFindings,
     huntConfig, updateHuntConfig, presets, loadPresets, applyPreset
   } = useBountyStore()
+  // Activity (live step log) vs Results (the structured findings/reports).
+  const [resultView, setResultView] = useState<'activity' | 'results'>('activity')
   const {
     config, models, selectedProvider, selectedModel,
     setSelectedProvider, setSelectedModel, listModels
@@ -798,6 +801,15 @@ function HuntPanel() {
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [huntSteps])
+
+  // Surface results automatically when a hunt finishes; return to Activity on a
+  // fresh run.
+  useEffect(() => {
+    if (huntResult && !huntRunning) setResultView('results')
+  }, [huntResult, huntRunning])
+  useEffect(() => {
+    if (huntRunning) setResultView('activity')
+  }, [huntRunning])
   
   useEffect(() => {
     if (targets.length > 0 && !selectedTargetId) setSelectedTargetId(targets[0].id)
@@ -939,21 +951,261 @@ function HuntPanel() {
         </div>
       )}
 
-      {/* Step log */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto font-mono text-xs p-2 space-y-0.5">
-        {huntSteps.length === 0 && !huntRunning ? (
-          <div className="flex flex-col items-center justify-center h-full text-burp-text-muted">
-            <Zap size={28} className="mb-2 opacity-30" /><p className="text-sm">Configure and start a hunt above</p>
-          </div>
-        ) : huntSteps.map((step, i) => (
-          <div key={i} className="flex gap-2 py-0.5 hover:bg-burp-panel rounded px-1">
-            <span className="text-burp-text-muted shrink-0 w-14">{step.time}</span>
-            <span className={clsx('shrink-0 w-20 uppercase font-semibold', phaseColors[step.phase] || 'text-burp-text')}>{step.phase}</span>
-            <span className="text-burp-text">{step.message}</span>
+      {/* Activity / Results view toggle */}
+      {(huntResult || huntSteps.length > 0) && (
+        <div className="flex items-center gap-1 px-3 py-1 border-b border-burp-border bg-burp-panel shrink-0">
+          <button
+            onClick={() => setResultView('activity')}
+            className={clsx('text-[10px] px-2 py-0.5 rounded transition-colors', resultView === 'activity' ? 'bg-burp-accent text-white' : 'text-burp-text-muted hover:text-burp-text')}
+          >
+            Activity
+          </button>
+          <button
+            onClick={() => setResultView('results')}
+            disabled={!huntResult}
+            className={clsx('text-[10px] px-2 py-0.5 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed', resultView === 'results' ? 'bg-burp-accent text-white' : 'text-burp-text-muted hover:text-burp-text')}
+          >
+            Results{huntResult ? ` (${huntResult.critiqued_findings.length + huntResult.validated_findings.length + huntResult.raw_findings.length + huntResult.reports.length})` : ''}
+          </button>
+          {huntResult?.error && <span className="text-[10px] text-red-400 ml-2 truncate">{huntResult.error}</span>}
+        </div>
+      )}
+
+      {/* Content: structured results, or the live activity log */}
+      {resultView === 'results' && huntResult ? (
+        <HuntResults result={huntResult} />
+      ) : (
+        <div ref={scrollRef} className="flex-1 overflow-y-auto font-mono text-xs p-2 space-y-0.5">
+          {huntSteps.length === 0 && !huntRunning ? (
+            <div className="flex flex-col items-center justify-center h-full text-burp-text-muted">
+              <Zap size={28} className="mb-2 opacity-30" /><p className="text-sm">Configure and start a hunt above</p>
+            </div>
+          ) : huntSteps.map((step, i) => (
+            <div key={i} className="flex gap-2 py-0.5 hover:bg-burp-panel rounded px-1">
+              <span className="text-burp-text-muted shrink-0 w-14">{step.time}</span>
+              <span className={clsx('shrink-0 w-20 uppercase font-semibold', phaseColors[step.phase] || 'text-burp-text')}>{step.phase}</span>
+              <span className="text-burp-text">{step.message}</span>
+            </div>
+          ))}
+          {huntRunning && <div className="flex items-center gap-2 py-1 text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />Running...</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// HUNT RESULTS — the confidence funnel surfaced: confirmed findings (with
+// validator proofs + AI critique + PoC), generated reports, submissions, and
+// the raw-finding drill-down.
+// ═══════════════════════════════════════════════════════════════════════
+
+function sevClasses(sev: string): string {
+  switch ((sev || '').toLowerCase()) {
+    case 'critical': return 'text-red-400 bg-red-500/10 border-red-500/30'
+    case 'high': return 'text-orange-400 bg-orange-500/10 border-orange-500/30'
+    case 'medium': return 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30'
+    case 'low': return 'text-blue-400 bg-blue-500/10 border-blue-500/30'
+    default: return 'text-burp-text-muted bg-burp-panel border-burp-border'
+  }
+}
+
+function SevBadge({ sev }: { sev: string }) {
+  return <span className={clsx('text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border shrink-0', sevClasses(sev))}>{sev || 'info'}</span>
+}
+
+function CopyBtn({ text, label }: { text: string; label?: string }) {
+  const toast = useToastStore((s) => s.addToast)
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); void navigator.clipboard.writeText(text); toast('Copied to clipboard', 'success') }}
+      className="burp-btn text-[9px] py-0.5 px-1.5 flex items-center gap-1"
+      title="Copy to clipboard"
+    >
+      <Copy size={9} /> {label || 'Copy'}
+    </button>
+  )
+}
+
+function ResultField({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
+  return (
+    <div>
+      <div className="text-[9px] uppercase tracking-wider text-burp-text-muted font-semibold mb-0.5">{label}</div>
+      <div className={clsx('text-xs text-burp-text whitespace-pre-wrap break-words', mono && 'font-mono')}>{children}</div>
+    </div>
+  )
+}
+
+function ResultPre({ children }: { children: string }) {
+  return (
+    <pre className="text-[11px] font-mono text-burp-text bg-burp-bg border border-burp-border rounded p-2 max-h-60 overflow-auto whitespace-pre-wrap break-all">{children}</pre>
+  )
+}
+
+function FindingCard({ f, defaultOpen }: { f: BountyFinding; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(!!defaultOpen)
+  return (
+    <div className="border border-burp-border rounded mb-1.5 bg-burp-bg">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-2 py-1.5 text-left hover:bg-burp-panel">
+        {open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
+        <SevBadge sev={f.severity} />
+        <span className="text-xs font-semibold text-burp-text-bright shrink-0">{f.check_name}</span>
+        {f.reproduced && <span className="flex items-center gap-0.5 text-[9px] text-green-400 shrink-0" title="HTTP-reproduced"><CheckCircle2 size={10} />reproduced</span>}
+        {f.validated && <span className="text-[9px] text-cyan-400 shrink-0" title="Deterministic validator confirmed">validated {Math.round((f.validator_confidence || 0) * 100)}%</span>}
+        {f.poc && <span className="text-[9px] text-burp-accent shrink-0">PoC</span>}
+        <span className="text-[10px] text-burp-text-muted truncate ml-auto font-mono">{f.url}</span>
+      </button>
+      {open && (
+        <div className="px-3 py-2 border-t border-burp-border space-y-2">
+          {f.description && <ResultField label="Description">{f.description}</ResultField>}
+          {f.parameter && <ResultField label="Parameter" mono>{f.parameter}</ResultField>}
+          {f.evidence && <ResultField label="Evidence"><ResultPre>{f.evidence}</ResultPre></ResultField>}
+          {(f.validator_id || f.validator_evidence) && (
+            <ResultField label={`Validator proof${f.validator_id ? ` — ${f.validator_id}` : ''}`}>
+              {f.validator_evidence ? <ResultPre>{f.validator_evidence}</ResultPre> : <span className="text-burp-text-muted">confirmed</span>}
+            </ResultField>
+          )}
+          {(f.critique_evidence || f.critique_notes) && (
+            <ResultField label="AI critique">
+              {f.critique_evidence && <div className="mb-1">{f.critique_evidence}</div>}
+              {f.critique_notes && <div className="text-burp-text-muted">{f.critique_notes}</div>}
+            </ResultField>
+          )}
+          {f.poc && (
+            <div className="space-y-1.5 border-l-2 border-burp-accent/40 pl-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] uppercase tracking-wider text-burp-accent font-semibold">Proof of concept</span>
+                {f.poc.critique_verified && <span className="text-[9px] text-green-400">verified</span>}
+              </div>
+              {f.poc.curl_command && (
+                <div>
+                  <div className="flex items-center justify-between mb-0.5">
+                    <span className="text-[9px] uppercase text-burp-text-muted">curl</span>
+                    <CopyBtn text={f.poc.curl_command} />
+                  </div>
+                  <ResultPre>{f.poc.curl_command}</ResultPre>
+                </div>
+              )}
+              {f.poc.steps && f.poc.steps.length > 0 && (
+                <ResultField label="Steps">
+                  <ol className="list-decimal ml-4 space-y-0.5">{f.poc.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+                </ResultField>
+              )}
+              {f.poc.impact && <ResultField label="Impact">{f.poc.impact}</ResultField>}
+              {f.poc.remediation && <ResultField label="Remediation">{f.poc.remediation}</ResultField>}
+            </div>
+          )}
+          {f.remediation && !f.poc?.remediation && <ResultField label="Remediation">{f.remediation}</ResultField>}
+          {f.raw_request && <ResultField label="Raw request"><ResultPre>{f.raw_request}</ResultPre></ResultField>}
+          {f.raw_response && <ResultField label="Raw response"><ResultPre>{f.raw_response.slice(0, 8000)}</ResultPre></ResultField>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function reportToMarkdown(r: BountyReportView): string {
+  const lines: string[] = []
+  lines.push(`# ${r.title || 'Untitled report'}`, '')
+  lines.push(`**Severity:** ${r.severity || 'n/a'}  `)
+  if (r.vuln_type) lines.push(`**Type:** ${r.vuln_type}  `)
+  if (r.program_id) lines.push(`**Program:** ${r.program_id}  `)
+  lines.push('')
+  if (r.description) lines.push('## Description', '', r.description, '')
+  if (r.steps_to_reproduce && r.steps_to_reproduce.length) {
+    lines.push('## Steps to Reproduce', '')
+    r.steps_to_reproduce.forEach((s, i) => lines.push(`${i + 1}. ${s}`))
+    lines.push('')
+  }
+  if (r.impact) lines.push('## Impact', '', r.impact, '')
+  if (r.poc) lines.push('## Proof of Concept', '', '```', r.poc, '```', '')
+  return lines.join('\n')
+}
+
+function ReportCard({ r }: { r: BountyReportView }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="border border-burp-border rounded mb-1.5 bg-burp-bg">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-2 py-1.5 text-left hover:bg-burp-panel">
+        {open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />}
+        <SevBadge sev={r.severity} />
+        <span className="text-xs font-semibold text-burp-text-bright truncate">{r.title || 'Untitled report'}</span>
+        {r.has_validator_proof && <span className="flex items-center gap-0.5 text-[9px] text-cyan-400 shrink-0" title="Includes deterministic validator proof"><Shield size={10} />proof</span>}
+        {r.vuln_type && <span className="text-[9px] text-burp-text-muted shrink-0 ml-auto">{r.vuln_type}</span>}
+      </button>
+      {open && (
+        <div className="px-3 py-2 border-t border-burp-border space-y-2">
+          <div className="flex justify-end"><CopyBtn text={reportToMarkdown(r)} label="Copy as Markdown" /></div>
+          {r.description && <ResultField label="Description">{r.description}</ResultField>}
+          {r.steps_to_reproduce && r.steps_to_reproduce.length > 0 && (
+            <ResultField label="Steps to reproduce">
+              <ol className="list-decimal ml-4 space-y-0.5">{r.steps_to_reproduce.map((s, i) => <li key={i}>{s}</li>)}</ol>
+            </ResultField>
+          )}
+          {r.impact && <ResultField label="Impact">{r.impact}</ResultField>}
+          {r.poc && <ResultField label="Proof of concept"><ResultPre>{r.poc}</ResultPre></ResultField>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ResultSection({ icon, title, count, children, defaultOpen }: { icon: React.ReactNode; title: string; count: number; children: React.ReactNode; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen ?? true)
+  if (count === 0) return null
+  return (
+    <div className="mb-3">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-1.5 mb-1.5 text-left">
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {icon}
+        <span className="text-xs font-semibold uppercase tracking-wider text-burp-text-bright">{title}</span>
+        <span className="text-[10px] text-burp-text-muted">({count})</span>
+      </button>
+      {open && <div>{children}</div>}
+    </div>
+  )
+}
+
+function HuntResults({ result }: { result: BountyHuntResult }) {
+  const total = result.critiqued_findings.length + result.validated_findings.length +
+    result.raw_findings.length + result.reports.length
+  if (total === 0) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center text-burp-text-muted">
+        <Shield size={28} className="mb-2 opacity-30" />
+        <p className="text-sm">No findings produced by this hunt</p>
+        <p className="text-[10px] mt-1">Status: {result.status || 'unknown'}{result.duration ? ` · ${result.duration}` : ''}</p>
+      </div>
+    )
+  }
+  return (
+    <div className="flex-1 overflow-y-auto p-3">
+      <ResultSection icon={<FileText size={12} className="text-burp-accent" />} title="Reports" count={result.reports.length} defaultOpen>
+        {result.reports.map((r, i) => <ReportCard key={i} r={r} />)}
+      </ResultSection>
+
+      <ResultSection icon={<CheckCircle2 size={12} className="text-green-400" />} title="Confirmed findings" count={result.critiqued_findings.length} defaultOpen>
+        {result.critiqued_findings.map((f, i) => <FindingCard key={i} f={f} defaultOpen={result.critiqued_findings.length <= 3} />)}
+      </ResultSection>
+
+      <ResultSection icon={<ListChecks size={12} className="text-cyan-400" />} title="Validated (awaiting critique)" count={result.validated_findings.length}>
+        {result.validated_findings.map((f, i) => <FindingCard key={i} f={f} />)}
+      </ResultSection>
+
+      <ResultSection icon={<Globe size={12} className="text-pink-400" />} title="Submissions" count={result.submissions.length}>
+        {result.submissions.map((s, i) => (
+          <div key={i} className="flex items-center gap-2 text-xs border border-burp-border rounded px-2 py-1 mb-1 bg-burp-bg">
+            <span className="text-burp-text-muted">{s.platform || 'platform'}</span>
+            <span className="font-mono text-burp-text-bright">{s.report_id}</span>
+            <span className={clsx('text-[9px] uppercase px-1.5 py-0.5 rounded border', sevClasses(s.status === 'duplicate' ? 'low' : 'medium'))}>{s.status}</span>
+            {s.url && <a href={s.url} target="_blank" rel="noreferrer" className="text-burp-accent ml-auto truncate max-w-[40%]">{s.url}</a>}
           </div>
         ))}
-        {huntRunning && <div className="flex items-center gap-2 py-1 text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />Running...</div>}
-      </div>
+      </ResultSection>
+
+      <ResultSection icon={<AlertTriangle size={12} className="text-yellow-400" />} title="Raw findings (unconfirmed)" count={result.raw_findings.length} defaultOpen={false}>
+        {result.raw_findings.map((f, i) => <FindingCard key={i} f={f} />)}
+      </ResultSection>
     </div>
   )
 }

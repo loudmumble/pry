@@ -54,6 +54,71 @@ export interface BountyValidationResult {
   metadata?: Record<string, string>
 }
 
+// ─── Rich hunt result (the confidence funnel surfaced) ───────────────────────
+
+export interface BountyPOC {
+  curl_command: string
+  steps: string[]
+  impact: string
+  remediation: string
+  critique_verified: boolean
+}
+
+export interface BountyFinding {
+  check_name: string
+  severity: string
+  cvss: number
+  confidence: string
+  url: string
+  parameter: string
+  evidence: string
+  description: string
+  remediation: string
+  raw_request: string
+  raw_response: string
+  validated: boolean
+  validator_id: string
+  validator_evidence: string
+  validator_confidence: number
+  reproduced: boolean
+  critique_evidence: string
+  critique_notes: string
+  poc?: BountyPOC | null
+}
+
+export interface BountyReportView {
+  program_id: string
+  title: string
+  severity: string
+  vuln_type: string
+  description: string
+  steps_to_reproduce: string[]
+  impact: string
+  poc: string
+  has_validator_proof: boolean
+}
+
+export interface BountySubmissionView {
+  report_id: string
+  url: string
+  status: string
+  platform: string
+}
+
+export interface BountyHuntResult {
+  available: boolean
+  status: string
+  error?: string
+  target_name: string
+  duration: string
+  counts: BountyHuntSummary
+  critiqued_findings: BountyFinding[]
+  validated_findings: BountyFinding[]
+  raw_findings: BountyFinding[]
+  reports: BountyReportView[]
+  submissions: BountySubmissionView[]
+}
+
 export interface BountyPlatform {
   name: string
   enabled: boolean
@@ -71,7 +136,7 @@ interface BountyGoApp {
   StartBountyHunt?: (targetID: string, critique: boolean, discovery: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<void>
   StopBountyHunt?: () => Promise<void>
   GetBountyHuntStatus?: () => Promise<string>
-  GetBountyResult?: () => Promise<BountyHuntSummary | null>
+  GetBountyResult?: () => Promise<BountyHuntResult | null>
   ExportBountyFindings?: (path: string) => Promise<void>
   ValidateFinding?: (findingJSON: string) => Promise<BountyValidationResult[]>
   GetBountyPlatforms?: () => Promise<BountyPlatform[]>
@@ -181,9 +246,11 @@ interface BountyStore {
   huntRunning: boolean
   huntSteps: BountyHuntStep[]
   huntSummary: BountyHuntSummary | null
+  huntResult: BountyHuntResult | null
   startHunt: (targetID: string, critique: boolean, discovery: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<void>
   stopHunt: () => void
   clearHunt: () => void
+  loadResult: () => Promise<void>
   exportFindings: (path: string) => Promise<void>
 
   // Validation
@@ -267,11 +334,12 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
   huntRunning: false,
   huntSteps: [],
   huntSummary: null,
+  huntResult: null,
 
   startHunt: async (targetID, critique, discovery, scanProfile, orchestratorModel, critiqueModel) => {
     const app = getApp()
     if (!app.StartBountyHunt) return
-    set({ huntRunning: true, huntSteps: [], huntSummary: null, activeTab: 'hunt' })
+    set({ huntRunning: true, huntSteps: [], huntSummary: null, huntResult: null, activeTab: 'hunt' })
     try {
       await app.StartBountyHunt(targetID, critique, discovery, scanProfile, orchestratorModel, critiqueModel)
     } catch {
@@ -285,11 +353,24 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     set({ huntRunning: false })
   },
 
-  clearHunt: () => set({ huntSteps: [], huntSummary: null }),
+  clearHunt: () => set({ huntSteps: [], huntSummary: null, huntResult: null }),
+
+  // Fetch the full structured result (findings, PoCs, reports, submissions).
+  // Lightweight bounty:done event carries only counts; detail is pulled here.
+  loadResult: async () => {
+    const app = getApp()
+    if (!app.GetBountyResult) return
+    try {
+      const result = await app.GetBountyResult()
+      if (result && result.available) set({ huntResult: result })
+    } catch { /* ignore */ }
+  },
 
   exportFindings: async (path) => {
     const app = getApp()
-    if (!app.ExportBountyFindings) return
+    if (!app.ExportBountyFindings) {
+      throw new Error('Export is unavailable (backend not ready)')
+    }
     await app.ExportBountyFindings(path)
   },
 
@@ -341,6 +422,8 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     unsubs.push(rt.EventsOn('bounty:done', (data: unknown) => {
       const summary = data as BountyHuntSummary | null
       set({ huntRunning: false, huntSummary: summary })
+      // Pull the full structured result (findings + PoCs + reports + submissions).
+      void get().loadResult()
     }))
     return () => unsubs.forEach((fn) => fn())
   },

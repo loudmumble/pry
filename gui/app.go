@@ -2738,6 +2738,190 @@ type BountyValidationResult struct {
 	Metadata    map[string]string `json:"metadata,omitempty"`
 }
 
+// ─── Rich hunt-result DTOs (frontend-facing) ─────────────────────────────────
+// The hunt is a confidence funnel: raw findings → deterministic-validator
+// confirmed → AI-critiqued + HTTP-reproduced (with PoC) → report → submission.
+// These DTOs surface every tier so the user can read the actual confirmed
+// output, not just counts.
+
+// BountyPOC is a generated proof-of-concept for a finding.
+type BountyPOC struct {
+	CurlCommand      string   `json:"curl_command"`
+	Steps            []string `json:"steps"`
+	Impact           string   `json:"impact"`
+	Remediation      string   `json:"remediation"`
+	CritiqueVerified bool     `json:"critique_verified"`
+}
+
+// BountyFinding is a frontend-facing finding carrying, where available, its
+// deterministic-validator proof, AI critique / HTTP-reproduction result, and PoC.
+type BountyFinding struct {
+	CheckName   string  `json:"check_name"`
+	Severity    string  `json:"severity"`
+	CVSS        float64 `json:"cvss"`
+	Confidence  string  `json:"confidence"`
+	URL         string  `json:"url"`
+	Parameter   string  `json:"parameter"`
+	Evidence    string  `json:"evidence"`
+	Description string  `json:"description"`
+	Remediation string  `json:"remediation"`
+	RawRequest  string  `json:"raw_request"`
+	RawResponse string  `json:"raw_response"`
+
+	Validated           bool    `json:"validated"`
+	ValidatorID         string  `json:"validator_id"`
+	ValidatorEvidence   string  `json:"validator_evidence"`
+	ValidatorConfidence float64 `json:"validator_confidence"`
+
+	Reproduced       bool   `json:"reproduced"`
+	CritiqueEvidence string `json:"critique_evidence"`
+	CritiqueNotes    string `json:"critique_notes"`
+
+	POC *BountyPOC `json:"poc,omitempty"`
+}
+
+// BountyReportView is a frontend-facing generated report.
+type BountyReportView struct {
+	ProgramID         string   `json:"program_id"`
+	Title             string   `json:"title"`
+	Severity          string   `json:"severity"`
+	VulnType          string   `json:"vuln_type"`
+	Description       string   `json:"description"`
+	StepsToReproduce  []string `json:"steps_to_reproduce"`
+	Impact            string   `json:"impact"`
+	PoC               string   `json:"poc"`
+	HasValidatorProof bool     `json:"has_validator_proof"`
+}
+
+// BountySubmissionView is a frontend-facing submission record.
+type BountySubmissionView struct {
+	ReportID string `json:"report_id"`
+	URL      string `json:"url"`
+	Status   string `json:"status"`
+	Platform string `json:"platform"`
+}
+
+// BountyHuntResult is the full, structured outcome of a hunt for the UI.
+type BountyHuntResult struct {
+	Available         bool                   `json:"available"`
+	Status            string                 `json:"status"`
+	Error             string                 `json:"error,omitempty"`
+	TargetName        string                 `json:"target_name"`
+	Duration          string                 `json:"duration"`
+	Counts            BountyHuntSummary      `json:"counts"`
+	CritiquedFindings []BountyFinding        `json:"critiqued_findings"`
+	ValidatedFindings []BountyFinding        `json:"validated_findings"`
+	RawFindings       []BountyFinding        `json:"raw_findings"`
+	Reports           []BountyReportView     `json:"reports"`
+	Submissions       []BountySubmissionView `json:"submissions"`
+}
+
+func bountyFindingFromScanner(f scanner.Finding) BountyFinding {
+	return BountyFinding{
+		CheckName:   f.CheckName,
+		Severity:    string(f.Severity),
+		CVSS:        f.CVSS,
+		Confidence:  string(f.Confidence),
+		URL:         f.URL,
+		Parameter:   f.Parameter,
+		Evidence:    f.Evidence,
+		Description: f.Description,
+		Remediation: f.Remediation,
+		RawRequest:  f.RawRequest,
+		RawResponse: f.RawResponse,
+	}
+}
+
+func bountyFindingFromValidated(v bountyagent.ValidatedFinding) BountyFinding {
+	b := bountyFindingFromScanner(v.Finding)
+	b.Validated = v.Validation.Validated
+	b.ValidatorID = string(v.Validation.ValidatorID)
+	b.ValidatorEvidence = v.Validation.Evidence
+	b.ValidatorConfidence = v.Validation.Confidence
+	return b
+}
+
+func bountyFindingFromCritiqued(c bountyagent.CritiquedFinding) BountyFinding {
+	b := bountyFindingFromScanner(c.Finding)
+	b.Validated = c.Validation.Validated
+	b.ValidatorID = string(c.Validation.ValidatorID)
+	b.ValidatorEvidence = c.Validation.Evidence
+	b.ValidatorConfidence = c.Validation.Confidence
+	b.Reproduced = c.Critique.Reproduced
+	b.CritiqueEvidence = c.Critique.Evidence
+	b.CritiqueNotes = c.Critique.Notes
+	if c.POC != nil {
+		b.POC = &BountyPOC{
+			CurlCommand:      c.POC.CurlCommand,
+			Steps:            c.POC.Steps,
+			Impact:           c.POC.Impact,
+			Remediation:      c.POC.Remediation,
+			CritiqueVerified: c.POC.CritiqueVerified,
+		}
+	}
+	return b
+}
+
+// buildBountyHuntResult maps an internal HuntResult to the frontend DTO.
+func buildBountyHuntResult(res *bountyagent.HuntResult) *BountyHuntResult {
+	if res == nil {
+		return &BountyHuntResult{Available: false, Status: "idle"}
+	}
+	out := &BountyHuntResult{
+		Available:  true,
+		Status:     string(res.Status),
+		Error:      res.Error,
+		TargetName: res.Target.Name,
+		Duration:   res.Duration.Round(time.Second).String(),
+		Counts: BountyHuntSummary{
+			Status:            string(res.Status),
+			Duration:          res.Duration.Round(time.Second).String(),
+			CrawledURLs:       len(res.CrawledURLs),
+			RawFindings:       len(res.RawFindings),
+			ValidatedFindings: len(res.ValidatedFindings),
+			CritiquedFindings: len(res.CritiquedFindings),
+			Reports:           len(res.Reports),
+			Submissions:       len(res.Submissions),
+		},
+		CritiquedFindings: make([]BountyFinding, 0, len(res.CritiquedFindings)),
+		ValidatedFindings: make([]BountyFinding, 0, len(res.ValidatedFindings)),
+		RawFindings:       make([]BountyFinding, 0, len(res.RawFindings)),
+		Reports:           make([]BountyReportView, 0, len(res.Reports)),
+		Submissions:       make([]BountySubmissionView, 0, len(res.Submissions)),
+	}
+	for _, c := range res.CritiquedFindings {
+		out.CritiquedFindings = append(out.CritiquedFindings, bountyFindingFromCritiqued(c))
+	}
+	for _, v := range res.ValidatedFindings {
+		out.ValidatedFindings = append(out.ValidatedFindings, bountyFindingFromValidated(v))
+	}
+	for _, f := range res.RawFindings {
+		out.RawFindings = append(out.RawFindings, bountyFindingFromScanner(f))
+	}
+	for _, r := range res.Reports {
+		out.Reports = append(out.Reports, BountyReportView{
+			ProgramID:         r.ProgramID,
+			Title:             r.Title,
+			Severity:          r.Severity,
+			VulnType:          r.VulnType,
+			Description:       r.Description,
+			StepsToReproduce:  r.StepsToReproduce,
+			Impact:            r.Impact,
+			PoC:               r.PoC,
+			HasValidatorProof: r.ValidatorProof != nil,
+		})
+	}
+	for _, s := range res.Submissions {
+		out.Submissions = append(out.Submissions, BountySubmissionView{
+			ReportID: s.ReportID,
+			URL:      s.URL,
+			Status:   s.Status,
+			Platform: s.Platform,
+		})
+	}
+	return out
+}
+
 func (a *App) ensureBountyTargets() *targets.TargetStore {
 	a.bountyMu.Lock()
 	defer a.bountyMu.Unlock()
@@ -3050,7 +3234,9 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	return nil
 }
 
-// ExportBountyFindings exports raw findings from the current/last hunt to a JSON file.
+// ExportBountyFindings exports the full structured result of the current/last
+// hunt to a JSON file — the confirmed/critiqued findings, generated reports,
+// submissions, and raw findings — not just the noisy raw tier.
 func (a *App) ExportBountyFindings(filePath string) error {
 	a.bountyMu.Lock()
 	res := a.bountyResult
@@ -3060,7 +3246,7 @@ func (a *App) ExportBountyFindings(filePath string) error {
 		return fmt.Errorf("no hunt results available to export")
 	}
 
-	data, err := json.MarshalIndent(res.RawFindings, "", "  ")
+	data, err := json.MarshalIndent(buildBountyHuntResult(res), "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal findings: %w", err)
 	}
@@ -3199,23 +3385,15 @@ func (a *App) GetBountyHuntStatus() string {
 	return "idle"
 }
 
-// GetBountyResult returns the last hunt result summary.
-func (a *App) GetBountyResult() *BountyHuntSummary {
+// GetBountyResult returns the full structured result of the last hunt —
+// confirmed/critiqued findings (with validator proofs and PoCs), generated
+// reports, submissions, and the raw-finding drill-down. Returns an
+// Available:false placeholder when no hunt has run.
+func (a *App) GetBountyResult() *BountyHuntResult {
 	a.bountyMu.Lock()
-	defer a.bountyMu.Unlock()
-	if a.bountyResult == nil {
-		return nil
-	}
-	return &BountyHuntSummary{
-		Status:            string(a.bountyResult.Status),
-		Duration:          a.bountyResult.Duration.Round(time.Second).String(),
-		CrawledURLs:       len(a.bountyResult.CrawledURLs),
-		RawFindings:       len(a.bountyResult.RawFindings),
-		ValidatedFindings: len(a.bountyResult.ValidatedFindings),
-		CritiquedFindings: len(a.bountyResult.CritiquedFindings),
-		Reports:           len(a.bountyResult.Reports),
-		Submissions:       len(a.bountyResult.Submissions),
-	}
+	res := a.bountyResult
+	a.bountyMu.Unlock()
+	return buildBountyHuntResult(res)
 }
 
 // ValidateFinding runs deterministic validators against a finding.
