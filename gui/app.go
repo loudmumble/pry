@@ -1875,38 +1875,61 @@ func (a *App) ScanURL(targetURL string) string {
 // ghauri, commix, trufflehog, arjun) against the target asynchronously to avoid
 // blocking the Wails UI thread. Returns an operation ID immediately. Results
 // are emitted via "tools:complete" (with {op_id, findings}).
+// runExternalToolBridges runs all external tool bridges (sqlmap, ghauri, commix,
+// trufflehog, arjun, …) synchronously against a URL, streaming/persisting each
+// finding, and returns the findings. Shared by the async UI path and the
+// synchronous agent-tool path.
+func (a *App) runExternalToolBridges(targetURL string) []scanner.Finding {
+	bridges := toolbridge.All()
+	sc := scanner.New(1, 60*time.Second)
+
+	ext := make([]scanner.ExternalBridge, len(bridges))
+	for i, b := range bridges {
+		ext[i] = b
+	}
+
+	findings := sc.RunExternalTools(a.ctx, targetURL, ext)
+	for _, f := range findings {
+		runtime.EventsEmit(a.ctx, "scanner:finding", f)
+		a.persistFinding(f, "external")
+		a.importFindingToTracker(f)
+	}
+
+	a.logger.Log(logger.LogEntry{
+		Tool:   "external-tools",
+		Method: "SCAN",
+		URL:    targetURL,
+		Status: len(findings),
+		Length: len(findings),
+	})
+	return findings
+}
+
 func (a *App) RunExternalTools(targetURL string) string {
 	opID := fmt.Sprintf("tools-%d", time.Now().UnixMilli())
 	go func() {
-		bridges := toolbridge.All()
-		sc := scanner.New(1, 60*time.Second)
-
-		ext := make([]scanner.ExternalBridge, len(bridges))
-		for i, b := range bridges {
-			ext[i] = b
-		}
-
-		findings := sc.RunExternalTools(a.ctx, targetURL, ext)
-		for _, f := range findings {
-			runtime.EventsEmit(a.ctx, "scanner:finding", f)
-			a.persistFinding(f, "external")
-			a.importFindingToTracker(f)
-		}
-
-		a.logger.Log(logger.LogEntry{
-			Tool:   "external-tools",
-			Method: "SCAN",
-			URL:    targetURL,
-			Status: len(findings),
-			Length: len(findings),
-		})
-
+		findings := a.runExternalToolBridges(targetURL)
 		runtime.EventsEmit(a.ctx, "tools:complete", map[string]interface{}{
 			"op_id":    opID,
 			"findings": findings,
 		})
 	}()
 	return opID
+}
+
+// runExternalToolsForAgent runs the external tool bridges synchronously and
+// returns the findings as JSON. The AI agent's run_external_tools tool needs the
+// actual results to act on — not a fire-and-forget op ID.
+func (a *App) runExternalToolsForAgent(targetURL string) (string, error) {
+	findings := a.runExternalToolBridges(targetURL)
+	if len(findings) == 0 {
+		return "External tools completed: no findings.", nil
+	}
+	data, err := json.MarshalIndent(findings, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 // GetPassiveScanEnabled returns whether passive scanning is enabled.
@@ -3058,6 +3081,23 @@ func (a *App) DeleteBountyTarget(id string) error {
 
 // StartBountyHunt starts an autonomous bounty hunt against a target.
 // Hunt progress is streamed via "bounty:step" events. Completion via "bounty:done".
+// bountyStepFromSubagent converts a subagent investigation step into a bounty
+// hunt step so subagent activity appears in the live hunt log.
+func bountyStepFromSubagent(step ai.InvestigationStep) BountyHuntStep {
+	msg := step.Action
+	if step.Output != "" {
+		msg = fmt.Sprintf("%s — %s", step.Action, truncateForSubagent(step.Output, 200))
+	} else if step.Error != "" {
+		msg = fmt.Sprintf("%s — error: %s", step.Action, step.Error)
+	}
+	return BountyHuntStep{
+		Phase:   "subagent",
+		Message: msg,
+		Time:    time.Now().Format("15:04:05"),
+		Data:    step.Input,
+	}
+}
+
 func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, scanProfile string, orchestratorModel string, critiqueModel string) error {
 	store := a.ensureBountyTargets()
 	if store == nil {
@@ -3185,9 +3225,60 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 			return string(data), nil
 		},
 		RunExternalTools: func(url string) (string, error) {
-			opID := a.RunExternalTools(url)
-			return fmt.Sprintf("External tools scan started (operation: %s).", opID), nil
+			return a.runExternalToolsForAgent(url)
 		},
+		AthenaSearch: func(query string) (string, error) {
+			tcfg := a.GetToolchainConfig()
+			return toolchain.AthenaSearch(tcfg.Athena, query)
+		},
+		SidekickQuery: func(hostIP string) (string, error) {
+			tcfg := a.GetToolchainConfig()
+			return toolchain.SidekickQueryVulns(tcfg.Sidekick, hostIP)
+		},
+	}
+
+	// SpawnSubagent is wired after td is defined (it references td's tools). The
+	// subagent inherits the basic tools but cannot spawn further subagents or run
+	// external tools, preventing unbounded recursion. It defaults to the hunt's
+	// orchestrator provider/model.
+	subProviderDefault := cfg.Roles.Orchestrator.Provider
+	subModelDefault := cfg.Roles.Orchestrator.Model
+	td.SpawnSubagent = func(ctx context.Context, goal string, subProvider string, subModel string) (string, error) {
+		subDeps := ai.ToolDeps{
+			SendRequest:    td.SendRequest,
+			ScanURL:        td.ScanURL,
+			SearchHistory:  td.SearchHistory,
+			RunExtension:   td.RunExtension,
+			ListExtensions: td.ListExtensions,
+			AthenaSearch:   td.AthenaSearch,
+			SidekickQuery:  td.SidekickQuery,
+		}
+		subTools := ai.BuildTools(subDeps)
+		subAgent := ai.NewAgent(a.aiRegistry, subTools, 8)
+		if subProvider == "" {
+			subProvider = subProviderDefault
+		}
+		if subModel == "" {
+			subModel = subModelDefault
+		}
+		result := subAgent.Investigate(
+			ctx,
+			fmt.Sprintf("SUBAGENT TASK: %s\n\nYou are a focused subagent. Complete this specific task and report. Be concise.", goal),
+			subProvider,
+			subModel,
+			func(step ai.InvestigationStep) {
+				step.Action = "subagent:" + step.Action
+				runtime.EventsEmit(a.ctx, "bounty:step", bountyStepFromSubagent(step))
+			},
+			func(chunk ai.StreamChunk) {},
+		)
+		if result.Summary != "" {
+			return fmt.Sprintf("Subagent completed:\n\n%s", result.Summary), nil
+		}
+		if result.Error != "" {
+			return "", fmt.Errorf("subagent error: %s", result.Error)
+		}
+		return "Subagent completed but produced no findings.", nil
 	}
 
 	agent := bountyagent.New(a.aiRegistry, scan, vals, platforms, store, oob, td, cfg)
@@ -5145,8 +5236,7 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			return fmt.Sprintf("%d extensions:\n%s", len(lines), strings.Join(lines, "\n")), nil
 		},
 		RunExternalTools: func(targetURL string) (string, error) {
-			opID := a.RunExternalTools(targetURL)
-			return fmt.Sprintf("External tools scan started (operation: %s). Results arrive via tools:complete event.", opID), nil
+			return a.runExternalToolsForAgent(targetURL)
 		},
 		AthenaSearch: func(query string) (string, error) {
 			cfg := a.GetToolchainConfig()

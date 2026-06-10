@@ -11,6 +11,12 @@ import (
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// ToolCalls carries the tool_use/tool_calls a model emitted on an assistant
+	// turn. It is in-memory only (json:"-") so providers that marshal Message
+	// directly are unaffected; the Anthropic/OpenAI providers reconstruct their
+	// native tool_use blocks from it so subsequent tool_result blocks pair with a
+	// matching tool_use (without it, multi-step native tool calls get rejected).
+	ToolCalls []NativeToolCall `json:"-"`
 }
 
 type StreamChunk struct {

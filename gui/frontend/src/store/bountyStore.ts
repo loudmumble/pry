@@ -194,13 +194,6 @@ export interface BountyProviderEndpoint {
 
 export interface BountyProviderEndpointsConfig {
 	endpoints: Record<string, BountyProviderEndpoint>
-	tier: {
-		orchestrator: number
-		coder: number
-		oracle: number
-		security: number
-		critique: number
-	}
 }
 
 export interface BountyEngagementPreset {

@@ -42,41 +42,6 @@ func DefaultProviderEndpoints() map[string]ProviderEndpoint {
 	}
 }
 
-type TierConfig struct {
-	Orchestrator int `json:"orchestrator"`
-	Coder        int `json:"coder"`
-	Oracle       int `json:"oracle"`
-	Security     int `json:"security"`
-	Critique     int `json:"critique"`
-}
-
-func DefaultTierConfig() TierConfig {
-	return TierConfig{
-		Orchestrator: 1,
-		Coder:        1,
-		Oracle:       2,
-		Security:     1,
-		Critique:     2,
-	}
-}
-
-func (t *TierConfig) RoleTier(role string) int {
-	switch role {
-	case "orchestrator":
-		return t.Orchestrator
-	case "coder":
-		return t.Coder
-	case "oracle":
-		return t.Oracle
-	case "security":
-		return t.Security
-	case "critique":
-		return t.Critique
-	default:
-		return 2
-	}
-}
-
 type RoleConfig struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
@@ -150,13 +115,11 @@ func SaveModelRoles(roles ModelRoles) error {
 
 type ProviderEndpointsConfig struct {
 	Endpoints map[string]ProviderEndpoint `json:"endpoints"`
-	Tier      TierConfig                  `json:"tier"`
 }
 
 func LoadProviderEndpoints() *ProviderEndpointsConfig {
 	cfg := &ProviderEndpointsConfig{
 		Endpoints: DefaultProviderEndpoints(),
-		Tier:      DefaultTierConfig(),
 	}
 
 	home, err := os.UserHomeDir()
@@ -407,21 +370,15 @@ Per-role base_url:
     orchestrator → llama.cpp:8080 (turbo quant, large model)
     oracle       → ollama:11434  (fast, small model)
 
-Two-Tier Routing (bounty_providers.json):
+Dual-server routing (bounty_providers.json):
+  Define both endpoints and point heavy roles at llama.cpp via each role's
+  base_url (set per role in bounty_models.json), light roles at ollama:
   {
     "endpoints": {
       "ollama":  { "type": "ollama",    "base_url": "http://127.0.0.1:11434", "timeout": 120, "enabled": true },
       "llama.cpp": { "type": "llama.cpp", "base_url": "http://127.0.0.1:8080",  "timeout": 300, "enabled": true }
-    },
-    "tier": {
-      "orchestrator": 1,  // Tier 1 = heavy (llama.cpp)
-      "coder":        1,
-      "oracle":       2,  // Tier 2 = light (ollama)
-      "security":     1,
-      "critique":     2
     }
   }
-  Tier 1 uses llama.cpp (turbo quants), Tier 2 uses ollama (fast models).
 
 Engagement presets: webapp, api, spa, mobile, source, wasm, speedrun, dual, dual-reverse
   Use: pry bounty hunt <target-id> --preset dual
@@ -457,13 +414,6 @@ func ExampleProvidersJSON() string {
       "max_tokens": 32768,
       "enabled": false
     }
-  },
-  "tier": {
-    "orchestrator": 1,
-    "coder": 1,
-    "oracle": 2,
-    "security": 1,
-    "critique": 2
   }
 }
 
@@ -471,15 +421,11 @@ endpoints: Defines the model servers you want to use.
   ollama    -> Default: http://127.0.0.1:11434 (fast model serving)
   llama.cpp -> Default: http://127.0.0.1:8080  (turbo quants, large context)
 
-tier: Maps each role to tier 1 (heavy) or tier 2 (light).
-  Roles assigned to tier 1 use the first enabled provider's model.
-  Roles assigned to tier 2 use the second enabled provider.
-  Enable both for a true dual-server setup:
-
-  Example dual-server:
-    "llama.cpp": { ... "enabled": true }
-    Tier 1 -> llama.cpp:8080 (heavy: orchestrator, coder, security)
-    Tier 2 -> ollama:11434  (light: oracle, critique)
+Dual-server routing:
+  Enable both endpoints, then assign each role to a provider via its base_url
+  in bounty_models.json (heavy roles -> llama.cpp, light roles -> ollama).
+  Example: "llama.cpp": { ... "enabled": true } and set orchestrator/coder/
+  security base_url to the llama.cpp endpoint, oracle/critique to ollama.
 
 Environment overrides:
   PRY_OLLAMA_URL=http://192.168.1.100:11434    # override ollama URL

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 // nativeToolDefs converts ToolExecutor map to ToolDef slice for the provider API.
@@ -346,17 +345,9 @@ Be aggressive but methodical. Each tool call should have a clear purpose. Don't 
 			a.mu.Unlock()
 		}
 
-		// Add assistant response to message history (with tool calls)
-		if resp.Text != "" {
-			messages = append(messages, Message{Role: "assistant", Content: resp.Text})
-		} else {
-			// Anthropic requires assistant content before tool results
-			var toolNames []string
-			for _, tc := range resp.ToolCalls {
-				toolNames = append(toolNames, tc.Name)
-			}
-			messages = append(messages, Message{Role: "assistant", Content: fmt.Sprintf("[Calling tools: %s]", strings.Join(toolNames, ", "))})
-		}
+		// Record the assistant turn WITH its tool calls so the tool_result blocks
+		// produced next iteration pair with a matching tool_use in history.
+		messages = append(messages, Message{Role: "assistant", Content: resp.Text, ToolCalls: resp.ToolCalls})
 	}
 
 	// Max steps reached

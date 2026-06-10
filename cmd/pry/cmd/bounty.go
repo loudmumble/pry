@@ -1064,7 +1064,7 @@ var providersCmd = &cobra.Command{
 
 var providersShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "Show configured provider endpoints and tier config",
+	Short: "Show configured provider endpoints",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		providers := bountyagent.LoadProviderEndpoints()
 		out, _ := json.MarshalIndent(providers, "", "  ")
@@ -1147,44 +1147,6 @@ var providersExampleCmd = &cobra.Command{
 	},
 }
 
-var providersTierCmd = &cobra.Command{
-	Use:   "tier <role> <1|2>",
-	Short: "Set the tier for a role (1=heavy, 2=light)",
-	Example: `  pry bounty providers tier orchestrator 1
-  pry bounty providers tier oracle 2`,
-	Args: cobra.ExactArgs(2),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		role, tierStr := args[0], args[1]
-		tier := 2
-		if tierStr == "1" {
-			tier = 1
-		} else if tierStr != "2" {
-			return fmt.Errorf("tier must be 1 or 2, got %q", tierStr)
-		}
-
-		providers := bountyagent.LoadProviderEndpoints()
-		switch role {
-		case "orchestrator":
-			providers.Tier.Orchestrator = tier
-		case "coder":
-			providers.Tier.Coder = tier
-		case "oracle":
-			providers.Tier.Oracle = tier
-		case "security":
-			providers.Tier.Security = tier
-		case "critique":
-			providers.Tier.Critique = tier
-		default:
-			return fmt.Errorf("unknown role %q (valid: orchestrator, coder, oracle, security, critique)", role)
-		}
-		if err := bountyagent.SaveProviderEndpoints(providers); err != nil {
-			return err
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "Set %s tier = %d\n", role, tier)
-		return nil
-	},
-}
-
 var modelsExampleCmd = &cobra.Command{
 	Use:   "example",
 	Short: "Show example bounty_models.json with documentation",
@@ -1204,7 +1166,6 @@ func init() {
 	providersCmd.AddCommand(providersSetCmd)
 	providersCmd.AddCommand(providersEnableCmd)
 	providersCmd.AddCommand(providersDisableCmd)
-	providersCmd.AddCommand(providersTierCmd)
 	providersCmd.AddCommand(providersExampleCmd)
 	bountyCmd.AddCommand(providersCmd)
 }

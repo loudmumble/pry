@@ -206,9 +206,23 @@ func buildAnthropicMessages(messages []Message) (string, []anthropic.MessagePara
 				anthropic.NewTextBlock(m.Content),
 			))
 		case "assistant":
-			msgs = append(msgs, anthropic.NewAssistantMessage(
-				anthropic.NewTextBlock(m.Content),
-			))
+			if len(m.ToolCalls) > 0 {
+				// Reconstruct the assistant turn as text (optional) + tool_use
+				// blocks so the following tool_result blocks reference a real
+				// tool_use ID.
+				var blocks []anthropic.ContentBlockParamUnion
+				if m.Content != "" {
+					blocks = append(blocks, anthropic.NewTextBlock(m.Content))
+				}
+				for _, tc := range m.ToolCalls {
+					blocks = append(blocks, anthropic.NewToolUseBlock(tc.ID, tc.Arguments, tc.Name))
+				}
+				msgs = append(msgs, anthropic.NewAssistantMessage(blocks...))
+			} else {
+				msgs = append(msgs, anthropic.NewAssistantMessage(
+					anthropic.NewTextBlock(m.Content),
+				))
+			}
 		}
 	}
 

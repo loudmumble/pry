@@ -108,11 +108,31 @@ func (p *OpenAIProvider) ChatWithTools(
 	for _, m := range messages {
 		switch m.Role {
 		case "assistant":
-			// Assistant messages may contain tool_calls; here we only have text content.
-			chatMsgs = append(chatMsgs, map[string]interface{}{
+			am := map[string]interface{}{
 				"role":    "assistant",
 				"content": m.Content,
-			})
+			}
+			// Reconstruct native tool_calls so the following role="tool" results
+			// reference a matching tool_call_id.
+			if len(m.ToolCalls) > 0 {
+				tcs := make([]map[string]interface{}, len(m.ToolCalls))
+				for i, tc := range m.ToolCalls {
+					argsJSON, _ := json.Marshal(tc.Arguments)
+					tcs[i] = map[string]interface{}{
+						"id":   tc.ID,
+						"type": "function",
+						"function": map[string]interface{}{
+							"name":      tc.Name,
+							"arguments": string(argsJSON),
+						},
+					}
+				}
+				am["tool_calls"] = tcs
+				if m.Content == "" {
+					am["content"] = nil // OpenAI: content may be null when tool_calls present
+				}
+			}
+			chatMsgs = append(chatMsgs, am)
 		default:
 			chatMsgs = append(chatMsgs, map[string]interface{}{
 				"role":    m.Role,

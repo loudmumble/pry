@@ -1555,8 +1555,10 @@ func extractFindingsFromSteps(steps []ai.InvestigationStep, targetName string) [
 				}
 			}
 			if urlStr == "" {
+				// matches[2] is the URL capture group (the connective word is a
+				// non-capturing group). Require the full submatch to be present.
 				matches := vulnPattern.FindStringSubmatch(step.Output)
-				if len(matches) >= 2 {
+				if len(matches) >= 3 {
 					urlStr = matches[2]
 				}
 			}
