@@ -656,7 +656,7 @@ export function Intercept() {
                       .join('\n') : ''
                     
                     if (responseViewStyle === 'raw') {
-                      return <MonacoEditor value={responseShowNonprint ? showNonPrintable(body) : rawValue} onChange={setEditedResponse} language="http" height="100%" />
+                      return <MonacoEditor value={responseShowNonprint ? showNonPrintable(rawValue) : rawValue} onChange={setEditedResponse} language="http" height="100%" />
                     }
                     if (responseViewStyle === 'pretty') {
                       const rawHttp = `HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${body}`

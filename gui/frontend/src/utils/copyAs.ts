@@ -265,19 +265,21 @@ export function updateUrlInRaw(raw: string, newUrl: string): string {
   const newPath = parsed.pathname + parsed.search
   const newHost = parsed.host
 
+  // Detect the dominant line separator from the raw text itself, independent of
+  // whether a header/body boundary is present. Tying it to boundary detection
+  // (the old behaviour) silently rewrote \n requests to \r\n on every keystroke.
+  const sep = raw.includes('\r\n') ? '\r\n' : '\n'
+
   const headerEndRN = raw.indexOf('\r\n\r\n')
   const headerEndN = raw.indexOf('\n\n')
   let headerEnd = -1
   let bodyStart = -1
-  let sep = '\r\n'
   if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
     headerEnd = headerEndRN
     bodyStart = headerEndRN + 4
-    sep = '\r\n'
   } else if (headerEndN !== -1) {
     headerEnd = headerEndN
     bodyStart = headerEndN + 2
-    sep = '\n'
   }
 
   const headerSection = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
@@ -311,8 +313,11 @@ export function updateUrlInRaw(raw: string, newUrl: string): string {
   }
 
   const newHeaders = lines.join(sep)
-  if (body) {
-    return newHeaders + sep + sep + body
+  // Preserve the original message shape: only re-emit the header/body separator
+  // when the original actually had one. Appending it unconditionally injected a
+  // spurious blank-line terminator into requests that had no body section.
+  if (bodyStart === -1) {
+    return newHeaders
   }
-  return newHeaders + sep + sep
+  return newHeaders + sep + sep + body
 }

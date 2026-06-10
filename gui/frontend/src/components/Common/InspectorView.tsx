@@ -6,18 +6,9 @@ import {
   parseRequestParams, parseResponseParams,
   paramTypeLabel, paramTypeColor, HttpParam,
 } from '../../utils/parseParams'
-
-// ─── Non-printable rendering ─────────────────────────────────────────────────
-
-function renderNonPrintable(text: string): string {
-  return text
-    .replace(/\r\n/g, '\\r\\n\n')
-    .replace(/\r/g, '\\r\n')
-    .replace(/\n/g, '\\n\n')
-    .replace(/\t/g, '\\t')
-    .replace(/\0/g, '\\0')
-    .replace(/[\x01-\x08\x0B\x0C\x0E-\x1F\x7F]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
-}
+// Use the canonical non-printable renderer so the Inspector matches the
+// Pretty/Raw/Hex panes exactly instead of drifting with a local copy.
+import { showNonPrintable as renderNonPrintable } from '../../utils/decodeBody'
 
 // ─── Auto-decode detection ────────────────────────────────────────────────────
 

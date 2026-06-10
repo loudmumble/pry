@@ -304,6 +304,11 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
         headers: flatHeaders,
         body,
         timeout: tab.timeout,
+        // Plumb the per-tab redirect/HTTP2 controls through to the backend —
+        // previously these were never sent, so the UI toggles did nothing.
+        follow_redirects: tab.followRedirects !== 'never',
+        same_host_redirects: tab.followRedirects === 'on_site',
+        force_http2: tab.forceHttp2,
       })
 
       const result = await SendRepeat(req)

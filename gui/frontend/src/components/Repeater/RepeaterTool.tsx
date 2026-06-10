@@ -152,7 +152,11 @@ export function RepeaterTool() {
   const updateActiveRespTab = (tab: 'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector') => {
     if (activeTabId) updateTab(activeTabId, { activeRespTab: tab })
   }
-  const [showNonprint, setShowNonprint] = useState(false)
+  // Per-pane non-printable toggles — request and response are independent so
+  // flipping one does not silently change the other (they share a single
+  // useState previously, which coupled the two panes).
+  const [reqShowNonprint, setReqShowNonprint] = useState(false)
+  const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
@@ -538,8 +542,8 @@ export function RepeaterTool() {
                       Wrap
                     </button>
                     <button
-                      onClick={() => setShowNonprint(!showNonprint)}
-                      className={`px-2 py-1 text-[10px] transition-colors ${showNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
+                      onClick={() => setReqShowNonprint(!reqShowNonprint)}
+                      className={`px-2 py-1 text-[10px] transition-colors ${reqShowNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
                       title="Show non-printable"
                     >
                       \n
@@ -549,12 +553,15 @@ export function RepeaterTool() {
                   <div className="flex-1 min-h-0 relative">
                     {activeTab.activeReqTab === 'raw' && (
                       <MonacoEditor
-                        value={showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest}
+                        value={reqShowNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest}
                         onChange={(v) => {
-                          const parsed = parseRawRequest(v)
+                          // Preserve the current scheme so editing the raw request
+                          // never silently downgrades an https:// tab to http://.
+                          const scheme = activeTab.url.toLowerCase().startsWith('https') ? 'https' : 'http'
+                          const parsed = parseRawRequest(v, undefined, scheme)
                           updateTab(activeTab.id, { rawRequest: v, url: parsed.url, method: parsed.method })
                         }}
-                        language={detectRawRequestLanguage(showNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest)}
+                        language={detectRawRequestLanguage(reqShowNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest)}
                         height="100%"
                         wordWrap={wordWrap}
                       />
@@ -573,7 +580,7 @@ export function RepeaterTool() {
                     })()}
                     {activeTab.activeReqTab === 'pretty' && (
                       <MonacoEditor
-                        value={prettifyHttpMessage(activeTab.rawRequest, { showNonPrintable: showNonprint }).value}
+                        value={prettifyHttpMessage(activeTab.rawRequest, { showNonPrintable: reqShowNonprint }).value}
                         language="http"
                         readOnly
                         height="100%"
@@ -633,8 +640,8 @@ export function RepeaterTool() {
                       Wrap
                     </button>
                     <button
-                      onClick={() => setShowNonprint(!showNonprint)}
-                      className={`px-2 py-1 text-[10px] transition-colors ${showNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
+                      onClick={() => setRespShowNonprint(!respShowNonprint)}
+                      className={`px-2 py-1 text-[10px] transition-colors ${respShowNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
                       title="Show non-printable"
                     >
                       \n
@@ -653,7 +660,7 @@ export function RepeaterTool() {
                       <div className="h-full relative">
                         {activeTab.activeRespTab === 'raw' && (
                           <MonacoEditor
-                            value={showNonprint ? showNonPrintable(decodeBody(activeTab.response.body)) : decodeBody(activeTab.response.body)}
+                            value={respShowNonprint ? showNonPrintable(decodeBody(activeTab.response.body)) : decodeBody(activeTab.response.body)}
                             language={detectRawResponseLanguage(decodeBody(activeTab.response.body))}
                             readOnly
                             height="100%"
@@ -694,7 +701,7 @@ export function RepeaterTool() {
                            const rawHttp = `HTTP/1.1 ${activeTab.response.status}\n${Object.entries(headers || {}).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('\n')}\n\n${decodedBody}`
                            return (
                              <MonacoEditor
-                               value={prettifyHttpMessage(rawHttp, { showNonPrintable: showNonprint }).value}
+                               value={prettifyHttpMessage(rawHttp, { showNonPrintable: respShowNonprint }).value}
                                language="http"
                                readOnly
                                height="100%"

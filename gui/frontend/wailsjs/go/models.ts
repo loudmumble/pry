@@ -1010,11 +1010,14 @@ export namespace main {
 	    headers: Record<string, string>;
 	    body: string;
 	    timeout: number;
-	
+	    follow_redirects: boolean;
+	    same_host_redirects: boolean;
+	    force_http2: boolean;
+
 	    static createFrom(source: any = {}) {
 	        return new RepeatRequest(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.method = source["method"];
@@ -1022,6 +1025,9 @@ export namespace main {
 	        this.headers = source["headers"];
 	        this.body = source["body"];
 	        this.timeout = source["timeout"];
+	        this.follow_redirects = source["follow_redirects"];
+	        this.same_host_redirects = source["same_host_redirects"];
+	        this.force_http2 = source["force_http2"];
 	    }
 	}
 	export class ResponseInterceptQueueItem {

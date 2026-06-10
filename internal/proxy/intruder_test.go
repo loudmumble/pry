@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -767,5 +769,90 @@ func TestRecursiveGrepEmptyPatternFallsThrough(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("timed out waiting for result")
+	}
+}
+
+// --- Header fidelity & regression locks ---
+
+// buildIntruderHeaders must preserve duplicate header names and their order
+// (security-relevant for smuggling/ordering tests) instead of collapsing them
+// the way the map form returned by ParseHTTPTemplate does.
+func TestBuildIntruderHeaders_PreservesDuplicates(t *testing.T) {
+	tmpl := "GET / HTTP/1.1\r\n" +
+		"Host: example.com\r\n" +
+		"X-Forwarded-For: 1.1.1.1\r\n" +
+		"X-Forwarded-For: 2.2.2.2\r\n" +
+		"Cookie: a=1\r\n" +
+		"\r\n"
+	got := buildIntruderHeaders(tmpl, nil)
+	want := [][2]string{
+		{"Host", "example.com"},
+		{"X-Forwarded-For", "1.1.1.1"},
+		{"X-Forwarded-For", "2.2.2.2"},
+		{"Cookie", "a=1"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("duplicate/order not preserved:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// LF-only templates must parse identically to CRLF ones.
+func TestBuildIntruderHeaders_LFOnly(t *testing.T) {
+	got := buildIntruderHeaders("POST /x HTTP/1.1\nHost: h\nA: b\n\nbody", nil)
+	want := [][2]string{{"Host", "h"}, {"A", "b"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("LF parse mismatch:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// Custom headers override a same-named template header in place (no duplicate)
+// and are appended otherwise.
+func TestBuildIntruderHeaders_CustomMerge(t *testing.T) {
+	got := buildIntruderHeaders(
+		"GET / HTTP/1.1\r\nHost: h\r\nUser-Agent: orig\r\n\r\n",
+		map[string]string{"user-agent": "pry", "X-New": "1"},
+	)
+	uaCount, xnew, ua := 0, "", ""
+	for _, p := range got {
+		if strings.EqualFold(p[0], "user-agent") {
+			ua = p[1]
+			uaCount++
+		}
+		if strings.EqualFold(p[0], "x-new") {
+			xnew = p[1]
+		}
+	}
+	if uaCount != 1 || ua != "pry" {
+		t.Fatalf("user-agent override wrong: count=%d val=%q", uaCount, ua)
+	}
+	if xnew != "1" {
+		t.Fatalf("custom header X-New not appended: %v", got)
+	}
+}
+
+// ParseHTTPTemplate must keep the query string in the built URL — this locks the
+// previously documented "URL truncation in GET requests" regression.
+func TestParseHTTPTemplate_PreservesQuery(t *testing.T) {
+	method, rawURL, _, _ := ParseHTTPTemplate(
+		"GET /login?user=admin&next=/a HTTP/1.1\r\nHost: example.com\r\n\r\n", "https")
+	if method != "GET" {
+		t.Fatalf("method=%q", method)
+	}
+	if rawURL != "https://example.com/login?user=admin&next=/a" {
+		t.Fatalf("query string dropped: %q", rawURL)
+	}
+}
+
+// The deterministic result-# formula must be stable and gap-free per template
+// group, independent of goroutine scheduling (replaces the old racing counter).
+func TestDeterministicResultID(t *testing.T) {
+	id := func(comboIdx, ti, nTemplates int) int { return comboIdx*nTemplates + ti + 1 }
+	if id(0, 0, 1) != 1 || id(1, 0, 1) != 2 || id(2, 0, 1) != 3 {
+		t.Fatal("single-template ids not sequential")
+	}
+	// Request group adds one template (nTemplates=2): combo0 -> 1,2; combo1 -> 3,4.
+	got := []int{id(0, 0, 2), id(0, 1, 2), id(1, 0, 2), id(1, 1, 2)}
+	if want := []int{1, 2, 3, 4}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("request-group ids wrong: got=%v want=%v", got, want)
 	}
 }

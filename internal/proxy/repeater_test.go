@@ -152,3 +152,49 @@ func TestRepeatNoRedirectFollow(t *testing.T) {
 		t.Errorf("expected 302, got %d", resp.Status)
 	}
 }
+
+// FollowRedirects=true follows a same-host redirect to the final 200.
+func TestRepeatFollowRedirect(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, "/other", http.StatusFound)
+	}))
+	defer ts.Close()
+
+	resp, err := Repeat(RepeatRequest{URL: ts.URL, Method: "GET", FollowRedirects: true})
+	if err != nil {
+		t.Fatalf("Repeat failed: %v", err)
+	}
+	if resp.Status != 200 {
+		t.Errorf("expected 200 after following redirect, got %d", resp.Status)
+	}
+}
+
+// SameHostRedirects stops following once a redirect leaves the original host
+// (Burp's on-site-only mode), even with FollowRedirects enabled.
+func TestRepeatSameHostRedirectStopsOffsite(t *testing.T) {
+	offsite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTeapot) // 418 — should never be reached
+	}))
+	defer offsite.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, offsite.URL+"/landing", http.StatusFound)
+	}))
+	defer origin.Close()
+
+	resp, err := Repeat(RepeatRequest{
+		URL: origin.URL, Method: "GET",
+		FollowRedirects: true, SameHostRedirects: true,
+	})
+	if err != nil {
+		t.Fatalf("Repeat failed: %v", err)
+	}
+	// On-site-only must stop at the cross-host redirect and return the 302.
+	if resp.Status != 302 {
+		t.Errorf("expected 302 (off-site redirect not followed), got %d", resp.Status)
+	}
+}

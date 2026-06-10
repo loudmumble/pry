@@ -1,16 +1,36 @@
-# Foundational Commit Baseline
+# Stability Baseline
 
-> **THE COMMIT THIS FILE WAS CREATED IN IS THE VIRTUALLY BUG-FREE AND MOST DEVELOPED/STABLE VERSION OF PRY**, except for URLs not being displayed properly in GET requests (in proxy + maybe repeater/intruder).
+This file tracks the known-good baseline of the Pry project and the status of
+historically recurring issues.
 
-This commit marks the foundational baseline of the Pry project. If issues arise in future development, this commit serves as the stable reference point to revert to.
+## Status
 
-## Known Issues at Baseline
+The **URL Parameter Truncation** bug (GET request query strings being dropped
+from the request/URL display in Proxy, Repeater, and Intruder) is **fixed**. It
+was a backend issue (`req.URL.Path` strips the query) resolved by deriving the
+displayed path from `RawQuery`, and is now locked by tests:
 
-- **URL Parameter Truncation**: GET request URLs in the proxy (and possibly repeater/intruder) request display areas are not correctly including the full URL — query parameters are being cut off. This is the sole known issue at this baseline.
+- Go: `TestParseHTTPTemplate_PreservesQuery` (`internal/proxy/intruder_test.go`)
+- TS: `parseRawRequest`/`extractUrlFromRaw` query cases (`gui/frontend/src/utils/copyAs.test.ts`)
+
+## Regression guards
+
+The HTTP-message parse/prettify/header logic that historically regressed when
+reimplemented per-component is consolidated into shared utilities and covered by
+unit tests so the same regressions cannot silently return:
+
+- `gui/frontend/src/utils/copyAs.ts` — `parseRawRequest`, `updateUrlInRaw`,
+  `changeMethodInRaw`, `extractUrlFromRaw`, `getHeaderLines`
+  (tests: `copyAs.test.ts`)
+- `gui/frontend/src/utils/decodeBody.ts` — `decodeBody`, `prettifyHttpMessage`,
+  `showNonPrintable`, `toHex` (tests: `decodeBody.test.ts`)
+- `internal/proxy/intruder.go` — `buildIntruderHeaders`, `ParseHTTPTemplate`,
+  `FillTemplate`, deterministic result IDs (tests: `intruder_test.go`)
+
+Run the guards with `make test` (Go) and `npm test` (in `gui/frontend`).
 
 ## Purpose
 
-This marker exists to:
-1. Clearly identify the last known stable state of the codebase
-2. Provide a git reference point for reverting if future changes introduce regressions
-3. Document the single known bug that existed at this baseline
+1. Identify the last known-good state of the codebase.
+2. Provide a git reference point for reverting if future changes regress.
+3. Point at the tests that lock the previously fragile behavior.

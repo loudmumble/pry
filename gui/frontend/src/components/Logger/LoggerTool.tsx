@@ -332,14 +332,14 @@ export function LoggerTool() {
                   {loggerViewStyle === 'raw' && (
                     activePane === 'request' ? (
                       <MonacoEditor
-                        value={getEntryRawRequest(selectedEntry)}
+                        value={loggerShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)}
                         language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
                         readOnly
                         height="100%"
                       />
                     ) : (
                       <MonacoEditor
-                        value={loggerShowNonprint ? showNonPrintable(decodeBody(selectedEntry.resp_body)) : getEntryRawResponse(selectedEntry)}
+                        value={loggerShowNonprint ? showNonPrintable(getEntryRawResponse(selectedEntry)) : getEntryRawResponse(selectedEntry)}
                         language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
                         readOnly
                         height="100%"

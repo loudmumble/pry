@@ -187,6 +187,7 @@ export function App() {
       // intruder:result — Go emits to dynamic event "intruder:result:{attackId}"
       // We need to subscribe when an attack starts. Subscribe to a generic
       // event and also set up a watcher for attack ID changes.
+      let intruderUnsub: (() => void) | null = null
       const subscribeIntruderResults = () => {
         const state = useIntruderStore.getState()
         if (state.attackId) {
@@ -196,6 +197,11 @@ export function App() {
             if (d) {
               if (d.done) {
                 useIntruderStore.getState().setIsRunning(false)
+                // A completed attack emits no further events — release this
+                // listener now instead of waiting for the next attack/unmount.
+                // (attackId is intentionally kept so result detail stays fetchable.)
+                unsub()
+                if (intruderUnsub === unsub) intruderUnsub = null
               } else {
                 addResult(d)
               }
@@ -207,7 +213,6 @@ export function App() {
       }
 
       // Subscribe to intruder store changes to catch new attacks
-      let intruderUnsub: (() => void) | null = null
       const storeUnsub = useIntruderStore.subscribe((state, prevState) => {
         if (state.attackId && state.attackId !== prevState.attackId) {
           // Clean up previous subscription

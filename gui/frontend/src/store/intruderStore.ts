@@ -745,23 +745,30 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     if (!isWailsReady()) return
     try {
       const full = await GetIntruderResult(attackId, resultId)
-      if (full) {
-        set((state) => ({
-          selectedResult: state.selectedResult?.id === resultId
-            ? { ...state.selectedResult, request: full.request, response: full.response }
-            : state.selectedResult,
-          results: state.results.map((r) =>
-            r.id === resultId ? { ...r, request: full.request, response: full.response } : r
-          ),
-        }))
-      }
+      // Always resolve to a defined request so the detail pane never spins
+      // forever — when a row's full detail was evicted (FIFO retention cap on
+      // very large attacks), show an explanatory note instead.
+      const request = full?.request ??
+        '(Request/response detail was not retained — this attack exceeded the in-memory retention limit. Re-run a smaller attack to inspect every row.)'
+      const response = full?.response ?? ''
+      set((state) => ({
+        selectedResult: state.selectedResult?.id === resultId
+          ? { ...state.selectedResult, request, response }
+          : state.selectedResult,
+        results: state.results.map((r) =>
+          r.id === resultId ? { ...r, request, response } : r
+        ),
+      }))
     } catch (e) {
       console.error('[intruder] GetIntruderResult failed:', e)
     }
   },
   setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo') => set({ activeTab: tab }),
   setError: (error: string | null) => set({ error }),
-  setIsRunning: (running: boolean) => set({ isRunning: running, attackId: running ? get().attackId : null }),
+  // Keep attackId after completion so result rows remain addressable for
+  // on-demand request/response detail fetch. It is replaced when a new attack
+  // starts (startAttack) — nulling it here previously broke post-run detail.
+  setIsRunning: (running: boolean) => set({ isRunning: running }),
   incrementProgress: () => set((state) => ({ progress: state.progress + 1 })),
 
   startAttack: async () => {
@@ -902,6 +909,12 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     }
 
     try {
+      // Free the previous attack's server-side detail map before starting a new
+      // one — prevents unbounded memory growth across repeated attacks.
+      const prevAttackId = get().attackId
+      if (prevAttackId) {
+        void CleanupIntruderResults(prevAttackId)
+      }
       set({ isRunning: true, results: [], progress: 0, total: totalRequests || 100, error: null, activeTab: 'results' })
       const attackId = await StartIntruderAttack(cfg)
       set({ attackId })

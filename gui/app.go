@@ -95,11 +95,14 @@ type ResponseInterceptQueueItem struct {
 
 // RepeatRequest holds the parameters for a repeater request.
 type RepeatRequest struct {
-	Method  string            `json:"method"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
-	Body    string            `json:"body"`
-	Timeout int               `json:"timeout"`
+	Method            string            `json:"method"`
+	URL               string            `json:"url"`
+	Headers           map[string]string `json:"headers"`
+	Body              string            `json:"body"`
+	Timeout           int               `json:"timeout"`
+	FollowRedirects   bool              `json:"follow_redirects"`
+	SameHostRedirects bool              `json:"same_host_redirects"`
+	ForceHTTP2        bool              `json:"force_http2"`
 }
 
 // RepeatResponse holds the repeater response data.
@@ -251,8 +254,12 @@ type App struct {
 	attacks     map[string]context.CancelFunc
 	attacksMu   sync.Mutex
 
-	intruderResults   map[string]map[int]proxy.IntruderResult
-	intruderResultsMu sync.RWMutex
+	intruderResults map[string]map[int]proxy.IntruderResult
+	// intruderResultOrder tracks insertion order per attack so the retained
+	// full-detail map can be bounded with FIFO eviction, preventing OOM on
+	// very large attacks (each entry can hold a multi-MB request/response).
+	intruderResultOrder map[string][]int
+	intruderResultsMu   sync.RWMutex
 
 	extRegistry  *extensions.ExtensionRegistry
 	marketClient *marketplace.Client
@@ -325,6 +332,7 @@ func NewApp() *App {
 		responseInterceptQueue:  make(map[string]*responseInterceptPending),
 		attacks:                 make(map[string]context.CancelFunc),
 		intruderResults:         make(map[string]map[int]proxy.IntruderResult),
+		intruderResultOrder:     make(map[string][]int),
 		extRegistry:             extensions.NewRegistry(),
 		marketClient:            marketplace.NewClient(&extensions.DefaultExtensions),
 		logger:                  logger.New(10000),
@@ -1391,11 +1399,14 @@ func (a *App) SearchHistory(filter HistorySearchFilter) []*proxy.RequestEntry {
 // SendRepeat sends a repeated HTTP request.
 func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 	rr := proxy.RepeatRequest{
-		Method:  req.Method,
-		URL:     req.URL,
-		Headers: req.Headers,
-		Body:    req.Body,
-		Timeout: req.Timeout,
+		Method:            req.Method,
+		URL:               req.URL,
+		Headers:           req.Headers,
+		Body:              req.Body,
+		Timeout:           req.Timeout,
+		FollowRedirects:   req.FollowRedirects,
+		SameHostRedirects: req.SameHostRedirects,
+		ForceHTTP2:        req.ForceHTTP2,
 	}
 
 	resp, err := proxy.Repeat(rr)
@@ -1590,6 +1601,11 @@ func (a *App) IsScanPaused() bool {
 
 // ========== INTRUDER ==========
 
+// maxRetainedIntruderResults bounds how many full request/response detail
+// records are kept in memory per attack for on-demand viewing. Older records
+// are evicted FIFO once the cap is exceeded; row metadata remains in the UI.
+const maxRetainedIntruderResults = 20000
+
 // StartIntruderAttack starts an async intruder attack and returns the attack ID.
 func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 	positions := proxy.ExtractPositions(cfg.Template)
@@ -1638,7 +1654,20 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 				if a.intruderResults[attackID] == nil {
 					a.intruderResults[attackID] = make(map[int]proxy.IntruderResult)
 				}
+				if _, exists := a.intruderResults[attackID][result.ID]; !exists {
+					a.intruderResultOrder[attackID] = append(a.intruderResultOrder[attackID], result.ID)
+				}
 				a.intruderResults[attackID][result.ID] = result
+				// FIFO eviction: bound retained full-detail results so a single
+				// huge attack cannot exhaust memory. The row metadata still lives
+				// in the frontend; only on-demand request/response detail is dropped.
+				if order := a.intruderResultOrder[attackID]; len(order) > maxRetainedIntruderResults {
+					evict := len(order) - maxRetainedIntruderResults
+					for _, oldID := range order[:evict] {
+						delete(a.intruderResults[attackID], oldID)
+					}
+					a.intruderResultOrder[attackID] = append(order[:0:0], order[evict:]...)
+				}
 				a.intruderResultsMu.Unlock()
 
 				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
@@ -1708,6 +1737,7 @@ func (a *App) CleanupIntruderResults(attackID string) {
 	a.intruderResultsMu.Lock()
 	defer a.intruderResultsMu.Unlock()
 	delete(a.intruderResults, attackID)
+	delete(a.intruderResultOrder, attackID)
 }
 
 // ========== SCANNER ==========

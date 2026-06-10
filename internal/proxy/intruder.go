@@ -1326,6 +1326,73 @@ func ParseHTTPTemplate(template string, defaultScheme ...string) (method, rawURL
 	return method, rawURL, headers, body
 }
 
+// buildIntruderHeaders parses ordered header pairs from a filled HTTP template,
+// preserving duplicate header names (unlike the map form returned by
+// ParseHTTPTemplate, which collapses them). Custom headers override any
+// same-named template header by case-insensitive key, and otherwise are
+// appended. This keeps request fidelity for security testing where repeated
+// headers (e.g. multiple Cookie/X-Forwarded-For lines) are meaningful.
+func buildIntruderHeaders(filled string, custom map[string]string) [][2]string {
+	norm := strings.ReplaceAll(filled, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	pairs := make([][2]string, 0, len(lines))
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "" {
+			break
+		}
+		colon := strings.Index(lines[i], ":")
+		if colon > 0 {
+			k := strings.TrimSpace(lines[i][:colon])
+			v := strings.TrimSpace(lines[i][colon+1:])
+			pairs = append(pairs, [2]string{k, v})
+		}
+	}
+	if len(custom) == 0 {
+		return pairs
+	}
+	override := make(map[string]string, len(custom))
+	for k, v := range custom {
+		override[strings.ToLower(k)] = v
+	}
+	seen := make(map[string]bool, len(custom))
+	out := make([][2]string, 0, len(pairs)+len(custom))
+	for _, p := range pairs {
+		lk := strings.ToLower(p[0])
+		if nv, ok := override[lk]; ok {
+			if !seen[lk] {
+				out = append(out, [2]string{p[0], nv})
+				seen[lk] = true
+			}
+			continue
+		}
+		out = append(out, p)
+	}
+	for k, v := range custom {
+		lk := strings.ToLower(k)
+		if !seen[lk] {
+			out = append(out, [2]string{k, v})
+			seen[lk] = true
+		}
+	}
+	return out
+}
+
+// applyIntruderHeaders applies ordered header pairs to an HTTP request,
+// routing Host to req.Host and skipping Content-Length (Go sets it from the
+// body). Header.Add preserves duplicate header names.
+func applyIntruderHeaders(req *http.Request, pairs [][2]string) {
+	for _, p := range pairs {
+		switch strings.ToLower(p[0]) {
+		case "host":
+			req.Host = p[1]
+		case "content-length":
+			// skip; Go sets this from the body length
+		default:
+			req.Header.Add(p[0], p[1])
+		}
+	}
+}
+
 func streamFilePayloads(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -1594,8 +1661,11 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, concurrency)
-	resultID := 0
-	var mu sync.Mutex
+	// dispatchIdx is a gap-free, sequential index over non-skipped combinations,
+	// assigned in this single-threaded loop. It makes each result's # column
+	// deterministic and tied to combination order, independent of goroutine
+	// scheduling (which previously raced on a shared counter).
+	dispatchIdx := 0
 
 	for _, combo := range combos {
 		processedValues := make([]string, len(combo.Values))
@@ -1621,6 +1691,8 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 		}
 
 		c := PayloadCombination{Values: processedValues, Label: combo.Label}
+		comboIdx := dispatchIdx
+		dispatchIdx++
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -1628,7 +1700,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 			return ctx.Err()
 		}
 		wg.Add(1)
-		go func(c PayloadCombination) {
+		go func(c PayloadCombination, comboIdx int) {
 			defer wg.Done()
 			defer func() { <-sem }()
 
@@ -1651,18 +1723,16 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 				time.Sleep(delay)
 			}
 
-			for _, tmpl := range templates {
-				mu.Lock()
-				resultID++
-				id := resultID
-				mu.Unlock()
+			for ti, tmpl := range templates {
+				id := comboIdx*len(templates) + ti + 1
 
 				tmplPositions := positions
 				if tmpl != cfg.Template {
 					tmplPositions = ExtractPositions(tmpl)
 				}
 				filled := FillTemplate(tmpl, tmplPositions, c.Values)
-				method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
+				method, urlStr, _, body := ParseHTTPTemplate(filled, cfg.Scheme)
+				headerPairs := buildIntruderHeaders(filled, cfg.CustomHeaders)
 
 				// Target host override: route TCP to cfg.TargetHost instead of Host header
 				if cfg.TargetHost != "" {
@@ -1670,10 +1740,6 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 						u.Host = cfg.TargetHost
 						urlStr = u.String()
 					}
-				}
-
-				for k, v := range cfg.CustomHeaders {
-					headers[k] = v
 				}
 
 				start := time.Now()
@@ -1693,17 +1759,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					}
 					continue
 				}
-				for k, v := range headers {
-					lk := strings.ToLower(k)
-					if lk == "host" {
-						httpReq.Host = v
-						continue
-					}
-					if lk == "content-length" {
-						continue
-					}
-					httpReq.Header.Set(k, v)
-				}
+				applyIntruderHeaders(httpReq, headerPairs)
 
 				httpResp, err := sharedClient.Do(httpReq)
 				duration := time.Since(start).Milliseconds()
@@ -1745,7 +1801,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					return
 				}
 			}
-		}(c)
+		}(c, comboIdx)
 	}
 
 	wg.Wait()
@@ -1813,8 +1869,9 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 	var consecutiveErrors int64
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, concurrency)
-	resultID := 0
-	var mu sync.Mutex
+	// comboIdx is incremented in this single-threaded dispatch loop, giving each
+	// result a deterministic # tied to dispatch order rather than goroutine race.
+	comboIdx := 0
 
 	dispatchCombo := func(c PayloadCombination) {
 		processedValues := make([]string, len(c.Values))
@@ -1840,13 +1897,15 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 		}
 
 		c = PayloadCombination{Values: processedValues, Label: c.Label}
+		ci := comboIdx
+		comboIdx++
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
 			return
 		}
 		wg.Add(1)
-		go func(c PayloadCombination) {
+		go func(c PayloadCombination, comboIdx int) {
 			defer wg.Done()
 			defer func() { <-sem }()
 
@@ -1863,27 +1922,22 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 				time.Sleep(delay)
 			}
 
-			for _, tmpl := range templates {
-				mu.Lock()
-				resultID++
-				id := resultID
-				mu.Unlock()
+			for ti, tmpl := range templates {
+				id := comboIdx*len(templates) + ti + 1
 
 				tmplPositions := positions
 				if tmpl != cfg.Template {
 					tmplPositions = ExtractPositions(tmpl)
 				}
 				filled := FillTemplate(tmpl, tmplPositions, c.Values)
-				method, urlStr, headers, body := ParseHTTPTemplate(filled, cfg.Scheme)
+				method, urlStr, _, body := ParseHTTPTemplate(filled, cfg.Scheme)
+				headerPairs := buildIntruderHeaders(filled, cfg.CustomHeaders)
 
 				if cfg.TargetHost != "" {
 					if u, err := url.Parse(urlStr); err == nil {
 						u.Host = cfg.TargetHost
 						urlStr = u.String()
 					}
-				}
-				for k, v := range cfg.CustomHeaders {
-					headers[k] = v
 				}
 
 				start := time.Now()
@@ -1901,17 +1955,7 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 					}
 					continue
 				}
-				for k, v := range headers {
-					lk := strings.ToLower(k)
-					if lk == "host" {
-						httpReq.Host = v
-						continue
-					}
-					if lk == "content-length" {
-						continue
-					}
-					httpReq.Header.Set(k, v)
-				}
+				applyIntruderHeaders(httpReq, headerPairs)
 
 				httpResp, err := sharedClient.Do(httpReq)
 				duration := time.Since(start).Milliseconds()
@@ -1946,7 +1990,7 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 					return
 				}
 			}
-		}(c)
+		}(c, ci)
 	}
 
 	// Stream payloads from iterator and build combinations on-the-fly.

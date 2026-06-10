@@ -21,6 +21,9 @@ type RepeatRequest struct {
 	FollowRedirects bool              `json:"follow_redirects"`
 	MaxRedirects    int               `json:"max_redirects"`
 	ForceHTTP2      bool              `json:"force_http2"`
+	// SameHostRedirects restricts redirect following to the original host only
+	// (Burp's "on-site only" mode). Ignored unless FollowRedirects is true.
+	SameHostRedirects bool `json:"same_host_redirects"`
 }
 
 // RedirectHop records a single redirect in the chain.
@@ -95,6 +98,10 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 		Transport: transport,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if !rr.FollowRedirects {
+				return http.ErrUseLastResponse
+			}
+			// On-site-only: stop when the redirect target leaves the original host.
+			if rr.SameHostRedirects && len(via) > 0 && r.URL.Host != via[0].URL.Host {
 				return http.ErrUseLastResponse
 			}
 			if len(via) >= maxRedirects {
