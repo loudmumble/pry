@@ -816,9 +816,9 @@ func (s *Scanner) checkReflectedXSS(target string, client *http.Client) []Findin
 	for _, param := range params {
 		for _, xp := range xssPayloads {
 			for _, ir := range injectPayload(target, param, xp.payload) {
-				body, _, err := doInjectedRequest(client, ir)
+				body, resp, err := doInjectedRequest(client, ir)
 				if err == nil && strings.Contains(body, xp.payload) {
-					findings = append(findings, Finding{
+					findings = append(findings, withRaw(resp, body, Finding{
 						CheckName:   "xss-reflected",
 						Severity:    SeverityMedium,
 						URL:         ir.Request.URL.String(),
@@ -826,7 +826,7 @@ func (s *Scanner) checkReflectedXSS(target string, client *http.Client) []Findin
 						Payload:     xp.payload,
 						Evidence:    truncate(body, 200),
 						Description: fmt.Sprintf("Reflected XSS via %s: %s reflected without encoding in response", ir.ContentType, xp.desc),
-					})
+					}))
 					break // one finding per param per content-type is enough
 				}
 			}
@@ -956,12 +956,12 @@ func (s *Scanner) checkErrorSQLi(target string, client *http.Client) []Finding {
 	for _, param := range params {
 		for _, payload := range payloads {
 			for _, ir := range injectPayload(target, param, payload) {
-				body, _, err := doInjectedRequest(client, ir)
+				body, resp, err := doInjectedRequest(client, ir)
 				if err == nil {
 					lower := strings.ToLower(body)
 					for _, errStr := range sqlErrors {
 						if strings.Contains(lower, strings.ToLower(errStr)) {
-							return []Finding{{
+							return []Finding{withRaw(resp, body, Finding{
 								CheckName:   "sqli-error",
 								Severity:    SeverityCritical,
 								URL:         ir.Request.URL.String(),
@@ -969,7 +969,7 @@ func (s *Scanner) checkErrorSQLi(target string, client *http.Client) []Finding {
 								Payload:     payload,
 								Evidence:    "SQL error: " + errStr,
 								Description: fmt.Sprintf("Error-based SQL injection via %s: database error message exposed in response", ir.ContentType),
-							}}
+							})}
 						}
 					}
 				}
@@ -1205,7 +1205,7 @@ func (s *Scanner) checkUnionSQLi(target string, client *http.Client) []Finding {
 			errorPost := injectBodyParam(nil, "id", errorPayload)
 			errorBody, _, _ := doPost(client, target, "application/x-www-form-urlencoded", errorPost)
 			if body != errorBody {
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:   "sqli-union",
 					Severity:    SeverityHigh,
 					Confidence:  ConfidenceHigh,
@@ -1214,7 +1214,7 @@ func (s *Scanner) checkUnionSQLi(target string, client *http.Client) []Finding {
 					Payload:     payload,
 					Evidence:    fmt.Sprintf("ORDER BY determined %d columns; UNION SELECT via POST returned valid 200 (%d bytes) differing from error (%d bytes)", columnCount, len(body), len(errorBody)),
 					Description: "UNION-based SQL injection via POST confirmed via ORDER BY column enumeration",
-				}}
+				})}
 			}
 		}
 	}
@@ -1746,6 +1746,51 @@ func formatResponse(resp *http.Response, body string) string {
 		buf.WriteString(body)
 	}
 	return buf.String()
+}
+
+// formatRequest builds a raw HTTP request string from a request object (the one
+// that produced a response — resp.Request). Recovers the body via GetBody, which
+// http.NewRequest sets for string/byte bodies.
+func formatRequest(req *http.Request) string {
+	if req == nil {
+		return ""
+	}
+	var buf strings.Builder
+	buf.WriteString(req.Method + " " + req.URL.RequestURI() + " " + req.Proto + "\r\n")
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+	buf.WriteString("Host: " + host + "\r\n")
+	for hk, hvals := range req.Header {
+		for _, hv := range hvals {
+			buf.WriteString(hk + ": " + hv + "\r\n")
+		}
+	}
+	buf.WriteString("\r\n")
+	if req.GetBody != nil {
+		if rc, err := req.GetBody(); err == nil {
+			b, _ := io.ReadAll(io.LimitReader(rc, 1<<20))
+			rc.Close()
+			buf.Write(b)
+		}
+	}
+	return buf.String()
+}
+
+// withRaw populates RawRequest/RawResponse on a finding from the response that
+// triggered it (when not already set), so the UI shows the real HTTP exchange
+// instead of only the evidence string.
+func withRaw(resp *http.Response, body string, f Finding) Finding {
+	if resp != nil {
+		if f.RawRequest == "" {
+			f.RawRequest = formatRequest(resp.Request)
+		}
+		if f.RawResponse == "" {
+			f.RawResponse = formatResponse(resp, body)
+		}
+	}
+	return f
 }
 
 // injectBodyParam produces an application/x-www-form-urlencoded body with the target param set to payload.
