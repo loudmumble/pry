@@ -1283,9 +1283,9 @@ func (s *Scanner) checkUnionSQLi(target string, client *http.Client) []Finding {
 func (s *Scanner) checkLinuxTraversal(target string, client *http.Client) []Finding {
 	payload := "../../../../../../../etc/passwd"
 	testURL := injectParam(target, "file", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, "root:") && strings.Contains(body, "/bin/") {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   "traversal-linux",
 			Severity:    SeverityHigh,
 			URL:         testURL,
@@ -1293,12 +1293,12 @@ func (s *Scanner) checkLinuxTraversal(target string, client *http.Client) []Find
 			Payload:     payload,
 			Evidence:    "File contains root: entry",
 			Description: "Path traversal: /etc/passwd content exposed through directory traversal",
-		}}
+		})}
 	}
 	postBody := injectBodyParam(nil, "file", payload)
-	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
+	body, resp, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
 	if err == nil && strings.Contains(body, "root:") && strings.Contains(body, "/bin/") {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   "traversal-linux",
 			Severity:    SeverityHigh,
 			URL:         target,
@@ -1306,7 +1306,7 @@ func (s *Scanner) checkLinuxTraversal(target string, client *http.Client) []Find
 			Payload:     payload,
 			Evidence:    "File contains root: entry",
 			Description: "Path traversal via POST: /etc/passwd content exposed through directory traversal",
-		}}
+		})}
 	}
 	return nil
 }
@@ -1314,9 +1314,9 @@ func (s *Scanner) checkLinuxTraversal(target string, client *http.Client) []Find
 func (s *Scanner) checkWindowsTraversal(target string, client *http.Client) []Finding {
 	payload := "..\\..\\..\\..\\windows\\win.ini"
 	testURL := injectParam(target, "file", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && (strings.Contains(body, "[extensions]") || strings.Contains(body, "[fonts]")) {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   "traversal-windows",
 			Severity:    SeverityHigh,
 			URL:         testURL,
@@ -1324,12 +1324,12 @@ func (s *Scanner) checkWindowsTraversal(target string, client *http.Client) []Fi
 			Payload:     payload,
 			Evidence:    "File contains [extensions] or [fonts] section",
 			Description: "Path traversal: Windows win.ini exposed through directory traversal",
-		}}
+		})}
 	}
 	postBody := injectBodyParam(nil, "file", payload)
-	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
+	body, resp, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
 	if err == nil && (strings.Contains(body, "[extensions]") || strings.Contains(body, "[fonts]")) {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   "traversal-windows",
 			Severity:    SeverityHigh,
 			URL:         target,
@@ -1337,7 +1337,7 @@ func (s *Scanner) checkWindowsTraversal(target string, client *http.Client) []Fi
 			Payload:     payload,
 			Evidence:    "File contains [extensions] or [fonts] section",
 			Description: "Path traversal via POST: Windows win.ini exposed through directory traversal",
-		}}
+		})}
 	}
 	return nil
 }
@@ -1345,9 +1345,9 @@ func (s *Scanner) checkWindowsTraversal(target string, client *http.Client) []Fi
 func (s *Scanner) checkNullByteTraversal(target string, client *http.Client) []Finding {
 	payload := "../../../etc/passwd%00"
 	testURL := injectParam(target, "file", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, "root:") {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   "traversal-null",
 			Severity:    SeverityHigh,
 			URL:         testURL,
@@ -1355,12 +1355,12 @@ func (s *Scanner) checkNullByteTraversal(target string, client *http.Client) []F
 			Payload:     payload,
 			Evidence:    "Null byte bypass successful",
 			Description: "Path traversal with null byte bypass: file extension truncated by null byte",
-		}}
+		})}
 	}
 	postBody := injectBodyParam(nil, "file", payload)
-	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
+	body, resp, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
 	if err == nil && strings.Contains(body, "root:") {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   "traversal-null",
 			Severity:    SeverityHigh,
 			URL:         target,
@@ -1368,7 +1368,7 @@ func (s *Scanner) checkNullByteTraversal(target string, client *http.Client) []F
 			Payload:     payload,
 			Evidence:    "Null byte bypass successful via POST",
 			Description: "Path traversal via POST with null byte bypass: file extension truncated by null byte",
-		}}
+		})}
 	}
 	return nil
 }
@@ -1389,9 +1389,9 @@ func (s *Scanner) checkBacktickCmdI(target string, client *http.Client) []Findin
 
 func (s *Scanner) checkCmdInjection(target string, client *http.Client, payload, checkName, desc string) []Finding {
 	testURL := injectParam(target, "cmd", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, "uid=") && strings.Contains(body, "gid=") {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   checkName,
 			Severity:    SeverityCritical,
 			URL:         testURL,
@@ -1399,12 +1399,12 @@ func (s *Scanner) checkCmdInjection(target string, client *http.Client, payload,
 			Payload:     payload,
 			Evidence:    "Command output (uid/gid) found in response",
 			Description: desc + ": system command output reflected in response",
-		}}
+		})}
 	}
 	postBody := injectBodyParam(nil, "cmd", payload)
-	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
+	body, resp, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
 	if err == nil && strings.Contains(body, "uid=") && strings.Contains(body, "gid=") {
-		return []Finding{{
+		return []Finding{withRaw(resp, body, Finding{
 			CheckName:   checkName,
 			Severity:    SeverityCritical,
 			URL:         target,
@@ -1412,7 +1412,7 @@ func (s *Scanner) checkCmdInjection(target string, client *http.Client, payload,
 			Payload:     payload,
 			Evidence:    "Command output (uid/gid) found in POST response",
 			Description: desc + " via POST: system command output reflected in response",
-		}}
+		})}
 	}
 	return nil
 }
@@ -1490,13 +1490,13 @@ func (s *Scanner) checkJinjaSSTI(target string, client *http.Client) []Finding {
 	confirmExpected := "481"
 
 	testURL := injectParam(target, "name", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, expected) {
 		// Confirm with second probe
 		confirmURL := injectParam(target, "name", confirmPayload)
 		confirmBody, _, cerr := doGet(client, confirmURL)
 		if cerr == nil && strings.Contains(confirmBody, confirmExpected) {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "ssti-jinja",
 				Severity:    SeverityCritical,
 				Confidence:  ConfidenceHigh,
@@ -1505,16 +1505,16 @@ func (s *Scanner) checkJinjaSSTI(target string, client *http.Client) []Finding {
 				Payload:     payload,
 				Evidence:    fmt.Sprintf("Expression {{1337*1337}} evaluated to %s; confirmation {{13*37}} evaluated to %s", expected, confirmExpected),
 				Description: "Server-side template injection (Jinja2/Twig): two independent template expressions evaluated, confirming SSTI",
-			}}
+			})}
 		}
 	}
 	postBody := injectBodyParam(nil, "name", payload)
-	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
+	body, resp, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
 	if err == nil && strings.Contains(body, expected) {
 		confirmPost := injectBodyParam(nil, "name", confirmPayload)
 		confirmBody, _, cerr := doPost(client, target, "application/x-www-form-urlencoded", confirmPost)
 		if cerr == nil && strings.Contains(confirmBody, confirmExpected) {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "ssti-jinja",
 				Severity:    SeverityCritical,
 				Confidence:  ConfidenceHigh,
@@ -1523,7 +1523,7 @@ func (s *Scanner) checkJinjaSSTI(target string, client *http.Client) []Finding {
 				Payload:     payload,
 				Evidence:    fmt.Sprintf("Expression {{1337*1337}} evaluated to %s; confirmation {{13*37}} evaluated to %s", expected, confirmExpected),
 				Description: "Server-side template injection via POST (Jinja2/Twig): two independent expressions confirmed SSTI",
-			}}
+			})}
 		}
 	}
 	return nil
@@ -1537,12 +1537,12 @@ func (s *Scanner) checkFreemarkerSSTI(target string, client *http.Client) []Find
 	confirmExpected := "481"
 
 	testURL := injectParam(target, "name", payload)
-	body, _, err := doGet(client, testURL)
+	body, resp, err := doGet(client, testURL)
 	if err == nil && strings.Contains(body, expected) {
 		confirmURL := injectParam(target, "name", confirmPayload)
 		confirmBody, _, cerr := doGet(client, confirmURL)
 		if cerr == nil && strings.Contains(confirmBody, confirmExpected) {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "ssti-freemarker",
 				Severity:    SeverityCritical,
 				Confidence:  ConfidenceHigh,
@@ -1551,16 +1551,16 @@ func (s *Scanner) checkFreemarkerSSTI(target string, client *http.Client) []Find
 				Payload:     payload,
 				Evidence:    fmt.Sprintf("Expression ${1337*1337} evaluated to %s; confirmation ${13*37} evaluated to %s", expected, confirmExpected),
 				Description: "Server-side template injection (Freemarker/EL): two independent template expressions evaluated, confirming SSTI",
-			}}
+			})}
 		}
 	}
 	postBody := injectBodyParam(nil, "name", payload)
-	body, _, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
+	body, resp, err = doPost(client, target, "application/x-www-form-urlencoded", postBody)
 	if err == nil && strings.Contains(body, expected) {
 		confirmPost := injectBodyParam(nil, "name", confirmPayload)
 		confirmBody, _, cerr := doPost(client, target, "application/x-www-form-urlencoded", confirmPost)
 		if cerr == nil && strings.Contains(confirmBody, confirmExpected) {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:   "ssti-freemarker",
 				Severity:    SeverityCritical,
 				Confidence:  ConfidenceHigh,
@@ -1569,7 +1569,7 @@ func (s *Scanner) checkFreemarkerSSTI(target string, client *http.Client) []Find
 				Payload:     payload,
 				Evidence:    fmt.Sprintf("Expression ${1337*1337} evaluated to %s; confirmation ${13*37} evaluated to %s", expected, confirmExpected),
 				Description: "Server-side template injection via POST (Freemarker/EL): two independent expressions confirmed SSTI",
-			}}
+			})}
 		}
 	}
 	return nil
