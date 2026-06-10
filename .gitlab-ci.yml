@@ -1,0 +1,66 @@
+# CI pipeline for Pry.
+#
+# Runs the full verification suite on every push so regressions are caught
+# before they land. Mirrors the local commands: `make test`, `go vet`,
+# `npm test`, `npm run build`.
+#
+# The repo is two Go modules (root + gui) plus the frontend. The gui module
+# `//go:embed`s frontend/dist, so it can only compile after the frontend is
+# built — hence gui-go `needs` the frontend job's dist artifact.
+
+stages:
+  - test
+
+# Root Go module: build, vet, and unit tests. Does not need the frontend dist.
+go-root:
+  stage: test
+  image: golang:1.25
+  variables:
+    CGO_ENABLED: "0"
+    GOPATH: "$CI_PROJECT_DIR/.go"
+  cache:
+    key: go-mod
+    paths:
+      - .go/pkg/mod/
+  script:
+    - go version
+    - go build ./...
+    - go vet ./...
+    - go test ./... -count=1
+
+# Frontend: typecheck-build + unit/component tests (vitest). Publishes the built
+# dist so the Wails (gui) Go module — which embeds frontend/dist — can compile.
+frontend:
+  stage: test
+  image: node:22
+  cache:
+    key: "${CI_COMMIT_REF_SLUG}-npm"
+    paths:
+      - gui/frontend/node_modules/
+  script:
+    - cd gui/frontend
+    - npm ci
+    - npm run test
+    - npm run build
+  artifacts:
+    expire_in: 1 hour
+    paths:
+      - gui/frontend/dist/
+
+# Wails (gui) Go module: build + vet. Needs the frontend dist artifact.
+gui-go:
+  stage: test
+  image: golang:1.25
+  needs:
+    - frontend
+  variables:
+    CGO_ENABLED: "0"
+    GOPATH: "$CI_PROJECT_DIR/.go"
+  cache:
+    key: go-mod
+    paths:
+      - .go/pkg/mod/
+  script:
+    - cd gui
+    - go build ./...
+    - go vet ./...
