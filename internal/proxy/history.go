@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS findings (
 	evidence    TEXT DEFAULT '',
 	description TEXT DEFAULT '',
 	source      TEXT NOT NULL DEFAULT 'active',
-	timestamp   TEXT NOT NULL
+	timestamp   TEXT NOT NULL,
+	finding_json TEXT DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_findings_severity ON findings(severity);
@@ -83,6 +84,7 @@ CREATE INDEX IF NOT EXISTS idx_findings_timestamp ON findings(timestamp);
 const migrateAnnotations = `ALTER TABLE requests ADD COLUMN annotations TEXT DEFAULT ''`
 const migrateHighlight = `ALTER TABLE requests ADD COLUMN highlight TEXT DEFAULT ''`
 const migrateComment = `ALTER TABLE requests ADD COLUMN comment TEXT DEFAULT ''`
+const migrateFindingJSON = `ALTER TABLE findings ADD COLUMN finding_json TEXT DEFAULT ''`
 
 // OpenHistoryDB opens or creates the SQLite history database at the default path.
 func OpenHistoryDB() (*HistoryDB, error) {
@@ -127,6 +129,7 @@ func OpenHistoryDBAt(dbPath string) (*HistoryDB, error) {
 	db.Exec(migrateAnnotations) //nolint:errcheck // column may already exist
 	db.Exec(migrateHighlight)   //nolint:errcheck // column may already exist
 	db.Exec(migrateComment)     //nolint:errcheck // column may already exist
+	db.Exec(migrateFindingJSON) //nolint:errcheck // column may already exist
 
 	return &HistoryDB{db: db}, nil
 }
@@ -563,15 +566,25 @@ type FindingRow struct {
 	Description string `json:"description"`
 	Source      string `json:"source"`
 	Timestamp   string `json:"timestamp"`
+	// FindingJSON is the full marshaled scanner.Finding (rich fields: CVSS,
+	// confidence, raw request/response, remediation, PoC, CVEs, …). Empty for
+	// rows written before the finding_json column existed.
+	FindingJSON string `json:"finding_json,omitempty"`
 }
 
-// SaveFinding persists a scanner finding to the findings table.
+// SaveFinding persists a scanner finding to the findings table (column form only).
 func (h *HistoryDB) SaveFinding(checkName, severity, url, parameter, payload, evidence, description, source string) error {
+	return h.SaveFindingFull(checkName, severity, url, parameter, payload, evidence, description, source, "")
+}
+
+// SaveFindingFull persists a finding along with the full marshaled JSON so that
+// rich fields survive a reload (the individual columns only cover the summary).
+func (h *HistoryDB) SaveFindingFull(checkName, severity, url, parameter, payload, evidence, description, source, findingJSON string) error {
 	_, err := h.db.Exec(`
-		INSERT INTO findings (check_name, severity, url, parameter, payload, evidence, description, source, timestamp)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO findings (check_name, severity, url, parameter, payload, evidence, description, source, timestamp, finding_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		checkName, severity, url, parameter, payload, evidence, description, source,
-		time.Now().Format(time.RFC3339Nano),
+		time.Now().Format(time.RFC3339Nano), findingJSON,
 	)
 	return err
 }
@@ -582,7 +595,7 @@ func (h *HistoryDB) GetFindings(limit int) ([]FindingRow, error) {
 		limit = 500
 	}
 	rows, err := h.db.Query(`
-		SELECT id, check_name, severity, url, parameter, payload, evidence, description, source, timestamp
+		SELECT id, check_name, severity, url, parameter, payload, evidence, description, source, timestamp, COALESCE(finding_json, '')
 		FROM findings
 		ORDER BY timestamp DESC
 		LIMIT ?`, limit)
@@ -594,7 +607,7 @@ func (h *HistoryDB) GetFindings(limit int) ([]FindingRow, error) {
 	var findings []FindingRow
 	for rows.Next() {
 		var f FindingRow
-		if err := rows.Scan(&f.ID, &f.CheckName, &f.Severity, &f.URL, &f.Parameter, &f.Payload, &f.Evidence, &f.Description, &f.Source, &f.Timestamp); err != nil {
+		if err := rows.Scan(&f.ID, &f.CheckName, &f.Severity, &f.URL, &f.Parameter, &f.Payload, &f.Evidence, &f.Description, &f.Source, &f.Timestamp, &f.FindingJSON); err != nil {
 			return nil, fmt.Errorf("scan finding row: %w", err)
 		}
 		findings = append(findings, f)

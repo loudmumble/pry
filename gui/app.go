@@ -1753,6 +1753,15 @@ func (a *App) GetFindings() []scanner.Finding {
 	}
 	results := make([]scanner.Finding, 0, len(rows))
 	for _, r := range rows {
+		// Prefer the full marshaled finding so rich fields (CVSS, confidence,
+		// raw request/response, remediation, PoC, CVEs) survive the reload.
+		if r.FindingJSON != "" {
+			var f scanner.Finding
+			if err := json.Unmarshal([]byte(r.FindingJSON), &f); err == nil {
+				results = append(results, f)
+				continue
+			}
+		}
 		results = append(results, scanner.Finding{
 			CheckName:   r.CheckName,
 			Severity:    scanner.Severity(r.Severity),
@@ -2044,10 +2053,11 @@ func (a *App) persistFinding(f scanner.Finding, source string) {
 	if a.historyDB == nil {
 		return
 	}
-	if err := a.historyDB.SaveFinding(
+	findingJSON, _ := json.Marshal(f)
+	if err := a.historyDB.SaveFindingFull(
 		f.CheckName, string(f.Severity), f.URL,
 		f.Parameter, f.Payload, f.Evidence, f.Description,
-		source,
+		source, string(findingJSON),
 	); err != nil {
 		runtime.LogErrorf(a.ctx, "persist finding: %v", err)
 	}

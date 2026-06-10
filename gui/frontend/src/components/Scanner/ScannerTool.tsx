@@ -395,19 +395,64 @@ function getDescription(finding: scanner.Finding): string {
 }
 
 function buildRawRequest(finding: scanner.Finding): string {
+  // Prefer the actual request the scanner sent, when the check captured it.
+  if (finding.raw_request && finding.raw_request.trim()) return finding.raw_request
   try {
     const parsed = new URL(finding.url)
-    const path = parsed.pathname + parsed.search
-    let req = `GET ${path} HTTP/1.1\r\nHost: ${parsed.host}\r\nUser-Agent: pry/1.0 Security Scanner\r\nAccept: */*\r\n`
-    if (finding.parameter && finding.payload) {
-      req += `\r\n${finding.parameter}=${finding.payload}`
-    } else {
-      req += '\r\n'
+    const host = parsed.host
+    // The parameter label may encode where the param lives, e.g.
+    // "id (POST body)", "name (JSON body)", "next (query)".
+    const rawParam = finding.parameter || ''
+    const location = (rawParam.match(/\(([^)]+)\)\s*$/)?.[1] || '').toLowerCase()
+    const paramName = rawParam.replace(/\s*\([^)]*\)\s*$/, '').trim()
+    const payload = finding.payload || ''
+    const ua = 'User-Agent: pry/1.0 Security Scanner\r\nAccept: */*'
+
+    const isJSON = location.includes('json')
+    const isBody = location.includes('body') || location.includes('post')
+
+    if (paramName && payload && (isJSON || isBody)) {
+      // Reconstruct a POST with the correct content-type and length so
+      // "Send to Repeater/Intruder" replays the request that found the issue.
+      const body = isJSON
+        ? JSON.stringify({ [paramName]: payload })
+        : `${encodeURIComponent(paramName)}=${encodeURIComponent(payload)}`
+      const ctype = isJSON ? 'application/json' : 'application/x-www-form-urlencoded'
+      const len = new TextEncoder().encode(body).length
+      const path = parsed.pathname + parsed.search
+      return `POST ${path} HTTP/1.1\r\nHost: ${host}\r\n${ua}\r\n` +
+        `Content-Type: ${ctype}\r\nContent-Length: ${len}\r\n\r\n${body}`
     }
-    return req
+
+    // GET: make sure the injected parameter is present in the query string.
+    if (paramName && payload && !parsed.searchParams.has(paramName)) {
+      parsed.searchParams.set(paramName, payload)
+    }
+    const path = parsed.pathname + parsed.search
+    return `GET ${path} HTTP/1.1\r\nHost: ${host}\r\n${ua}\r\n\r\n`
   } catch {
     return 'GET / HTTP/1.1\r\nHost: unknown\r\n\r\n'
   }
+}
+
+/** True when a string looks like a real HTTP response (starts with a status line). */
+function looksLikeHttpResponse(s: string | undefined): boolean {
+  return /^HTTP\/\d/.test((s || '').trim())
+}
+
+/** Fallback for response sub-tabs when the check captured no HTTP response —
+ *  shows the evidence as plain text instead of parsing a non-HTTP string as HTTP. */
+function RespNonHttp({ evidence }: { evidence: string | undefined }) {
+  return (
+    <div className="h-full flex flex-col">
+      <div className="px-2 py-1 text-[10px] text-burp-text-muted border-b border-burp-border shrink-0">
+        No raw HTTP response captured for this check — showing evidence.
+      </div>
+      <div className="flex-1 min-h-0">
+        <MonacoEditor value={evidence || '(no response captured)'} language="text" readOnly height="100%" wordWrap />
+      </div>
+    </div>
+  )
 }
 
 function formatDuration(ms: number): string {
@@ -1151,9 +1196,9 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                     wordWrap={wordWrap}
                   />
                 )}
-                {activeRespTab === 'headers' && (() => {
-                  const res = finding.raw_response || finding.evidence || '';
-                  const parsed = parseRawResponse(res);
+                {activeRespTab === 'headers' && (
+                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (() => {
+                  const parsed = parseRawResponse(finding.raw_response || "");
                   return (
                     <MonacoEditor
                       value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
@@ -1163,9 +1208,10 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                       wordWrap={wordWrap}
                     />
                   );
-                })()}
-                {activeRespTab === 'render' && (() => {
-                  const res = finding.raw_response || finding.evidence || '';
+                })())}
+                {activeRespTab === 'render' && (
+                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (() => {
+                  const res = finding.raw_response || '';
                   const parsed = parseRawResponse(res);
                   const body = decodeBody(parsed.body, { sanitize: false });
                   const ct = getHeaderValue(parsed.headers as Record<string, string[]> | undefined, 'content-type');
@@ -1181,16 +1227,17 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                       Response is not HTML — render not available.
                     </div>
                   );
-                })()}
+                })())}
                 {activeRespTab === 'pretty' && (
+                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (
                   <MonacoEditor
-                    value={prettifyHttpMessage(finding.raw_response || finding.evidence || '', { showNonPrintable: showNonprint }).value}
+                    value={prettifyHttpMessage(finding.raw_response || "", { showNonPrintable: showNonprint }).value}
                     language="http"
                     readOnly
                     height="100%"
                     wordWrap={wordWrap}
                   />
-                )}
+                ))}
                 {activeRespTab === 'hex' && (
                   <MonacoEditor
                     value={toHex(finding.raw_response || finding.evidence || '')}
@@ -1201,9 +1248,10 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                   />
                 )}
                 {activeRespTab === 'inspector' && (
+                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (
                   <div className="h-full overflow-auto bg-burp-panel">
                     {(() => {
-                      const res = parseRawResponse(finding.raw_response || finding.evidence || '')
+                      const res = parseRawResponse(finding.raw_response || '')
                       return (
                         <InspectorView
                           method=""
@@ -1216,7 +1264,7 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                       )
                     })()}
                   </div>
-                )}
+                ))}
               </div>
             </div>
           </SplitPane>
