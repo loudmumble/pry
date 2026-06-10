@@ -21,10 +21,17 @@ function sanitize(text: string): string {
   })
 }
 
-export function decodeBody(bodyBytes: unknown): string {
+/**
+ * Decode a response/request body from Wails Go bindings to text.
+ * By default the result is sanitized (control bytes → \xNN) for safe display in
+ * Monaco. Pass { sanitize: false } when the raw bytes must be preserved — e.g.
+ * feeding a body to prettify()/JSON.parse() or rendering HTML in an iframe,
+ * where sanitizing first would corrupt the content and silently defeat both.
+ */
+export function decodeBody(bodyBytes: unknown, options?: { sanitize?: boolean }): string {
   if (!bodyBytes) return ''
   let decoded = ''
-  
+
   if (Array.isArray(bodyBytes)) {
     if (bodyBytes.length === 0) return ''
     decoded = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes as number[]))
@@ -43,7 +50,27 @@ export function decodeBody(bodyBytes: unknown): string {
     }
   }
 
-  return sanitize(decoded)
+  return options?.sanitize === false ? decoded : sanitize(decoded)
+}
+
+/** Case-insensitive lookup of a header's first value from a Wails header map. */
+export function getHeaderValue(headers: Record<string, string[]> | undefined, name: string): string {
+  if (!headers) return ''
+  const lower = name.toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return (v || [])[0] || ''
+  }
+  return ''
+}
+
+/** Decide whether a response should be rendered as HTML. Prefers the
+ *  Content-Type header (authoritative) and falls back to sniffing the body
+ *  prefix only when no content-type is available. */
+export function isHtmlResponse(body: string, contentType?: string): boolean {
+  if (contentType && contentType.toLowerCase().includes('html')) return true
+  if (contentType) return false
+  const trimmed = body.trimStart().toLowerCase()
+  return trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')
 }
 
 export function formatJSON(body: string, indent: number = 2): string {
@@ -93,29 +120,64 @@ export function formatXML(body: string, indent: number = 2): string {
   }
 }
 
+/** Escape text content for safe HTML re-serialization. DOMParser decodes
+ *  entities, so we must re-encode &, <, > or the prettified output becomes
+ *  invalid/broken markup. */
+function escapeHtmlText(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** Escape an attribute value (& and the enclosing quote). */
+function escapeHtmlAttr(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+}
+
+const HTML_VOID_ELEMENTS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr'
+])
+
+const HTML_INLINE_ELEMENTS = new Set([
+  'a', 'abbr', 'b', 'bdo', 'br', 'button', 'cite', 'code', 'dfn',
+  'em', 'i', 'img', 'input', 'kbd', 'label', 'map', 'object',
+  'output', 'q', 'samp', 'select', 'small', 'span', 'strong',
+  'sub', 'sup', 'textarea', 'time', 'var'
+])
+
+function serializeHtmlAttrs(el: Element): string {
+  const attrs: string[] = []
+  for (const attr of Array.from(el.attributes)) {
+    if (attr.value === '') attrs.push(attr.name)
+    else attrs.push(`${attr.name}="${escapeHtmlAttr(attr.value)}"`)
+  }
+  return attrs.length > 0 ? ' ' + attrs.join(' ') : ''
+}
+
+/** Compact (no added whitespace) serializer that recurses through nested inline
+ *  elements — unlike a textContent flatten, which silently drops nested tags. */
+function serializeHtmlInline(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return escapeHtmlText(node.textContent || '')
+  if (node.nodeType === Node.COMMENT_NODE) return `<!--${node.textContent}-->`
+  if (node.nodeType !== Node.ELEMENT_NODE) return ''
+  const el = node as Element
+  const tag = el.tagName.toLowerCase()
+  const attrStr = serializeHtmlAttrs(el)
+  if (HTML_VOID_ELEMENTS.has(tag)) return `<${tag}${attrStr}>`
+  const inner = Array.from(el.childNodes).map(serializeHtmlInline).join('')
+  return `<${tag}${attrStr}>${inner}</${tag}>`
+}
+
 export function formatHTML(body: string, indent: number = 2): string {
   try {
     const parser = new DOMParser()
     const doc = parser.parseFromString(body, 'text/html')
-
-    const voidElements = new Set([
-      'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
-      'link', 'meta', 'param', 'source', 'track', 'wbr'
-    ])
-
-    const inlineElements = new Set([
-      'a', 'abbr', 'b', 'bdo', 'br', 'button', 'cite', 'code', 'dfn',
-      'em', 'i', 'img', 'input', 'kbd', 'label', 'map', 'object',
-      'output', 'q', 'samp', 'select', 'small', 'span', 'strong',
-      'sub', 'sup', 'textarea', 'time', 'var'
-    ])
 
     const serialize = (node: Node, level: number): string => {
       const indentStr = ' '.repeat(level * indent)
 
       if (node.nodeType === Node.TEXT_NODE) {
         const text = node.textContent?.trim()
-        return text ? `${indentStr}${text}\n` : ''
+        return text ? `${indentStr}${escapeHtmlText(text)}\n` : ''
       }
 
       if (node.nodeType === Node.COMMENT_NODE) {
@@ -126,17 +188,9 @@ export function formatHTML(body: string, indent: number = 2): string {
 
       const el = node as Element
       const tagName = el.tagName.toLowerCase()
-      const attrs: string[] = []
-      for (const attr of Array.from(el.attributes)) {
-        if (attr.value === '') {
-          attrs.push(attr.name)
-        } else {
-          attrs.push(`${attr.name}="${attr.value}"`)
-        }
-      }
-      const attrStr = attrs.length > 0 ? ' ' + attrs.join(' ') : ''
+      const attrStr = serializeHtmlAttrs(el)
 
-      if (voidElements.has(tagName)) {
+      if (HTML_VOID_ELEMENTS.has(tagName)) {
         return `${indentStr}<${tagName}${attrStr}>\n`
       }
 
@@ -144,23 +198,11 @@ export function formatHTML(body: string, indent: number = 2): string {
       const hasOnlyInlineChildren = children.length > 0 &&
         children.every(c =>
           c.nodeType === Node.TEXT_NODE ||
-          (c.nodeType === Node.ELEMENT_NODE && inlineElements.has((c as Element).tagName.toLowerCase()))
+          (c.nodeType === Node.ELEMENT_NODE && HTML_INLINE_ELEMENTS.has((c as Element).tagName.toLowerCase()))
         )
 
       if (hasOnlyInlineChildren) {
-        const inlineContent = children.map(c => {
-          if (c.nodeType === Node.TEXT_NODE) return c.textContent || ''
-          if (c.nodeType === Node.ELEMENT_NODE) {
-            const childEl = c as Element
-            const childAttrs: string[] = []
-            for (const attr of Array.from(childEl.attributes)) {
-              childAttrs.push(`${attr.name}="${attr.value}"`)
-            }
-            const childAttrStr = childAttrs.length > 0 ? ' ' + childAttrs.join(' ') : ''
-            return `<${childEl.tagName.toLowerCase()}${childAttrStr}>${childEl.textContent}</${childEl.tagName.toLowerCase()}>`
-          }
-          return ''
-        }).join('')
+        const inlineContent = children.map(serializeHtmlInline).join('')
         return `${indentStr}<${tagName}${attrStr}>${inlineContent}</${tagName}>\n`
       }
 

@@ -341,12 +341,30 @@ func (t *Tracker) CreateIssue(issue Issue) error {
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	// Upsert: the same finding can be imported twice (auto-import during a scan
+	// plus a manual "Add to Tracker"). A plain INSERT would hit the primary-key
+	// constraint and surface as an error in the UI. On conflict we refresh the
+	// scan-derived fields but preserve user-managed status/notes/created_at.
 	_, err = tx.Exec(`
 		INSERT INTO issues
 			(id, check_name, severity, confidence, url, parameter, payload, evidence,
 			 description, cvss, remediation, poc, exploit_steps, cves, references_,
 			 status, notes, created_at, updated_at, request_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			severity=excluded.severity,
+			confidence=excluded.confidence,
+			payload=excluded.payload,
+			evidence=excluded.evidence,
+			description=excluded.description,
+			cvss=excluded.cvss,
+			remediation=excluded.remediation,
+			poc=excluded.poc,
+			exploit_steps=excluded.exploit_steps,
+			cves=excluded.cves,
+			references_=excluded.references_,
+			updated_at=excluded.updated_at,
+			request_id=excluded.request_id`,
 		issue.ID,
 		issue.CheckName,
 		issue.Severity,

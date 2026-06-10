@@ -199,6 +199,56 @@ func TestCreateAndGetIssue(t *testing.T) {
 	}
 }
 
+// Importing the same finding twice (scan auto-import + manual "Add to Tracker")
+// must be idempotent — not a primary-key error — and must preserve user-managed
+// status/notes on the second import.
+func TestCreateIssueIdempotent(t *testing.T) {
+	tr, cleanup := tempDB(t)
+	defer cleanup()
+
+	mk := func(severity string) Issue {
+		return Issue{
+			CheckName: "sqli-error", Severity: severity, URL: "https://example.com/x",
+			Parameter: "id", Evidence: "sql error", Description: "SQLi",
+		}
+	}
+
+	if err := tr.CreateIssue(mk("high")); err != nil {
+		t.Fatalf("first CreateIssue: %v", err)
+	}
+	issues, err := tr.ListIssues(IssueFilter{}, 100, 0)
+	if err != nil || len(issues) != 1 {
+		t.Fatalf("expected 1 issue after first import, got %d (err %v)", len(issues), err)
+	}
+	id := issues[0].ID
+
+	// User triages it.
+	if err := tr.UpdateStatus(id, StatusConfirmed, ""); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+
+	// Second import of the same finding must not error and must not duplicate.
+	if err := tr.CreateIssue(mk("critical")); err != nil {
+		t.Fatalf("second CreateIssue should be idempotent, got: %v", err)
+	}
+	issues, err = tr.ListIssues(IssueFilter{}, 100, 0)
+	if err != nil || len(issues) != 1 {
+		t.Fatalf("expected still 1 issue after re-import, got %d (err %v)", len(issues), err)
+	}
+
+	got, err := tr.GetIssue(id)
+	if err != nil {
+		t.Fatalf("GetIssue: %v", err)
+	}
+	// Scan-derived field refreshed, user status preserved.
+	if got.Severity != "critical" {
+		t.Errorf("expected severity refreshed to critical, got %s", got.Severity)
+	}
+	if got.Status != StatusConfirmed {
+		t.Errorf("expected user status confirmed preserved, got %s", got.Status)
+	}
+}
+
 func TestUpdateStatus(t *testing.T) {
 	tr, cleanup := tempDB(t)
 	defer cleanup()

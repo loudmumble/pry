@@ -95,7 +95,7 @@ func DefaultConfig() Config {
 		ActiveProvider: "ollama",
 		Providers: map[string]ProviderConfig{
 			"ollama":     {Type: "ollama", BaseURL: "http://localhost:11434", Model: "qwen3-coder"},
-			"anthropic":  {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-sonnet-4-20250514"},
+			"anthropic":  {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-opus-4-8"},
 			"openai":     {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"},
 			"google":     {Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-flash"},
 			"llama.cpp":  {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: "local-model"},

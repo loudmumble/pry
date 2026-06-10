@@ -801,7 +801,9 @@ func (s *Scanner) checkReflectedXSS(target string, client *http.Client) []Findin
 		{`"><script>alert(1)</script>`, "attribute breakout script tag"},
 		{`'onmouseover='alert(1)'`, "event handler injection"},
 		{`javascript:alert(1)`, "href/src javascript URI"},
-		{`{{7*7}}`, "template injection probe"},
+		// NOTE: {{7*7}} is intentionally NOT here — literal reflection of it is
+		// not XSS. Real template injection is handled by the dedicated SSTI
+		// checks, which confirm the expression actually evaluates (e.g. to 49).
 		{`<img src=x onerror=alert(1)>`, "img tag event handler"},
 	}
 
@@ -1149,8 +1151,17 @@ func (s *Scanner) checkUnionSQLi(target string, client *http.Client) []Finding {
 			break
 		}
 		lower := strings.ToLower(body)
-		isError := resp.StatusCode >= 400 || strings.Contains(lower, "error") ||
-			strings.Contains(lower, "unknown column") || strings.Contains(lower, "order by")
+		// Detect a genuine "column out of range" SQL error. Crucially we do NOT
+		// match the literal payload text "order by" (a reflecting app echoes it
+		// back, self-triggering on n=1 and reporting 0 columns) nor the bare word
+		// "error" (present on many benign pages) — both caused false negatives.
+		isError := strings.Contains(lower, "unknown column") || // MySQL: Unknown column 'N' in 'order clause'
+			strings.Contains(lower, "order by position") || // Postgres: ORDER BY position N is not in select list
+			strings.Contains(lower, "is out of range") ||
+			strings.Contains(lower, "you have an error in your sql syntax") ||
+			strings.Contains(lower, "sqlstate[") ||
+			strings.Contains(lower, "ora-") ||
+			strings.Contains(lower, "syntax error at or near")
 		if isError {
 			columnCount = n - 1
 			break

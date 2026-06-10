@@ -20,7 +20,7 @@ import { MonacoEditor } from '../Common/MonacoEditor'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
 import { InspectorView } from '../Common/InspectorView'
-import { decodeBody, prettifyHttpMessage, toHex, showNonPrintable } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, toHex, showNonPrintable, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import {
@@ -1167,9 +1167,9 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
                 {activeRespTab === 'render' && (() => {
                   const res = finding.raw_response || finding.evidence || '';
                   const parsed = parseRawResponse(res);
-                  const body = decodeBody(parsed.body);
-                  const trimmed = body.trimStart().toLowerCase();
-                  if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                  const body = decodeBody(parsed.body, { sanitize: false });
+                  const ct = getHeaderValue(parsed.headers as Record<string, string[]> | undefined, 'content-type');
+                  if (isHtmlResponse(body, ct)) {
                     return (
                       <div className="h-full overflow-auto bg-white">
                         <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />

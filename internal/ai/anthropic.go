@@ -16,8 +16,13 @@ type AnthropicProvider struct {
 }
 
 func NewAnthropicProvider(baseURL, apiKey string) *AnthropicProvider {
-	opts := []option.RequestOption{
-		option.WithAPIKey(apiKey),
+	// Only set an explicit API key when one was configured. Passing
+	// WithAPIKey("") would overwrite the key the SDK reads from the
+	// ANTHROPIC_API_KEY environment variable, breaking the standard env-based
+	// auth workflow with a 401.
+	opts := []option.RequestOption{}
+	if apiKey != "" {
+		opts = append(opts, option.WithAPIKey(apiKey))
 	}
 	if baseURL != "" && baseURL != "https://api.anthropic.com" {
 		opts = append(opts, option.WithBaseURL(baseURL))
@@ -180,9 +185,10 @@ func (p *AnthropicProvider) ChatWithTools(
 
 func (p *AnthropicProvider) ListModels(_ context.Context) ([]string, error) {
 	return []string{
-		"claude-sonnet-4-20250514",
-		"claude-opus-4-20250514",
-		"claude-3-5-haiku-20241022",
+		"claude-opus-4-8",
+		"claude-sonnet-4-6",
+		"claude-haiku-4-5",
+		"claude-fable-5",
 	}, nil
 }
 

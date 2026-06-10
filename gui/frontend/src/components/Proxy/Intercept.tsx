@@ -16,7 +16,7 @@ import { main } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 import { parseRawRequest, writeClipboard, changeMethodInRaw, getHeaderLines } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
 
@@ -666,8 +666,7 @@ export function Intercept() {
                       return <MonacoEditor value={headerLines} language="http" readOnly height="100%" />
                     }
                     if (responseViewStyle === 'render') {
-                      const trimmed = body.trimStart().toLowerCase()
-                      if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                      if (isHtmlResponse(body, contentType)) {
                         return <div className="h-full overflow-auto bg-white"><iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" /></div>
                       }
                       return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>

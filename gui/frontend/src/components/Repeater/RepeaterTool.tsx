@@ -10,7 +10,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw, updateUrlInRaw } from '../../utils/copyAs'
-import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody } from '../../utils/decodeBody'
+import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -679,9 +679,9 @@ export function RepeaterTool() {
                           );
                         })()}
                         {activeTab.activeRespTab === 'render' && (() => {
-                          const body = decodeBody(activeTab.response.body);
-                          const trimmed = body.trimStart().toLowerCase();
-                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                          const headers = activeTab.response.headers as Record<string, string[]> | undefined
+                          const body = decodeBody(activeTab.response.body, { sanitize: false });
+                          if (isHtmlResponse(body, getHeaderValue(headers, 'content-type'))) {
                             return (
                               <div className="h-full overflow-auto bg-white">
                                 <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
@@ -696,8 +696,8 @@ export function RepeaterTool() {
                         })()}
 {activeTab.activeRespTab === 'pretty' && (() => {
                            const headers = activeTab.response.headers as Record<string, string[]> | undefined
-                           const contentType = headers?.['content-type']?.[0] || ''
-                           const decodedBody = decodeBody(activeTab.response.body)
+                           const contentType = getHeaderValue(headers, 'content-type')
+                           const decodedBody = decodeBody(activeTab.response.body, { sanitize: false })
                            const rawHttp = `HTTP/1.1 ${activeTab.response.status}\n${Object.entries(headers || {}).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('\n')}\n\n${decodedBody}`
                            return (
                              <MonacoEditor

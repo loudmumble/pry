@@ -17,7 +17,7 @@ import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
 import { getHeaderLines } from '../../utils/copyAs'
 
 function protoVersion(entry: proxy.RequestEntry): string {
@@ -765,9 +765,9 @@ export function SiteMap() {
                               return <MonacoEditor value={headersOnly} language="http" readOnly height="100%" />
                             })()}
                             {respViewStyle === 'render' && (() => {
-                              const body = decodeBody(selectedEntry.response_body)
-                              const trimmed = body.trimStart().toLowerCase()
-                              if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                              const body = decodeBody(selectedEntry.response_body, { sanitize: false })
+                              const ct = getHeaderValue(selectedEntry.response_headers as Record<string, string[]> | undefined, 'content-type')
+                              if (isHtmlResponse(body, ct)) {
                                 return <div className="flex-1 h-full overflow-auto bg-white"><iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" /></div>
                               }
                               return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>

@@ -25,7 +25,7 @@ import { InspectorView } from '../Common/InspectorView'
 import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
-import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
 import { parseRequestParams, parseResponseParams } from '../../utils/parseParams'
 import { changeMethodInRaw, parseRawRequest, parseRawResponse } from '../../utils/copyAs'
 import {
@@ -886,9 +886,9 @@ export function HttpHistory() {
                           );
                         })()}
                         {activeRespTab === 'render' && (() => {
-                          const body = decodeBody(selectedEntry.response_body);
-                          const trimmed = body.trimStart().toLowerCase();
-                          if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+                          const body = decodeBody(selectedEntry.response_body, { sanitize: false });
+                          const ct = getHeaderValue(selectedEntry.response_headers as Record<string, string[]> | undefined, 'content-type');
+                          if (isHtmlResponse(body, ct)) {
                             return (
                               <div className="h-full overflow-auto bg-white">
                                 <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />

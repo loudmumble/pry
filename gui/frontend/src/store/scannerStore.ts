@@ -410,15 +410,20 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
     unsubs.push(rt.EventsOn('scanner:finding', (data: unknown) => {
       const finding = data as scanner.Finding | null
       if (!finding) return
-      set((state) => ({
-        findings: [finding, ...(state.findings || [])],
-        // Bump findingsCount on the running task
-        scanQueue: state.scanQueue.map((t) =>
-          t.status === 'running'
-            ? { ...t, findingsCount: t.findingsCount + 1 }
-            : t
-        ),
-      }))
+      set((state) => {
+        const existing = state.findings || []
+        // De-dupe: the backend also re-sends findings in scanner:complete, and
+        // may re-emit. Count/add each finding exactly once.
+        if (existing.some((f) => findingId(f) === findingId(finding))) return {}
+        return {
+          findings: [finding, ...existing],
+          scanQueue: state.scanQueue.map((t) =>
+            t.status === 'running'
+              ? { ...t, findingsCount: t.findingsCount + 1 }
+              : t
+          ),
+        }
+      })
     }))
 
     // Real progress updates keyed by opId
@@ -451,6 +456,11 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
       if (result.op_id) opIdToTaskId.delete(result.op_id)
 
       set((state) => {
+        const existing = state.findings || []
+        // Only add findings not already streamed via scanner:finding — avoids
+        // the double-count/double-render bug where every finding appeared twice.
+        const seen = new Set(existing.map(findingId))
+        const newOnes = findings.filter((f) => !seen.has(findingId(f)))
         let updatedQueue = state.scanQueue.map((t) => {
           if (taskId && t.id !== taskId) return t
           if (!taskId && t.status !== 'running') return t
@@ -461,13 +471,13 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
             ...t,
             status: 'complete' as const,
             progress: 100,
-            findingsCount: t.findingsCount + findings.length,
+            findingsCount: t.findingsCount + newOnes.length,
             endTime: Date.now(),
           }
         })
         return {
           scanQueue: updatedQueue,
-          findings: [...findings, ...(state.findings || [])],
+          findings: [...newOnes, ...existing],
           scanning: updatedQueue.some((t) => t.status === 'running'),
         }
       })
