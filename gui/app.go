@@ -1032,8 +1032,13 @@ func (a *App) handleIntercept(entry *proxy.RequestEntry) proxy.InterceptDecision
 		Timestamp: time.Now(),
 	})
 
-	// Block until a decision is made by the frontend
-	decision := <-ch
+	// Block until a decision is made by the frontend, or the app shuts down.
+	var decision proxy.InterceptDecision
+	select {
+	case decision = <-ch:
+	case <-a.ctx.Done():
+		decision = proxy.InterceptDecision{Action: proxy.ActionDrop}
+	}
 
 	a.interceptMu.Lock()
 	delete(a.interceptQueue, id)
@@ -1189,7 +1194,12 @@ func (a *App) handleResponseIntercept(entry *proxy.RequestEntry) proxy.ResponseI
 		Timestamp: time.Now(),
 	})
 
-	decision := <-ch
+	var decision proxy.ResponseInterceptDecision
+	select {
+	case decision = <-ch:
+	case <-a.ctx.Done():
+		decision = proxy.ResponseInterceptDecision{Action: proxy.ActionForward}
+	}
 
 	a.responseInterceptMu.Lock()
 	delete(a.responseInterceptQueue, id)
@@ -1641,6 +1651,9 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 		for {
 			select {
 			case <-ctx.Done():
+				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
+					"done": true,
+				})
 				return
 			case result, ok := <-resultCh:
 				if !ok {
@@ -1853,8 +1866,10 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 				}
 				findings = append(findings, f)
 				runtime.EventsEmit(a.ctx, "scanner:finding", f)
+				a.persistFinding(f, "bcheck")
 				a.importFindingToTracker(f)
 				a.maybeAutoInvestigate(f)
+				a.maybeSidekickPush(f)
 			}
 		}
 

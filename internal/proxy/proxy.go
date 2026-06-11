@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -1737,7 +1738,8 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 							p.logger.Printf("annotate findings error: %v", err)
 						}
 						for _, f := range findings {
-							if err := p.historyDB.SaveFinding(f.CheckName, string(f.Severity), f.URL, f.Parameter, f.Payload, f.Evidence, f.Description, "passive"); err != nil {
+							fJSON, _ := json.Marshal(f)
+							if err := p.historyDB.SaveFindingFull(f.CheckName, string(f.Severity), f.URL, f.Parameter, f.Payload, f.Evidence, f.Description, "passive", string(fJSON)); err != nil {
 								p.logger.Printf("save passive finding: %v", err)
 							}
 						}

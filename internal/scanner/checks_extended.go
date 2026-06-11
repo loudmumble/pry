@@ -1037,13 +1037,13 @@ func (s *Scanner) checkHTTPParamPollution(target string, client *http.Client) []
 		break
 	}
 	dupURL := origURL + "&" + first + "=HPPTEST"
-	bodyOrig, statusOrig, errOrig := doGet(client, origURL)
-	bodyDup, statusDup, errDup := doGet(client, dupURL)
-	if errOrig != nil || errDup != nil {
+	bodyOrig, respOrig, errOrig := doGet(client, origURL)
+	bodyDup, respDup, errDup := doGet(client, dupURL)
+	if errOrig != nil || errDup != nil || respOrig == nil || respDup == nil {
 		return nil
 	}
-	if statusOrig == statusDup && bodyOrig != bodyDup && strings.Contains(bodyDup, "HPPTEST") {
-		return []Finding{{
+	if respOrig.StatusCode == respDup.StatusCode && bodyOrig != bodyDup && strings.Contains(bodyDup, "HPPTEST") {
+		return []Finding{withRaw(respDup, bodyDup, Finding{
 			CheckName:  "http-param-pollution",
 			Severity:   SeverityMedium,
 			CVSS:       5.0,
@@ -1060,7 +1060,7 @@ func (s *Scanner) checkHTTPParamPollution(target string, client *http.Client) []
 				"Use framework-level parameter validation that rejects duplicates.",
 			PoC:        fmt.Sprintf("curl '%s'", dupURL),
 			References: []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1070,20 +1070,15 @@ func (s *Scanner) checkHTTPParamPollution(target string, client *http.Client) []
 // ============================================================
 
 func (s *Scanner) checkClickjacking(target string, client *http.Client) []Finding {
-	_, initResp, err := doGet(client, target)
-	if err != nil || initResp == nil || initResp.StatusCode != 200 {
+	bodyStr, resp, err := doGet(client, target)
+	if err != nil || resp == nil || resp.StatusCode != 200 {
 		return nil
 	}
-	resp, err2 := client.Get(target)
-	if err2 != nil {
-		return nil
-	}
-	defer resp.Body.Close()
 	xfo := resp.Header.Get("X-Frame-Options")
 	csp := resp.Header.Get("Content-Security-Policy")
 	hasFrameProtection := xfo != "" || strings.Contains(strings.ToLower(csp), "frame-ancestors")
 	if !hasFrameProtection {
-		return []Finding{{
+		return []Finding{withRaw(resp, bodyStr, Finding{
 			CheckName:  "clickjacking",
 			Severity:   SeverityMedium,
 			CVSS:       4.3,
@@ -1097,7 +1092,7 @@ func (s *Scanner) checkClickjacking(target string, client *http.Client) []Findin
 				"Or use Content-Security-Policy: frame-ancestors 'none' (supersedes X-Frame-Options).",
 			PoC: fmt.Sprintf("<iframe src=\"%s\" style=\"opacity:0.1;position:absolute;top:0;left:0;width:100%%;height:100%%\"></iframe>", target),
 			References: []string{"https://owasp.org/www-community/attacks/Clickjacking"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1114,19 +1109,17 @@ func (s *Scanner) checkCORSNullOrigin(target string, client *http.Client) []Find
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	rawResponse := formatResponse(resp, string(body))
 	acao := resp.Header.Get("Access-Control-Allow-Origin")
 	acac := resp.Header.Get("Access-Control-Allow-Credentials")
 	if acao == "null" && strings.ToLower(acac) == "true" {
 		cves := LookupCVEs("cors-null-origin", s.CVEDBPath)
-		return []Finding{{
+		return []Finding{withRaw(resp, string(body), Finding{
 			CheckName:  "cors-null-origin",
 			Severity:   SeverityHigh,
 			CVSS:       8.1,
 			Confidence: ConfidenceHigh,
 			URL:        target,
 			Evidence:   "ACAO: null + ACAC: true — null origin allowed with credentials",
-			RawResponse: rawResponse,
 			Description: "CORS null origin with credentials: the server allows cross-origin requests from the 'null' origin " +
 				"(sent by sandboxed iframes, local file:// pages, and data: URIs) with credentials. " +
 				"An attacker can exfiltrate sensitive data via a sandboxed iframe on a malicious page.",
@@ -1142,68 +1135,62 @@ func (s *Scanner) checkCORSNullOrigin(target string, client *http.Client) []Find
 			},
 			CVEs:       cves,
 			References: []string{"https://portswigger.net/web-security/cors"},
-		}}
+		})}
 	}
 	return nil
 }
 
 func (s *Scanner) checkCookieFlags(target string, client *http.Client) []Finding {
-	resp, err := client.Get(target)
-	if err != nil {
+	bodyStr, resp, err := doGet(client, target)
+	if err != nil || resp == nil {
 		return nil
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	rawResponse := formatResponse(resp, string(body))
 	var findings []Finding
 	for _, setCookie := range resp.Header["Set-Cookie"] {
 		lower := strings.ToLower(setCookie)
 		if !strings.Contains(lower, "httponly") {
 			name := strings.Split(setCookie, "=")[0]
-			findings = append(findings, Finding{
+			findings = append(findings, withRaw(resp, bodyStr, Finding{
 				CheckName:  "cookie-flags",
 				Severity:   SeverityMedium,
 				CVSS:       4.3,
 				Confidence: ConfidenceHigh,
 				URL:        target,
 				Evidence:   fmt.Sprintf("Cookie missing HttpOnly flag: %s", name),
-				RawResponse: rawResponse,
 				Description: "Cookie missing HttpOnly flag: JavaScript can read this cookie via document.cookie, " +
 					"enabling theft via XSS attacks.",
 				Remediation: "Set HttpOnly flag on all session and authentication cookies: Set-Cookie: session=X; HttpOnly; Secure; SameSite=Strict",
 				References:  []string{"https://owasp.org/www-community/HttpOnly"},
-			})
+			}))
 		}
 		if !strings.Contains(lower, "secure") && (strings.HasPrefix(target, "https://")) {
 			name := strings.Split(setCookie, "=")[0]
-			findings = append(findings, Finding{
+			findings = append(findings, withRaw(resp, bodyStr, Finding{
 				CheckName:  "cookie-flags",
 				Severity:   SeverityMedium,
 				CVSS:       4.3,
 				Confidence: ConfidenceHigh,
 				URL:        target,
 				Evidence:   fmt.Sprintf("Cookie missing Secure flag on HTTPS endpoint: %s", name),
-				RawResponse: rawResponse,
 				Description: "Cookie missing Secure flag: the cookie may be transmitted over HTTP if downgraded, " +
 					"enabling interception on non-TLS connections.",
 				Remediation: "Add Secure flag to all cookies on HTTPS endpoints.",
 				References:  []string{"https://owasp.org/www-community/controls/SecureCookieAttribute"},
-			})
+			}))
 		}
 		if !strings.Contains(lower, "samesite") {
 			name := strings.Split(setCookie, "=")[0]
-			findings = append(findings, Finding{
+			findings = append(findings, withRaw(resp, bodyStr, Finding{
 				CheckName:  "cookie-flags",
 				Severity:   SeverityLow,
 				CVSS:       3.1,
 				Confidence: ConfidenceHigh,
 				URL:        target,
 				Evidence:   fmt.Sprintf("Cookie missing SameSite attribute: %s", name),
-				RawResponse: rawResponse,
 				Description: "Cookie missing SameSite attribute: CSRF attacks may include this cookie in cross-site requests.",
 				Remediation: "Set SameSite=Strict or SameSite=Lax on all session cookies.",
 				References:  []string{"https://owasp.org/www-community/SameSite"},
-			})
+			}))
 		}
 	}
 	return findings
@@ -1213,28 +1200,24 @@ func (s *Scanner) checkHSTSMissing(target string, client *http.Client) []Finding
 	if !strings.HasPrefix(target, "https://") {
 		return nil
 	}
-	resp, err := client.Get(target)
-	if err != nil {
+	bodyStr, resp, err := doGet(client, target)
+	if err != nil || resp == nil {
 		return nil
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	rawResponse := formatResponse(resp, string(body))
 	hsts := resp.Header.Get("Strict-Transport-Security")
 	if hsts == "" {
-		return []Finding{{
+		return []Finding{withRaw(resp, bodyStr, Finding{
 			CheckName:  "hsts-missing",
 			Severity:   SeverityMedium,
 			CVSS:       4.3,
 			Confidence: ConfidenceHigh,
 			URL:        target,
 			Evidence:   "Strict-Transport-Security header absent on HTTPS response",
-			RawResponse: rawResponse,
 			Description: "HSTS not configured: browsers may downgrade HTTPS to HTTP on subsequent requests, " +
 				"enabling SSL stripping attacks (sslstrip) that intercept credentials in plaintext.",
 			Remediation: "Add: Strict-Transport-Security: max-age=31536000; includeSubDomains; preload",
 			References:  []string{"https://owasp.org/www-community/controls/HTTP_Strict_Transport_Security_Cheat_Sheet"},
-		}}
+		})}
 	}
 	return nil
 }
@@ -1390,14 +1373,16 @@ func (s *Scanner) checkUsernameEnumTiming(target string, client *http.Client) []
 		u := strings.TrimRight(target, "/") + p
 		times := make([]int64, 0, 6)
 		bodies := make([]string, 0, 6)
+		var lastResp *http.Response
 		for _, user := range []string{validUser, invalidUser, validUser, invalidUser, validUser, invalidUser} {
 			body := fmt.Sprintf(`{"username":"%s","password":"wrongpassword123!"}`, user)
 			start := time.Now()
-			respBody, _, err := doPost(client, u, "application/json", body)
+			respBody, resp, err := doPost(client, u, "application/json", body)
 			elapsed := time.Since(start).Milliseconds()
 			if err != nil {
 				break
 			}
+			lastResp = resp
 			times = append(times, elapsed)
 			bodies = append(bodies, respBody)
 		}
@@ -1411,7 +1396,7 @@ func (s *Scanner) checkUsernameEnumTiming(target string, client *http.Client) []
 			diff = -diff
 		}
 		if diff > 200 {
-			return []Finding{{
+			return []Finding{withRaw(lastResp, bodies[len(bodies)-1], Finding{
 				CheckName:  "username-enum-timing",
 				Severity:   SeverityMedium,
 				CVSS:       5.3,
@@ -1431,24 +1416,24 @@ func (s *Scanner) checkUsernameEnumTiming(target string, client *http.Client) []
 					"4. Use confirmed usernames for password spray or credential stuffing attacks",
 				},
 				References: []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-			}}
+			})}
 		}
 		// Also check response body differences
 		if len(bodies) >= 2 && bodies[0] != bodies[1] {
-			return []Finding{{
+			return []Finding{withRaw(lastResp, bodies[len(bodies)-1], Finding{
 				CheckName:  "username-enum-response",
 				Severity:   SeverityMedium,
 				CVSS:       5.3,
 				Confidence: ConfidenceHigh,
 				URL:        u,
-				Evidence:   fmt.Sprintf("Valid user response differs from invalid user response"),
+				Evidence:   "Valid user response differs from invalid user response",
 				Description: "Username enumeration via response difference: the application returns different error messages " +
 					"or response bodies for valid vs invalid usernames, allowing attacker enumeration of user accounts.",
 				Remediation: "Return a generic error message for all login failures regardless of whether the username exists. " +
 					"Example: 'Invalid username or password'",
 				PoC: fmt.Sprintf("curl -X POST -H 'Content-Type: application/json' -d '{\"username\":\"admin\",\"password\":\"wrong\"}' '%s'", u),
 				References: []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-			}}
+			})}
 		}
 	}
 	return nil
@@ -1472,7 +1457,7 @@ func (s *Scanner) checkBusinessLogicNegative(target string, client *http.Client)
 		if resp.StatusCode == 200 && (strings.Contains(body, "success") || strings.Contains(body, "total") ||
 			strings.Contains(body, "order") || strings.Contains(body, "cart")) {
 			if strings.Contains(body, "-") {
-				return []Finding{{
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "business-logic-negative",
 					Severity:   SeverityHigh,
 					CVSS:       7.5,
@@ -1487,7 +1472,7 @@ func (s *Scanner) checkBusinessLogicNegative(target string, client *http.Client)
 						"Use unsigned integer types where applicable.",
 					PoC:        fmt.Sprintf("curl -X POST -H 'Content-Type: %s' -d '%s' '%s'", p.contentType, p.body, target),
 					References: []string{"https://owasp.org/www-project-web-security-testing-guide/"},
-				}}
+				})}
 			}
 		}
 	}
@@ -1567,14 +1552,14 @@ func (s *Scanner) checkFormulaInjection(target string, client *http.Client) []Fi
 	}
 	for _, p := range payloads {
 		testURL := injectParam(target, "name", p)
-		body, _, err := doGet(client, testURL)
-		if err != nil {
+		body, resp, err := doGet(client, testURL)
+		if err != nil || resp == nil {
 			continue
 		}
 		// If payload reflected in what appears to be CSV or export context
 		if strings.Contains(body, "=CMD") || strings.Contains(body, "=HYPERLINK") ||
 			strings.Contains(body, "@SUM") {
-			return []Finding{{
+			return []Finding{withRaw(resp, body, Finding{
 				CheckName:  "formula-injection",
 				Severity:   SeverityMedium,
 				CVSS:       5.0,
@@ -1591,7 +1576,7 @@ func (s *Scanner) checkFormulaInjection(target string, client *http.Client) []Fi
 					"Set Content-Type to text/plain for downloads to prevent Excel auto-parsing.",
 				PoC: fmt.Sprintf("curl '%s' > output.csv && open output.csv", testURL),
 				References: []string{"https://owasp.org/www-community/attacks/CSV_Injection"},
-			}}
+			})}
 		}
 	}
 	return nil
