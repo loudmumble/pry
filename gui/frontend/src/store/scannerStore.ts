@@ -5,6 +5,8 @@ import {
   GetFindings,
   ClearFindings as ClearFindingsAPI,
   ScanURL,
+  ScanURLWithConfig,
+  GetScanProfiles,
   GetPassiveScanEnabled,
   SetPassiveScanEnabled,
   GetAutoFuzzEnabled,
@@ -31,15 +33,16 @@ export interface ScanTask {
   error?: string
 }
 
-interface ScannerProfileGoApp {
-  GetScanProfiles?: () => Promise<ScanProfile[]>
-  ScanWithProfile?: (url: string, profileName: string) => Promise<scanner.Finding[]>
-}
-
-function getProfileGoApp(): ScannerProfileGoApp {
-  if (!isWailsReady()) return {}
-  const w = window as unknown as { go: { main: { App: unknown } } }
-  return w.go.main.App as ScannerProfileGoApp
+export interface QueueScanConfig {
+  profile?: string
+  concurrency?: number
+  timeout_sec?: number
+  follow_redirect?: boolean
+  max_redirects?: number
+  user_agent?: string
+  custom_headers?: Record<string, string>
+  rate_limit?: number
+  verify_tls?: boolean
 }
 
 /** Module-level map from opId → taskId for event routing */
@@ -96,7 +99,7 @@ interface ScannerStore {
   removeScanTask: (id: string) => void
   clearCompletedScans: () => void
   clearFindings: () => Promise<void>
-  queueScan: (url: string, profile?: string) => Promise<void>
+  queueScan: (url: string, config?: QueueScanConfig) => Promise<void>
 
   fetchFindings: () => Promise<void>
   scanURL: (url: string) => Promise<void>
@@ -197,13 +200,13 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
     }
   },
 
-  queueScan: async (url, profile) => {
+  queueScan: async (url, config) => {
     if (!isWailsReady()) return
     const id = crypto.randomUUID()
     const task: ScanTask = {
       id,
       targetUrl: url,
-      profile: profile || 'default',
+      profile: config?.profile || 'default',
       status: 'running',
       progress: 0,
       findingsCount: 0,
@@ -217,63 +220,46 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
 
     try {
       let opId: string | undefined
-      if (profile) {
-        const app = getProfileGoApp()
-        if (app.ScanWithProfile) {
-          const findings = (await app.ScanWithProfile(url, profile)) || []
-          // Profile scan returns findings directly
+      const hasConfig = config && Object.keys(config).some((k) => config[k as keyof QueueScanConfig] !== undefined)
+      const result = hasConfig
+        ? await ScanURLWithConfig(url, {
+            concurrency: config!.concurrency ?? 4,
+            timeout_sec: config!.timeout_sec ?? 10,
+            follow_redirect: config!.follow_redirect ?? true,
+            max_redirects: config!.max_redirects ?? 5,
+            user_agent: config!.user_agent ?? '',
+            custom_headers: config!.custom_headers ?? {},
+            rate_limit: config!.rate_limit ?? 0,
+            verify_tls: config!.verify_tls ?? false,
+            profile: config!.profile ?? '',
+          })
+        : await ScanURL(url)
+
+      if (typeof result === 'string' && result) {
+        opId = result
+        opIdToTaskId.set(opId, id)
+      }
+
+      // Gentle progress ticker that caps at 90% so the bar doesn't stall.
+      if (opId) {
+        const interval = setInterval(() => {
+          const current = get().scanQueue.find((t) => t.id === id)
+          if (!current || current.status !== 'running') {
+            clearInterval(interval)
+            progressIntervals.delete(id)
+            return
+          }
           set((state) => ({
             scanQueue: state.scanQueue.map((t) =>
-              t.id === id
-                ? { ...t, status: 'complete' as const, progress: 100, findingsCount: findings.length, endTime: Date.now() }
+              t.id === id && t.status === 'running'
+                ? { ...t, progress: Math.min(t.progress + Math.random() * 3 + 0.5, 90) }
                 : t
             ),
-            findings: [...findings, ...(state.findings || [])],
-            scanning: state.scanQueue.some((t) => t.id !== id && t.status === 'running'),
           }))
-        }
-      } else {
-        const result = await ScanURL(url)
-        // ScanURL returns an opID string; findings arrive via scanner:finding / scanner:complete events
-        if (typeof result === 'string' && result) {
-          opId = result
-          opIdToTaskId.set(opId, id)
-        } else if (Array.isArray(result) && result.length > 0) {
-          // Legacy path: findings returned directly
-          const findings = result as scanner.Finding[]
-          set((state) => ({
-            scanQueue: state.scanQueue.map((t) =>
-              t.id === id
-                ? { ...t, status: 'complete' as const, progress: 100, findingsCount: findings.length, endTime: Date.now() }
-                : t
-            ),
-            findings: [...findings, ...(state.findings || [])],
-            scanning: state.scanQueue.some((t) => t.id !== id && t.status === 'running'),
-          }))
-        }
-        // If opId was registered, events handle the rest. Fall back to a
-        // gentle progress ticker that caps at 90% so the bar doesn't stall.
-        if (opId) {
-          const interval = setInterval(() => {
-            const current = get().scanQueue.find((t) => t.id === id)
-            if (!current || current.status !== 'running') {
-              clearInterval(interval)
-              progressIntervals.delete(id)
-              return
-            }
-            set((state) => ({
-              scanQueue: state.scanQueue.map((t) =>
-                t.id === id && t.status === 'running'
-                  ? { ...t, progress: Math.min(t.progress + Math.random() * 3 + 0.5, 90) }
-                  : t
-              ),
-            }))
-          }, 1200)
-          progressIntervals.set(id, interval)
-        }
+        }, 1200)
+        progressIntervals.set(id, interval)
       }
     } catch (e) {
-      // Clear any pending interval
       const existing = progressIntervals.get(id)
       if (existing) { clearInterval(existing); progressIntervals.delete(id) }
 
@@ -359,32 +345,15 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
   fetchProfiles: async () => {
     if (!isWailsReady()) return
     try {
-      const app = getProfileGoApp()
-      if (!app.GetScanProfiles) {
-        set({ profiles: [] })
-        return
-      }
-      const profiles = await app.GetScanProfiles()
-      set({ profiles: profiles || [] })
+      const profiles = await GetScanProfiles()
+      set({ profiles: (profiles as unknown as ScanProfile[]) || [] })
     } catch (e) {
       set({ error: String(e) })
     }
   },
 
   scanWithProfile: async (url, profileName) => {
-    if (!isWailsReady()) return
-    try {
-      set({ scanning: true, error: null })
-      const app = getProfileGoApp()
-      if (!app.ScanWithProfile) {
-        set({ error: 'ScanWithProfile not available', scanning: false })
-        return
-      }
-      const findings = (await app.ScanWithProfile(url, profileName)) || []
-      set((state) => ({ findings: [...findings, ...(state.findings || [])], scanning: false }))
-    } catch (e) {
-      set({ error: String(e), scanning: false })
-    }
+    await get().queueScan(url, { profile: profileName })
   },
 
   startDiscovery: async (domain) => {

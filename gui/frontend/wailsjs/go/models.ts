@@ -1074,11 +1074,12 @@ export namespace main {
 	    custom_headers: Record<string, string>;
 	    rate_limit: number;
 	    verify_tls: boolean;
-	
+	    profile: string;
+
 	    static createFrom(source: any = {}) {
 	        return new ScanConfig(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.concurrency = source["concurrency"];
@@ -1089,6 +1090,7 @@ export namespace main {
 	        this.custom_headers = source["custom_headers"];
 	        this.rate_limit = source["rate_limit"];
 	        this.verify_tls = source["verify_tls"];
+	        this.profile = source["profile"];
 	    }
 	}
 	export class SmartDecodeResult {

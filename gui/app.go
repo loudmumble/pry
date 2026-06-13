@@ -1760,7 +1760,7 @@ func (a *App) GetFindings() []scanner.Finding {
 	if a.historyDB == nil {
 		return []scanner.Finding{}
 	}
-	rows, err := a.historyDB.GetFindings(500)
+	rows, err := a.historyDB.GetFindings(5000)
 	if err != nil {
 		return []scanner.Finding{}
 	}
@@ -1797,6 +1797,7 @@ type ScanConfig struct {
 	CustomHeaders  map[string]string `json:"custom_headers"`
 	RateLimit      int               `json:"rate_limit"`
 	VerifyTLS      bool              `json:"verify_tls"`
+	Profile        string            `json:"profile"`
 }
 
 // ScanURLWithConfig runs a vulnerability scan asynchronously to avoid blocking
@@ -1815,6 +1816,30 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
+
+		// Apply TLS verification (scanner skips verify by default; flip when user wants strict checking).
+		if cfg.VerifyTLS {
+			sc.SetTLSVerify(true)
+		}
+
+		// Apply custom headers / auth (user-agent included via headers map if provided).
+		mergedHeaders := make(map[string]string, len(cfg.CustomHeaders)+1)
+		for k, v := range cfg.CustomHeaders {
+			mergedHeaders[k] = v
+		}
+		if cfg.UserAgent != "" {
+			mergedHeaders["User-Agent"] = cfg.UserAgent
+		}
+		if len(mergedHeaders) > 0 {
+			sc.SetAuth(&scanner.AuthConfig{Headers: mergedHeaders})
+		}
+
+		// Apply rate limiting.
+		if cfg.RateLimit > 0 {
+			sc.RateLimit = cfg.RateLimit
+			sc.ApplyRateLimit()
+		}
+
 		// Wire a cancellable context so StopScan can abort this scan.
 		scanCtx, scanCancel := context.WithCancel(context.Background())
 		sc.SetContext(scanCtx)
@@ -1827,7 +1852,12 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 		a.activeScanCancels[opID] = scanCancel
 		a.scanCancelMu.Unlock()
 
-		findings := sc.Scan(targetURL)
+		var findings []scanner.Finding
+		if cfg.Profile != "" {
+			findings, _ = sc.ScanWithProfile(targetURL, cfg.Profile)
+		} else {
+			findings = sc.Scan(targetURL)
+		}
 
 		// Clean up scanner and cancel references.
 		a.scannerMu.Lock()
@@ -3150,6 +3180,9 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	if oob != nil {
 		scan.OOBClient = oob
 	}
+	if len(target.Auth) > 0 && len(target.Auth[0].Headers) > 0 {
+		scan.SetAuth(&scanner.AuthConfig{Headers: target.Auth[0].Headers})
+	}
 
 	// Build platform registry
 	bountyCfg := bounty.LoadConfig()
@@ -3193,13 +3226,27 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	}
 	a.mu.RUnlock()
 
+	// Capture target auth headers once for use in all agent requests.
+	var targetAuthHeaders map[string]string
+	if len(target.Auth) > 0 && len(target.Auth[0].Headers) > 0 {
+		targetAuthHeaders = target.Auth[0].Headers
+	}
+
 	// Tool deps for AI agents
 	td := ai.ToolDeps{
 		SendRequest: func(method, url string, headers map[string]string, body string) (int, map[string][]string, string, int64, error) {
+			// Merge target session headers under per-call headers (per-call takes precedence).
+			merged := make(map[string]string, len(targetAuthHeaders)+len(headers))
+			for k, v := range targetAuthHeaders {
+				merged[k] = v
+			}
+			for k, v := range headers {
+				merged[k] = v
+			}
 			resp, err := proxy.Repeat(proxy.RepeatRequest{
 				Method:  method,
 				URL:     url,
-				Headers: headers,
+				Headers: merged,
 				Body:    body,
 				Timeout: 10,
 			})
@@ -4561,9 +4608,12 @@ func (a *App) WSClearFrames() {
 
 // ========== SCAN PROFILES ==========
 
-func (a *App) ScanWithProfile(url string, profileName string) ([]scanner.Finding, error) {
-	s := scanner.New(5, 10*time.Second)
-	return s.ScanWithProfile(url, profileName)
+func (a *App) ScanWithProfile(url string, profileName string) string {
+	return a.ScanURLWithConfig(url, ScanConfig{
+		Concurrency: 5,
+		TimeoutSec:  10,
+		Profile:     profileName,
+	})
 }
 
 func (a *App) GetScanProfiles() []scanner.ScanProfile {

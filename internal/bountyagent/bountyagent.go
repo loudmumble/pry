@@ -1428,7 +1428,9 @@ func (a *BountyAgent) resumeFromCheckpoint(ctx context.Context, cp *HuntCheckpoi
 }
 
 func (a *BountyAgent) continueFromScan(ctx context.Context, target targets.Target, result *HuntResult, allURLs []string, allFindings []scanner.Finding, emit func(HuntStatus, string), rl *rateLimiter, start time.Time) (*HuntResult, error) {
-	// Skip remaining scan phases, go to validation
+	// NOTE: resume from SCAN skips re-scanning any URLs not yet covered in the
+	// checkpoint — it picks up from validation of findings collected so far.
+	// A full re-scan would require re-running the EXPLORE + SCAN phases from scratch.
 	return a.continueFromValidate(ctx, target, result, allURLs, allFindings, emit, rl, start)
 }
 

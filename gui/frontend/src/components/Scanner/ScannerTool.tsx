@@ -1424,7 +1424,26 @@ export function ScannerTool() {
 
   const handleScan = async () => {
     if (!scanUrlInput.trim()) return
-    await queueScan(scanUrlInput.trim(), selectedProfile || undefined)
+    const customHeaders: Record<string, string> = {}
+    if (scanCustomHeaders.trim()) {
+      for (const line of scanCustomHeaders.split('\n')) {
+        const colon = line.indexOf(':')
+        if (colon > 0) {
+          customHeaders[line.slice(0, colon).trim()] = line.slice(colon + 1).trim()
+        }
+      }
+    }
+    await queueScan(scanUrlInput.trim(), {
+      profile: selectedProfile || '',
+      concurrency: scanConcurrency,
+      timeout_sec: scanTimeout,
+      follow_redirect: scanFollowRedirect,
+      max_redirects: scanMaxRedirects,
+      user_agent: scanUserAgent,
+      rate_limit: scanRateLimit,
+      verify_tls: scanVerifyTLS,
+      custom_headers: customHeaders,
+    })
     setShowScanModal(false)
   }
 
