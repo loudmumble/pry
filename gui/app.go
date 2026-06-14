@@ -3256,12 +3256,7 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 			return resp.Status, resp.Headers, strings.ToValidUTF8(resp.Body, ""), resp.DurationMs, nil
 		},
 		ScanURL: func(url string) (string, error) {
-			findings, err := a.ScanWithProfile(url, "normal")
-			if err != nil {
-				return "", err
-			}
-			data, _ := json.Marshal(findings)
-			return string(data), nil
+			return a.ScanWithProfile(url, "normal"), nil
 		},
 		SearchHistory: func(host, pathContains string) (string, error) {
 			// Basic history search
