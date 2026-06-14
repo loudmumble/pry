@@ -229,7 +229,7 @@ GUI features:
 - **Intruder**: Visual payload configuration for Sniper, Battering-Ram, Pitchfork, and Cluster-Bomb attacks
 - **Repeater**: Tabbed interface for request manipulation and replay
 - **Decoder**: Multi-layer smart decoding (Base64, URL, Hex, HTML, JWT, etc.)
-- **Scanner**: Active/passive vulnerability scanner (65+ checks across 17 categories + GraphQL introspection + OOB/blind + timing-based), 5 scan profiles (Quick/Normal/Deep/API/Passive) with inline descriptions; BChecks and JS extensions run automatically during scans
+- **Scanner**: Active/passive vulnerability scanner (65+ checks across 17 categories + GraphQL introspection + OOB/blind + timing-based), 5 scan profiles (Quick/Normal/Deep/API/Passive) with inline descriptions; BChecks and JS extensions run automatically during scans; per-scan configuration (user-agent, custom headers, rate limit, TLS verification, concurrency, timeout) fully applied to every scan; findings limit user-configurable in Settings (default 50,000)
 - **Comparer**: Side-by-side request/response diffing
 - **Sequencer**: Token randomness analysis (FIPS 140-2, Shannon entropy, chi-squared, Monte Carlo)
 - **Crawler/Spider**: Scope-aware web crawler with form extraction, crawl graph, and robots.txt support
