@@ -1432,13 +1432,14 @@ export function ScannerTool() {
       }
     }
     const extraConfig: ScanExtraConfig = {
+      concurrency: scanConcurrency,
+      timeoutSec: scanTimeout,
       userAgent: scanUserAgent || undefined,
       customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,
       rateLimit: scanRateLimit > 0 ? scanRateLimit : undefined,
       verifyTls: scanVerifyTLS || undefined,
     }
-    const hasExtra = extraConfig.userAgent || extraConfig.customHeaders || extraConfig.rateLimit || extraConfig.verifyTls
-    await queueScan(scanUrlInput.trim(), selectedProfile || undefined, hasExtra ? extraConfig : undefined)
+    await queueScan(scanUrlInput.trim(), selectedProfile || undefined, extraConfig)
     setShowScanModal(false)
   }
 

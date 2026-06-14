@@ -13,6 +13,8 @@ import {
 } from '../../wailsjs/go/main/App'
 
 export interface ScanExtraConfig {
+  concurrency?: number
+  timeoutSec?: number
   userAgent?: string
   customHeaders?: Record<string, string>
   rateLimit?: number
@@ -243,8 +245,8 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
       } else {
         const result = extraConfig
           ? await ScanURLWithConfig(url, {
-              concurrency: 4,
-              timeout_sec: 10,
+              concurrency: extraConfig.concurrency ?? 4,
+              timeout_sec: extraConfig.timeoutSec ?? 10,
               follow_redirect: true,
               max_redirects: 5,
               user_agent: extraConfig.userAgent ?? '',
