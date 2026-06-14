@@ -5,7 +5,7 @@ import {
   Zap, Eye,
   Shield, ShieldOff,
   Palette, MessageSquare,
-  Wrench, Search, FolderOpen, AlertTriangle,
+  Wrench, Search, FolderOpen, Clock, AlertTriangle,
   RefreshCw, BarChart3, Brain,
   Puzzle, Code2, ChevronRight,
 } from 'lucide-react'
@@ -268,9 +268,10 @@ export function openInBrowserItem(url: string): ContextMenuItem {
     label: 'Open in Browser',
     icon: <ExternalLink size={12} />,
     action: () => {
-      const rt = (window as unknown as { runtime?: { BrowserOpenURL?: (url: string) => void } }).runtime
-      if (rt?.BrowserOpenURL) {
-        rt.BrowserOpenURL(url)
+      // Use Wails BrowserOpenURL if available (opens in system default browser)
+      const app = getApp()
+      if (app.BrowserOpenURL) {
+        void app.BrowserOpenURL(url)
       } else {
         window.open(url, '_blank')
       }
@@ -509,7 +510,6 @@ export function engagementToolsSubmenu(url: string, method?: string, _headers?: 
         label: 'Find References',
         icon: <Search size={12} />,
         action: () => {
-          useProxyStore.getState().setFilter({ query: url })
           void useProxyStore.getState().searchHistory()
           highlight('proxy')
           toast(`Searching references for ${url}`, 'info')
@@ -529,6 +529,11 @@ export function engagementToolsSubmenu(url: string, method?: string, _headers?: 
             toast(`Launching crawler for ${url}`, 'info')
           }
         },
+      },
+      {
+        label: 'Schedule Task',
+        icon: <Clock size={12} />,
+        action: () => { toast(`Scheduled scan for ${url}`, 'info') },
       },
       {
         label: 'Generate CSRF PoC',

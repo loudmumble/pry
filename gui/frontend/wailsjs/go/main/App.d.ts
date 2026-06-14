@@ -297,7 +297,7 @@ export function ScanURL(arg1:string):Promise<string>;
 
 export function ScanURLWithConfig(arg1:string,arg2:main.ScanConfig):Promise<string>;
 
-export function ScanWithProfile(arg1:string,arg2:string):Promise<string>;
+export function ScanWithProfile(arg1:string,arg2:string):Promise<Array<scanner.Finding>>;
 
 export function SearchHistory(arg1:main.HistorySearchFilter):Promise<Array<proxy.RequestEntry>>;
 

@@ -390,37 +390,6 @@ func New(concurrency int, timeout time.Duration) *Scanner {
 	return s
 }
 
-// SetTLSVerify controls whether the scanner verifies TLS certificates. The scanner
-// skips verification by default (to test self-signed / expired certs). Set true to
-// enforce strict chain validation.
-func (s *Scanner) SetTLSVerify(verify bool) {
-	skipVerify := !verify
-	setTransport := func(c *http.Client) {
-		t := c.Transport
-		for t != nil {
-			if ht, ok := t.(*http.Transport); ok {
-				if ht.TLSClientConfig == nil {
-					ht.TLSClientConfig = &tls.Config{}
-				}
-				ht.TLSClientConfig.InsecureSkipVerify = skipVerify
-				return
-			}
-			// Unwrap known transport decorators to reach the base *http.Transport.
-			if at, ok := t.(*authTransport); ok {
-				t = at.base
-				continue
-			}
-			if rt, ok := t.(*rateLimitedTransport); ok {
-				t = rt.base
-				continue
-			}
-			break
-		}
-	}
-	setTransport(s.client)
-	setTransport(s.noFollowClient)
-}
-
 // SetProxy updates the scanner's HTTP clients to use the specified proxy URL.
 func (s *Scanner) SetProxy(proxyURL string) {
 	s.ProxyURL = proxyURL
