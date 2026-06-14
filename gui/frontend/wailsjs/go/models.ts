@@ -695,11 +695,12 @@ export namespace main {
 	    font_size: number;
 	    show_timestamps: boolean;
 	    auto_scroll: boolean;
-	
+	    findings_limit: number;
+
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.proxy_addr = source["proxy_addr"];
@@ -723,6 +724,7 @@ export namespace main {
 	        this.font_size = source["font_size"];
 	        this.show_timestamps = source["show_timestamps"];
 	        this.auto_scroll = source["auto_scroll"];
+	        this.findings_limit = source["findings_limit"];
 	    }
 	}
 	export class BCheckImportResult {

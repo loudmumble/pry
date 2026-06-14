@@ -5,11 +5,19 @@ import {
   GetFindings,
   ClearFindings as ClearFindingsAPI,
   ScanURL,
+  ScanURLWithConfig,
   GetPassiveScanEnabled,
   SetPassiveScanEnabled,
   GetAutoFuzzEnabled,
   SetAutoFuzzEnabled,
 } from '../../wailsjs/go/main/App'
+
+export interface ScanExtraConfig {
+  userAgent?: string
+  customHeaders?: Record<string, string>
+  rateLimit?: number
+  verifyTls?: boolean
+}
 
 export interface ScanProfile {
   Name: string
@@ -96,7 +104,7 @@ interface ScannerStore {
   removeScanTask: (id: string) => void
   clearCompletedScans: () => void
   clearFindings: () => Promise<void>
-  queueScan: (url: string, profile?: string) => Promise<void>
+  queueScan: (url: string, profile?: string, extraConfig?: ScanExtraConfig) => Promise<void>
 
   fetchFindings: () => Promise<void>
   scanURL: (url: string) => Promise<void>
@@ -197,7 +205,7 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
     }
   },
 
-  queueScan: async (url, profile) => {
+  queueScan: async (url, profile, extraConfig) => {
     if (!isWailsReady()) return
     const id = crypto.randomUUID()
     const task: ScanTask = {
@@ -233,8 +241,19 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
           }))
         }
       } else {
-        const result = await ScanURL(url)
-        // ScanURL returns an opID string; findings arrive via scanner:finding / scanner:complete events
+        const result = extraConfig
+          ? await ScanURLWithConfig(url, {
+              concurrency: 4,
+              timeout_sec: 10,
+              follow_redirect: true,
+              max_redirects: 5,
+              user_agent: extraConfig.userAgent ?? '',
+              custom_headers: extraConfig.customHeaders ?? {},
+              rate_limit: extraConfig.rateLimit ?? 0,
+              verify_tls: extraConfig.verifyTls ?? false,
+            })
+          : await ScanURL(url)
+        // ScanURL/ScanURLWithConfig returns an opID string; findings arrive via scanner:finding / scanner:complete events
         if (typeof result === 'string' && result) {
           opId = result
           opIdToTaskId.set(opId, id)

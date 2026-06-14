@@ -213,6 +213,8 @@ type AppSettings struct {
 	ReportOutputDir        string `json:"report_output_dir"`
 	ReportTemplate         string `json:"report_template"`
 	ReportExecutiveSummary bool   `json:"report_executive_summary"`
+
+	FindingsLimit int `json:"findings_limit"`
 }
 
 type RequestFilterRule struct {
@@ -1760,7 +1762,11 @@ func (a *App) GetFindings() []scanner.Finding {
 	if a.historyDB == nil {
 		return []scanner.Finding{}
 	}
-	rows, err := a.historyDB.GetFindings(500)
+	limit := a.settings.FindingsLimit
+	if limit <= 0 {
+		limit = 50000
+	}
+	rows, err := a.historyDB.GetFindings(limit)
 	if err != nil {
 		return []scanner.Finding{}
 	}
@@ -1815,6 +1821,30 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
+
+		// Apply TLS verification before any transport wrapping.
+		if cfg.VerifyTLS {
+			sc.SetTLSVerify(true)
+		}
+
+		// Apply custom headers and user-agent.
+		mergedHeaders := make(map[string]string, len(cfg.CustomHeaders)+1)
+		for k, v := range cfg.CustomHeaders {
+			mergedHeaders[k] = v
+		}
+		if cfg.UserAgent != "" {
+			mergedHeaders["User-Agent"] = cfg.UserAgent
+		}
+		if len(mergedHeaders) > 0 {
+			sc.SetAuth(&scanner.AuthConfig{Headers: mergedHeaders})
+		}
+
+		// Apply rate limiting.
+		if cfg.RateLimit > 0 {
+			sc.RateLimit = cfg.RateLimit
+			sc.ApplyRateLimit()
+		}
+
 		// Wire a cancellable context so StopScan can abort this scan.
 		scanCtx, scanCancel := context.WithCancel(context.Background())
 		sc.SetContext(scanCtx)
@@ -4707,6 +4737,7 @@ func (a *App) LoadSettings() AppSettings {
 		ProxyPort:       8888,
 		ScanConcurrency: 10,
 		ScanTimeout:     30,
+		FindingsLimit:   50000,
 		SSLVerify:       true,
 		FollowRedirects: true,
 		MaxRedirects:    10,

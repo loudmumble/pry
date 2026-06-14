@@ -153,6 +153,30 @@ func (s *Scanner) ApplyRateLimit() {
 	s.client.Transport = &rateLimitedTransport{base: base, ticker: s.rateTicker}
 }
 
+// SetTLSVerify controls whether the scanner verifies TLS certificates.
+// The scanner defaults to InsecureSkipVerify=true; pass true to enforce strict
+// verification. Call before SetAuth/ApplyRateLimit so the cast is always clean.
+func (s *Scanner) SetTLSVerify(verify bool) {
+	unwrapTransport := func(rt http.RoundTripper) *http.Transport {
+		for {
+			switch v := rt.(type) {
+			case *http.Transport:
+				return v
+			case *rateLimitedTransport:
+				rt = v.base
+			case *authTransport:
+				rt = v.base
+			default:
+				return nil
+			}
+		}
+	}
+	if tr := unwrapTransport(s.client.Transport); tr != nil {
+		tr.TLSClientConfig.InsecureSkipVerify = !verify
+	}
+	// noFollowClient shares the same *http.Transport base, so it is updated too.
+}
+
 // SetAuth configures authentication on the scanner by wrapping the HTTP
 // transport with an authTransport that injects the configured headers into
 // every request. Safe to call before Scan(). If auth is nil this is a no-op.

@@ -82,6 +82,7 @@ interface AppSettings {
   report_output_dir?: string
   report_template?: string
   report_executive_summary?: boolean
+  findings_limit: number
   [key: string]: unknown
 }
 
@@ -708,6 +709,7 @@ function ScannerSettings() {
   const [passiveScan, setPassiveScan] = useState(false)
   const [autoFuzz, setAutoFuzz] = useState(false)
   const [oobServerUrl, setOobServerUrl] = useState('')
+  const [findingsLimit, setFindingsLimit] = useState(50000)
 
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
@@ -716,6 +718,7 @@ function ScannerSettings() {
       if (s.passive_scan !== undefined) setPassiveScan(s.passive_scan)
       if (s.auto_fuzz !== undefined) setAutoFuzz(s.auto_fuzz)
       if (s.oob_server_url) setOobServerUrl(s.oob_server_url)
+      if (s.findings_limit) setFindingsLimit(s.findings_limit)
     }).catch(() => {})
   }, [])
 
@@ -728,6 +731,7 @@ function ScannerSettings() {
       passive_scan: passiveScan,
       auto_fuzz: autoFuzz,
       oob_server_url: oobServerUrl,
+      findings_limit: findingsLimit,
     })
   }
 
@@ -777,6 +781,21 @@ function ScannerSettings() {
             placeholder="https://oast.example.com"
             className="burp-input text-xs w-72"
           />
+        </SettingRow>
+
+        <SettingRow label="Findings Limit">
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min={100}
+              max={100000}
+              step={1000}
+              value={findingsLimit}
+              onChange={(e) => setFindingsLimit(Number(e.target.value))}
+              className="burp-input text-xs w-28"
+            />
+            <span className="text-xs text-burp-text-muted">max findings loaded from DB</span>
+          </div>
         </SettingRow>
       </div>
 

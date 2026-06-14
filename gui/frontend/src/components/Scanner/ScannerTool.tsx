@@ -7,7 +7,7 @@ import {
   Check, X, Activity,
 } from 'lucide-react'
 import { useScannerStore } from '../../store/scannerStore'
-import type { ScanTask } from '../../store/scannerStore'
+import type { ScanTask, ScanExtraConfig } from '../../store/scannerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
@@ -1424,7 +1424,21 @@ export function ScannerTool() {
 
   const handleScan = async () => {
     if (!scanUrlInput.trim()) return
-    await queueScan(scanUrlInput.trim(), selectedProfile || undefined)
+    const customHeaders: Record<string, string> = {}
+    for (const line of scanCustomHeaders.split('\n')) {
+      const colon = line.indexOf(':')
+      if (colon > 0) {
+        customHeaders[line.slice(0, colon).trim()] = line.slice(colon + 1).trim()
+      }
+    }
+    const extraConfig: ScanExtraConfig = {
+      userAgent: scanUserAgent || undefined,
+      customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,
+      rateLimit: scanRateLimit > 0 ? scanRateLimit : undefined,
+      verifyTls: scanVerifyTLS || undefined,
+    }
+    const hasExtra = extraConfig.userAgent || extraConfig.customHeaders || extraConfig.rateLimit || extraConfig.verifyTls
+    await queueScan(scanUrlInput.trim(), selectedProfile || undefined, hasExtra ? extraConfig : undefined)
     setShowScanModal(false)
   }
 
