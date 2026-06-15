@@ -255,7 +255,8 @@ export const useAiStore = create<AiStore>((set, get) => ({
       const now = Date.now()
       if (now - lastAnalyzed < 5000) return
       lastAnalyzed = now
-      const entry = args[0] as { method?: string; url?: string; response_status?: number } | null
+      const data = args[0] as { entry?: { method?: string; url?: string; response_status?: number } } | null
+      const entry = data?.entry
       if (!entry) return
       const url = entry.url || ''
       if (/\.(js|css|png|jpg|gif|ico|svg|woff|woff2|ttf|eot)$/i.test(url)) return
