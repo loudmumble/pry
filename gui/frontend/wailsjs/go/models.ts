@@ -1570,6 +1570,54 @@ export namespace proxy {
 		    return a;
 		}
 	}
+	export class WSIntruderConfig {
+	    target_url: string;
+	    message_template: number[];
+	    payloads: string[];
+	    marker: string;
+	    headers?: Record<string, string>;
+	    read_timeout?: number;
+	    reuse_connection?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new WSIntruderConfig(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target_url = source["target_url"];
+	        this.message_template = source["message_template"];
+	        this.payloads = source["payloads"];
+	        this.marker = source["marker"];
+	        this.headers = source["headers"];
+	        this.read_timeout = source["read_timeout"];
+	        this.reuse_connection = source["reuse_connection"];
+	    }
+	}
+
+	export class WSIntruderResult {
+	    index: number;
+	    payload: string;
+	    response: number[];
+	    duration: number;
+	    close_code?: number;
+	    error?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new WSIntruderResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.index = source["index"];
+	        this.payload = source["payload"];
+	        this.response = source["response"];
+	        this.duration = source["duration"];
+	        this.close_code = source["close_code"];
+	        this.error = source["error"];
+	    }
+	}
+
 	export class WSFrame {
 	    id: string;
 	    direction: string;

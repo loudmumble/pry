@@ -504,15 +504,50 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
       })
     }))
 
-    // Discovery results streamed back
-    unsubs.push(rt.EventsOn('scanner:subdomain', (data: unknown) => {
-      const sub = typeof data === 'string' ? data : String(data ?? '')
-      if (!sub) return
-      set((state) => ({ discoveryResults: [...state.discoveryResults, sub] }))
-    }))
+    // scanner:subdomain was removed — subdomains are handled by reconStore via recon:subdomain.
 
     unsubs.push(rt.EventsOn('scanner:discovery:done', () => {
       set({ discoveryRunning: false })
+    }))
+
+    // External tool findings (sqlmap, ghauri, commix, trufflehog, arjun, …)
+    unsubs.push(rt.EventsOn('tools:complete', (data: unknown) => {
+      const result = data as { op_id?: string; findings?: scanner.Finding[] } | null
+      if (!result?.findings?.length) return
+      set((state) => {
+        const existing = state.findings || []
+        const seen = new Set(existing.map(findingId))
+        const newOnes = result.findings!.filter((f) => !seen.has(findingId(f)))
+        if (!newOnes.length) return {}
+        return { findings: [...newOnes, ...existing] }
+      })
+    }))
+
+    // Engagement analysis findings (comments, scripts, emails, hidden fields, …)
+    unsubs.push(rt.EventsOn('engagement:complete', (data: unknown) => {
+      type EngagementFinding = { type: string; url: string; evidence: string; context?: string }
+      const result = data as { op_id?: string; findings?: EngagementFinding[]; tool_type?: string } | null
+      if (!result?.findings?.length) return
+      const converted: scanner.Finding[] = result.findings.map((f) =>
+        scanner.Finding.createFrom({
+          check_name: `engagement:${f.type}`,
+          severity: 'Info',
+          url: f.url,
+          evidence: f.evidence,
+          description: f.context ?? f.evidence,
+          parameter: '',
+          payload: '',
+          cvss: 0,
+          cve_ids: [],
+        })
+      )
+      set((state) => {
+        const existing = state.findings || []
+        const seen = new Set(existing.map(findingId))
+        const newOnes = converted.filter((f) => !seen.has(findingId(f)))
+        if (!newOnes.length) return {}
+        return { findings: [...newOnes, ...existing] }
+      })
     }))
 
     return () => unsubs.forEach((fn) => fn())

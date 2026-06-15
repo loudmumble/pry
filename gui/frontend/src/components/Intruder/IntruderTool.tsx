@@ -6,6 +6,7 @@ import { Positions } from './Positions'
 import { Payloads } from './Payloads'
 import { Results } from './Results'
 import { TurboIntruder } from './TurboIntruder'
+import { WSIntruder } from './WSIntruder'
 
 // ─── TargetBar ───────────────────────────────────────────────────────────────
 
@@ -673,6 +674,7 @@ export function IntruderTool() {
     { id: 'options' as const, label: 'Options' },
     { id: 'results' as const, label: 'Results' },
     { id: 'turbo' as const, label: 'TurboIntruder' },
+    { id: 'ws' as const, label: 'WebSocket' },
   ]
 
   return (
@@ -698,6 +700,7 @@ export function IntruderTool() {
         {activeTab === 'options' && <AttackOptions />}
         {activeTab === 'results' && <Results />}
         {activeTab === 'turbo' && <TurboIntruder />}
+        {activeTab === 'ws' && <WSIntruder />}
       </div>
     </div>
   )

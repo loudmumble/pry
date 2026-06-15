@@ -393,6 +393,10 @@ export function UpdateMatchReplaceRule(arg1:proxy.MatchReplaceRule):Promise<void
 
 export function WSClearFrames():Promise<void>;
 
+export function WSIntruderAbort():Promise<void>;
+
+export function WSRunIntruder(arg1:proxy.WSIntruderConfig):Promise<void>;
+
 export function WSGetFrames(arg1:number,arg2:number):Promise<Array<proxy.WSFrame>>;
 
 export function WSSetInterceptEnabled(arg1:boolean):Promise<void>;

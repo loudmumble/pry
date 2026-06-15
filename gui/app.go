@@ -1886,8 +1886,12 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 		a.scanCancelMu.Unlock()
 		scanCancel() // ensure context resources are freed
 
-		for _, f := range findings {
+		total := len(findings)
+		for i, f := range findings {
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
+			runtime.EventsEmit(a.ctx, "scanner:progress", map[string]interface{}{
+				"op_id": opID, "completed": i + 1, "total": total,
+			})
 			a.persistFinding(f, "active")
 			a.importFindingToTracker(f)
 			a.maybeAutoInvestigate(f)

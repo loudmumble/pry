@@ -196,9 +196,25 @@ export const useCrawlerStore = create<CrawlerStore>()(
           }
         }
 
+        // Regular (non-headless) crawler sends crawler:complete / crawler:error.
+        const completeHandler = (data: unknown) => {
+          const result = data as { op_id?: string; graph?: CrawlGraph } | null
+          if (result?.graph?.Pages) {
+            set({ crawlResult: result.graph, loading: false })
+          } else {
+            set({ loading: false })
+          }
+        }
+        const errorHandler = (data: unknown) => {
+          const err = data as { op_id?: string; error?: string } | null
+          set({ error: err?.error ?? 'Crawl failed', loading: false })
+        }
+
         rt.EventsOn('crawler:page', pageHandler)
         rt.EventsOn('crawler:headless:done', doneHandler)
-        return () => { rt.EventsOff('crawler:page', 'crawler:headless:done') }
+        rt.EventsOn('crawler:complete', completeHandler)
+        rt.EventsOn('crawler:error', errorHandler)
+        return () => { rt.EventsOff('crawler:page', 'crawler:headless:done', 'crawler:complete', 'crawler:error') }
       },
     }),
     {

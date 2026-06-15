@@ -142,7 +142,7 @@ interface IntruderStore {
   progress: number
   total: number
   error: string | null
-  activeTab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo'
+  activeTab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo' | 'ws'
 
   setTemplate: (template: string) => void
   setTemplatePath: (path: string) => void
@@ -172,7 +172,7 @@ interface IntruderStore {
   addResult: (result: IntruderResult) => void
   setSelectedResult: (result: IntruderResult | null) => void
   fetchResultDetail: (attackId: string, resultId: number) => Promise<void>
-  setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo') => void
+  setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo' | 'ws') => void
   setError: (error: string | null) => void
   setIsRunning: (running: boolean) => void
   incrementProgress: () => void
@@ -763,7 +763,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       console.error('[intruder] GetIntruderResult failed:', e)
     }
   },
-  setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo') => set({ activeTab: tab }),
+  setActiveTab: (tab) => set({ activeTab: tab }),
   setError: (error: string | null) => set({ error }),
   // Keep attackId after completion so result rows remain addressable for
   // on-demand request/response detail fetch. It is replaced when a new attack
