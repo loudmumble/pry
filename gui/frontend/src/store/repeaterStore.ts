@@ -333,20 +333,15 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
 
       const result = await SendRepeat(req)
 
-      // SendRepeat may return RepeatResponse directly (legacy) or opID string (async).
-      // When async, the response arrives via repeater:complete Wails event.
-      if (typeof result === 'object' && result !== null && 'status' in result) {
-        const response = result as RepeatResponse
-        const historyEntry = { request: tab.rawRequest, response }
-        updateTab(id, {
-          response,
-          loading: false,
-          history: [...tab.history, historyEntry],
-          historyIndex: tab.history.length,
-        })
-        get().saveToProject()
-      }
-      // If string (opID), the repeater:complete event handler will update the tab
+      const response = result as RepeatResponse
+      const historyEntry = { request: tab.rawRequest, response }
+      updateTab(id, {
+        response,
+        loading: false,
+        history: [...tab.history, historyEntry],
+        historyIndex: tab.history.length,
+      })
+      get().saveToProject()
     } catch (e) {
       updateTab(id, { loading: false, error: String(e) })
     }

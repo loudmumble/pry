@@ -11,7 +11,7 @@ import type { InterceptRule } from '../../store/proxyStore'
 import { useScopeStore } from '../../store/scopeStore'
 import { useToastStore } from '../../store/toastStore'
 import { Modal } from '../Common/Modal'
-import { useAiStore } from '../../store/aiStore'
+import { useAiStore, type AiConfig } from '../../store/aiStore'
 
 interface RequestFilterRule {
   enabled: boolean
@@ -1543,7 +1543,7 @@ function LoggingSettings() {
 function AISettings() {
   const { config, loadConfig, saveConfig, listModels } = useAiStore()
   const [activeTab, setActiveTab] = useState<string | null>(null)
-  const [localConfig, setLocalConfig] = useState<any>(null)
+  const [localConfig, setLocalConfig] = useState<AiConfig | null>(null)
 
   useEffect(() => {
     loadConfig().then(() => {
@@ -1567,38 +1567,44 @@ function AISettings() {
 
   const providers = Object.keys(localConfig.providers || {})
 
-  const updateProvider = (id: string, field: string, value: any) => {
-    setLocalConfig((prev: any) => ({
-      ...prev,
-      providers: {
-        ...prev.providers,
-        [id]: {
-          ...prev.providers[id],
-          [field]: value
+  const updateProvider = (id: string, field: keyof AiConfig['providers'][string], value: string) => {
+    setLocalConfig((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        providers: {
+          ...prev.providers,
+          [id]: {
+            ...prev.providers[id],
+            [field]: value
+          }
         }
       }
-    }))
+    })
   }
 
   const addProvider = () => {
     const id = `provider_${Date.now()}`
-    setLocalConfig((prev: any) => ({
-      ...prev,
-      providers: {
-        ...prev.providers,
-        [id]: {
-          type: 'openai',
-          base_url: 'http://localhost:8080/v1',
-          api_key: '',
-          model: 'gpt-4o'
+    setLocalConfig((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        providers: {
+          ...prev.providers,
+          [id]: {
+            type: 'openai',
+            base_url: 'http://localhost:8080/v1',
+            api_key: '',
+            model: 'gpt-4o'
+          }
         }
       }
-    }))
+    })
     setActiveTab(id)
   }
 
   const removeProvider = (id: string) => {
-    if (providers.length <= 1) return
+    if (providers.length <= 1 || !localConfig) return
     const updated = { ...localConfig.providers }
     delete updated[id]
     setLocalConfig({

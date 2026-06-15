@@ -22,16 +22,20 @@ export namespace ai {
 	    active_provider: string;
 	    providers: Record<string, ProviderConfig>;
 	    system_prompt: string;
-	
+	    max_findings: number;
+	    max_traffic: number;
+
 	    static createFrom(source: any = {}) {
 	        return new Config(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.active_provider = source["active_provider"];
 	        this.providers = this.convertValues(source["providers"], ProviderConfig, true);
 	        this.system_prompt = source["system_prompt"];
+	        this.max_findings = source["max_findings"];
+	        this.max_traffic = source["max_traffic"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

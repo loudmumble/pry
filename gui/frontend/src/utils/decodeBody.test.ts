@@ -12,9 +12,14 @@ describe('decodeBody', () => {
     expect(decodeBody([104, 105])).toBe('hi')
   })
 
-  it('decodes Wails base64 strings', () => {
-    // btoa('hello') === 'aGVsbG8='
-    expect(decodeBody('aGVsbG8=')).toBe('hello')
+  it('decodes Wails base64 strings (length >= 16)', () => {
+    // btoa('1234567890') === 'MTIzNDU2Nzg5MA==' (16 chars — meets minimum threshold)
+    expect(decodeBody('MTIzNDU2Nzg5MA==')).toBe('1234567890')
+  })
+
+  it('does not decode short base64-looking strings (< 16 chars — false positive guard)', () => {
+    // btoa('hello') === 'aGVsbG8=' (8 chars) — below threshold, must not decode
+    expect(decodeBody('aGVsbG8=')).toBe('aGVsbG8=')
   })
 
   it('returns empty for nullish/empty input', () => {

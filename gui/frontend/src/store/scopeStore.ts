@@ -120,5 +120,8 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
       if (existing.includes(rule)) return state
       return { excludeRules: [...existing, rule] }
     })
+    // Auto-apply to backend (mirrors addToScope behaviour)
+    const { excludeRules } = get()
+    void callBackend<void>('SetScopeExcludePatterns', excludeRules.filter(Boolean)).catch(() => {})
   },
 }))

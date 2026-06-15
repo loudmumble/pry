@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
 import { Dices, RefreshCw, Trash2, Radio, ClipboardList } from 'lucide-react'
-import { useSequencerStore, type SequencerResult, type FIPSTestResult, type CharPosition, type BitPosition } from '../../store/sequencerStore'
+import { useSequencerStore, type SequencerResult, type FIPSResult, type CharPosition, type BitPosition } from '../../store/sequencerStore'
 
 type Mode = 'manual' | 'capture'
 
@@ -23,6 +23,13 @@ function ScoreBadge({ score }: { score: number }) {
     </span>
   )
 }
+
+const FIPS_TEST_KEYS: Array<keyof Omit<FIPSResult, 'all_passed'>> = [
+  'monobit_test',
+  'poker_test',
+  'runs_test',
+  'long_runs_test',
+]
 
 function FIPSBadge({ passed }: { passed: boolean }) {
   return (
@@ -65,7 +72,7 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
               <div className="text-xs text-burp-text-muted uppercase tracking-wider font-semibold mb-2">
                 Overall Randomness Score
               </div>
-              <ScoreBadge score={result.score} />
+              <ScoreBadge score={result.overall_score} />
             </div>
 
             {/* Stats grid */}
@@ -87,18 +94,18 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
             <div>
               <div className="section-header mb-0 rounded-t">FIPS 140-2 Tests</div>
               <div className="border border-burp-border border-t-0 rounded-b divide-y divide-burp-border/50">
-                {result.fips_results.map((test: FIPSTestResult, i: number) => (
-                  <div key={i} className="flex items-center justify-between px-3 py-2">
-                    <div>
-                      <div className="text-xs text-burp-text font-medium">{test.name}</div>
-                      <div className="text-[10px] text-burp-text-muted mt-0.5">{test.description}</div>
+                {FIPS_TEST_KEYS.map((key) => {
+                  const test = result.fips_results[key]
+                  return (
+                    <div key={key} className="flex items-center justify-between px-3 py-2">
+                      <div>
+                        <div className="text-xs text-burp-text font-medium">{test.name}</div>
+                        <div className="text-[10px] text-burp-text-muted mt-0.5">{test.details}</div>
+                      </div>
+                      <FIPSBadge passed={test.passed} />
                     </div>
-                    <FIPSBadge passed={test.passed} />
-                  </div>
-                ))}
-                {result.fips_results.length === 0 && (
-                  <div className="px-3 py-4 text-center text-xs text-burp-text-muted">No FIPS results</div>
-                )}
+                  )
+                })}
               </div>
             </div>
           </>
@@ -116,7 +123,7 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
               </thead>
               <tbody>
                 {result.char_analysis.map((row: CharPosition, i: number) => {
-                  const topChars = Object.entries(row.chars)
+                  const topChars = Object.entries(row.char_count)
                     .sort((a, b) => b[1] - a[1])
                     .slice(0, 5)
                     .map(([ch, count]) => `'${ch === ' ' ? '⎵' : ch}'=${count}`)
@@ -161,8 +168,8 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
                   return (
                     <tr key={i} className="border-b border-burp-border/30 hover:bg-burp-selected/50">
                       <td className="px-3 py-1.5 font-mono text-burp-accent">{row.position}</td>
-                      <td className="px-3 py-1.5 font-mono text-burp-text">{row.ones}</td>
-                      <td className="px-3 py-1.5 font-mono text-burp-text">{row.zeros}</td>
+                      <td className="px-3 py-1.5 font-mono text-burp-text">{row.one_count}</td>
+                      <td className="px-3 py-1.5 font-mono text-burp-text">{row.zero_count}</td>
                       <td className={clsx('px-3 py-1.5 font-mono', biasColor)}>{row.bias.toFixed(2)}%</td>
                     </tr>
                   )

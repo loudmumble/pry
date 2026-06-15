@@ -4,27 +4,40 @@ import { isWailsReady } from './wailsEnv'
 export interface FIPSTestResult {
   name: string
   passed: boolean
-  description: string
+  value: number
+  min: number
+  max: number
+  details: string
+}
+
+export interface FIPSResult {
+  monobit_test: FIPSTestResult
+  poker_test: FIPSTestResult
+  runs_test: FIPSTestResult
+  long_runs_test: FIPSTestResult
+  all_passed: boolean
 }
 
 export interface CharPosition {
   position: number
-  chars: Record<string, number>
+  char_count: Record<string, number>
   entropy: number
+  max_bits: number
 }
 
 export interface BitPosition {
   position: number
-  ones: number
-  zeros: number
+  one_count: number
+  zero_count: number
   bias: number
 }
 
 export interface SequencerResult {
-  score: number
+  overall_score: number
+  overall_rating: string
   token_count: number
   token_length: number
-  fips_results: FIPSTestResult[]
+  fips_results: FIPSResult
   compression_ratio: number
   autocorrelation: number
   char_analysis: CharPosition[]
@@ -42,8 +55,8 @@ function getGoApp(): SequencerGoApp {
   return w.go.main.App as SequencerGoApp
 }
 
-function getWailsRuntime(): { EventsOn: (event: string, callback: (...data: unknown[]) => void) => void; EventsOff: (...events: string[]) => void } | null {
-  const rt = (window as unknown as { runtime?: { EventsOn: (event: string, callback: (...data: unknown[]) => void) => void; EventsOff: (...events: string[]) => void } }).runtime
+function getWailsRuntime(): { EventsOn: (event: string, callback: (...data: unknown[]) => void) => () => void; EventsOff: (...events: string[]) => void } | null {
+  const rt = (window as unknown as { runtime?: { EventsOn: (event: string, callback: (...data: unknown[]) => void) => () => void; EventsOff: (...events: string[]) => void } }).runtime
   if (!rt?.EventsOn) return null
   return rt
 }
@@ -121,11 +134,12 @@ export const useSequencerStore = create<SequencerStore>((set, get) => ({
       set({ tokens: arr, loading: false })
     }
 
-    rt.EventsOn('sequencer:capture:token', tokenHandler)
-    rt.EventsOn('sequencer:capture:done', doneHandler)
+    const unsubToken = rt.EventsOn('sequencer:capture:token', tokenHandler)
+    const unsubDone = rt.EventsOn('sequencer:capture:done', doneHandler)
 
     return () => {
-      rt.EventsOff('sequencer:capture:token', 'sequencer:capture:done')
+      unsubToken()
+      unsubDone()
     }
   },
 }))

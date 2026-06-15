@@ -1453,13 +1453,11 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 // ========== SEND-TO (cross-tool workflow) ==========
 
 // SendHistoryToRepeater converts a proxy history entry to a RepeatRequest.
+// Falls back to historyDB so the entry is accessible even when the proxy is stopped.
 func (a *App) SendHistoryToRepeater(entryID string) (RepeatRequest, error) {
-	if a.proxyInst == nil {
-		return RepeatRequest{}, fmt.Errorf("proxy not initialized")
-	}
-	entry := a.proxyInst.HistoryByID(entryID)
+	entry := a.GetEntry(entryID)
 	if entry == nil {
-		return RepeatRequest{}, fmt.Errorf("entry %q not found in proxy history", entryID)
+		return RepeatRequest{}, fmt.Errorf("entry %q not found", entryID)
 	}
 	rr := proxy.SendToRepeater(entry)
 	return RepeatRequest{
@@ -1472,13 +1470,11 @@ func (a *App) SendHistoryToRepeater(entryID string) (RepeatRequest, error) {
 }
 
 // SendHistoryToIntruder converts a proxy history entry to an IntruderConfig.
+// Falls back to historyDB so the entry is accessible even when the proxy is stopped.
 func (a *App) SendHistoryToIntruder(entryID string) (proxy.IntruderConfig, error) {
-	if a.proxyInst == nil {
-		return proxy.IntruderConfig{}, fmt.Errorf("proxy not initialized")
-	}
-	entry := a.proxyInst.HistoryByID(entryID)
+	entry := a.GetEntry(entryID)
 	if entry == nil {
-		return proxy.IntruderConfig{}, fmt.Errorf("entry %q not found in proxy history", entryID)
+		return proxy.IntruderConfig{}, fmt.Errorf("entry %q not found", entryID)
 	}
 	return proxy.SendToIntruder(entry), nil
 }
