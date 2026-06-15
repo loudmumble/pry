@@ -512,7 +512,7 @@ export function AiTool() {
   const [mode, setMode] = useState<'chat' | 'investigate'>('chat')
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const proxySubRef = useRef(false)
+  const proxySubRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     loadConfig().then(() => {
@@ -548,12 +548,16 @@ export function AiTool() {
     [setSelectedProvider, setSelectedModel]
   )
 
+  useEffect(() => () => { proxySubRef.current?.() }, [])
+
   const handleToggleAutoAnalyze = useCallback(() => {
     const next = !autoAnalyze
     setAutoAnalyze(next)
     if (next && !proxySubRef.current) {
-      proxySubRef.current = true
-      subscribeToProxy()
+      proxySubRef.current = subscribeToProxy()
+    } else if (!next && proxySubRef.current) {
+      proxySubRef.current()
+      proxySubRef.current = null
     }
   }, [autoAnalyze, setAutoAnalyze, subscribeToProxy])
 

@@ -90,7 +90,7 @@ interface AiStore {
   deleteConversation: (name: string) => void
   regenerateLastResponse: () => Promise<void>
   sendWithContext: (message: string, context: string) => Promise<void>
-  subscribeToProxy: () => void
+  subscribeToProxy: () => () => void
 
   loadConfig: () => Promise<void>
   saveConfig: (cfg: AiConfig) => Promise<void>
@@ -248,9 +248,9 @@ export const useAiStore = create<AiStore>((set, get) => ({
 
   subscribeToProxy: () => {
     const rt = getWailsRuntime()
-    if (!rt) return
+    if (!rt) return () => {}
     let lastAnalyzed = 0
-    rt.EventsOn('proxy:request', (...args: unknown[]) => {
+    const off = rt.EventsOn('proxy:request', (...args: unknown[]) => {
       if (!get().autoAnalyze) return
       const now = Date.now()
       if (now - lastAnalyzed < 5000) return
@@ -265,6 +265,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
         `[Auto-Analysis] ${entry.method} ${url} → ${entry.response_status}`
       )
     })
+    return off
   },
 
   loadConfig: async () => {
