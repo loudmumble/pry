@@ -47,6 +47,8 @@ interface TrackerGoApp {
   TrackerSearch?: (query: string) => Promise<Issue[]>
   TrackerClear?: () => Promise<void>
   TrackerAddIssue?: (finding: scanner.Finding) => Promise<void>
+  TrackerDeleteIssue?: (id: string) => Promise<void>
+  TrackerBulkUpdateStatus?: (ids: string[], status: IssueStatus) => Promise<void>
 }
 
 function getGoApp(): TrackerGoApp {
@@ -279,12 +281,15 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
     try {
       set({ error: null })
       const app = getGoApp()
-      if (!app.TrackerUpdateStatus) {
-        set({ error: 'TrackerUpdateStatus not available' })
+      if (app.TrackerBulkUpdateStatus) {
+        await app.TrackerBulkUpdateStatus(ids, status)
+      } else if (app.TrackerUpdateStatus) {
+        for (const id of ids) {
+          await app.TrackerUpdateStatus(id, status, '')
+        }
+      } else {
+        set({ error: 'TrackerBulkUpdateStatus not available' })
         return
-      }
-      for (const id of ids) {
-        await app.TrackerUpdateStatus(id, status, '')
       }
       await get().listIssues()
       await get().refreshCounts()
@@ -298,12 +303,12 @@ export const useTrackerStore = create<TrackerStore>((set, get) => ({
     try {
       set({ error: null })
       const app = getGoApp()
-      if (!app.TrackerUpdateStatus) {
-        set({ error: 'Bulk delete not available' })
+      if (!app.TrackerDeleteIssue) {
+        set({ error: 'TrackerDeleteIssue not available' })
         return
       }
       for (const id of ids) {
-        await app.TrackerUpdateStatus(id, 'fixed', 'Deleted via bulk operation')
+        await app.TrackerDeleteIssue(id)
       }
       await get().listIssues()
       await get().refreshCounts()

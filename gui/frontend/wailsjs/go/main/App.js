@@ -765,3 +765,11 @@ export function WSGetFrames(arg1, arg2) {
 export function WSSetInterceptEnabled(arg1) {
   return window['go']['main']['App']['WSSetInterceptEnabled'](arg1);
 }
+
+export function WSIntruderAbort() {
+  return window['go']['main']['App']['WSIntruderAbort']();
+}
+
+export function WSRunIntruder(arg1) {
+  return window['go']['main']['App']['WSRunIntruder'](arg1);
+}

@@ -3562,7 +3562,11 @@ func (a *App) ReconStart(domain string, subdomainEnum bool, techDetect bool, con
 			runtime.EventsEmit(a.ctx, "recon:done", map[string]interface{}{"error": err.Error()})
 			return
 		}
-		runtime.EventsEmit(a.ctx, "recon:done", result)
+		runtime.EventsEmit(a.ctx, "recon:done", map[string]interface{}{
+			"subdomains":  result.Subdomains,
+			"live_hosts":  result.LiveHosts,
+			"duration_ms": result.Duration.Milliseconds(),
+		})
 	}()
 	return nil
 }
@@ -5039,7 +5043,9 @@ func (a *App) LoadSettings() AppSettings {
 		return defaults
 	}
 
-	var s AppSettings
+	// Unmarshal over a copy of defaults so fields absent from the file
+	// keep their default values (prevents zero-values on settings upgrades).
+	s := defaults
 	if err := json.Unmarshal(data, &s); err != nil {
 		a.mu.Lock()
 		a.settings = defaults

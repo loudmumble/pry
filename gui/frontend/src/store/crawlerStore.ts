@@ -139,7 +139,8 @@ export const useCrawlerStore = create<CrawlerStore>()(
             set({ error: 'CrawlerStart not available', loading: false })
             return
           }
-          const result = await app.CrawlerStart(
+          // CrawlerStart returns an opID immediately; the graph arrives via crawler:complete.
+          await app.CrawlerStart(
             seeds,
             maxDepth,
             maxPages,
@@ -147,7 +148,7 @@ export const useCrawlerStore = create<CrawlerStore>()(
             scopePatterns,
             excludePatterns
           )
-          set({ crawlResult: result, loading: false })
+          // loading stays true until crawler:complete or crawler:error fires.
         } catch (e) {
           set({ error: String(e), loading: false })
         }
