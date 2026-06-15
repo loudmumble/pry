@@ -9,7 +9,9 @@
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 
 function isWailsBase64(s: string): boolean {
-  return s.length > 0 && s.length % 4 === 0 && BASE64_RE.test(s)
+  // Minimum 16 chars to avoid false positives on short plaintext strings like
+  // "None", "true", "text", "HTTP" which happen to be valid base64-alphabet.
+  return s.length >= 16 && s.length % 4 === 0 && BASE64_RE.test(s)
 }
 
 function sanitize(text: string): string {
