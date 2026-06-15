@@ -22,6 +22,7 @@ import { useScopeStore } from '../store/scopeStore'
 import { useProxyStore } from '../store/proxyStore'
 import { useAiStore } from '../store/aiStore'
 import { useExtensionStore } from '../store/extensionStore'
+import type { main } from '../../wailsjs/go/models'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
 import {
   copyAsCurl,
@@ -356,7 +357,7 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
   // Filter to extensions that have actionable capabilities:
   // - registered context menu items, OR
   // - registered scanner checks (auto-generate "Run Scanner Check" action)
-  const actionable = enabled.filter((ext: any) => {
+  const actionable = enabled.filter((ext: main.ExtensionInfo) => {
     const items = ext.context_menu_items
     const hasMenus = items && Array.isArray(items) && items.length > 0
     const hasScanner = ext.has_scanner_checks === true
@@ -392,7 +393,7 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
 
   // Per-extension submenus
   for (const ext of actionable) {
-    const menuItems = (ext as any).context_menu_items || []
+    const menuItems = ext.context_menu_items || []
     const extChildren: ContextMenuItem[] = menuItems.map((item: { label: string; action: string }) => ({
       label: item.label,
       icon: <Zap size={12} />,
@@ -400,7 +401,7 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
     }))
 
     // Auto-add "Run Scanner Check" if extension has scanner capability but no explicit menu items
-    if ((ext as any).has_scanner_checks && extChildren.length === 0) {
+    if (ext.has_scanner_checks && extChildren.length === 0) {
       extChildren.push({
         label: 'Run Scanner Check',
         icon: <Zap size={12} />,

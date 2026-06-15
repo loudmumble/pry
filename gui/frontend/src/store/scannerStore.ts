@@ -44,6 +44,7 @@ export interface ScanTask {
 interface ScannerProfileGoApp {
   GetScanProfiles?: () => Promise<ScanProfile[]>
   ScanWithProfile?: (url: string, profileName: string) => Promise<scanner.Finding[]>
+  RunSubdomainScan?: (domain: string) => Promise<void>
 }
 
 function getProfileGoApp(): ScannerProfileGoApp {
@@ -414,7 +415,7 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
 
   startDiscovery: async (domain) => {
     if (!isWailsReady()) return
-    const app = (window as any).go.main.App
+    const app = getProfileGoApp()
     if (!app.RunSubdomainScan) return
     set({ discoveryRunning: true, discoveryResults: [] })
     try {

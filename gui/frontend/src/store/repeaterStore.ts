@@ -78,6 +78,26 @@ interface RepeaterStore {
   loadFromProject: () => Promise<void>
 }
 
+interface RepeaterGoApp {
+  SaveRepeaterTabs?: (data: unknown[]) => Promise<void>
+  LoadRepeaterTabs?: () => Promise<RepeaterTabData[]>
+}
+
+interface RepeaterTabData {
+  id: string
+  name: string
+  request_raw: string
+  response_raw: string
+  url: string
+  method: string
+}
+
+function getRepeaterGoApp(): RepeaterGoApp {
+  if (typeof window === 'undefined') return {}
+  const w = window as unknown as { go?: { main?: { App?: unknown } } }
+  return (w.go?.main?.App ?? {}) as RepeaterGoApp
+}
+
 let tabCounter = 0
 let stepCounter = 0
 
@@ -392,7 +412,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
 
   saveToProject: async () => {
     if (!isWailsReady()) return
-    const app = (window as any).go.main.App
+    const app = getRepeaterGoApp()
     if (!app.SaveRepeaterTabs) return
 
     const { tabs } = get()
@@ -414,13 +434,13 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
 
   loadFromProject: async () => {
     if (!isWailsReady()) return
-    const app = (window as any).go.main.App
+    const app = getRepeaterGoApp()
     if (!app.LoadRepeaterTabs) return
 
     try {
       const results = await app.LoadRepeaterTabs()
       if (results && results.length > 0) {
-        const loadedTabs = results.map((r: any) => {
+        const loadedTabs = results.map((r: RepeaterTabData) => {
           // Parse response if present (hacky for now)
           let response: RepeatResponse | null = null
           if (r.response_raw) {

@@ -115,8 +115,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
       await scannerStore.fetchFindings()
       
       const repeaterStore = (await import('./repeaterStore')).useRepeaterStore.getState()
-      if ((repeaterStore as any).loadFromProject) {
-        await (repeaterStore as any).loadFromProject()
+      if (repeaterStore.loadFromProject) {
+        await repeaterStore.loadFromProject()
       }
 
       const intruderStore = (await import('./intruderStore')).useIntruderStore.getState()

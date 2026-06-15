@@ -86,6 +86,16 @@ interface AppSettings {
   [key: string]: unknown
 }
 
+interface ScopeGoApp {
+  SetScopeExcludePatterns?: (patterns: string[]) => Promise<void>
+}
+
+function getScopeGoApp(): ScopeGoApp {
+  if (typeof window === 'undefined') return {}
+  const w = window as unknown as { go?: { main?: { App?: unknown } } }
+  return (w.go?.main?.App ?? {}) as ScopeGoApp
+}
+
 type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display' | 'scope' | 'intercept' | 'logging' | 'ai' | 'dom' | 'tracker' | 'crawler' | 'extensions' | 'intruder' | 'macros' | 'report'
 
 export function SettingsTool() {
@@ -1206,8 +1216,8 @@ function ScopeSettings() {
     setExcludeRules(excRules)
     await setEnforced(!includeAll)
     await applyScope()
-    const app = (window as any).go?.main?.App
-    if (app?.SetScopeExcludePatterns) {
+    const app = getScopeGoApp()
+    if (app.SetScopeExcludePatterns) {
       try { await app.SetScopeExcludePatterns(excRules) } catch {}
     }
   }

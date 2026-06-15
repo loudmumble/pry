@@ -186,6 +186,24 @@ interface IntruderStore {
   loadResultsFromProject: (attackId: string) => Promise<void>
 }
 
+type AttackType = 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
+
+interface IntruderAttackConfig {
+  template: string
+  attack_type: AttackType
+}
+
+interface IntruderGoApp {
+  LoadIntruderAttacks?: () => Promise<Record<string, IntruderAttackConfig>>
+  LoadIntruderResults?: (attackId: string) => Promise<IntruderResult[]>
+}
+
+function getIntruderGoApp(): IntruderGoApp {
+  if (typeof window === 'undefined') return {}
+  const w = window as unknown as { go?: { main?: { App?: unknown } } }
+  return (w.go?.main?.App ?? {}) as IntruderGoApp
+}
+
 const defaultPayloadSet = (): PayloadSet => ({
   payloads: '',
   type: 'list',
@@ -1018,7 +1036,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
 
   loadAttacksFromProject: async () => {
     if (!isWailsReady()) return
-    const app = (window as any).go.main.App
+    const app = getIntruderGoApp()
     if (!app.LoadIntruderAttacks) return
 
     try {
@@ -1045,7 +1063,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
 
   loadResultsFromProject: async (attackId: string) => {
     if (!isWailsReady()) return
-    const app = (window as any).go.main.App
+    const app = getIntruderGoApp()
     if (!app.LoadIntruderResults) return
 
     try {

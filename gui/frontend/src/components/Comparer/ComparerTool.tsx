@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from 'react'
 import clsx from 'clsx'
 import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed, Send, Terminal } from 'lucide-react'
 import { CompareText, CompareBytes } from '../../../wailsjs/go/main/App'
-import { main } from '../../../wailsjs/go/models'
+import { main, proxy } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useComparerStore } from '../../store/comparerStore'
 import { useToastStore } from '../../store/toastStore'
@@ -28,7 +28,7 @@ export function ComparerTool() {
   const [chunks, setChunks] = useState<main.DiffChunk[]>([])
   const [loading, setLoading] = useState(false)
   const [compared, setCompared] = useState(false)
-  const [byteDiffResult, setByteDiffResult] = useState<{ size1: number; size2: number; difference_count: number; identical: boolean; differences: { offset: number; byte1: string | null; byte2: string | null }[] } | null>(null)
+  const [byteDiffResult, setByteDiffResult] = useState<proxy.ByteDiffResult | null>(null)
   const { addTab } = useRepeaterStore()
 
   // "Compare with original" feature — stores original text on first snapshot
@@ -114,7 +114,7 @@ export function ComparerTool() {
     try {
       if (diffMode === 'bytes' && typeof CompareBytes === 'function') {
         const result = await CompareBytes(textA, textB)
-        setByteDiffResult(result as any)
+        setByteDiffResult(result)
         setChunks([])
       } else {
         const result = await CompareText(textA, textB)
