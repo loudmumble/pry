@@ -414,6 +414,30 @@ func New(concurrency int, timeout time.Duration) *Scanner {
 	return s
 }
 
+// SetFollowRedirects controls whether the scanner follows HTTP redirects.
+// When follow is false, the main client stops on the first redirect (matching
+// noFollowClient behaviour). When follow is true, up to maxRedirects hops are
+// followed; if maxRedirects is 0 it defaults to 10.
+func (s *Scanner) SetFollowRedirects(follow bool, maxRedirects int) {
+	if follow {
+		if maxRedirects <= 0 {
+			maxRedirects = 10
+		}
+		max := maxRedirects
+		s.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= max {
+				return fmt.Errorf("too many redirects")
+			}
+			return nil
+		}
+	} else {
+		s.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	}
+	// noFollowClient always returns on first redirect — never changed.
+}
+
 // SetProxy updates the scanner's HTTP clients to use the specified proxy URL.
 func (s *Scanner) SetProxy(proxyURL string) {
 	s.ProxyURL = proxyURL

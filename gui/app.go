@@ -297,6 +297,9 @@ type App struct {
 	turboMu     sync.Mutex
 	turboCancel context.CancelFunc
 
+	wsIntruderMu     sync.Mutex
+	wsIntruderCancel context.CancelFunc
+
 	activeScanners    map[string]*scanner.Scanner
 	activeScanCancels map[string]context.CancelFunc
 	scannerMu         sync.Mutex
@@ -744,6 +747,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	if a.settings.MaxConnections > 0 {
 		opts = append(opts, proxy.WithMaxIdleConns(a.settings.MaxConnections))
 		opts = append(opts, proxy.WithMaxIdleConnsPerHost(a.settings.MaxConnections/10+1))
+	}
+	if a.settings.SSLVerify {
+		opts = append(opts, proxy.WithUpstreamTLSVerify(true))
 	}
 
 	p := proxy.New(opts...)
@@ -1845,6 +1851,13 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			sc.ApplyRateLimit()
 		}
 
+		// Wire redirect behaviour: ScanConfig takes precedence; AppSettings is the fallback.
+		if cfg.MaxRedirects > 0 {
+			sc.SetFollowRedirects(cfg.FollowRedirect, cfg.MaxRedirects)
+		} else if a.settings.MaxRedirects > 0 {
+			sc.SetFollowRedirects(a.settings.FollowRedirects, a.settings.MaxRedirects)
+		}
+
 		// Wire a cancellable context so StopScan can abort this scan.
 		scanCtx, scanCancel := context.WithCancel(context.Background())
 		sc.SetContext(scanCtx)
@@ -2254,6 +2267,40 @@ func (a *App) Hash(input string, algo string) string {
 		return fmt.Sprintf("Error: %v", err)
 	}
 	return result
+}
+
+// SupportedHashAlgorithms returns the list of hash algorithm names accepted by Hash().
+func (a *App) SupportedHashAlgorithms() []string {
+	return proxy.SupportedHashAlgorithms()
+}
+
+// SupportedHMACAlgorithms returns the list of HMAC algorithm names accepted by HMAC().
+func (a *App) SupportedHMACAlgorithms() []string {
+	return proxy.SupportedHMACAlgorithms()
+}
+
+// SupportedEncodings returns the list of encoding/decoding format names accepted by Encode/Decode.
+func (a *App) SupportedEncodings() []string {
+	return proxy.SupportedEncodings()
+}
+
+// HMAC computes an HMAC of the input using the given key and algorithm.
+func (a *App) HMAC(input, key, algo string) string {
+	result, err := proxy.HMAC(input, key, algo)
+	if err != nil {
+		return fmt.Sprintf("Error: %v", err)
+	}
+	return result
+}
+
+// JWTDecode decodes a JWT token and returns its header, payload, and signature as a map.
+func (a *App) JWTDecode(token string) (map[string]interface{}, error) {
+	return proxy.JWTDecode(token)
+}
+
+// JWTDecodeString decodes a JWT token and returns a formatted JSON string.
+func (a *App) JWTDecodeString(token string) (string, error) {
+	return proxy.JWTDecodeString(token)
 }
 
 func flattenHeaders(h map[string][]string) map[string]string {
@@ -4293,6 +4340,175 @@ func (a *App) TrackerAddIssue(finding scanner.Finding) error {
 	})
 }
 
+// TrackerExportToJira creates Jira issues for all current tracker issues.
+// Returns a slice of created issue URLs.
+func (a *App) TrackerExportToJira(cfg tracker.JiraConfig) ([]string, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return nil, err
+	}
+	return tracker.ExportToJira(issues, cfg)
+}
+
+// TrackerExportToGitLab creates GitLab issues for all current tracker issues.
+// Returns a slice of created issue URLs.
+func (a *App) TrackerExportToGitLab(cfg tracker.GitLabConfig) ([]string, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return nil, err
+	}
+	return tracker.ExportToGitLab(issues, cfg)
+}
+
+// TrackerExportToDefectDojo uploads all current tracker issues to DefectDojo via SARIF import.
+// Returns the number of findings imported.
+func (a *App) TrackerExportToDefectDojo(cfg tracker.DefectDojoConfig) (int, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return 0, fmt.Errorf("no tracker open")
+	}
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return 0, err
+	}
+	return tracker.ExportToDefectDojo(issues, cfg)
+}
+
+// TrackerExportToFaraday creates vulnerabilities in Faraday for all current tracker issues.
+// Returns the number of vulnerabilities created.
+func (a *App) TrackerExportToFaraday(cfg tracker.FaradayConfig) (int, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return 0, fmt.Errorf("no tracker open")
+	}
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return 0, err
+	}
+	return tracker.ExportToFaraday(issues, cfg)
+}
+
+// TrackerExportToPlexTrac creates flaws in PlexTrac for all current tracker issues.
+// Returns the number of flaws created.
+func (a *App) TrackerExportToPlexTrac(cfg tracker.PlexTracConfig) (int, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return 0, fmt.Errorf("no tracker open")
+	}
+	issues, err := t.ListIssues(tracker.IssueFilter{}, 10000, 0)
+	if err != nil {
+		return 0, err
+	}
+	return tracker.ExportToPlexTrac(issues, cfg)
+}
+
+// TrackerGetIssue retrieves a single tracker issue by ID.
+func (a *App) TrackerGetIssue(id string) (*tracker.Issue, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	return t.GetIssue(id)
+}
+
+// TrackerDeleteIssue permanently deletes a tracker issue by ID.
+func (a *App) TrackerDeleteIssue(id string) error {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return t.DeleteIssue(id)
+}
+
+// TrackerAddNote appends a timestamped note to a tracker issue.
+func (a *App) TrackerAddNote(id, note string) error {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return t.AddNote(id, note)
+}
+
+// TrackerAddTags adds one or more tags to a tracker issue.
+func (a *App) TrackerAddTags(id string, tags []string) error {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return t.AddTags(id, tags)
+}
+
+// TrackerRemoveTags removes one or more tags from a tracker issue.
+func (a *App) TrackerRemoveTags(id string, tags []string) error {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return t.RemoveTags(id, tags)
+}
+
+// TrackerGetAuditLog returns the full audit history for a tracker issue.
+func (a *App) TrackerGetAuditLog(issueID string) ([]tracker.AuditLogEntry, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return nil, fmt.Errorf("no tracker open")
+	}
+	return t.GetAuditLog(issueID)
+}
+
+// TrackerBulkUpdateStatus updates the status of multiple issues in one call.
+func (a *App) TrackerBulkUpdateStatus(ids []string, status tracker.IssueStatus) error {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return fmt.Errorf("no tracker open")
+	}
+	return t.BulkUpdateStatus(ids, status)
+}
+
+// TrackerImportFromScanner bulk-imports scanner findings into the tracker,
+// deduplicating by URL+check name. Returns the number of new issues created.
+func (a *App) TrackerImportFromScanner(findings []scanner.Finding) (int, error) {
+	a.trackerMu.Lock()
+	t := a.tracker
+	a.trackerMu.Unlock()
+	if t == nil {
+		return 0, fmt.Errorf("no tracker open")
+	}
+	return t.ImportFromScanner(findings)
+}
+
 // ========== NOTEBOOK ==========
 
 func (a *App) NotebookOpen(dbPath string) error {
@@ -4586,6 +4802,45 @@ func (a *App) WSClearFrames() {
 	a.mu.RUnlock()
 	if p != nil {
 		p.ClearWSFrames()
+	}
+}
+
+// WSRunIntruder starts a WebSocket fuzzing attack. Each result is emitted as
+// "ws_intruder:result" (proxy.WSIntruderResult) and "ws_intruder:done" fires
+// when the attack completes. Calling WSRunIntruder while an attack is running
+// cancels the previous attack first.
+func (a *App) WSRunIntruder(cfg proxy.WSIntruderConfig) error {
+	a.wsIntruderMu.Lock()
+	if a.wsIntruderCancel != nil {
+		a.wsIntruderCancel()
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.wsIntruderCancel = cancel
+	a.wsIntruderMu.Unlock()
+
+	go func() {
+		results, err := proxy.RunWSIntruder(ctx, cfg)
+		if err != nil && ctx.Err() == nil {
+			runtime.EventsEmit(a.ctx, "ws_intruder:error", err.Error())
+			return
+		}
+		for _, r := range results {
+			runtime.EventsEmit(a.ctx, "ws_intruder:result", r)
+		}
+		runtime.EventsEmit(a.ctx, "ws_intruder:done", map[string]interface{}{
+			"total": len(results),
+		})
+	}()
+	return nil
+}
+
+// WSIntruderAbort cancels any in-progress WebSocket intruder attack.
+func (a *App) WSIntruderAbort() {
+	a.wsIntruderMu.Lock()
+	defer a.wsIntruderMu.Unlock()
+	if a.wsIntruderCancel != nil {
+		a.wsIntruderCancel()
+		a.wsIntruderCancel = nil
 	}
 }
 
@@ -5964,6 +6219,18 @@ func (a *App) JediRunProbe(targetModel, probeType string) (map[string]interface{
 	return toolchain.JediRunProbe(cfg.JediMindtricksURL, targetModel, probeType)
 }
 
+// JediListProbes returns all available AI security probes from Jedi-Mindtricks.
+func (a *App) JediListProbes() ([]map[string]interface{}, error) {
+	cfg := a.GetToolchainConfig()
+	return toolchain.JediListProbes(cfg.JediMindtricksURL)
+}
+
+// JediATLASLookup retrieves ATLAS technique details by technique ID from Jedi-Mindtricks.
+func (a *App) JediATLASLookup(techniqueID string) (map[string]interface{}, error) {
+	cfg := a.GetToolchainConfig()
+	return toolchain.JediATLASLookup(cfg.JediMindtricksURL, techniqueID)
+}
+
 // --- Secret-Handshake (TLS) ---
 
 // TLSAssess triggers a TLS/SSL assessment scan.
@@ -5976,6 +6243,12 @@ func (a *App) TLSAssess(targetHost string) (map[string]interface{}, error) {
 func (a *App) TLSStatus() (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
 	return toolchain.TLSStatus(cfg.SecretHandshakeURL)
+}
+
+// TLSGetReport retrieves the results of a completed TLS scan by scan ID.
+func (a *App) TLSGetReport(scanID string) (map[string]interface{}, error) {
+	cfg := a.GetToolchainConfig()
+	return toolchain.TLSGetReport(cfg.SecretHandshakeURL, scanID)
 }
 
 // --- Sidekick (knowledge base) ---
@@ -5994,6 +6267,12 @@ func (a *App) SidekickPushFinding(findingJSON, aiAnalysis string) error {
 func (a *App) SidekickQueryVulns(hostIP string) (string, error) {
 	cfg := a.GetToolchainConfig()
 	return toolchain.SidekickQueryVulns(cfg.Sidekick, hostIP)
+}
+
+// SidekickPushHost pushes a discovered host to the Sidekick knowledge base.
+func (a *App) SidekickPushHost(ip, hostname string) error {
+	cfg := a.GetToolchainConfig()
+	return toolchain.SidekickPushHost(cfg.Sidekick, ip, hostname)
 }
 
 // --- Athena (offensive wiki) ---

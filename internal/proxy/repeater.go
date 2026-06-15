@@ -130,6 +130,7 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
+	respBody = decompressBody(respBody, resp.Header.Get("Content-Encoding"))
 
 	duration := time.Since(start).Milliseconds()
 

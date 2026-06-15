@@ -1777,6 +1777,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					atomic.StoreInt64(&consecutiveErrors, 0)
 					respBody, _ := io.ReadAll(io.LimitReader(httpResp.Body, config.MaxBodyCaptureSize))
 					httpResp.Body.Close()
+					respBody = decompressBody(respBody, httpResp.Header.Get("Content-Encoding"))
 					result.Status = httpResp.StatusCode
 					result.Length = len(respBody)
 					// Build full response with status line + headers + body
@@ -1968,6 +1969,7 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 					atomic.StoreInt64(&consecutiveErrors, 0)
 					respBody, _ := io.ReadAll(io.LimitReader(httpResp.Body, config.MaxBodyCaptureSize))
 					httpResp.Body.Close()
+					respBody = decompressBody(respBody, httpResp.Header.Get("Content-Encoding"))
 					result.Status = httpResp.StatusCode
 					result.Length = len(respBody)
 					var respBuf strings.Builder

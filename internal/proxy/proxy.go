@@ -172,6 +172,8 @@ type Proxy struct {
 	wsFrames           []*WSFrame
 	wsFramesMu         sync.RWMutex
 
+	upstreamTLSVerify bool // when true, verify upstream server TLS certs (default: skip verification)
+
 	cachedTransport *http.Transport
 	transportMu     sync.RWMutex
 
@@ -345,6 +347,13 @@ func WithClientCert(cert *tls.Certificate) Option {
 // WithResponseModifications sets automatic HTML response transformations.
 func WithResponseModifications(mods ResponseModifications) Option {
 	return func(p *Proxy) { p.responseMods = mods }
+}
+
+// WithUpstreamTLSVerify controls whether the proxy verifies TLS certificates
+// when connecting to upstream (target) servers. Defaults to false (skip verify),
+// matching standard MITM proxy behaviour. Set true to enforce strict verification.
+func WithUpstreamTLSVerify(verify bool) Option {
+	return func(p *Proxy) { p.upstreamTLSVerify = verify }
 }
 
 // Start begins listening for proxy connections.
@@ -1220,7 +1229,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 
 	serverTLSCfg := &tls.Config{
 		ServerName:         hostOnly,
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: !p.upstreamTLSVerify,
 	}
 	// mTLS: present client certificate to upstream if configured.
 	if p.clientCert != nil {
@@ -1777,7 +1786,7 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 
 func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string) {
 	h2Transport := &http2.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: !p.upstreamTLSVerify},
 		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
 			return serverConn, nil
 		},
@@ -2006,9 +2015,9 @@ func (p *Proxy) getTransport() *http.Transport {
 		return p.cachedTransport
 	}
 
-	tlsCfg := &tls.Config{InsecureSkipVerify: true}
+	tlsCfg := &tls.Config{InsecureSkipVerify: !p.upstreamTLSVerify}
 	if p.upstreamCAs != nil {
-		tlsCfg = &tls.Config{RootCAs: p.upstreamCAs}
+		tlsCfg = &tls.Config{RootCAs: p.upstreamCAs, InsecureSkipVerify: !p.upstreamTLSVerify}
 	}
 	// mTLS: present client certificate to upstream targets.
 	if p.clientCert != nil {
