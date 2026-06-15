@@ -103,6 +103,7 @@ type IntruderConfig struct {
 	FollowRedirects bool              `json:"follow_redirects"`
 	MaxRedirects    int               `json:"max_redirects"`
 	CustomHeaders   map[string]string `json:"custom_headers,omitempty"`
+	VerifyTLS       bool              `json:"verify_tls,omitempty"` // when true, validate server TLS certs
 }
 
 // ProcessingRule defines a single transformation in the payload processing pipeline.
@@ -1633,9 +1634,11 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 		cfg.MaxRedirects = 10
 	}
 
-	// Shared transport + client: reuses TCP/TLS connections across all requests
+	// Shared transport + client: reuses TCP/TLS connections across all requests.
+	// InsecureSkipVerify mirrors the user's SSLVerify setting (default: skip,
+	// matching standard MITM proxy behaviour for test targets).
 	sharedTransport := &http.Transport{
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: !cfg.VerifyTLS}, //nolint:gosec
 		MaxIdleConns:        concurrency * 2,
 		MaxIdleConnsPerHost: concurrency,
 		IdleConnTimeout:     90 * time.Second,
@@ -1846,7 +1849,7 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 	}
 
 	sharedTransport := &http.Transport{
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: !cfg.VerifyTLS}, //nolint:gosec
 		MaxIdleConns:        concurrency * 2,
 		MaxIdleConnsPerHost: concurrency,
 		IdleConnTimeout:     90 * time.Second,

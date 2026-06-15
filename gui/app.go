@@ -1631,6 +1631,10 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 		return "", fmt.Errorf("no marker positions found in template")
 	}
 
+	a.mu.RLock()
+	cfg.VerifyTLS = a.settings.SSLVerify
+	a.mu.RUnlock()
+
 	attackID := fmt.Sprintf("atk-%d", time.Now().UnixMilli())
 	ctx, cancel := context.WithCancel(context.Background())
 
