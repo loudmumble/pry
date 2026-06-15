@@ -748,6 +748,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 		opts = append(opts, proxy.WithMaxIdleConns(a.settings.MaxConnections))
 		opts = append(opts, proxy.WithMaxIdleConnsPerHost(a.settings.MaxConnections/10+1))
 	}
+	if a.settings.SSLVerify {
+		opts = append(opts, proxy.WithUpstreamTLSVerify(true))
+	}
 
 	p := proxy.New(opts...)
 
@@ -5025,7 +5028,7 @@ func (a *App) LoadSettings() AppSettings {
 		ScanConcurrency: 10,
 		ScanTimeout:     30,
 		FindingsLimit:   50000,
-		SSLVerify:       true,
+		SSLVerify:       false,
 		FollowRedirects: true,
 		MaxRedirects:    10,
 		CookieJar:       true,
