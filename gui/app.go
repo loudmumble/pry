@@ -1797,6 +1797,14 @@ func (a *App) GetFindings() []scanner.Finding {
 	return results
 }
 
+// ClearFindings removes all scanner findings from the history database.
+func (a *App) ClearFindings() error {
+	if a.historyDB == nil {
+		return fmt.Errorf("history database not open")
+	}
+	return a.historyDB.ClearFindings()
+}
+
 type ScanConfig struct {
 	Concurrency    int               `json:"concurrency"`
 	TimeoutSec     int               `json:"timeout_sec"`
@@ -1929,10 +1937,20 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 	return opID
 }
 
-// ScanURL runs a scan with default settings. Returns an operation ID; see
-// ScanURLWithConfig for event details.
+// ScanURL runs a scan using the user's saved ScanConcurrency / ScanTimeout settings.
+// Returns an operation ID; see ScanURLWithConfig for event details.
 func (a *App) ScanURL(targetURL string) string {
-	return a.ScanURLWithConfig(targetURL, ScanConfig{Concurrency: 4, TimeoutSec: 10})
+	a.mu.RLock()
+	concurrency := a.settings.ScanConcurrency
+	timeout := a.settings.ScanTimeout
+	a.mu.RUnlock()
+	if concurrency < 1 {
+		concurrency = 4
+	}
+	if timeout < 1 {
+		timeout = 10
+	}
+	return a.ScanURLWithConfig(targetURL, ScanConfig{Concurrency: concurrency, TimeoutSec: timeout})
 }
 
 // RunExternalTools invokes all available external security tool bridges (sqlmap,
@@ -2077,12 +2095,14 @@ func (a *App) ReadPayloadFile(path string) (string, error) {
 
 func (a *App) SetPassiveScanEnabled(enabled bool) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.passiveScan = enabled
 	a.settings.PassiveScan = enabled
 	if a.proxyInst != nil {
 		a.proxyInst.SetPassiveScan(enabled)
 	}
+	s := a.settings
+	a.mu.Unlock()
+	_ = a.SaveSettings(s)
 }
 
 // GetAutoFuzzEnabled returns whether automatic fuzzing is enabled.
@@ -2095,12 +2115,14 @@ func (a *App) GetAutoFuzzEnabled() bool {
 // SetAutoFuzzEnabled enables or disables automatic fuzzing of POST/PUT/PATCH requests.
 func (a *App) SetAutoFuzzEnabled(enabled bool) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.autoFuzz = enabled
 	a.settings.AutoFuzz = enabled
 	if a.proxyInst != nil {
 		a.proxyInst.SetAutoFuzz(enabled)
 	}
+	s := a.settings
+	a.mu.Unlock()
+	_ = a.SaveSettings(s)
 }
 
 // persistFinding saves a scanner finding to the history database.
