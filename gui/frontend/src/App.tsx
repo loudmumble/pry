@@ -28,7 +28,7 @@ export function App() {
     setStatus,
   } = useProxyStore()
 
-  const { addFinding, fetchFindings, fetchPassiveScanEnabled, fetchAutoFuzzEnabled } = useScannerStore()
+  const { fetchFindings, fetchPassiveScanEnabled, fetchAutoFuzzEnabled } = useScannerStore()
   const { fetchExtensions, addLog } = useExtensionStore()
   const { addResult } = useIntruderStore()
   const addAlert = useAlertStore((s) => s.addAlert)
@@ -124,10 +124,11 @@ export function App() {
         const id = typeof data === 'string' ? data : (data as { id?: string })?.id
         if (id) removeFromResponseQueue(id)
       }))
+      // scanner:finding — storage is handled by scannerStore.subscribe(); here we
+      // only fire the UX side-effects (alert badge + toast) to avoid double-add.
       unsubs.push(EventsOn('scanner:finding', (data: unknown) => {
         const finding = data as scanner.Finding | null
         if (finding?.check_name) {
-          addFinding(finding)
           addAlert({
             type: 'finding',
             title: finding.check_name || 'Unknown Finding',

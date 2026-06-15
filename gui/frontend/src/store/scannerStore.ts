@@ -141,7 +141,11 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
   discoveryRunning: false,
 
   addFinding: (finding) =>
-    set((state) => ({ findings: [finding, ...(state.findings || [])] })),
+    set((state) => {
+      const existing = state.findings || []
+      if (existing.some((f) => findingId(f) === findingId(finding))) return {}
+      return { findings: [finding, ...existing] }
+    }),
   setFindings: (findings) => set({ findings: findings || [] }),
   setSelectedFinding: (finding) => set({ selectedFinding: finding }),
   setSeverityFilter: (filter) => set({ severityFilter: filter }),
