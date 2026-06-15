@@ -2161,17 +2161,12 @@ func (a *App) importFindingToTracker(f scanner.Finding) {
 	if t == nil {
 		return
 	}
-	issue := tracker.Issue{
-		CheckName:   f.CheckName,
-		Severity:    string(f.Severity),
-		Confidence:  "certain",
-		URL:         f.URL,
-		Parameter:   f.Parameter,
-		Payload:     f.Payload,
-		Evidence:    f.Evidence,
-		Description: f.Description,
-	}
-	if err := t.CreateIssue(issue); err != nil {
+	// Use ImportFromScanner (single-element) so the ON CONFLICT behaviour is
+	// consistent with the bulk-import path: evidence is APPENDED on collision
+	// rather than overwritten. CreateIssue overwrites evidence, meaning a
+	// second firing of the same check with different evidence silently loses
+	// the first evidence string.
+	if _, err := t.ImportFromScanner([]scanner.Finding{f}); err != nil {
 		runtime.LogWarningf(a.ctx, "tracker import: %v", err)
 	}
 }
