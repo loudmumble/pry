@@ -913,9 +913,12 @@ func (p *Proxy) HistoryByID(id string) *RequestEntry {
 // ClearHistory removes all history entries.
 func (p *Proxy) ClearHistory() {
 	p.historyMu.Lock()
-	defer p.historyMu.Unlock()
 	p.history = nil
+	p.historyMu.Unlock()
+
+	p.mu.Lock()
 	p.requestCount = 0
+	p.mu.Unlock()
 }
 
 // HistoryCount returns total captured requests.
