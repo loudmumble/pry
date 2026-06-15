@@ -4851,11 +4851,16 @@ func (a *App) WSRunIntruder(cfg proxy.WSIntruderConfig) error {
 			runtime.EventsEmit(a.ctx, "ws_intruder:error", err.Error())
 			return
 		}
+		errCount := 0
 		for _, r := range results {
 			runtime.EventsEmit(a.ctx, "ws_intruder:result", r)
+			if r.Error != "" {
+				errCount++
+			}
 		}
 		runtime.EventsEmit(a.ctx, "ws_intruder:done", map[string]interface{}{
-			"total": len(results),
+			"total":  len(results),
+			"errors": errCount,
 		})
 	}()
 	return nil

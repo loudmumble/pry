@@ -168,10 +168,10 @@ export function WSIntruder() {
     })
 
     const offDone = rt.EventsOn('ws_intruder:done', (...args: unknown[]) => {
-      const s = args[0] as { total: number; errors: number }
-      setDoneStats(s)
+      const s = args[0] as { total: number; errors?: number }
+      setDoneStats({ total: s.total, errors: s.errors ?? 0 })
       setRunning(false)
-      addToast(`WS Intruder complete — ${s.total} requests · ${s.errors} errors`, 'info')
+      addToast(`WS Intruder complete — ${s.total} requests · ${s.errors ?? 0} errors`, 'info')
     })
 
     const offError = rt.EventsOn('ws_intruder:error', (...args: unknown[]) => {
