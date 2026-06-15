@@ -420,7 +420,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       id: t.id,
       name: t.name,
       request_raw: t.rawRequest,
-      response_raw: t.response ? `${t.response.status}\n${JSON.stringify(t.response.headers)}\n\n${t.response.body}` : '', // Simplified for now
+      response_raw: t.response ? JSON.stringify(t.response) : '',
       url: t.url,
       method: t.method,
     }))
@@ -441,16 +441,11 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       const results = await app.LoadRepeaterTabs()
       if (results && results.length > 0) {
         const loadedTabs = results.map((r: RepeaterTabData) => {
-          // Parse response if present (hacky for now)
           let response: RepeatResponse | null = null
           if (r.response_raw) {
-             try {
-               const lines = r.response_raw.split('\n')
-               const status = parseInt(lines[0])
-               const headers = JSON.parse(lines[1])
-               const body = lines.slice(3).join('\n')
-               response = { status, headers, body, duration_ms: 0, size: body.length }
-             } catch { /* ignore parse errors */ }
+            try {
+              response = JSON.parse(r.response_raw) as RepeatResponse
+            } catch { /* ignore parse errors on legacy or malformed data */ }
           }
 
           return createTab({
