@@ -748,9 +748,6 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 		opts = append(opts, proxy.WithMaxIdleConns(a.settings.MaxConnections))
 		opts = append(opts, proxy.WithMaxIdleConnsPerHost(a.settings.MaxConnections/10+1))
 	}
-	if a.settings.SSLVerify {
-		opts = append(opts, proxy.WithUpstreamTLSVerify(true))
-	}
 
 	p := proxy.New(opts...)
 

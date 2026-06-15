@@ -307,7 +307,7 @@ export function SendHistoryToIntruder(arg1:string):Promise<proxy.IntruderConfig>
 
 export function SendHistoryToRepeater(arg1:string):Promise<main.RepeatRequest>;
 
-export function SendRepeat(arg1:main.RepeatRequest):Promise<string>;
+export function SendRepeat(arg1:main.RepeatRequest):Promise<main.RepeatResponse>;
 
 export function SendURLToScanner(arg1:string):Promise<string>;
 
