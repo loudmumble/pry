@@ -1346,7 +1346,6 @@ export function ScannerTool() {
     discoveryRunning,
     startDiscovery,
     clearDiscovery,
-    subscribe,
   } = useScannerStore()
 
   const [activeTab, setActiveTab] = useState<'findings' | 'discovery'>('findings')
@@ -1391,9 +1390,6 @@ export function ScannerTool() {
   }, [selectedFinding])
 
   useEffect(() => { fetchProfiles() }, [fetchProfiles])
-
-  // Subscribe to real-time scanner events (findings, progress, completion)
-  useEffect(() => { return subscribe() }, [subscribe])
 
   useEffect(() => {
     const hasRunning = scanQueue.some((t) => t.status === 'running')

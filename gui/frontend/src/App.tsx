@@ -28,7 +28,7 @@ export function App() {
     setStatus,
   } = useProxyStore()
 
-  const { fetchFindings, fetchPassiveScanEnabled, fetchAutoFuzzEnabled } = useScannerStore()
+  const { fetchFindings, fetchPassiveScanEnabled, fetchAutoFuzzEnabled, subscribe: scannerSubscribe } = useScannerStore()
   const { fetchExtensions, addLog } = useExtensionStore()
   const { addResult } = useIntruderStore()
   const addAlert = useAlertStore((s) => s.addAlert)
@@ -124,8 +124,13 @@ export function App() {
         const id = typeof data === 'string' ? data : (data as { id?: string })?.id
         if (id) removeFromResponseQueue(id)
       }))
-      // scanner:finding — storage is handled by scannerStore.subscribe(); here we
-      // only fire the UX side-effects (alert badge + toast) to avoid double-add.
+      // scannerStore.subscribe() wires scanner:finding/progress/complete into the
+      // store. Must run always-on (not just when Scanner tab is mounted) so findings
+      // are captured during scans triggered from any other tab.
+      unsubs.push(scannerSubscribe())
+
+      // scanner:finding — UX side-effects only (alert badge + toast); storage is
+      // handled above by scannerSubscribe().
       unsubs.push(EventsOn('scanner:finding', (data: unknown) => {
         const finding = data as scanner.Finding | null
         if (finding?.check_name) {
