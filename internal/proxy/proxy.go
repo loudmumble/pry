@@ -119,6 +119,7 @@ type Proxy struct {
 	port             int
 	listener         net.Listener
 	running          bool
+	stopping         bool // true while Stop() is draining connections — blocks concurrent Start()
 	interceptEnabled bool
 	scopeEnforced    bool
 	history          []*RequestEntry
@@ -364,6 +365,9 @@ func (p *Proxy) Start() error {
 	if p.running {
 		return fmt.Errorf("proxy already running")
 	}
+	if p.stopping {
+		return fmt.Errorf("proxy is stopping, try again shortly")
+	}
 
 	listenAddr := fmt.Sprintf("%s:%d", p.addr, p.port)
 	ln, err := net.Listen("tcp", listenAddr)
@@ -388,6 +392,7 @@ func (p *Proxy) Stop() error {
 	}
 
 	p.running = false
+	p.stopping = true
 	if p.autoFuzzCancel != nil {
 		p.autoFuzzCancel()
 	}
@@ -399,6 +404,7 @@ func (p *Proxy) Stop() error {
 
 	// Release the lock while waiting for active connections to drain,
 	// otherwise handlers that acquire p.mu will deadlock.
+	// p.stopping == true during this window so Start() will reject concurrent calls.
 	p.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
@@ -412,6 +418,7 @@ func (p *Proxy) Stop() error {
 		// Timeout — some connections did not finish in time.
 	}
 	p.mu.Lock() // Re-acquire so the deferred Unlock is balanced.
+	p.stopping = false
 
 	return listenerErr
 }
