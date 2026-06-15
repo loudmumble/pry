@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import clsx from 'clsx'
 import { Dices, RefreshCw, Trash2, Radio, ClipboardList } from 'lucide-react'
 import { useSequencerStore, type SequencerResult, type FIPSTestResult, type CharPosition, type BitPosition } from '../../store/sequencerStore'
@@ -182,8 +182,10 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
 }
 
 export function SequencerTool() {
-  const { tokens, result, loading, error, analyzeTokens, captureTokens, clearTokens } =
+  const { tokens, result, loading, error, analyzeTokens, captureTokens, clearTokens, subscribeCaptureEvents } =
     useSequencerStore()
+
+  useEffect(() => subscribeCaptureEvents(), [subscribeCaptureEvents])
 
   const [mode, setMode] = useState<Mode>('manual')
   const [manualInput, setManualInput] = useState('')
