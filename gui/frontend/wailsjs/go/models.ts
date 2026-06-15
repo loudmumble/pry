@@ -1006,6 +1006,27 @@ export namespace main {
 	        this.request_count = source["request_count"];
 	    }
 	}
+	export class RepeatResponse {
+	    status: number;
+	    headers: Record<string, string[]>;
+	    body: string;
+	    duration_ms: number;
+	    size: number;
+
+	    static createFrom(source: any = {}) {
+	        return new RepeatResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.headers = source["headers"];
+	        this.body = source["body"];
+	        this.duration_ms = source["duration_ms"];
+	        this.size = source["size"];
+	    }
+	}
+
 	export class RepeatRequest {
 	    method: string;
 	    url: string;

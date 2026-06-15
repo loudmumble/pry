@@ -28,7 +28,7 @@ export interface CrawlResult {
 export interface CrawlLink {
   From: string
   To: string
-  Text: string
+  Text?: string
 }
 
 export interface CrawlGraph {
