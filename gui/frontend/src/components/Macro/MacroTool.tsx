@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useMacroStore, type MacroStep, type Macro, type StepResult } from '../../store/macroStore'
 import { useProxyStore } from '../../store/proxyStore'
+import { decodeBody } from '../../utils/decodeBody'
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 
@@ -328,7 +329,7 @@ function RecordFromProxyModal({
           Method: e.method,
           URL: e.url,
           Headers: headers,
-          Body: e.request_body ? new TextDecoder().decode(new Uint8Array(e.request_body)) : '',
+          Body: decodeBody(e.request_body),
           Extractions: [],
           Validations: [],
         }

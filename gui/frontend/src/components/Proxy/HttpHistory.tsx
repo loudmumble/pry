@@ -399,8 +399,8 @@ export function HttpHistory() {
       header: 'Length',
       size: 80,
       cell: (info) => {
-        const body = info.row.original.response_body
-        const len = Array.isArray(body) ? (body as any).length : (typeof body === 'string' ? (body as string).length * 0.75 : 0)
+        const body = info.row.original.response_body as unknown
+        const len = Array.isArray(body) ? (body as number[]).length : (typeof body === 'string' ? body.length : 0)
         return (
           <span className="text-burp-text-muted text-xs font-mono">
             {formatBytes(Math.floor(len))}
