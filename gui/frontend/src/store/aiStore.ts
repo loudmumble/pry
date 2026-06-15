@@ -182,6 +182,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
   },
 
   regenerateLastResponse: async () => {
+    if (get().streaming) return
     const { messages } = get()
     const lastAssistantIdx = [...messages].reverse().findIndex((m) => m.role === 'assistant')
     if (lastAssistantIdx === -1) return
@@ -217,6 +218,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
     const rt = getWailsRuntime()
     let unsub: (() => void) | null = null
     if (rt) {
+      rt.EventsOff('ai:chunk')
       unsub = rt.EventsOn('ai:chunk', (...args: unknown[]) => {
         const chunk = args[0] as StreamChunk | null
         if (!chunk) return
@@ -343,6 +345,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
     let unsub: (() => void) | null = null
 
     if (rt) {
+      rt.EventsOff('ai:chunk')
       unsub = rt.EventsOn('ai:chunk', (...args: unknown[]) => {
         const chunk = args[0] as StreamChunk | null
         if (!chunk) return
