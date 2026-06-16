@@ -13,8 +13,8 @@ import { Square, ArrowUpDown, Filter, X } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
-import { MonacoEditor } from '../Common/MonacoEditor'
 import { InspectorView } from '../Common/InspectorView'
+import { HttpMessageViewer } from '../Common/HttpMessageViewer'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { detectBodyLanguage, detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
 import { parseRawRequest, parseRawResponse, extractUrlFromRaw, getHeaderLines } from '../../utils/copyAs'
@@ -120,9 +120,6 @@ export function Results() {
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
-  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector'>('raw')
-  const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
   const [filterMaxStatus, setFilterMaxStatus] = useState('')
@@ -434,158 +431,24 @@ export function Results() {
                 <div className="flex-1 flex min-h-0 bg-burp-bg overflow-hidden">
                   {/* Request Panel */}
                   <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden">
-                    <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                      {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((tab) => (
-                        <button
-                          key={tab}
-                          onClick={() => setActiveReqTab(tab)}
-                          className={clsx(
-                            'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
-                            activeReqTab === tab
-                              ? 'text-burp-accent border-burp-accent'
-                              : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                          )}
-                        >
-                          {tab}
-                        </button>
-                      ))}
-                      <div className="flex-1" />
-                      <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
-                    </div>
-                    <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
-                      {activeReqTab === 'raw' && (
-                        <MonacoEditor
-                          value={respShowNonprint ? showNonPrintable(selectedResult.request || '') : (selectedResult.request || '')}
-                          language={detectRawRequestLanguage(selectedResult.request || '')}
-                          readOnly
-                          height="100%"
-                        />
-                      )}
-                      {activeReqTab === 'pretty' && (
-                        <MonacoEditor
-                          value={prettifyHttpMessage(selectedResult.request || '', { showNonPrintable: respShowNonprint }).value}
-                          language="http"
-                          readOnly
-                          height="100%"
-                        />
-                      )}
-                      {activeReqTab === 'headers' && (
-                        <MonacoEditor
-                          value={getHeaderLines(selectedResult.request || '')}
-                          language="http"
-                          readOnly
-                          height="100%"
-                        />
-                      )}
-                      {activeReqTab === 'hex' && (
-                        <MonacoEditor
-                          value={toHex(selectedResult.request || '')}
-                          language="text"
-                          readOnly
-                          height="100%"
-                        />
-                      )}
-                      {activeReqTab === 'inspector' && (
-                        <div className="h-full overflow-auto bg-burp-panel">
-                          {(() => {
-                            const parsed = parseRawRequest(selectedResult.request || '', '', scheme)
-                            return <InspectorView
-                              method={parsed.method}
-                              url={parsed.url}
-                              protocol="HTTP/1.1"
-                              headers={parsed.headers || {}}
-                              body={parsed.body || ''}
-                            />
-                          })()}
-                        </div>
-                      )}
-                    </div>
+                    <HttpMessageViewer 
+                      kind="request" 
+                      rawMessage={selectedResult.request || ''} 
+                      url={extractUrlFromRaw(selectedResult.request || '', scheme)}
+                      onContextMenu={handleEditorContextMenu}
+                      readOnly 
+                    />
                   </div>
 
                   {/* Response Panel */}
                   <div className="flex-1 flex flex-col overflow-hidden">
-                    <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                      {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((tab) => (
-                        <button
-                          key={tab}
-                          onClick={() => setActiveRespTab(tab)}
-                          className={clsx(
-                            'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
-                            activeRespTab === tab
-                              ? 'text-burp-accent border-burp-accent'
-                              : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                          )}
-                        >
-                          {tab}
-                        </button>
-                      ))}
-                      <div className="flex-1" />
-                      <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
-                      <button
-                        onClick={() => setRespShowNonprint(!respShowNonprint)}
-                        className={clsx('px-2 py-1 text-[10px] transition-colors', respShowNonprint ? 'text-burp-accent' : 'text-burp-text-muted')}
-                        title="Show non-printable"
-                      >
-                        ¶
-                      </button>
-                    </div>
-                    <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
-                      {activeRespTab === 'raw' && (
-                        <MonacoEditor
-                          value={respShowNonprint ? showNonPrintable(selectedResult.response || '') : (selectedResult.response || '')}
-                          language={detectRawResponseLanguage(selectedResult.response || '')}
-                          readOnly
-                          height="100%"
-                        />
-                      )}
-                      {activeRespTab === 'pretty' && (() => {
-                        const raw = selectedResult.response || ''
-                        return (
-                          <MonacoEditor
-                            value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value}
-                            language="http"
-                            readOnly
-                            height="100%"
-                          />
-                        )
-                      })()}
-                      {activeRespTab === 'headers' && (() => {
-                        const raw = selectedResult.response || ''
-                        const headersOnly = getHeaderLines(raw).split('\n').slice(1).join('\n')
-                        return (
-                          <MonacoEditor
-                            value={headersOnly}
-                            language="http"
-                            readOnly
-                            height="100%"
-                          />
-                        )
-                      })()}
-                      {activeRespTab === 'hex' && (
-                        <MonacoEditor
-                          value={toHex(selectedResult.response || '')}
-                          language="text"
-                          readOnly
-                          height="100%"
-                        />
-                      )}
-                      {activeRespTab === 'inspector' && (
-                        <div className="h-full overflow-auto bg-burp-panel">
-                          {(() => {
-                            const res = parseRawResponse(selectedResult.response || '')
-                            return <InspectorView 
-                              method="" 
-                              url="" 
-                              protocol={res.statusLine || "HTTP/1.1"} 
-                              headers={res.headers} 
-                              body={res.body} 
-                              isResponse 
-                              statusCode={selectedResult.status}
-                            />
-                          })()}
-                        </div>
-                      )}
-                    </div>
+                    <HttpMessageViewer 
+                      kind="response" 
+                      rawMessage={selectedResult.response || ''} 
+                      statusCode={selectedResult.status}
+                      onContextMenu={handleEditorContextMenu}
+                      readOnly 
+                    />
                   </div>
                 </div>
               </>

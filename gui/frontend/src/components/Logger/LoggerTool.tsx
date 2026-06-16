@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { useLoggerStore, type LogEntry, decodeBody } from '../../store/loggerStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { MonacoEditor } from '../Common/MonacoEditor'
+import { HttpMessageViewer } from '../Common/HttpMessageViewer'
 import { SplitPane } from '../Common/SplitPane'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
@@ -217,8 +217,6 @@ export function LoggerTool() {
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry } | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
-  const [loggerViewStyle, setLoggerViewStyle] = useState<'pretty' | 'raw' | 'headers'>('pretty')
-  const [loggerShowNonprint, setLoggerShowNonprint] = useState(false)
 
   useEffect(() => {
     fetchEntries()
@@ -311,49 +309,25 @@ export function LoggerTool() {
                       {p}
                     </button>
                   ))}
-                  {activePane === 'response' && (
-                    <div className="ml-auto flex">
-                      {(['pretty', 'raw', 'headers'] as const).map((v) => (
-                        <button key={v} onClick={() => setLoggerViewStyle(v)} className={clsx('px-2 py-1 text-xs', loggerViewStyle === v ? 'text-burp-accent' : 'text-burp-text-muted')}>{v}</button>
-                      ))}
-                      <button onClick={() => setLoggerShowNonprint(!loggerShowNonprint)} className={clsx('px-2 py-1 text-xs', loggerShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
-                    </div>
-                  )}
-                  {activePane === 'request' && (
-                    <div className="ml-auto flex">
-                      {(['pretty', 'raw', 'headers'] as const).map((v) => (
-                        <button key={v} onClick={() => setLoggerViewStyle(v)} className={clsx('px-2 py-1 text-xs', loggerViewStyle === v ? 'text-burp-accent' : 'text-burp-text-muted')}>{v}</button>
-                      ))}
-                      <button onClick={() => setLoggerShowNonprint(!loggerShowNonprint)} className={clsx('px-2 py-1 text-xs', loggerShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
-                    </div>
-                  )}
                 </div>
                 <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
-                  {loggerViewStyle === 'raw' && (
-                    activePane === 'request' ? (
-                      <MonacoEditor
-                        value={loggerShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)}
-                        language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))}
-                        readOnly
-                        height="100%"
-                      />
-                    ) : (
-                      <MonacoEditor
-                        value={loggerShowNonprint ? showNonPrintable(getEntryRawResponse(selectedEntry)) : getEntryRawResponse(selectedEntry)}
-                        language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))}
-                        readOnly
-                        height="100%"
-                      />
-                    )
+                  {activePane === 'request' ? (
+                    <HttpMessageViewer 
+                      kind="request" 
+                      rawMessage={getEntryRawRequest(selectedEntry)} 
+                      url={selectedEntry.url}
+                      onContextMenu={handleEditorContextMenu}
+                      readOnly 
+                    />
+                  ) : (
+                    <HttpMessageViewer 
+                      kind="response" 
+                      rawMessage={getEntryRawResponse(selectedEntry)} 
+                      statusCode={selectedEntry.status}
+                      onContextMenu={handleEditorContextMenu}
+                      readOnly 
+                    />
                   )}
-                  {loggerViewStyle === 'pretty' && (() => {
-                    const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
-                    return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: loggerShowNonprint }).value} language="http" readOnly height="100%" />
-                  })()}
-                  {loggerViewStyle === 'headers' && (() => {
-                    const raw = activePane === 'request' ? getEntryRawRequest(selectedEntry) : getEntryRawResponse(selectedEntry)
-                    return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
-                  })()}
                 </div>
               </>
             ) : (
