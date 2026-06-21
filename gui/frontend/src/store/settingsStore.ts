@@ -29,6 +29,8 @@ export interface PrySettings {
   report_executive_summary: boolean
   // DOM
   dom_auto_apply: boolean
+  // Sessions
+  session_tokens: string[]
 }
 
 export const SETTINGS_DEFAULTS: PrySettings = {
@@ -49,6 +51,7 @@ export const SETTINGS_DEFAULTS: PrySettings = {
   report_template: 'technical',
   report_executive_summary: true,
   dom_auto_apply: false,
+  session_tokens: [],
 }
 
 interface SettingsStore {

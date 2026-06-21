@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { Search, Copy, ChevronDown, ChevronRight, Eye, EyeOff, Filter, X as XIcon, ArrowRight } from 'lucide-react'
 import clsx from 'clsx'
 import { useToastStore } from '../../store/toastStore'
+import { useSettingsStore } from '../../store/settingsStore'
 import {
   parseRequestParams, parseResponseParams,
   paramTypeLabel, paramTypeColor, HttpParam,
@@ -154,6 +155,13 @@ function ParamValueCell({ value }: { value: string }) {
 }
 
 function ParamsTable({ params }: { params: HttpParam[] }) {
+  // Parameter names configured as session tokens (Settings → Sessions) are
+  // flagged so the analyst can spot session-bearing values at a glance.
+  const sessionTokens = useSettingsStore((s) => s.settings.session_tokens)
+  const tokenSet = useMemo(
+    () => new Set((sessionTokens || []).map((t) => t.toLowerCase()).filter(Boolean)),
+    [sessionTokens]
+  )
   if (params.length === 0) {
     return <div className="text-xs text-burp-text-muted py-2">No parameters</div>
   }
@@ -167,17 +175,23 @@ function ParamsTable({ params }: { params: HttpParam[] }) {
         </tr>
       </thead>
       <tbody>
-        {params.map((p, i) => (
-          <tr key={i} className="hover:bg-burp-selected/40 transition-colors">
+        {params.map((p, i) => {
+          const isSessionToken = tokenSet.has(p.name.toLowerCase())
+          return (
+          <tr key={i} className={clsx('hover:bg-burp-selected/40 transition-colors', isSessionToken && 'bg-burp-accent/10')}>
             <td className="px-2 py-1.5 text-xs font-mono text-burp-accent font-medium border-b border-burp-border/30 align-top whitespace-nowrap">
               {p.name}
+              {isSessionToken && (
+                <span className="ml-1.5 px-1 py-0.5 rounded bg-burp-accent/20 text-burp-accent text-[9px] font-semibold uppercase tracking-wider" title="Configured session token">session</span>
+              )}
             </td>
             <ParamValueCell value={p.value} />
             <td className={clsx('px-2 py-1.5 text-[10px] border-b border-burp-border/30 align-top whitespace-nowrap font-semibold', paramTypeColor(p.type))}>
               {paramTypeLabel(p.type)}
             </td>
           </tr>
-        ))}
+          )
+        })}
       </tbody>
     </table>
   )

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -596,6 +597,11 @@ func (a *App) startup(ctx context.Context) {
 	// Configure the marketplace remote registry URL if set.
 	if a.settings.ExtensionsMarketplaceURL != "" && a.marketClient != nil {
 		a.marketClient.SetRemoteURL(a.settings.ExtensionsMarketplaceURL)
+	}
+	// Auto-update installed extensions against the marketplace if enabled. Runs
+	// in the background so a slow/unreachable registry never blocks startup.
+	if a.settings.ExtensionsAutoUpdate && a.marketClient != nil {
+		go a.autoUpdateExtensions(ctx, filepath.Join(pryDir, "extensions"))
 	}
 
 	a.domRulesPath = filepath.Join(pryDir, "dom_rules.json")
@@ -4316,6 +4322,7 @@ func (a *App) MacroCreate(name string) *macro.Macro {
 func (a *App) MacroExecute(m *macro.Macro) (*macro.MacroResult, error) {
 	a.mu.RLock()
 	stepTimeout := a.settings.MacroStepTimeout
+	jarPath := a.settings.MacroCookieJarPath
 	a.mu.RUnlock()
 	// Apply the configured default step timeout to steps that don't set their own.
 	// (macro_execution gates auto-run during scans, not manual runs, so it is not
@@ -4328,7 +4335,96 @@ func (a *App) MacroExecute(m *macro.Macro) (*macro.MacroResult, error) {
 		}
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
+
+	// Persist the session cookie jar across runs when a path is configured.
+	if jarPath != "" {
+		jar, _ := cookiejar.New(nil)
+		loadMacroCookies(jar, jarPath, m)
+		client.Jar = jar
+		defer saveMacroCookies(jar, jarPath, m)
+	}
+
 	return m.Execute(client)
+}
+
+// persistedCookie is the on-disk form of a macro session cookie.
+type persistedCookie struct {
+	URL    string `json:"url"`
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Path   string `json:"path,omitempty"`
+	Domain string `json:"domain,omitempty"`
+}
+
+// macroStepURLs returns the unique step URLs of a macro for jar scoping.
+func macroStepURLs(m *macro.Macro) []*url.URL {
+	if m == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var urls []*url.URL
+	for _, s := range m.Steps {
+		if s.URL == "" || seen[s.URL] {
+			continue
+		}
+		seen[s.URL] = true
+		if u, err := url.Parse(s.URL); err == nil && u.Host != "" {
+			urls = append(urls, u)
+		}
+	}
+	return urls
+}
+
+// loadMacroCookies reads persisted cookies and seeds the jar for the macro's hosts.
+func loadMacroCookies(jar http.CookieJar, path string, m *macro.Macro) {
+	path = expandUserPath(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return // no prior jar; start fresh
+	}
+	var cookies []persistedCookie
+	if json.Unmarshal(data, &cookies) != nil {
+		return
+	}
+	byURL := make(map[string][]*http.Cookie)
+	for _, c := range cookies {
+		byURL[c.URL] = append(byURL[c.URL], &http.Cookie{Name: c.Name, Value: c.Value, Path: c.Path, Domain: c.Domain})
+	}
+	for rawURL, cs := range byURL {
+		if u, err := url.Parse(rawURL); err == nil {
+			jar.SetCookies(u, cs)
+		}
+	}
+}
+
+// saveMacroCookies writes the jar's cookies for the macro's hosts back to disk.
+func saveMacroCookies(jar http.CookieJar, path string, m *macro.Macro) {
+	path = expandUserPath(path)
+	var out []persistedCookie
+	for _, u := range macroStepURLs(m) {
+		for _, c := range jar.Cookies(u) {
+			out = append(out, persistedCookie{URL: u.Scheme + "://" + u.Host, Name: c.Name, Value: c.Value, Path: c.Path, Domain: c.Domain})
+		}
+	}
+	if len(out) == 0 {
+		return
+	}
+	if dir := filepath.Dir(path); dir != "" {
+		_ = os.MkdirAll(dir, 0755)
+	}
+	if data, err := json.MarshalIndent(out, "", "  "); err == nil {
+		_ = os.WriteFile(path, data, 0600) // 0600: cookies are sensitive
+	}
+}
+
+// expandUserPath expands a leading ~/ to the user's home directory.
+func expandUserPath(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
 }
 
 func (a *App) MacroSave(m *macro.Macro, path string) error {
@@ -5158,6 +5254,40 @@ func (a *App) applyLogging() {
 		}
 	} else {
 		a.logger.CloseFile()
+	}
+}
+
+// autoUpdateExtensions checks installed extensions against the marketplace and
+// re-downloads any whose version differs, then reloads from disk. Best-effort:
+// failures are logged, never fatal. Intended to run in the background.
+func (a *App) autoUpdateExtensions(ctx context.Context, extDir string) {
+	items, err := a.marketClient.GetItems()
+	if err != nil {
+		runtime.LogWarningf(ctx, "extension auto-update: marketplace fetch failed: %v", err)
+		return
+	}
+	byID := make(map[string]marketplace.MarketplaceItem, len(items))
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	updated := 0
+	for _, ext := range a.extRegistry.List() {
+		item, ok := byID[ext.ID]
+		if !ok || item.Version == "" || item.Version == ext.Version {
+			continue
+		}
+		if _, derr := a.marketClient.DownloadItem(item, extDir); derr != nil {
+			runtime.LogWarningf(ctx, "extension auto-update: download %s failed: %v", ext.ID, derr)
+			continue
+		}
+		updated++
+	}
+	if updated > 0 {
+		if err := a.extRegistry.LoadFromDir(extDir); err != nil {
+			runtime.LogWarningf(ctx, "extension auto-update: reload failed: %v", err)
+			return
+		}
+		runtime.LogInfof(ctx, "extension auto-update: updated %d extension(s)", updated)
 	}
 }
 
