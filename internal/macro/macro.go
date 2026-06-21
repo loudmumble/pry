@@ -470,6 +470,36 @@ func (sh *SessionHandler) AddRule(rule SessionRule) {
 	sh.Rules = append(sh.Rules, rule)
 }
 
+// SetRules replaces all session rules (preserving the shared cookie jar).
+func (sh *SessionHandler) SetRules(rules []SessionRule) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	sh.Rules = rules
+}
+
+// SetMacros replaces the registered macros available to session rules.
+func (sh *SessionHandler) SetMacros(macros []*Macro) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	sh.Macros = macros
+}
+
+// SetRetryOn401 toggles automatic re-auth + retry on 401/403 responses.
+func (sh *SessionHandler) SetRetryOn401(v bool) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	sh.RetryOn401 = v
+}
+
+// Snapshot returns the current rules and retry setting for display.
+func (sh *SessionHandler) Snapshot() ([]SessionRule, bool) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	rules := make([]SessionRule, len(sh.Rules))
+	copy(rules, sh.Rules)
+	return rules, sh.RetryOn401
+}
+
 // HandleRequest examines session rules and runs matching macros, applying
 // resulting cookies/tokens to the request. The statusCode parameter allows
 // callers to pass the status code from a prior response (use 0 on first call).

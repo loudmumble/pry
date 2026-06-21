@@ -603,6 +603,8 @@ func (a *App) startup(ctx context.Context) {
 	if a.settings.ExtensionsAutoUpdate && a.marketClient != nil {
 		go a.autoUpdateExtensions(ctx, filepath.Join(pryDir, "extensions"))
 	}
+	// Load persisted session-handling rules + macros (Settings → Session Handling).
+	a.loadSessionHandling()
 
 	a.domRulesPath = filepath.Join(pryDir, "dom_rules.json")
 	// Load the configured default ruleset (Settings → DOM) if set, otherwise the
@@ -879,6 +881,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	if a.settings.InterceptResponses {
 		p.SetResponseIntercept(true)
 	}
+
+	// Install the session-handling hook when macro execution is enabled.
+	a.applySessionHookLocked(p)
 
 	// Wire history handler so UI updates live
 	p.SetHistoryHandler(func(entry *proxy.RequestEntry) {
@@ -4444,6 +4449,124 @@ func (a *App) MacroGetSessionHandler() *macro.SessionHandler {
 	return a.macroHandler
 }
 
+// ========== SESSION HANDLING RULES ==========
+
+// SessionHandlingConfig is the GUI-facing session-handling configuration.
+type SessionHandlingConfig struct {
+	Enabled    bool                `json:"enabled"`      // mirrors the macro_execution setting
+	RetryOn401 bool                `json:"retry_on_401"` // auto re-auth + retry on 401/403
+	Rules      []macro.SessionRule `json:"rules"`
+}
+
+func (a *App) sessionHandlingPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".pry", "session_handling.json")
+}
+
+// loadMacrosFromStore loads every macro (*.json) from the macro store so session
+// rules can resolve their MacroID references.
+func (a *App) loadMacrosFromStore() []*macro.Macro {
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".pry", "macros")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var macros []*macro.Macro
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+			continue
+		}
+		if m, err := macro.LoadMacro(filepath.Join(dir, e.Name())); err == nil {
+			macros = append(macros, m)
+		}
+	}
+	return macros
+}
+
+// loadSessionHandling reads persisted rules + macros into the session handler.
+// Called once at startup.
+func (a *App) loadSessionHandling() {
+	sh := a.MacroGetSessionHandler()
+	sh.SetMacros(a.loadMacrosFromStore())
+
+	var cfg SessionHandlingConfig
+	if data, err := os.ReadFile(a.sessionHandlingPath()); err == nil {
+		_ = json.Unmarshal(data, &cfg)
+	}
+	sh.SetRules(cfg.Rules)
+	sh.SetRetryOn401(cfg.RetryOn401)
+}
+
+// SessionMacroInfo describes a macro available for session rules.
+type SessionMacroInfo struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Steps int    `json:"steps"`
+}
+
+// SessionHandlingListMacros lists macros from the disk store (~/.pry/macros)
+// available to reference from session rules.
+func (a *App) SessionHandlingListMacros() []SessionMacroInfo {
+	out := []SessionMacroInfo{}
+	for _, m := range a.loadMacrosFromStore() {
+		out = append(out, SessionMacroInfo{ID: m.ID, Name: m.Name, Steps: len(m.Steps)})
+	}
+	return out
+}
+
+// SessionHandlingGetConfig returns the current session-handling configuration.
+func (a *App) SessionHandlingGetConfig() SessionHandlingConfig {
+	sh := a.MacroGetSessionHandler()
+	rules, retry := sh.Snapshot()
+	a.mu.RLock()
+	enabled := a.settings.MacroExecution
+	a.mu.RUnlock()
+	return SessionHandlingConfig{Enabled: enabled, RetryOn401: retry, Rules: rules}
+}
+
+// SessionHandlingSetConfig replaces the session rules + retry setting, persists
+// them, reloads the macro store, and re-applies the proxy hook.
+func (a *App) SessionHandlingSetConfig(retryOn401 bool, rules []macro.SessionRule) error {
+	sh := a.MacroGetSessionHandler()
+	sh.SetMacros(a.loadMacrosFromStore())
+	sh.SetRules(rules)
+	sh.SetRetryOn401(retryOn401)
+
+	cfg := SessionHandlingConfig{RetryOn401: retryOn401, Rules: rules}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal session handling: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(a.sessionHandlingPath()), 0755); err != nil {
+		return fmt.Errorf("create config dir: %w", err)
+	}
+	if err := os.WriteFile(a.sessionHandlingPath(), data, 0644); err != nil {
+		return fmt.Errorf("write session handling: %w", err)
+	}
+
+	a.mu.Lock()
+	a.applySessionHookLocked(a.proxyInst)
+	a.mu.Unlock()
+	return nil
+}
+
+// applySessionHookLocked installs the session-handling hook on the proxy when
+// macro_execution is enabled, or clears it otherwise. Caller must hold a.mu.
+func (a *App) applySessionHookLocked(p *proxy.Proxy) {
+	if p == nil {
+		return
+	}
+	if a.settings.MacroExecution && a.macroHandler != nil {
+		sh := a.macroHandler
+		p.SetSessionHook(func(req *http.Request, doRequest func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+			return sh.HandleRequestWithRetry(req, doRequest)
+		})
+	} else {
+		p.SetSessionHook(nil)
+	}
+}
+
 // ========== TRACKER ==========
 
 func (a *App) TrackerOpen(dbPath string) error {
@@ -5236,6 +5359,8 @@ func (a *App) SaveSettings(s AppSettings) error {
 	if a.proxyInst != nil {
 		a.proxyInst.SetCookieJarEnabled(s.CookieJar)
 	}
+	// Re-apply the session-handling hook (macro_execution may have toggled).
+	a.applySessionHookLocked(a.proxyInst)
 	a.mu.Unlock()
 	return nil
 }

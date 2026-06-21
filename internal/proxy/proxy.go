@@ -156,6 +156,7 @@ type Proxy struct {
 	dnsServer           string // custom DNS resolver (host[:port]); empty = system resolver
 	cookieJar           http.CookieJar // optional shared cookie jar (Burp-style)
 	cookieJarEnabled    bool
+	sessionHook         SessionHook // optional session-handling wrapper around upstream round trips
 
 	// Header stripping: remove specified headers from proxied requests/responses.
 	stripRequestHeaders  []string
@@ -335,6 +336,31 @@ func WithMaxIdleConnsPerHost(n int) Option {
 // (host or host:port). Empty uses the system resolver.
 func WithDNSServer(server string) Option {
 	return func(p *Proxy) { p.dnsServer = normalizeDNSServer(server) }
+}
+
+// SessionHook wraps an upstream round trip to apply session-handling rules
+// (refresh authentication via a macro, retry on session failure). doRequest
+// performs the actual round trip and may be called more than once.
+type SessionHook func(req *http.Request, doRequest func(*http.Request) (*http.Response, error)) (*http.Response, error)
+
+// SetSessionHook installs (or clears, with nil) the session-handling hook.
+func (p *Proxy) SetSessionHook(h SessionHook) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sessionHook = h
+}
+
+// roundTripWithSession performs an upstream round trip, routing it through the
+// session-handling hook when one is installed. With no hook it is a plain
+// RoundTrip, so default behavior is unchanged.
+func (p *Proxy) roundTripWithSession(rt http.RoundTripper, req *http.Request) (*http.Response, error) {
+	p.mu.RLock()
+	hook := p.sessionHook
+	p.mu.RUnlock()
+	if hook == nil {
+		return rt.RoundTrip(req)
+	}
+	return hook(req, rt.RoundTrip)
 }
 
 // SetCookieJarEnabled toggles the proxy's shared cookie jar. When enabled, the
@@ -1586,7 +1612,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 
 		transport := p.getTransport()
 		p.applyJarToRequest(proxyReq)
-		resp, err := transport.RoundTrip(proxyReq)
+		resp, err := p.roundTripWithSession(transport, proxyReq)
 		if err != nil {
 			p.logger.Printf("MITM forward error for %s: %v", targetURL, err)
 			p.addHistory(entry)
@@ -1722,7 +1748,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		proxyReq.Header.Del("If-None-Match")
 		proxyReq.Header.Del("If-Modified-Since")
 		p.applyJarToRequest(proxyReq)
-		resp, err := transport.RoundTrip(proxyReq)
+		resp, err := p.roundTripWithSession(transport, proxyReq)
 		if err != nil {
 			p.logger.Printf("out-of-scope proxy request error: %v", err)
 			return
@@ -1814,7 +1840,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	proxyReq.Header.Del("If-Modified-Since")
 
 	p.applyJarToRequest(proxyReq)
-	resp, err := transport.RoundTrip(proxyReq)
+	resp, err := p.roundTripWithSession(transport, proxyReq)
 	if err != nil {
 		p.logger.Printf("proxy request error: %v", err)
 		return
@@ -2107,7 +2133,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 			outReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 
 			p.applyJarToRequest(outReq)
-			resp, err := h2Transport.RoundTrip(outReq)
+			resp, err := p.roundTripWithSession(h2Transport, outReq)
 			if err != nil {
 				p.logger.Printf("h2 forward error for %s: %v", targetURL, err)
 				p.addHistory(entry)

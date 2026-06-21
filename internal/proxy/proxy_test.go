@@ -928,3 +928,41 @@ func TestProxyCookieJar(t *testing.T) {
 		t.Errorf("client cookie must not be overridden, got %q", got)
 	}
 }
+
+type sessionRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f sessionRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRoundTripWithSession(t *testing.T) {
+	p := New()
+	calls := 0
+	rt := sessionRoundTripper(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{}}, nil
+	})
+	req, _ := http.NewRequest("GET", "http://x.test/", nil)
+
+	// No hook installed: plain round trip.
+	if resp, err := p.roundTripWithSession(rt, req); err != nil || resp.StatusCode != 200 || calls != 1 {
+		t.Fatalf("plain round trip: calls=%d err=%v", calls, err)
+	}
+
+	// Hook that retries once: doRequest invoked twice.
+	hookCalls := 0
+	p.SetSessionHook(func(r *http.Request, do func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+		hookCalls++
+		_, _ = do(r)
+		return do(r)
+	})
+	calls = 0
+	if _, err := p.roundTripWithSession(rt, req); err != nil || hookCalls != 1 || calls != 2 {
+		t.Fatalf("hooked round trip: hookCalls=%d calls=%d err=%v", hookCalls, calls, err)
+	}
+
+	// Clearing the hook restores plain behavior.
+	p.SetSessionHook(nil)
+	calls = 0
+	if _, err := p.roundTripWithSession(rt, req); err != nil || calls != 1 {
+		t.Fatalf("cleared hook: calls=%d err=%v", calls, err)
+	}
+}

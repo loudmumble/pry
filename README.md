@@ -234,6 +234,7 @@ GUI features:
 - **Sequencer**: Token randomness analysis (FIPS 140-2, Shannon entropy, chi-squared, Monte Carlo)
 - **Crawler/Spider**: Scope-aware web crawler with form extraction, crawl graph, and robots.txt support
 - **Session Macros**: Record/replay session handling with variable extraction and cookie jar
+- **Session Handling Rules**: Scope-matched rules that auto-run a macro to refresh authentication for matching proxy requests (with optional re-auth + retry on 401/403), configured in Settings → Sessions
 - **Issue Tracker**: SQLite-backed issue management with status workflow and false positive marking
 - **Report Generator**: HTML, JSON, and CSV report generation with executive summary
 - **DOM Editor**: DOM manipulation rule editor with "Open in DOM-Editor" available from every context menu

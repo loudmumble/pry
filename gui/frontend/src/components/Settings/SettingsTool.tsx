@@ -105,6 +105,26 @@ function getScopeGoApp(): ScopeGoApp {
   return (w.go?.main?.App ?? {}) as ScopeGoApp
 }
 
+interface SessionRule {
+  scope: string
+  macro_id: string
+  run_when: string
+}
+
+interface SessionHandlingApp {
+  SessionHandlingGetConfig?: () => Promise<{ enabled: boolean; retry_on_401: boolean; rules: SessionRule[] }>
+  SessionHandlingSetConfig?: (retryOn401: boolean, rules: SessionRule[]) => Promise<void>
+  SessionHandlingListMacros?: () => Promise<{ id: string; name: string; steps: number }[]>
+}
+
+function getSessionApp(): SessionHandlingApp {
+  if (typeof window === 'undefined') return {}
+  const w = window as unknown as { go?: { main?: { App?: unknown } } }
+  return (w.go?.main?.App ?? {}) as SessionHandlingApp
+}
+
+const RUN_WHEN_OPTIONS = ['always', 'on_401', 'on_403', 'on_invalid_session']
+
 type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display' | 'scope' | 'intercept' | 'logging' | 'ai' | 'dom' | 'tracker' | 'crawler' | 'extensions' | 'intruder' | 'macros' | 'report'
 
 export function SettingsTool() {
@@ -940,6 +960,10 @@ function SessionSettings() {
   const [macroExecution, setMacroExecution] = useState(false)
   const [tokens, setTokens] = useState<string[]>(['session', 'token', 'csrf'])
   const [newToken, setNewToken] = useState('')
+  const [retryOn401, setRetryOn401] = useState(false)
+  const [sessionRules, setSessionRules] = useState<SessionRule[]>([])
+  const [availableMacros, setAvailableMacros] = useState<{ id: string; name: string }[]>([])
+  const [sessionSaved, setSessionSaved] = useState(false)
 
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
@@ -947,7 +971,34 @@ function SessionSettings() {
       if (s.macro_execution !== undefined) setMacroExecution(s.macro_execution)
       if (s.session_tokens) setTokens(s.session_tokens)
     }).catch(() => {})
+
+    const app = getSessionApp()
+    app.SessionHandlingGetConfig?.().then((c) => {
+      if (c) {
+        setRetryOn401(!!c.retry_on_401)
+        setSessionRules(c.rules || [])
+      }
+    }).catch(() => {})
+    app.SessionHandlingListMacros?.().then((ms) => setAvailableMacros(ms || [])).catch(() => {})
   }, [])
+
+  const addSessionRule = () => {
+    setSessionRules([...sessionRules, { scope: '.*', macro_id: availableMacros[0]?.id || '', run_when: 'on_invalid_session' }])
+  }
+  const updateSessionRule = (i: number, patch: Partial<SessionRule>) => {
+    setSessionRules(sessionRules.map((r, idx) => (idx === i ? { ...r, ...patch } : r)))
+  }
+  const removeSessionRule = (i: number) => {
+    setSessionRules(sessionRules.filter((_, idx) => idx !== i))
+  }
+  const saveSessionHandling = async () => {
+    const app = getSessionApp()
+    if (app.SessionHandlingSetConfig) {
+      await app.SessionHandlingSetConfig(retryOn401, sessionRules)
+      setSessionSaved(true)
+      setTimeout(() => setSessionSaved(false), 1500)
+    }
+  }
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
@@ -984,6 +1035,65 @@ function SessionSettings() {
         <SettingRow label="Macro Execution">
           <Toggle checked={macroExecution} onChange={setMacroExecution} />
         </SettingRow>
+
+        {/* Session Handling Rules */}
+        <div className="mt-4 pt-4 border-t border-burp-border">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-burp-text uppercase tracking-wider">Session Handling Rules</span>
+            <button onClick={addSessionRule} className="text-xs text-burp-accent hover:text-burp-text-bright">+ Add Rule</button>
+          </div>
+          <p className="text-[11px] text-burp-text-muted mb-2">
+            When Macro Execution is enabled, the proxy runs a macro to refresh authentication for matching requests.
+            Macros come from the disk store (<span className="font-mono">~/.pry/macros</span> — create with <span className="font-mono">pry macro record/create</span>).
+          </p>
+          {!macroExecution && (
+            <p className="text-[11px] text-burp-severity-medium mb-2">Enable Macro Execution above for these rules to take effect.</p>
+          )}
+          <SettingRow label="Retry on 401/403">
+            <Toggle checked={retryOn401} onChange={setRetryOn401} />
+          </SettingRow>
+          <div className="space-y-2 mt-2">
+            {sessionRules.map((rule, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input
+                  className="flex-1 bg-burp-bg border border-burp-border rounded px-2 py-1 text-xs font-mono text-burp-text"
+                  placeholder="URL scope (regex)"
+                  value={rule.scope}
+                  onChange={(e) => updateSessionRule(i, { scope: e.target.value })}
+                />
+                <select
+                  className="bg-burp-bg border border-burp-border rounded px-2 py-1 text-xs text-burp-text"
+                  value={rule.macro_id}
+                  onChange={(e) => updateSessionRule(i, { macro_id: e.target.value })}
+                >
+                  <option value="">Select macro…</option>
+                  {availableMacros.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name}</option>
+                  ))}
+                </select>
+                <select
+                  className="bg-burp-bg border border-burp-border rounded px-2 py-1 text-xs text-burp-text"
+                  value={rule.run_when}
+                  onChange={(e) => updateSessionRule(i, { run_when: e.target.value })}
+                >
+                  {RUN_WHEN_OPTIONS.map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
+                </select>
+                <button onClick={() => removeSessionRule(i)} className="text-burp-text-muted hover:text-burp-severity-high text-sm px-1" title="Remove rule">✕</button>
+              </div>
+            ))}
+            {sessionRules.length === 0 && (
+              <p className="text-[11px] text-burp-text-muted italic">No session rules configured.</p>
+            )}
+          </div>
+          <button
+            onClick={saveSessionHandling}
+            className="mt-3 px-3 py-1 text-xs bg-burp-accent/20 text-burp-accent rounded hover:bg-burp-accent/30 transition-colors"
+          >
+            {sessionSaved ? 'Saved ✓' : 'Save Session Rules'}
+          </button>
+        </div>
       </div>
 
       <div>
