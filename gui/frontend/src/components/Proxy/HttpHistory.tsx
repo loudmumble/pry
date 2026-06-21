@@ -28,6 +28,7 @@ import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage
 import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
 import { parseRequestParams, parseResponseParams } from '../../utils/parseParams'
 import { changeMethodInRaw, parseRawRequest, parseRawResponse } from '../../utils/copyAs'
+import { useSettingsStore } from '../../store/settingsStore'
 import {
   sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
@@ -438,9 +439,15 @@ export function HttpHistory() {
     },
   ]
 
+  // Respect the "show timestamps" display setting by hiding the Time column.
+  const showTimestamps = useSettingsStore((s) => s.settings.show_timestamps)
+  const visibleColumns = showTimestamps
+    ? columns
+    : columns.filter((c) => !('accessorKey' in c && (c as { accessorKey?: string }).accessorKey === 'timestamp'))
+
   const table = useReactTable({
     data: filteredHistory,
-    columns,
+    columns: visibleColumns,
     state: { sorting },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),

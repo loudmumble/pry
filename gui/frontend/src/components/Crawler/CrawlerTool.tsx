@@ -9,6 +9,7 @@ import {
 } from '../../utils/contextMenuItems'
 import { ScanURL } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
+import { useSettingsStore } from '../../store/settingsStore'
 
 interface TreeNode {
   path: string
@@ -180,9 +181,10 @@ export function CrawlerTool() {
   } = useCrawlerStore()
 
   const [seedsInput, setSeedsInput] = useState('')
-  const [maxDepth, setMaxDepth] = useState(3)
-  const [maxPages, setMaxPages] = useState(100)
-  const [concurrency, setConcurrency] = useState(5)
+  // Defaults seed from saved settings (Settings → Crawler) on first mount.
+  const [maxDepth, setMaxDepth] = useState(() => useSettingsStore.getState().settings.crawler_max_depth)
+  const [maxPages, setMaxPages] = useState(() => useSettingsStore.getState().settings.crawler_max_pages)
+  const [concurrency, setConcurrency] = useState(() => useSettingsStore.getState().settings.crawler_concurrency)
   const [scopeInput, setScopeInput] = useState('')
   const [excludeInput, setExcludeInput] = useState('')
   const [selectedPage, setSelectedPage] = useState<CrawlResult | null>(null)

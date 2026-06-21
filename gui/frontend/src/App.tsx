@@ -10,6 +10,7 @@ import { useBambdaStore } from './store/bambdaStore'
 import { setupErrorWatchers } from './store/errorWatcher'
 import { useAlertStore } from './store/alertStore'
 import { useToastStore } from './store/toastStore'
+import { useSettingsStore } from './store/settingsStore'
 
 import { proxy, main, scanner } from '../wailsjs/go/models'
 
@@ -35,7 +36,15 @@ export function App() {
   const addToast = useToastStore((s) => s.addToast)
 
   useEffect(() => {
-    // Initial data load
+    // Initial data load. Settings load first, then seed per-tool defaults that
+    // live in their own (non-persisted) stores from the saved settings.
+    useSettingsStore.getState().load().then(() => {
+      const s = useSettingsStore.getState().settings
+      const intr = useIntruderStore.getState()
+      intr.setAttackType(s.intruder_attack_type as 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb')
+      intr.setConcurrency(s.intruder_concurrency)
+      intr.setThrottleMs(s.intruder_throttle)
+    })
     fetchStatus()
     fetchHistory()
     fetchQueue()

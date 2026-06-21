@@ -12,6 +12,15 @@ import { useScopeStore } from '../../store/scopeStore'
 import { useToastStore } from '../../store/toastStore'
 import { Modal } from '../Common/Modal'
 import { useAiStore, type AiConfig } from '../../store/aiStore'
+import { useSettingsStore } from '../../store/settingsStore'
+
+// saveAndSync persists settings and refreshes the in-memory settings store so
+// changes (font size, per-tool defaults, etc.) take effect immediately without
+// an app restart.
+async function saveAndSync(s: Parameters<typeof SaveSettings>[0]): Promise<void> {
+  await SaveSettings(s)
+  await useSettingsStore.getState().load()
+}
 
 interface RequestFilterRule {
   enabled: boolean
@@ -321,7 +330,7 @@ function ProxySettings() {
     const newPort = parseInt(port) || 8888
     const addrChanged = current.proxy_addr !== addr
     const portChanged = current.proxy_port !== newPort
-    await SaveSettings({
+    await saveAndSync({
       ...current,
       proxy_addr: addr,
       proxy_port: newPort,
@@ -734,7 +743,7 @@ function ScannerSettings() {
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
-    await SaveSettings({
+    await saveAndSync({
       ...current,
       scan_concurrency: concurrency,
       scan_timeout: scanTimeout,
@@ -845,7 +854,7 @@ function NetworkSettings() {
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
     const upstreamProxy = proxyHost && proxyPort ? `${proxyHost}:${proxyPort}` : ''
-    await SaveSettings({
+    await saveAndSync({
       ...current,
       upstream_type: proxyType,
       upstream_proxy: upstreamProxy,
@@ -948,7 +957,7 @@ function SessionSettings() {
       macro_execution: macroExecution,
       session_tokens: tokens,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   const addToken = () => {
@@ -1038,7 +1047,7 @@ function ConnectionSettings() {
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
-    await SaveSettings({
+    await saveAndSync({
       ...current,
       request_timeout: requestTimeout,
       max_connections: maxConnections,
@@ -1131,7 +1140,7 @@ function DisplaySettings() {
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
-    await SaveSettings({
+    await saveAndSync({
       ...current,
       font_size: fontSize,
       show_timestamps: showTimestamps,
@@ -1314,7 +1323,7 @@ function InterceptRulesSettings() {
       request_filter_rules: requestRules,
       response_filter_rules: responseRules,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -1475,7 +1484,7 @@ function LoggingSettings() {
       log_request_bodies: logRequestBodies,
       log_response_bodies: logResponseBodies,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -1808,7 +1817,7 @@ function DOMEditorSettings() {
       dom_auto_apply: autoApply,
       dom_default_ruleset: defaultRuleset,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -1858,7 +1867,7 @@ function TrackerSettings() {
       tracker_auto_open: autoOpen,
       tracker_severity_filter: severityFilter,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -1929,7 +1938,7 @@ function CrawlerSettings() {
       crawler_user_agent: userAgent,
       crawler_respect_robots: respectRobots,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -2016,7 +2025,7 @@ function ExtensionsSettings() {
       extensions_auto_update: autoUpdate,
       extensions_marketplace_url: marketplaceUrl,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -2076,7 +2085,7 @@ function IntruderSettings() {
       intruder_throttle: throttle,
       intruder_concurrency: concurrency,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -2149,7 +2158,7 @@ function MacrosSettings() {
       macro_step_timeout: stepTimeout,
       macro_cookie_jar_path: cookieJarPath,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (
@@ -2206,7 +2215,7 @@ function ReportSettings() {
       report_template: template,
       report_executive_summary: executiveSummary,
     }
-    await SaveSettings(updated)
+    await saveAndSync(updated)
   }
 
   return (

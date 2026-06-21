@@ -2,6 +2,7 @@ import Editor, { OnMount, loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 import { useRef, useEffect } from 'react'
 import { useInspectorStore } from '../../store/inspectorStore'
+import { useSettingsStore } from '../../store/settingsStore'
 import { registerHttpLanguage } from '../../utils/httpLanguage'
 
 loader.config({ monaco })
@@ -31,6 +32,7 @@ export function MonacoEditor({
   wordWrap = true,
   onContextMenu,
 }: Props) {
+  const fontSize = useSettingsStore((s) => s.settings.font_size)
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
   const onSelectionChangeRef = useRef(onSelectionChange)
   onSelectionChangeRef.current = onSelectionChange
@@ -125,7 +127,7 @@ export function MonacoEditor({
       onChange={(val) => onChange?.(val ?? '')}
       options={{
         readOnly,
-        fontSize: 12,
+        fontSize: fontSize || 12,
         fontFamily: '"JetBrains Mono", "Fira Code", Consolas, monospace',
         fontLigatures: true,
         lineNumbers: lineNumbers ? 'on' : 'off',
