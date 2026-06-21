@@ -4907,6 +4907,12 @@ func (a *App) CollaboratorRegister(serverURL string) error {
 	a.collaboratorMu.Lock()
 	defer a.collaboratorMu.Unlock()
 
+	// Fall back to the configured OOB server (Settings → the oob_server_url field)
+	// when no explicit server is supplied, so that setting actually takes effect.
+	if serverURL == "" {
+		serverURL = a.settings.OOBServerURL
+	}
+
 	if a.collaborator != nil && a.collaborator.Registered() {
 		a.collaborator.Deregister()
 	}
