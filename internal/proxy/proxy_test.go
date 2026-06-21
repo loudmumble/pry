@@ -966,3 +966,132 @@ func TestRoundTripWithSession(t *testing.T) {
 		t.Fatalf("cleared hook: calls=%d err=%v", calls, err)
 	}
 }
+
+// --- Custom DNS resolution test ---
+
+func parseDNSQName(msg []byte, off int) (string, int) {
+	var sb strings.Builder
+	for off < len(msg) {
+		l := int(msg[off])
+		off++
+		if l == 0 {
+			break
+		}
+		if off+l > len(msg) {
+			return sb.String(), off
+		}
+		if sb.Len() > 0 {
+			sb.WriteByte('.')
+		}
+		sb.Write(msg[off : off+l])
+		off += l
+	}
+	return sb.String(), off
+}
+
+// startStubDNS starts a minimal UDP DNS server that answers A queries with
+// 127.0.0.1 (and AAAA with no records), recording the most recent queried name.
+func startStubDNS(t *testing.T) (addr string, lastName func() string) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("stub DNS listen: %v", err)
+	}
+	t.Cleanup(func() { pc.Close() })
+
+	var mu sync.Mutex
+	var name string
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, raddr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 12 {
+				continue
+			}
+			q := make([]byte, n)
+			copy(q, buf[:n])
+			qname, nameEnd := parseDNSQName(q, 12)
+			if nameEnd+4 > len(q) {
+				continue
+			}
+			qtype := int(q[nameEnd])<<8 | int(q[nameEnd+1])
+			questionEnd := nameEnd + 4
+
+			mu.Lock()
+			name = qname
+			mu.Unlock()
+
+			resp := []byte{q[0], q[1], 0x81, 0x80} // ID + flags (QR, RD, RA, no error)
+			if qtype == 1 {                        // A → one answer
+				resp = append(resp, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00)
+			} else { // AAAA/other → zero answers
+				resp = append(resp, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+			}
+			resp = append(resp, q[12:questionEnd]...) // echo question
+			if qtype == 1 {
+				resp = append(resp,
+					0xC0, 0x0C, // name pointer to question
+					0x00, 0x01, // type A
+					0x00, 0x01, // class IN
+					0x00, 0x00, 0x00, 0x1E, // TTL 30
+					0x00, 0x04, // RDLENGTH
+					127, 0, 0, 1) // 127.0.0.1
+			}
+			pc.WriteTo(resp, raddr)
+		}
+	}()
+	return pc.LocalAddr().String(), func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return name
+	}
+}
+
+func TestCustomDNSResolution(t *testing.T) {
+	dnsAddr, lastName := startStubDNS(t)
+
+	// A local TCP "service" the resolved IP will connect to.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("service listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, e := ln.Accept()
+			if e != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	_, servicePort, _ := net.SplitHostPort(ln.Addr().String())
+
+	// With a custom DNS server, a name only resolvable by our stub must resolve
+	// and connect — proving resolution routes through the configured server.
+	p := New()
+	p.SetDNSServer(dnsAddr)
+	dialer := p.dialerWithResolver()
+	if dialer.Resolver == nil {
+		t.Fatal("expected a custom resolver when DNS server is configured")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := dialer.DialContext(ctx, "tcp", "pry-dns-test.invalid:"+servicePort)
+	if err != nil {
+		t.Fatalf("dial through custom DNS failed: %v", err)
+	}
+	conn.Close()
+
+	if got := lastName(); got != "pry-dns-test.invalid" {
+		t.Errorf("custom DNS server queried %q, want %q", got, "pry-dns-test.invalid")
+	}
+
+	// With no custom DNS, the dialer must use the system resolver (nil Resolver).
+	if New().dialerWithResolver().Resolver != nil {
+		t.Error("expected system resolver (nil) when no custom DNS is configured")
+	}
+}

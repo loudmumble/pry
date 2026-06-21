@@ -1,7 +1,7 @@
 .PHONY: build build-local build-linux build-darwin build-win build-android build-all \
         build-gui build-gui-linux build-frontend install-wails \
         install-gui-deps install-gui-deps-arch install-gui-deps-apt \
-        install install-gui upgrade test clean all
+        install install-gui upgrade test verify-evidence clean all
 
 BINARY_NAME  := pry
 GUI_NAME     := pry-gui
@@ -137,6 +137,33 @@ upgrade:
 test:
 	go test ./cmd/... ./internal/... ./pkg/... -v -count=1
 
+# Regenerate end-to-end verification evidence into ./evidence/. Each file is the
+# verbose output of a live-behavior test (the tests spin up their own httptest /
+# stub-DNS servers, so no external services are required). Re-runnable any time;
+# the evidence/ output is git-ignored, this target is the versioned source of truth.
+EVIDENCE_DIR := evidence
+verify-evidence:
+	@mkdir -p $(EVIDENCE_DIR)
+	@echo "Generating verification evidence into ./$(EVIDENCE_DIR)/ ..."
+	-go test ./internal/macro/     -run TestSessionHandlingE2E -count=1 -v > $(EVIDENCE_DIR)/session-handling.txt 2>&1
+	-go test ./internal/proxy/     -run 'TestCustomDNSResolution|TestProxyCookieJar|TestInterceptFilterMatches|TestShouldInterceptWithFilters|TestRoundTripWithSession' -count=1 -v > $(EVIDENCE_DIR)/proxy-features.txt 2>&1
+	-go test ./internal/logger/    -run 'TestLoggerFileOutput|TestLoggerFileRotation' -count=1 -v > $(EVIDENCE_DIR)/file-logging.txt 2>&1
+	-go test ./internal/sequencer/ -run 'MonteCarlo|AnalyzeTokens' -count=1 -v > $(EVIDENCE_DIR)/sequencer.txt 2>&1
+	-go test ./internal/proxy/     -run 'Morse|Decimal|SupportedEncodings' -count=1 -v > $(EVIDENCE_DIR)/encodings.txt 2>&1
+	-go test ./cmd/...             -run 'Tracker|Macro' -count=1 -v > $(EVIDENCE_DIR)/cli-tracker-macro.txt 2>&1
+	-go test ./internal/scanner/   -count=1 -v > $(EVIDENCE_DIR)/scanner.txt 2>&1
+	-cd gui && go test . -run 'ExtensionsToUpdate|MacroCookieJar|MacroStepURLs' -count=1 -v > ../$(EVIDENCE_DIR)/gui-features.txt 2>&1
+	@echo "----------------------------------------------------------------"
+	@echo "Evidence files written to ./$(EVIDENCE_DIR)/:"
+	@ls -1 $(EVIDENCE_DIR)
+	@echo "----------------------------------------------------------------"
+	@echo "Result summary (per file):"
+	@for f in $(EVIDENCE_DIR)/*.txt; do printf "%-34s %s\n" "$$f" "$$(tail -n 2 $$f | tr '\n' ' ')"; done
+	@echo "----------------------------------------------------------------"
+	@! grep -lq "^FAIL" $(EVIDENCE_DIR)/*.txt || { echo "ONE OR MORE EVIDENCE SUITES FAILED — see files above"; exit 1; }
+	@echo "ALL EVIDENCE SUITES PASSED"
+
 clean:
 	rm -rf $(BUILD_DIR)
 	rm -rf gui/frontend/dist
+	rm -rf $(EVIDENCE_DIR)

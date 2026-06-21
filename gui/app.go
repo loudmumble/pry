@@ -5382,6 +5382,25 @@ func (a *App) applyLogging() {
 	}
 }
 
+// extensionsToUpdate returns the marketplace items whose version differs from
+// the installed extension of the same ID (i.e. an update is available). Items
+// with no installed counterpart, no version, or an identical version are skipped.
+func extensionsToUpdate(installed []*extensions.Extension, market []marketplace.MarketplaceItem) []marketplace.MarketplaceItem {
+	byID := make(map[string]marketplace.MarketplaceItem, len(market))
+	for _, it := range market {
+		byID[it.ID] = it
+	}
+	var out []marketplace.MarketplaceItem
+	for _, ext := range installed {
+		item, ok := byID[ext.ID]
+		if !ok || item.Version == "" || item.Version == ext.Version {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 // autoUpdateExtensions checks installed extensions against the marketplace and
 // re-downloads any whose version differs, then reloads from disk. Best-effort:
 // failures are logged, never fatal. Intended to run in the background.
@@ -5391,18 +5410,10 @@ func (a *App) autoUpdateExtensions(ctx context.Context, extDir string) {
 		runtime.LogWarningf(ctx, "extension auto-update: marketplace fetch failed: %v", err)
 		return
 	}
-	byID := make(map[string]marketplace.MarketplaceItem, len(items))
-	for _, it := range items {
-		byID[it.ID] = it
-	}
 	updated := 0
-	for _, ext := range a.extRegistry.List() {
-		item, ok := byID[ext.ID]
-		if !ok || item.Version == "" || item.Version == ext.Version {
-			continue
-		}
+	for _, item := range extensionsToUpdate(a.extRegistry.List(), items) {
 		if _, derr := a.marketClient.DownloadItem(item, extDir); derr != nil {
-			runtime.LogWarningf(ctx, "extension auto-update: download %s failed: %v", ext.ID, derr)
+			runtime.LogWarningf(ctx, "extension auto-update: download %s failed: %v", item.ID, derr)
 			continue
 		}
 		updated++
