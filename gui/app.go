@@ -839,6 +839,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	// Apply configured intercept filter rules (Settings → Intercept).
 	a.applyInterceptFiltersLocked(p)
 
+	// Apply the shared cookie jar setting (Settings → Sessions).
+	p.SetCookieJarEnabled(a.settings.CookieJar)
+
 	// Wire history handler so UI updates live
 	p.SetHistoryHandler(func(entry *proxy.RequestEntry) {
 		evt := map[string]interface{}{
@@ -5038,6 +5041,10 @@ func (a *App) SaveSettings(s AppSettings) error {
 	}
 	// Re-apply traffic-logging configuration live.
 	a.applyLogging()
+	// Re-apply cookie jar setting live.
+	if a.proxyInst != nil {
+		a.proxyInst.SetCookieJarEnabled(s.CookieJar)
+	}
 	a.mu.Unlock()
 	return nil
 }

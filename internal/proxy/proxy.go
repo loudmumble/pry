@@ -16,6 +16,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strings"
@@ -153,6 +154,8 @@ type Proxy struct {
 	maxIdleConnsPerHost int
 	idleConnTimeout     time.Duration
 	dnsServer           string // custom DNS resolver (host[:port]); empty = system resolver
+	cookieJar           http.CookieJar // optional shared cookie jar (Burp-style)
+	cookieJarEnabled    bool
 
 	// Header stripping: remove specified headers from proxied requests/responses.
 	stripRequestHeaders  []string
@@ -332,6 +335,59 @@ func WithMaxIdleConnsPerHost(n int) Option {
 // (host or host:port). Empty uses the system resolver.
 func WithDNSServer(server string) Option {
 	return func(p *Proxy) { p.dnsServer = normalizeDNSServer(server) }
+}
+
+// SetCookieJarEnabled toggles the proxy's shared cookie jar. When enabled, the
+// proxy harvests Set-Cookie headers from responses and injects stored cookies
+// into outgoing requests that do not already carry a Cookie header (so browser
+// traffic, which manages its own cookies, is left untouched). Default: disabled.
+func (p *Proxy) SetCookieJarEnabled(enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cookieJarEnabled = enabled
+	if enabled && p.cookieJar == nil {
+		// cookiejar.New never returns an error with a nil options arg.
+		p.cookieJar, _ = cookiejar.New(nil)
+	}
+}
+
+// applyJarToRequest adds stored cookies to a request that lacks a Cookie header.
+// It is a no-op unless the cookie jar is enabled.
+func (p *Proxy) applyJarToRequest(req *http.Request) {
+	p.mu.RLock()
+	enabled := p.cookieJarEnabled
+	jar := p.cookieJar
+	p.mu.RUnlock()
+	if !enabled || jar == nil || req == nil || req.URL == nil {
+		return
+	}
+	if req.Header.Get("Cookie") != "" {
+		return // never override cookies the client already supplied
+	}
+	cookies := jar.Cookies(req.URL)
+	if len(cookies) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(cookies))
+	for _, c := range cookies {
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	req.Header.Set("Cookie", strings.Join(parts, "; "))
+}
+
+// harvestCookies stores a response's Set-Cookie values in the jar. No-op unless
+// the cookie jar is enabled.
+func (p *Proxy) harvestCookies(u *url.URL, resp *http.Response) {
+	p.mu.RLock()
+	enabled := p.cookieJarEnabled
+	jar := p.cookieJar
+	p.mu.RUnlock()
+	if !enabled || jar == nil || resp == nil || u == nil {
+		return
+	}
+	if cs := resp.Cookies(); len(cs) > 0 {
+		jar.SetCookies(u, cs)
+	}
 }
 
 // SetDNSServer updates the custom DNS resolver at runtime and resets the
@@ -1529,12 +1585,14 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		proxyReq.Header.Del("If-Modified-Since")
 
 		transport := p.getTransport()
+		p.applyJarToRequest(proxyReq)
 		resp, err := transport.RoundTrip(proxyReq)
 		if err != nil {
 			p.logger.Printf("MITM forward error for %s: %v", targetURL, err)
 			p.addHistory(entry)
 			return
 		}
+		p.harvestCookies(proxyReq.URL, resp)
 
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 		if readErr != nil {
@@ -1663,11 +1721,13 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		proxyReq.Header = req.Header.Clone()
 		proxyReq.Header.Del("If-None-Match")
 		proxyReq.Header.Del("If-Modified-Since")
+		p.applyJarToRequest(proxyReq)
 		resp, err := transport.RoundTrip(proxyReq)
 		if err != nil {
 			p.logger.Printf("out-of-scope proxy request error: %v", err)
 			return
 		}
+		p.harvestCookies(proxyReq.URL, resp)
 		defer resp.Body.Close()
 		resp.Write(clientConn)
 		return
@@ -1753,11 +1813,13 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	proxyReq.Header.Del("If-None-Match")
 	proxyReq.Header.Del("If-Modified-Since")
 
+	p.applyJarToRequest(proxyReq)
 	resp, err := transport.RoundTrip(proxyReq)
 	if err != nil {
 		p.logger.Printf("proxy request error: %v", err)
 		return
 	}
+	p.harvestCookies(proxyReq.URL, resp)
 	defer resp.Body.Close()
 
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
@@ -2044,6 +2106,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 			outReq.Header = http.Header(entry.RequestHeaders).Clone()
 			outReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 
+			p.applyJarToRequest(outReq)
 			resp, err := h2Transport.RoundTrip(outReq)
 			if err != nil {
 				p.logger.Printf("h2 forward error for %s: %v", targetURL, err)
@@ -2051,6 +2114,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
+			p.harvestCookies(outReq.URL, resp)
 
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 			if readErr != nil {

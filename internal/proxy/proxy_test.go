@@ -895,3 +895,36 @@ func TestNormalizeDNSServer(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyCookieJar(t *testing.T) {
+	p := New()
+
+	// Disabled by default: no cookie injected.
+	req, _ := http.NewRequest("GET", "http://jar.test/", nil)
+	p.applyJarToRequest(req)
+	if req.Header.Get("Cookie") != "" {
+		t.Error("no cookie should be added when jar disabled")
+	}
+
+	p.SetCookieJarEnabled(true)
+
+	// Harvest a Set-Cookie from a response.
+	u, _ := url.Parse("http://jar.test/login")
+	resp := &http.Response{Header: http.Header{"Set-Cookie": {"sid=abc123; Path=/"}}}
+	p.harvestCookies(u, resp)
+
+	// Subsequent same-host request gets the cookie injected.
+	req2, _ := http.NewRequest("GET", "http://jar.test/dashboard", nil)
+	p.applyJarToRequest(req2)
+	if got := req2.Header.Get("Cookie"); got != "sid=abc123" {
+		t.Errorf("expected injected cookie sid=abc123, got %q", got)
+	}
+
+	// A request that already carries a Cookie header is left untouched.
+	req3, _ := http.NewRequest("GET", "http://jar.test/x", nil)
+	req3.Header.Set("Cookie", "client=set")
+	p.applyJarToRequest(req3)
+	if got := req3.Header.Get("Cookie"); got != "client=set" {
+		t.Errorf("client cookie must not be overridden, got %q", got)
+	}
+}
