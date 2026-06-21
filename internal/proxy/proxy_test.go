@@ -880,3 +880,18 @@ func TestShouldInterceptWithFilters(t *testing.T) {
 		t.Error("expected matching filter to intercept")
 	}
 }
+
+func TestNormalizeDNSServer(t *testing.T) {
+	cases := map[string]string{
+		"":             "",
+		"8.8.8.8":      "8.8.8.8:53",
+		"8.8.8.8:53":   "8.8.8.8:53",
+		"1.1.1.1:5353": "1.1.1.1:5353",
+		"  9.9.9.9  ":  "9.9.9.9:53",
+	}
+	for in, want := range cases {
+		if got := normalizeDNSServer(in); got != want {
+			t.Errorf("normalizeDNSServer(%q)=%q want %q", in, got, want)
+		}
+	}
+}

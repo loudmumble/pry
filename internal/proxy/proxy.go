@@ -152,6 +152,7 @@ type Proxy struct {
 	maxIdleConns        int
 	maxIdleConnsPerHost int
 	idleConnTimeout     time.Duration
+	dnsServer           string // custom DNS resolver (host[:port]); empty = system resolver
 
 	// Header stripping: remove specified headers from proxied requests/responses.
 	stripRequestHeaders  []string
@@ -325,6 +326,54 @@ func WithMaxIdleConns(n int) Option {
 // WithMaxIdleConnsPerHost sets the per-host idle connection limit.
 func WithMaxIdleConnsPerHost(n int) Option {
 	return func(p *Proxy) { p.maxIdleConnsPerHost = n }
+}
+
+// WithDNSServer routes upstream name resolution through the given DNS server
+// (host or host:port). Empty uses the system resolver.
+func WithDNSServer(server string) Option {
+	return func(p *Proxy) { p.dnsServer = normalizeDNSServer(server) }
+}
+
+// SetDNSServer updates the custom DNS resolver at runtime and resets the
+// transport so subsequent connections use it. Empty restores the system resolver.
+func (p *Proxy) SetDNSServer(server string) {
+	p.mu.Lock()
+	p.dnsServer = normalizeDNSServer(server)
+	p.mu.Unlock()
+	p.resetTransport()
+}
+
+// normalizeDNSServer appends the default DNS port (53) when none is given.
+func normalizeDNSServer(server string) string {
+	server = strings.TrimSpace(server)
+	if server == "" {
+		return ""
+	}
+	if _, _, err := net.SplitHostPort(server); err != nil {
+		return net.JoinHostPort(server, "53")
+	}
+	return server
+}
+
+// dialerWithResolver returns a net.Dialer that resolves names via the configured
+// custom DNS server, falling back to a plain dialer when none is set.
+func (p *Proxy) dialerWithResolver() *net.Dialer {
+	d := &net.Dialer{Timeout: p.getDialTimeout()}
+	p.mu.RLock()
+	dnsServer := p.dnsServer
+	p.mu.RUnlock()
+	if dnsServer == "" {
+		return d
+	}
+	d.Resolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			rd := net.Dialer{Timeout: 5 * time.Second}
+			// DNS over UDP; net falls back to TCP automatically for truncated replies.
+			return rd.DialContext(ctx, "udp", dnsServer)
+		},
+	}
+	return d
 }
 
 // WithIdleConnTimeout sets how long idle connections stay in the pool.
@@ -2162,6 +2211,14 @@ func (p *Proxy) getTransport() *http.Transport {
 		MaxIdleConns:        maxIdle,
 		MaxIdleConnsPerHost: maxIdlePerHost,
 		IdleConnTimeout:     idleTimeout,
+	}
+	// Route name resolution through a custom DNS server when configured; leave
+	// the transport's default dialer untouched otherwise.
+	p.mu.RLock()
+	customDNS := p.dnsServer
+	p.mu.RUnlock()
+	if customDNS != "" {
+		t.DialContext = p.dialerWithResolver().DialContext
 	}
 	if p.upstreamProxy != "" {
 		proxyURL, err := url.Parse(p.upstreamProxy)

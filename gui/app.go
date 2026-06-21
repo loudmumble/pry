@@ -751,6 +751,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	if a.settings.SSLVerify {
 		opts = append(opts, proxy.WithUpstreamTLSVerify(true))
 	}
+	if a.settings.DNSMode == "custom" && a.settings.CustomDNS != "" {
+		opts = append(opts, proxy.WithDNSServer(a.settings.CustomDNS))
+	}
 
 	p := proxy.New(opts...)
 
@@ -5024,6 +5027,14 @@ func (a *App) SaveSettings(s AppSettings) error {
 	// Re-apply intercept filter rules live so changes take effect without a
 	// proxy restart.
 	a.applyInterceptFiltersLocked(a.proxyInst)
+	// Re-apply custom DNS live.
+	if a.proxyInst != nil {
+		if s.DNSMode == "custom" && s.CustomDNS != "" {
+			a.proxyInst.SetDNSServer(s.CustomDNS)
+		} else {
+			a.proxyInst.SetDNSServer("")
+		}
+	}
 	a.mu.Unlock()
 	return nil
 }

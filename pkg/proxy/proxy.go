@@ -171,6 +171,7 @@ var (
 	WithDialTimeout           = internal.WithDialTimeout
 	WithMaxIdleConns          = internal.WithMaxIdleConns
 	WithMaxIdleConnsPerHost   = internal.WithMaxIdleConnsPerHost
+	WithDNSServer             = internal.WithDNSServer
 	WithIdleConnTimeout       = internal.WithIdleConnTimeout
 	WithStripRequestHeaders   = internal.WithStripRequestHeaders
 	WithStripResponseHeaders  = internal.WithStripResponseHeaders
