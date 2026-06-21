@@ -7,6 +7,8 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +58,13 @@ type Logger struct {
 	// logger methods without deadlocking. It MUST be set before the first
 	// call to Log(); it is not concurrency-safe to set it later.
 	OnLog func(entry LogEntry)
+
+	// File output (optional). Guarded by fileMu, independent of the ring-buffer mutex.
+	fileMu        sync.Mutex
+	file          *os.File
+	fileFormat    string // "json" (default) or "plain"
+	logReqBodies  bool
+	logRespBodies bool
 }
 
 // New creates a new Logger with the given maximum capacity.
@@ -95,6 +104,83 @@ func (l *Logger) Log(entry LogEntry) {
 	if cb != nil {
 		cb(entry)
 	}
+	l.writeToFile(entry)
+}
+
+// SetFileOutput enables writing each log entry to a file. An empty path disables
+// file logging and closes any open file. format is "json" (default) or "plain".
+func (l *Logger) SetFileOutput(path, format string, reqBodies, respBodies bool) error {
+	l.fileMu.Lock()
+	defer l.fileMu.Unlock()
+
+	if l.file != nil {
+		l.file.Close()
+		l.file = nil
+	}
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	path = expandHome(path)
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("create log dir: %w", err)
+		}
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return fmt.Errorf("open log file: %w", err)
+	}
+	l.file = f
+	if format == "" {
+		format = "json"
+	}
+	l.fileFormat = format
+	l.logReqBodies = reqBodies
+	l.logRespBodies = respBodies
+	return nil
+}
+
+// CloseFile closes the log file if open.
+func (l *Logger) CloseFile() {
+	l.fileMu.Lock()
+	defer l.fileMu.Unlock()
+	if l.file != nil {
+		l.file.Close()
+		l.file = nil
+	}
+}
+
+func (l *Logger) writeToFile(entry LogEntry) {
+	l.fileMu.Lock()
+	defer l.fileMu.Unlock()
+	if l.file == nil {
+		return
+	}
+	if !l.logReqBodies {
+		entry.ReqBody = nil
+	}
+	if !l.logRespBodies {
+		entry.RespBody = nil
+	}
+	if l.fileFormat == "plain" {
+		fmt.Fprintf(l.file, "%s [%s] %s %s %d %dB %dms\n",
+			entry.Timestamp.Format(time.RFC3339), entry.Tool, entry.Method, entry.URL,
+			entry.Status, entry.Length, entry.Duration)
+		return
+	}
+	if data, err := json.Marshal(entry); err == nil {
+		l.file.Write(append(data, '\n'))
+	}
+}
+
+// expandHome expands a leading ~/ to the user's home directory.
+func expandHome(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
 }
 
 // SetFilter sets the active filter. Subsequent GetEntries and Search calls

@@ -2,10 +2,55 @@ package logger
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestLoggerFileOutputJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "traffic.log")
+	l := New(100)
+	if err := l.SetFileOutput(path, "json", false, false); err != nil {
+		t.Fatalf("SetFileOutput: %v", err)
+	}
+	l.Log(LogEntry{Tool: "proxy", Method: "GET", URL: "http://x/", Status: 200, ReqBody: []byte("secret")})
+	l.CloseFile()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	if !strings.Contains(s, `"url":"http://x/"`) {
+		t.Errorf("expected url in log line, got: %s", s)
+	}
+	if strings.Contains(s, "secret") {
+		t.Error("request body should be omitted when logReqBodies=false")
+	}
+}
+
+func TestLoggerFileOutputPlainAndDisable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.log")
+	l := New(100)
+	if err := l.SetFileOutput(path, "plain", false, false); err != nil {
+		t.Fatalf("SetFileOutput: %v", err)
+	}
+	l.Log(LogEntry{Tool: "scanner", Method: "POST", URL: "http://y/", Status: 404})
+	// Disabling must stop further writes.
+	l.SetFileOutput("", "", false, false)
+	l.Log(LogEntry{Tool: "scanner", Method: "GET", URL: "http://z/", Status: 200})
+
+	data, _ := os.ReadFile(path)
+	s := string(data)
+	if !strings.Contains(s, "POST http://y/ 404") {
+		t.Errorf("plain format unexpected: %s", s)
+	}
+	if strings.Contains(s, "http://z/") {
+		t.Error("entry logged after disabling file output")
+	}
+}
 
 func TestNew(t *testing.T) {
 	l := New(100)

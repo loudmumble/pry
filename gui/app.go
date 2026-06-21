@@ -583,6 +583,7 @@ func (a *App) startup(ctx context.Context) {
 	a.settings = a.LoadSettings()
 	a.passiveScan = a.settings.PassiveScan
 	a.autoFuzz = a.settings.AutoFuzz
+	a.applyLogging()
 
 	a.domRulesPath = filepath.Join(pryDir, "dom_rules.json")
 	if loaded, err := dom.LoadRules(a.domRulesPath); err != nil {
@@ -5035,8 +5036,26 @@ func (a *App) SaveSettings(s AppSettings) error {
 			a.proxyInst.SetDNSServer("")
 		}
 	}
+	// Re-apply traffic-logging configuration live.
+	a.applyLogging()
 	a.mu.Unlock()
 	return nil
+}
+
+// applyLogging configures file-based traffic logging from a.settings. Safe to
+// call whether or not the proxy is running; it only affects the logger's file
+// sink. Caller may hold a.mu (it does not lock a.mu).
+func (a *App) applyLogging() {
+	if a.logger == nil {
+		return
+	}
+	if a.settings.LogTraffic && a.settings.LogPath != "" {
+		if err := a.logger.SetFileOutput(a.settings.LogPath, a.settings.LogFormat, a.settings.LogRequestBodies, a.settings.LogResponseBodies); err != nil {
+			a.logger.CloseFile()
+		}
+	} else {
+		a.logger.CloseFile()
+	}
 }
 
 // applyInterceptFiltersLocked pushes the configured request/response intercept
