@@ -240,6 +240,13 @@ func generateID(checkName, url, parameter, evidence string) string {
 	return "ISS-" + hex.EncodeToString(h.Sum(nil))[:12]
 }
 
+// IssueID returns the deterministic tracker ID for a finding's identity fields.
+// It matches the ID assigned by CreateIssue, letting callers reference an issue
+// immediately after adding it.
+func IssueID(checkName, url, parameter, evidence string) string {
+	return generateID(checkName, url, parameter, evidence)
+}
+
 // ImportFromScanner bulk-imports scanner findings, deduplicating by
 // URL+check+param+evidence. On ID collision the evidence is appended so
 // no data is silently dropped.

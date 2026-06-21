@@ -77,6 +77,14 @@ func Encode(input, encoding string) (string, error) {
 			parts = append(parts, fmt.Sprintf("%08b", b))
 		}
 		return strings.Join(parts, " "), nil
+	case "decimal":
+		var parts []string
+		for _, b := range []byte(input) {
+			parts = append(parts, strconv.Itoa(int(b)))
+		}
+		return strings.Join(parts, " "), nil
+	case "morse":
+		return toMorse(input), nil
 	case "gzip":
 		var buf bytes.Buffer
 		w := gzip.NewWriter(&buf)
@@ -174,6 +182,19 @@ func Decode(input, encoding string) (string, error) {
 			resultBytes = append(resultBytes, byte(val))
 		}
 		return string(resultBytes), nil
+	case "decimal":
+		parts := strings.Fields(input)
+		var resultBytes []byte
+		for _, p := range parts {
+			val, err := strconv.ParseUint(p, 10, 8)
+			if err != nil {
+				continue
+			}
+			resultBytes = append(resultBytes, byte(val))
+		}
+		return string(resultBytes), nil
+	case "morse":
+		return fromMorse(input), nil
 	case "gzip":
 		decoded, err := base64.StdEncoding.DecodeString(input)
 		if err != nil {
@@ -211,9 +232,71 @@ func SupportedEncodings() []string {
 	return []string{
 		"base64", "base64url", "url", "url_all",
 		"html", "html_decimal", "html_hex",
-		"hex", "ascii_hex", "unicode", "octal", "binary",
-		"gzip", "deflate",
+		"hex", "ascii_hex", "unicode", "octal", "binary", "decimal",
+		"gzip", "deflate", "morse",
 	}
+}
+
+// morseTable maps uppercase characters to International Morse Code.
+var morseTable = map[rune]string{
+	'A': ".-", 'B': "-...", 'C': "-.-.", 'D': "-..", 'E': ".", 'F': "..-.",
+	'G': "--.", 'H': "....", 'I': "..", 'J': ".---", 'K': "-.-", 'L': ".-..",
+	'M': "--", 'N': "-.", 'O': "---", 'P': ".--.", 'Q': "--.-", 'R': ".-.",
+	'S': "...", 'T': "-", 'U': "..-", 'V': "...-", 'W': ".--", 'X': "-..-",
+	'Y': "-.--", 'Z': "--..",
+	'0': "-----", '1': ".----", '2': "..---", '3': "...--", '4': "....-",
+	'5': ".....", '6': "-....", '7': "--...", '8': "---..", '9': "----.",
+	'.': ".-.-.-", ',': "--..--", '?': "..--..", '\'': ".----.", '!': "-.-.--",
+	'/': "-..-.", '(': "-.--.", ')': "-.--.-", '&': ".-...", ':': "---...",
+	';': "-.-.-.", '=': "-...-", '+': ".-.-.", '-': "-....-", '_': "..--.-",
+	'"': ".-..-.", '$': "...-..-", '@': ".--.-.",
+}
+
+// reverseMorseTable is derived from morseTable for decoding.
+var reverseMorseTable = func() map[string]rune {
+	m := make(map[string]rune, len(morseTable))
+	for r, code := range morseTable {
+		m[code] = r
+	}
+	return m
+}()
+
+// toMorse converts text to International Morse Code. Letters within a word are
+// separated by a single space and words by " / ". Morse is case-insensitive, so
+// output maps to the uppercase form; characters with no Morse representation are
+// skipped.
+func toMorse(input string) string {
+	var words []string
+	for _, word := range strings.Fields(strings.ToUpper(input)) {
+		var letters []string
+		for _, r := range word {
+			if code, ok := morseTable[r]; ok {
+				letters = append(letters, code)
+			}
+		}
+		if len(letters) > 0 {
+			words = append(words, strings.Join(letters, " "))
+		}
+	}
+	return strings.Join(words, " / ")
+}
+
+// fromMorse converts International Morse Code back to text. Words are delimited by
+// "/" and letters by whitespace. Unrecognized symbols are skipped.
+func fromMorse(input string) string {
+	var buf strings.Builder
+	words := strings.Split(input, "/")
+	for wi, word := range words {
+		if wi > 0 {
+			buf.WriteByte(' ')
+		}
+		for _, code := range strings.Fields(word) {
+			if r, ok := reverseMorseTable[code]; ok {
+				buf.WriteRune(r)
+			}
+		}
+	}
+	return buf.String()
 }
 
 // Hash computes a hash of the input using the given algorithm.

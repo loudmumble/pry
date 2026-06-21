@@ -23,9 +23,23 @@ type AnalysisResult struct {
 	OverallRating    string         `json:"overall_rating"`
 	CharAnalysis     []CharPosition `json:"char_analysis"`
 	BitAnalysis      []BitPosition  `json:"bit_analysis"`
-	FIPSResults      FIPSResult     `json:"fips_results"`
-	CompressionRatio float64        `json:"compression_ratio"`
-	Autocorrelation  float64        `json:"autocorrelation"`
+	FIPSResults      FIPSResult       `json:"fips_results"`
+	CompressionRatio float64          `json:"compression_ratio"`
+	Autocorrelation  float64          `json:"autocorrelation"`
+	MonteCarlo       MonteCarloResult `json:"monte_carlo"`
+}
+
+// MonteCarloResult holds the Monte Carlo π-estimation randomness test. Truly
+// random data drives the estimate toward math.Pi; a large error percentage
+// indicates structure or bias in the token stream.
+type MonteCarloResult struct {
+	Name       string  `json:"name"`
+	Points     int     `json:"points"`
+	PiEstimate float64 `json:"pi_estimate"`
+	ErrorPct   float64 `json:"error_pct"`
+	Tolerance  float64 `json:"tolerance"`
+	Passed     bool    `json:"passed"`
+	Details    string  `json:"details"`
 }
 
 // CharPosition holds per-position character frequency and entropy analysis.
@@ -139,6 +153,7 @@ func AnalyzeTokens(tokens []string) (*AnalysisResult, error) {
 	result.FIPSResults = fipsTests(cleaned)
 	result.CompressionRatio = compressionAnalysis(cleaned)
 	result.Autocorrelation = autocorrelationTest(cleaned)
+	result.MonteCarlo = monteCarloTest(cleaned)
 	result.OverallScore, result.OverallRating = overallQuality(result)
 
 	return result, nil
@@ -675,6 +690,66 @@ func autocorrelationTest(tokens []string) float64 {
 }
 
 // overallQuality computes an aggregate score (0-100) based on all analysis results.
+// monteCarloTest estimates π using the token bit stream as a sequence of 2-D
+// points in the unit square (the Monte Carlo method used by the ENT test suite).
+// Each point consumes 48 bits: 24 for the X coordinate and 24 for Y. With truly
+// random input the fraction of points inside the unit circle approaches π/4, so
+// the estimate approaches π. A large error percentage signals non-randomness.
+//
+// Monte Carlo convergence is slow (standard error ≈ 1/√points), so the pass
+// tolerance scales with sample size — floored so tiny samples are not failed
+// spuriously and capped so it remains meaningful for large samples.
+func monteCarloTest(tokens []string) MonteCarloResult {
+	const bitsPerCoord = 24
+	scale := float64(uint64(1) << bitsPerCoord) // 2^24
+	bits := tokensToBits(tokens)
+
+	res := MonteCarloResult{Name: "Monte Carlo π"}
+
+	points := len(bits) / (bitsPerCoord * 2)
+	if points < 1 {
+		res.Details = fmt.Sprintf("insufficient data: need %d bits per point, have %d", bitsPerCoord*2, len(bits))
+		return res
+	}
+
+	readCoord := func(start int) float64 {
+		var v uint64
+		for i := 0; i < bitsPerCoord; i++ {
+			v = (v << 1) | uint64(bits[start+i])
+		}
+		return float64(v) / scale
+	}
+
+	inside := 0
+	for p := 0; p < points; p++ {
+		base := p * bitsPerCoord * 2
+		x := readCoord(base)
+		y := readCoord(base + bitsPerCoord)
+		if x*x+y*y <= 1.0 {
+			inside++
+		}
+	}
+
+	est := 4.0 * float64(inside) / float64(points)
+	errPct := math.Abs(est-math.Pi) / math.Pi * 100.0
+
+	tol := 100.0 / math.Sqrt(float64(points)) // ≈ 2σ in percent
+	if tol < 1.0 {
+		tol = 1.0
+	}
+	if tol > 20.0 {
+		tol = 20.0
+	}
+
+	res.Points = points
+	res.PiEstimate = est
+	res.ErrorPct = errPct
+	res.Tolerance = tol
+	res.Passed = errPct <= tol
+	res.Details = fmt.Sprintf("π≈%.5f from %d points, error %.3f%% (tolerance %.3f%%)", est, points, errPct, tol)
+	return res
+}
+
 func overallQuality(r *AnalysisResult) (int, string) {
 	score := 100.0
 

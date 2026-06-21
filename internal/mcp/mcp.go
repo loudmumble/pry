@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/loudmumble/pry/internal/burp"
 	"github.com/loudmumble/pry/internal/crawler"
 	"github.com/loudmumble/pry/internal/historydb"
 	"github.com/loudmumble/pry/internal/proxy"
@@ -428,6 +429,36 @@ func toolList() []map[string]interface{} {
 			},
 		},
 		{
+			"name":        "tracker-add",
+			"description": "Add a single vulnerability issue to the tracker. Returns the assigned issue ID.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"check_name":  map[string]interface{}{"type": "string", "description": "Issue/check name (required)."},
+					"url":         map[string]interface{}{"type": "string", "description": "Affected URL (required)."},
+					"severity":    map[string]interface{}{"type": "string", "description": "Severity: critical, high, medium, low, info (default: info)."},
+					"confidence":  map[string]interface{}{"type": "string", "description": "Confidence: certain, firm, tentative (default: tentative)."},
+					"parameter":   map[string]interface{}{"type": "string", "description": "Affected parameter."},
+					"description": map[string]interface{}{"type": "string", "description": "Issue description."},
+					"evidence":    map[string]interface{}{"type": "string", "description": "Supporting evidence."},
+					"remediation": map[string]interface{}{"type": "string", "description": "Remediation guidance."},
+				},
+				"required": []string{"check_name", "url"},
+			},
+		},
+		{
+			"name":        "tracker-export",
+			"description": "Export tracked issues as JSON, CSV, or SARIF. Returns the serialized document.",
+			"inputSchema": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"format":   map[string]interface{}{"type": "string", "description": "Export format: json, csv, sarif (default: json)."},
+					"status":   map[string]interface{}{"type": "string", "description": "Filter by status."},
+					"severity": map[string]interface{}{"type": "string", "description": "Filter by severity."},
+				},
+			},
+		},
+		{
 			"name":        "report-generate",
 			"description": "Generate a vulnerability report from tracked issues.",
 			"inputSchema": map[string]interface{}{
@@ -499,6 +530,10 @@ func (s *server) callTool(name string, args map[string]interface{}) map[string]i
 		return s.toolTrackerList(args)
 	case "tracker-import":
 		return s.toolTrackerImport(args)
+	case "tracker-add":
+		return s.toolTrackerAdd(args)
+	case "tracker-export":
+		return s.toolTrackerExport(args)
 	case "report-generate":
 		return s.toolReportGenerate(args)
 	case "history-search":
@@ -1154,6 +1189,138 @@ func (s *server) toolTrackerImport(args map[string]interface{}) map[string]inter
 		"imported": imported,
 		"total":    len(findings),
 	})
+}
+
+func (s *server) toolTrackerAdd(args map[string]interface{}) map[string]interface{} {
+	checkName, _ := args["check_name"].(string)
+	urlArg, _ := args["url"].(string)
+	if checkName == "" || urlArg == "" {
+		return toolError("check_name and url are required")
+	}
+
+	severity, _ := args["severity"].(string)
+	if severity == "" {
+		severity = "info"
+	}
+	confidence, _ := args["confidence"].(string)
+	if confidence == "" {
+		confidence = "tentative"
+	}
+	parameter, _ := args["parameter"].(string)
+	description, _ := args["description"].(string)
+	evidence, _ := args["evidence"].(string)
+	remediation, _ := args["remediation"].(string)
+
+	home, _ := os.UserHomeDir()
+	dbPath := filepath.Join(home, ".pry", "tracker.db")
+	t, err := tracker.OpenTracker(dbPath)
+	if err != nil {
+		return toolError(fmt.Sprintf("open tracker: %s", err))
+	}
+	defer t.Close()
+
+	issue := tracker.Issue{
+		CheckName:   checkName,
+		Severity:    strings.ToLower(severity),
+		Confidence:  strings.ToLower(confidence),
+		URL:         urlArg,
+		Parameter:   parameter,
+		Description: description,
+		Evidence:    evidence,
+		Remediation: remediation,
+	}
+	if err := t.CreateIssue(issue); err != nil {
+		return toolError(fmt.Sprintf("create issue: %s", err))
+	}
+
+	id := tracker.IssueID(issue.CheckName, issue.URL, issue.Parameter, issue.Evidence)
+	return toolResult(map[string]interface{}{
+		"id":       id,
+		"check":    checkName,
+		"severity": issue.Severity,
+		"url":      urlArg,
+	})
+}
+
+func (s *server) toolTrackerExport(args map[string]interface{}) map[string]interface{} {
+	format, _ := args["format"].(string)
+	format = strings.ToLower(format)
+	if format == "" {
+		format = "json"
+	}
+
+	home, _ := os.UserHomeDir()
+	dbPath := filepath.Join(home, ".pry", "tracker.db")
+	t, err := tracker.OpenTracker(dbPath)
+	if err != nil {
+		return toolError(fmt.Sprintf("open tracker: %s", err))
+	}
+	defer t.Close()
+
+	filter := tracker.IssueFilter{}
+	if st, ok := args["status"].(string); ok {
+		filter.Status = tracker.IssueStatus(st)
+	}
+	if sev, ok := args["severity"].(string); ok {
+		filter.Severity = sev
+	}
+
+	issues, err := t.ListIssues(filter, 10000, 0)
+	if err != nil {
+		return toolError(fmt.Sprintf("list issues: %s", err))
+	}
+
+	findings := make([]burp.Finding, 0, len(issues))
+	for _, iss := range issues {
+		host, path := splitTrackerURL(iss.URL)
+		findings = append(findings, burp.Finding{
+			ID:          iss.ID,
+			Name:        iss.CheckName,
+			Host:        host,
+			Path:        path,
+			Severity:    iss.Severity,
+			Confidence:  iss.Confidence,
+			Description: iss.Description,
+			Remediation: iss.Remediation,
+			Source:      "pry-tracker",
+		})
+	}
+
+	var out []byte
+	switch format {
+	case "json":
+		out, err = burp.ExportFindingsJSON(findings)
+	case "csv":
+		out = []byte(burp.ExportFindingsCSV(findings))
+	case "sarif":
+		out, err = burp.ExportFindingsSARIF(findings)
+	default:
+		return toolError(fmt.Sprintf("unsupported format: %s (json, csv, sarif)", format))
+	}
+	if err != nil {
+		return toolError(fmt.Sprintf("export: %s", err))
+	}
+
+	return toolResult(map[string]interface{}{
+		"format":   format,
+		"count":    len(findings),
+		"document": string(out),
+	})
+}
+
+// splitTrackerURL separates a URL into "scheme://host" and "path?query" for
+// finding-style export. Non-URL inputs are returned as the host with empty path.
+func splitTrackerURL(raw string) (host, path string) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw, ""
+	}
+	host = u.Scheme + "://" + u.Host
+	path = u.Path
+	if u.RawQuery != "" {
+		path += "?" + u.RawQuery
+	}
+	return host, path
 }
 
 func (s *server) toolReportGenerate(args map[string]interface{}) map[string]interface{} {

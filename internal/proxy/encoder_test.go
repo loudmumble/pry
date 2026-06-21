@@ -236,6 +236,89 @@ func TestSupportedEncodings(t *testing.T) {
 	if len(encodings) < 10 {
 		t.Errorf("expected at least 10 encodings, got %d", len(encodings))
 	}
+	// morse and decimal must be advertised as supported (CLI/GUI/MCP read this list).
+	want := map[string]bool{"morse": false, "decimal": false}
+	for _, e := range encodings {
+		if _, ok := want[e]; ok {
+			want[e] = true
+		}
+	}
+	for name, found := range want {
+		if !found {
+			t.Errorf("SupportedEncodings() missing %q", name)
+		}
+	}
+}
+
+func TestEncodeDecimal(t *testing.T) {
+	out, err := Encode("AB1", "decimal")
+	if err != nil {
+		t.Fatalf("encode decimal: %v", err)
+	}
+	if out != "65 66 49" {
+		t.Errorf("decimal encode = %q, want %q", out, "65 66 49")
+	}
+}
+
+func TestDecodeDecimal(t *testing.T) {
+	out, err := Decode("65 66 49", "decimal")
+	if err != nil {
+		t.Fatalf("decode decimal: %v", err)
+	}
+	if out != "AB1" {
+		t.Errorf("decimal decode = %q, want %q", out, "AB1")
+	}
+}
+
+func TestDecimalRoundtrip(t *testing.T) {
+	for _, in := range []string{"hello world", "Pry/1.0!", "", "\x00\xff\x7f"} {
+		enc, err := Encode(in, "decimal")
+		if err != nil {
+			t.Fatalf("encode %q: %v", in, err)
+		}
+		dec, err := Decode(enc, "decimal")
+		if err != nil {
+			t.Fatalf("decode %q: %v", enc, err)
+		}
+		if dec != in {
+			t.Errorf("decimal roundtrip = %q, want %q", dec, in)
+		}
+	}
+}
+
+func TestEncodeMorse(t *testing.T) {
+	out, err := Encode("SOS", "morse")
+	if err != nil {
+		t.Fatalf("encode morse: %v", err)
+	}
+	if out != "... --- ..." {
+		t.Errorf("morse encode = %q, want %q", out, "... --- ...")
+	}
+}
+
+func TestEncodeMorseWords(t *testing.T) {
+	out, err := Encode("HI YOU", "morse")
+	if err != nil {
+		t.Fatalf("encode morse: %v", err)
+	}
+	if out != ".... .. / -.-- --- ..-" {
+		t.Errorf("morse words = %q, want %q", out, ".... .. / -.-- --- ..-")
+	}
+}
+
+func TestMorseRoundtrip(t *testing.T) {
+	// Morse is case-insensitive: roundtrip yields the uppercase form.
+	enc, err := Encode("Hello World", "morse")
+	if err != nil {
+		t.Fatalf("encode morse: %v", err)
+	}
+	dec, err := Decode(enc, "morse")
+	if err != nil {
+		t.Fatalf("decode morse: %v", err)
+	}
+	if dec != "HELLO WORLD" {
+		t.Errorf("morse roundtrip = %q, want %q", dec, "HELLO WORLD")
+	}
 }
 
 func TestHashMD5(t *testing.T) {

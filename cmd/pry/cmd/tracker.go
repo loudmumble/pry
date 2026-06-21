@@ -3,10 +3,12 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/loudmumble/pry/internal/burp"
 	"github.com/loudmumble/pry/internal/scanner"
 	"github.com/loudmumble/pry/internal/tracker"
 	"github.com/spf13/cobra"
@@ -27,6 +29,13 @@ var trackerFlags struct {
 	limit       int
 	offset      int
 	format      string
+	parameter    string
+	description  string
+	evidence     string
+	remediation  string
+	output       string
+	exportFormat string // dedicated: export defaults to json, not the shared table default
+	exportLimit  int    // dedicated: export defaults to a high cap, not list's 100
 }
 
 func defaultTrackerDB() string {
@@ -262,6 +271,159 @@ var trackerStatsCmd = &cobra.Command{
 	},
 }
 
+var trackerAddCmd = &cobra.Command{
+	Use:   "add",
+	Short: "Add a new issue to the tracker",
+	Example: `  pry tracker add --check-name "Reflected XSS" --severity high --url "https://example.com/search?q=test"
+  pry tracker add --check-name "IDOR" --severity critical --confidence firm \
+    --url "https://api.example.com/users/1" --parameter id --description "Sequential object reference"`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if trackerFlags.checkName == "" {
+			return fmt.Errorf("--check-name is required")
+		}
+		if trackerFlags.urlPattern == "" {
+			return fmt.Errorf("--url is required")
+		}
+
+		severity := strings.ToLower(trackerFlags.severity)
+		if severity == "" {
+			severity = "info"
+		}
+		confidence := strings.ToLower(trackerFlags.confidence)
+		if confidence == "" {
+			confidence = "tentative"
+		}
+
+		status := tracker.IssueStatus(trackerFlags.status)
+		if status == "" {
+			status = tracker.StatusNew
+		}
+
+		tr, err := tracker.OpenTracker(trackerFlags.dbPath)
+		if err != nil {
+			return fmt.Errorf("open tracker: %w", err)
+		}
+		defer tr.Close()
+
+		issue := tracker.Issue{
+			CheckName:   trackerFlags.checkName,
+			Severity:    severity,
+			Confidence:  confidence,
+			URL:         trackerFlags.urlPattern,
+			Parameter:   trackerFlags.parameter,
+			Description: trackerFlags.description,
+			Evidence:    trackerFlags.evidence,
+			Remediation: trackerFlags.remediation,
+			Notes:       trackerFlags.note,
+			Status:      status,
+		}
+		if trackerFlags.tag != "" {
+			issue.Tags = []string{trackerFlags.tag}
+		}
+
+		if err := tr.CreateIssue(issue); err != nil {
+			return fmt.Errorf("create issue: %w", err)
+		}
+
+		id := tracker.IssueID(issue.CheckName, issue.URL, issue.Parameter, issue.Evidence)
+		fmt.Fprintf(cmd.OutOrStdout(), "Added issue %s — [%s] %s (%s)\n",
+			id, strings.ToUpper(severity), issue.CheckName, issue.URL)
+		return nil
+	},
+}
+
+var trackerExportCmd = &cobra.Command{
+	Use:   "export",
+	Short: "Export tracked issues to JSON, CSV, or SARIF",
+	Example: `  pry tracker export --format json
+  pry tracker export --format sarif -o issues.sarif
+  pry tracker export --format csv --status confirmed -o confirmed.csv`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		format := strings.ToLower(trackerFlags.exportFormat)
+		if format == "table" || format == "" {
+			format = "json" // export defaults to a machine format, not a table
+		}
+
+		tr, err := tracker.OpenTracker(trackerFlags.dbPath)
+		if err != nil {
+			return fmt.Errorf("open tracker: %w", err)
+		}
+		defer tr.Close()
+
+		filter := tracker.IssueFilter{
+			Status:     tracker.IssueStatus(trackerFlags.status),
+			Severity:   trackerFlags.severity,
+			Confidence: trackerFlags.confidence,
+			CheckName:  trackerFlags.checkName,
+			URLPattern: trackerFlags.urlPattern,
+			Tag:        trackerFlags.tag,
+		}
+
+		issues, err := tr.ListIssues(filter, trackerFlags.exportLimit, trackerFlags.offset)
+		if err != nil {
+			return fmt.Errorf("list issues: %w", err)
+		}
+
+		findings := make([]burp.Finding, 0, len(issues))
+		for _, iss := range issues {
+			host, path := splitURL(iss.URL)
+			findings = append(findings, burp.Finding{
+				ID:          iss.ID,
+				Name:        iss.CheckName,
+				Host:        host,
+				Path:        path,
+				Severity:    iss.Severity,
+				Confidence:  iss.Confidence,
+				Description: iss.Description,
+				Remediation: iss.Remediation,
+				Source:      "pry-tracker",
+			})
+		}
+
+		var out []byte
+		switch format {
+		case "json":
+			out, err = burp.ExportFindingsJSON(findings)
+		case "csv":
+			out = []byte(burp.ExportFindingsCSV(findings))
+		case "sarif":
+			out, err = burp.ExportFindingsSARIF(findings)
+		default:
+			return fmt.Errorf("unsupported format: %s (supported: json, csv, sarif)", format)
+		}
+		if err != nil {
+			return fmt.Errorf("export: %w", err)
+		}
+
+		if trackerFlags.output != "" {
+			if err := os.WriteFile(trackerFlags.output, out, 0644); err != nil {
+				return fmt.Errorf("write output: %w", err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Exported %d issue(s) to %s (%s format)\n",
+				len(findings), trackerFlags.output, format)
+			return nil
+		}
+
+		fmt.Fprintln(cmd.OutOrStdout(), string(out))
+		return nil
+	},
+}
+
+// splitURL separates a URL into "scheme://host" and "path?query" for export.
+// Non-URL inputs are returned unchanged as the host with an empty path.
+func splitURL(raw string) (host, path string) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw, ""
+	}
+	host = u.Scheme + "://" + u.Host
+	path = u.Path
+	if u.RawQuery != "" {
+		path += "?" + u.RawQuery
+	}
+	return host, path
+}
+
 func init() {
 	defaultDB := defaultTrackerDB()
 
@@ -296,10 +458,39 @@ func init() {
 	trackerStatsCmd.Flags().StringVar(&trackerFlags.dbPath, "db", defaultDB, "Tracker database path")
 	trackerStatsCmd.Flags().StringVarP(&trackerFlags.format, "format", "f", "table", "Output format: table, json")
 
+	// tracker add
+	trackerAddCmd.Flags().StringVar(&trackerFlags.dbPath, "db", defaultDB, "Tracker database path")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.checkName, "check-name", "", "Issue/check name (required)")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.urlPattern, "url", "", "Affected URL (required)")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.severity, "severity", "info", "Severity (critical, high, medium, low, info)")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.confidence, "confidence", "tentative", "Confidence (certain, firm, tentative)")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.parameter, "parameter", "", "Affected parameter")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.description, "description", "", "Issue description")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.evidence, "evidence", "", "Supporting evidence")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.remediation, "remediation", "", "Remediation guidance")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.note, "note", "", "Initial note")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.tag, "tag", "", "Tag to attach")
+	trackerAddCmd.Flags().StringVar(&trackerFlags.status, "status", "", "Initial status (default: new)")
+
+	// tracker export
+	trackerExportCmd.Flags().StringVar(&trackerFlags.dbPath, "db", defaultDB, "Tracker database path")
+	trackerExportCmd.Flags().StringVarP(&trackerFlags.exportFormat, "format", "f", "json", "Export format: json, csv, sarif")
+	trackerExportCmd.Flags().StringVarP(&trackerFlags.output, "output", "o", "", "Output file path (default: stdout)")
+	trackerExportCmd.Flags().StringVar(&trackerFlags.status, "status", "", "Filter by status")
+	trackerExportCmd.Flags().StringVar(&trackerFlags.severity, "severity", "", "Filter by severity")
+	trackerExportCmd.Flags().StringVar(&trackerFlags.confidence, "confidence", "", "Filter by confidence")
+	trackerExportCmd.Flags().StringVar(&trackerFlags.checkName, "check", "", "Filter by check name")
+	trackerExportCmd.Flags().StringVar(&trackerFlags.urlPattern, "url", "", "Filter by URL pattern")
+	trackerExportCmd.Flags().StringVar(&trackerFlags.tag, "tag", "", "Filter by tag")
+	trackerExportCmd.Flags().IntVar(&trackerFlags.exportLimit, "limit", 10000, "Max issues to export")
+	trackerExportCmd.Flags().IntVar(&trackerFlags.offset, "offset", 0, "Result offset")
+
 	trackerCmd.AddCommand(trackerImportCmd)
 	trackerCmd.AddCommand(trackerListCmd)
 	trackerCmd.AddCommand(trackerUpdateCmd)
 	trackerCmd.AddCommand(trackerMarkFPCmd)
 	trackerCmd.AddCommand(trackerStatsCmd)
+	trackerCmd.AddCommand(trackerAddCmd)
+	trackerCmd.AddCommand(trackerExportCmd)
 	rootCmd.AddCommand(trackerCmd)
 }

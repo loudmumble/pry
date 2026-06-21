@@ -363,6 +363,44 @@ func TestFIPSTests_PredictableData(t *testing.T) {
 	}
 }
 
+func TestMonteCarloTest_RandomData(t *testing.T) {
+	tokens := generateRandomHexTokens(200, 16)
+	mc := monteCarloTest(tokens)
+	if mc.Points < 1 {
+		t.Fatalf("expected points > 0, got %d", mc.Points)
+	}
+	if mc.PiEstimate < 2.5 || mc.PiEstimate > 3.7 {
+		t.Errorf("random π estimate out of sane range: %.5f", mc.PiEstimate)
+	}
+	if !mc.Passed {
+		t.Logf("monte carlo did not pass (rare statistical event): %s", mc.Details)
+	}
+}
+
+func TestMonteCarloTest_InsufficientData(t *testing.T) {
+	mc := monteCarloTest([]string{"ab", "cd"}) // far fewer than 48 bits
+	if mc.Points != 0 {
+		t.Errorf("expected 0 points for tiny input, got %d", mc.Points)
+	}
+	if mc.Passed {
+		t.Error("insufficient data must not pass")
+	}
+}
+
+func TestAnalyzeTokens_MonteCarloPopulated(t *testing.T) {
+	tokens := generateRandomHexTokens(200, 16)
+	result, err := AnalyzeTokens(tokens)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.MonteCarlo.Name == "" {
+		t.Error("MonteCarlo result not populated in AnalysisResult")
+	}
+	if result.MonteCarlo.Points < 1 {
+		t.Errorf("expected MonteCarlo points > 0, got %d", result.MonteCarlo.Points)
+	}
+}
+
 func TestMonobitTest_AllOnes(t *testing.T) {
 	bits := make([]byte, 20000)
 	for i := range bits {

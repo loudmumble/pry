@@ -276,6 +276,21 @@ func printAnalysisTable(w io.Writer, r *sequencer.AnalysisResult) {
 	}
 	fmt.Fprintf(w, "  Result: %s\n", allPassedLabel)
 
+	// Monte Carlo π-estimation test
+	fmt.Fprintf(w, "\n%s\n", output.ColorWrap(output.Bold, "  Monte Carlo π Test"))
+	fmt.Fprintf(w, "%s\n", sep)
+	mc := r.MonteCarlo
+	mcLabel := output.ColorWrap(output.Green+output.Bold, "PASS")
+	if !mc.Passed {
+		mcLabel = output.ColorWrap(output.Red+output.Bold, "FAIL")
+	}
+	if mc.Points == 0 {
+		fmt.Fprintf(w, "  %s\n", mc.Details)
+	} else {
+		fmt.Fprintf(w, "  [%s] π≈%.5f  error %.3f%%  (tolerance %.3f%%, %d points)\n",
+			mcLabel, mc.PiEstimate, mc.ErrorPct, mc.Tolerance, mc.Points)
+	}
+
 	// Character Entropy (top 10 lowest entropy positions)
 	if len(r.CharAnalysis) > 0 {
 		fmt.Fprintf(w, "\n%s\n", output.ColorWrap(output.Bold, "  Character Entropy (lowest positions)"))

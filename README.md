@@ -266,13 +266,13 @@ pry repeat -u URL -m POST -b '{"key":"val"}' -H "Content-Type: application/json"
 ### Encoder / Decoder / Hasher
 
 ```bash
-pry encode -t base64 "hello world"     # Encode data
-pry decode -t base64 "aGVsbG8gd29ybGQ=" # Decode data
-pry hash -a sha256 "hello world"       # Hash data
-pry smart-decode "aGVsbG8gd29ybGQ="    # Auto-detect encoding layers
+pry encode --encoding base64 -i "hello world"      # Encode data
+pry decode --encoding base64 -i "aGVsbG8gd29ybGQ=" # Decode data
+pry hash --algorithm sha256 -i "hello world"       # Hash data
+pry smart-decode -i "aGVsbG8gd29ybGQ="             # Auto-detect encoding layers
 ```
 
-Supported encodings (14): `base64`, `base64url`, `url`, `url_all`, `html`, `hex`, `ascii_hex`, `unicode`, `gzip`, `deflate`, `octal`, `binary`, `decimal`, `morse`.
+Supported encodings (16): `base64`, `base64url`, `url`, `url_all`, `html`, `html_decimal`, `html_hex`, `hex`, `ascii_hex`, `unicode`, `octal`, `binary`, `decimal`, `gzip`, `deflate`, `morse`.
 
 Supported hash algorithms: `md5`, `sha1`, `sha256`, `sha384`, `sha512`.
 
@@ -287,16 +287,16 @@ Detects: security headers, technologies, cookies, CORS configuration, sensitive 
 ### Request Comparison
 
 ```bash
-pry compare "response1" "response2"    # Line-by-line diff
+pry compare --item1 "response1" --item2 "response2"   # Line-by-line diff
 ```
 
 ### Scanning
 
 ```bash
-pry scan -u https://example.com                   # Vulnerability scan (normal profile)
-pry scan -u https://example.com --profile deep    # Deep scan (all 65+ checks)
-pry scan -u https://example.com --profile quick   # Quick scan (~8 critical checks, ~30s)
-pry scan -u https://example.com --profile api     # API-focused scan
+pry scan https://example.com                      # Vulnerability scan (normal profile, 49 checks)
+pry scan https://example.com --profile deep       # Deep scan (all 111 checks)
+pry scan https://example.com --profile quick      # Quick scan (16 checks)
+pry scan https://example.com --profile api        # API-focused scan (35 checks)
 pry scan profiles                                 # List available scan profiles
 ```
 
@@ -315,26 +315,27 @@ Output formats: `table` (default), `json`, `csv`.
 ### Crawler / Spider
 
 ```bash
-pry crawl -u https://example.com                 # Crawl with default settings
-pry crawl -u https://example.com --depth 5       # Set max crawl depth
-pry crawl -u https://example.com --scope strict   # Strict same-origin scope
+pry crawl --url https://example.com               # Crawl with default settings
+pry crawl --url https://example.com --depth 5     # Set max crawl depth
+pry crawl --url https://example.com --scope strict # Strict same-origin scope
 ```
 
 ### Session Macros
 
 ```bash
-pry macro list                                    # List saved macros
-pry macro run --name login-flow                   # Execute a saved macro
-pry macro record --name login-flow                # Record a new macro
+pry macro list                                    # List saved macros (~/.pry/macros)
+pry macro record --name login-flow --host example.com  # Record a macro from proxy history
+pry macro run --file login-flow.json              # Execute a saved macro
+pry macro create --name login-flow --output login-flow.json  # Scaffold a macro template
 ```
 
 ### Issue Tracker
 
 ```bash
 pry tracker list                                  # List all tracked issues
-pry tracker add --title "XSS in /search"          # Add a new issue
-pry tracker update --id 1 --status confirmed      # Update issue status
-pry tracker export --format json                  # Export issues
+pry tracker add --check-name "XSS in /search" --severity high --url "https://x/search?q=1"  # Add an issue
+pry tracker update --id ISS-... --status confirmed  # Update issue status
+pry tracker export --format sarif -o issues.sarif # Export issues (json, csv, sarif)
 ```
 
 ### Report Generation
@@ -363,7 +364,7 @@ History is stored in SQLite at `~/.pry/history.db`.
 
 ```bash
 pry burp-import -f findings.xml        # Import Burp/ZAP/SARIF findings
-pry burp-export -f output.sarif        # Export findings as SARIF
+pry burp-export --input findings.json --format sarif -o output.sarif  # Export findings as SARIF
 ```
 
 ### DOM Manipulation
@@ -406,6 +407,11 @@ The MCP server exposes pry tools via the Model Context Protocol (JSON-RPC over s
 - `match-replace-add` / `match-replace-list` / `match-replace-remove` / `match-replace-toggle` / `match-replace-test` — Match/replace rules for request/response modification
 - `intruder` — Run intruder/fuzzer attacks with sniper, battering-ram, pitchfork, and cluster-bomb modes
 - `scan` — Active vulnerability scanner (XSS, SQLi, traversal, command injection, CORS, SSTI, CRLF, redirects, info disclosure)
+- `crawler-start` — Crawl/spider a target to discover endpoints, forms, and links
+- `sequencer-analyze` — Token randomness analysis (entropy, FIPS 140-2, Monte Carlo, compression)
+- `tracker-list` / `tracker-add` / `tracker-import` / `tracker-export` — Manage tracked issues (list, add one, import scanner findings, export JSON/CSV/SARIF)
+- `report-generate` — Generate a vulnerability report (html, json, csv) from tracked issues
+- `history-search` — Search proxy history (FTS) or list recent entries
 
 ## Match/Replace Rules
 

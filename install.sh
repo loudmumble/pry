@@ -96,8 +96,8 @@ else
     ok "Detected Debian-family (${DISTRO_ID})"
 fi
 
-# ─── Step 2: Check Go 1.24+ ─────────────────────────────────────────────────
-step "Checking Go version (1.24+ minimum)"
+# ─── Step 2: Check Go 1.25+ ─────────────────────────────────────────────────
+step "Checking Go version (1.25+ minimum)"
 
 if ! command -v go &>/dev/null; then
     if $IS_ARCH; then
@@ -111,8 +111,8 @@ GO_VERSION_RAW="$(go version | awk '{print $3}' | sed 's/go//')"
 GO_MAJOR="$(echo "$GO_VERSION_RAW" | cut -d. -f1)"
 GO_MINOR="$(echo "$GO_VERSION_RAW" | cut -d. -f2)"
 
-if [[ "$GO_MAJOR" -lt 1 ]] || { [[ "$GO_MAJOR" -eq 1 ]] && [[ "$GO_MINOR" -lt 24 ]]; }; then
-    die "Go 1.24+ required, found ${GO_VERSION_RAW}. Upgrade Go and re-run."
+if [[ "$GO_MAJOR" -lt 1 ]] || { [[ "$GO_MAJOR" -eq 1 ]] && [[ "$GO_MINOR" -lt 25 ]]; }; then
+    die "Go 1.25+ required, found ${GO_VERSION_RAW}. Upgrade Go and re-run."
 fi
 
 ok "Go ${GO_VERSION_RAW}"

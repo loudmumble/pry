@@ -32,6 +32,16 @@ export interface BitPosition {
   bias: number
 }
 
+export interface MonteCarloResult {
+  name: string
+  points: number
+  pi_estimate: number
+  error_pct: number
+  tolerance: number
+  passed: boolean
+  details: string
+}
+
 export interface SequencerResult {
   overall_score: number
   overall_rating: string
@@ -40,6 +50,7 @@ export interface SequencerResult {
   fips_results: FIPSResult
   compression_ratio: number
   autocorrelation: number
+  monte_carlo: MonteCarloResult
   char_analysis: CharPosition[]
   bit_analysis: BitPosition[]
 }

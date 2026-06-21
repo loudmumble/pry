@@ -2,8 +2,13 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/loudmumble/pry/internal/proxy"
 )
 
 func TestRootCmd(t *testing.T) {
@@ -215,6 +220,145 @@ func TestExecuteReturnsNilOnSuccess(t *testing.T) {
 	err := Execute()
 	if err != nil {
 		t.Fatalf("Execute() failed: %v", err)
+	}
+}
+
+func TestTrackerAddRequiresFields(t *testing.T) {
+	trackerFlags.checkName = ""
+	trackerFlags.urlPattern = ""
+	if err := trackerAddCmd.RunE(trackerAddCmd, nil); err == nil {
+		t.Error("expected error when check-name/url missing")
+	}
+}
+
+func TestTrackerAddAndExport(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "tracker.db")
+
+	// add an issue
+	trackerFlags.dbPath = db
+	trackerFlags.checkName = "Test XSS"
+	trackerFlags.urlPattern = "https://example.com/q?x=1"
+	trackerFlags.severity = "high"
+	trackerFlags.confidence = "firm"
+	trackerFlags.parameter = "x"
+	trackerFlags.description = "reflected"
+	trackerFlags.evidence = ""
+	trackerFlags.remediation = ""
+	trackerFlags.note = ""
+	trackerFlags.tag = ""
+	trackerFlags.status = ""
+
+	addBuf := new(bytes.Buffer)
+	trackerAddCmd.SetOut(addBuf)
+	if err := trackerAddCmd.RunE(trackerAddCmd, nil); err != nil {
+		t.Fatalf("tracker add: %v", err)
+	}
+	if !strings.Contains(addBuf.String(), "ISS-") {
+		t.Errorf("expected issue ID in output, got %q", addBuf.String())
+	}
+
+	// export as json — reset filter fields shared via trackerFlags
+	trackerFlags.exportFormat = "json"
+	trackerFlags.output = ""
+	trackerFlags.status = ""
+	trackerFlags.severity = ""
+	trackerFlags.confidence = ""
+	trackerFlags.checkName = ""
+	trackerFlags.urlPattern = ""
+	trackerFlags.tag = ""
+	trackerFlags.exportLimit = 100
+
+	expBuf := new(bytes.Buffer)
+	trackerExportCmd.SetOut(expBuf)
+	if err := trackerExportCmd.RunE(trackerExportCmd, nil); err != nil {
+		t.Fatalf("tracker export: %v", err)
+	}
+	if !strings.Contains(expBuf.String(), "Test XSS") {
+		t.Errorf("expected exported issue in output, got %q", expBuf.String())
+	}
+
+	// export as sarif must produce valid-looking SARIF
+	trackerFlags.exportFormat = "sarif"
+	sarifBuf := new(bytes.Buffer)
+	trackerExportCmd.SetOut(sarifBuf)
+	if err := trackerExportCmd.RunE(trackerExportCmd, nil); err != nil {
+		t.Fatalf("tracker export sarif: %v", err)
+	}
+	if !strings.Contains(sarifBuf.String(), "\"runs\"") {
+		t.Errorf("expected SARIF runs in output, got %q", sarifBuf.String())
+	}
+}
+
+func TestMacroRecordAndList(t *testing.T) {
+	dir := t.TempDir()
+	histPath := filepath.Join(dir, "history.db")
+	storeDir := filepath.Join(dir, "macros")
+
+	// Seed a history DB with two requests to the same host.
+	hdb, err := proxy.OpenHistoryDBAt(histPath)
+	if err != nil {
+		t.Fatalf("open history: %v", err)
+	}
+	for i, method := range []string{"GET", "POST"} {
+		entry := &proxy.RequestEntry{
+			ID:              fmt.Sprintf("e%d", i),
+			Method:          method,
+			URL:             fmt.Sprintf("https://app.local/step%d", i),
+			Host:            "app.local",
+			Path:            fmt.Sprintf("/step%d", i),
+			RequestHeaders:  map[string][]string{"X-Test": {"1"}},
+			RequestBody:     []byte("body"),
+			ResponseStatus:  200,
+			ResponseHeaders: map[string][]string{},
+			Timestamp:       time.Now().Add(time.Duration(i) * time.Second),
+		}
+		if err := hdb.SaveEntry(entry); err != nil {
+			t.Fatalf("save entry: %v", err)
+		}
+	}
+	hdb.Close()
+
+	// Record a macro from that history.
+	macroHistory = histPath
+	macroHost = "app.local"
+	macroName = "Test Flow"
+	macroLimit = 20
+	macroDir = storeDir
+	macroOutput = ""
+	macroJSON = false
+
+	recBuf := new(bytes.Buffer)
+	macroRecordCmd.SetOut(recBuf)
+	if err := macroRecordCmd.RunE(macroRecordCmd, nil); err != nil {
+		t.Fatalf("macro record: %v", err)
+	}
+	if !strings.Contains(recBuf.String(), "Steps: 2") {
+		t.Errorf("expected 2 steps recorded, got: %s", recBuf.String())
+	}
+
+	// List the macro store and confirm the recorded macro appears.
+	macroJSON = false
+	listBuf := new(bytes.Buffer)
+	macroListCmd.SetOut(listBuf)
+	if err := macroListCmd.RunE(macroListCmd, nil); err != nil {
+		t.Fatalf("macro list: %v", err)
+	}
+	if !strings.Contains(listBuf.String(), "Test Flow") {
+		t.Errorf("expected recorded macro in list, got: %s", listBuf.String())
+	}
+}
+
+func TestMacroRecordNoHistory(t *testing.T) {
+	macroHistory = filepath.Join(t.TempDir(), "empty.db")
+	macroHost = "nonexistent.host"
+	macroName = ""
+	macroOutput = ""
+	macroDir = t.TempDir()
+	macroJSON = false
+
+	err := macroRecordCmd.RunE(macroRecordCmd, nil)
+	if err == nil {
+		t.Error("expected error when no matching history entries")
 	}
 }
 
