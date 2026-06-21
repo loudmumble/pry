@@ -76,7 +76,6 @@ export function Intercept() {
   const [responseShowInspector, setResponseShowInspector] = useState(false)
   const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers'>('pretty')
   const [reqShowNonprint, setReqShowNonprint] = useState(false)
-  const [respView, setRespView] = useState<'raw' | 'nonprint' | 'hex'>('raw')
   const [wordWrap, setWordWrap] = useState(true)
 
   const currentItem = selectedQueueItem ?? interceptQueue[0] ?? null

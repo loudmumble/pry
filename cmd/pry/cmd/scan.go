@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -59,6 +61,20 @@ Run 'pry scan profiles' to see all available profiles.`,
 
 		if scanProfile != "" && scanChecks != "" {
 			return fmt.Errorf("--profile and --checks are mutually exclusive")
+		}
+
+		// Pre-flight reachability check: an unreachable target otherwise yields
+		// zero findings, which is indistinguishable from a clean scan. TLS
+		// verification is skipped so a self-signed/invalid cert (still reachable)
+		// does not produce a false "unreachable" — only transport failures do.
+		probe := &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, //nolint:gosec // scanner intentionally probes hosts with invalid certs
+		}
+		if resp, err := probe.Get(targetURL); err != nil {
+			return fmt.Errorf("target unreachable: %w", err)
+		} else {
+			resp.Body.Close()
 		}
 
 		timeout := time.Duration(scanTimeout) * time.Second

@@ -1366,7 +1366,6 @@ export function ScannerTool() {
   const [extensionsEnabled, setExtensionsEnabled] = useState(true)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding } | null>(null)
   const [, setTick] = useState(0)
-  const [respView, setRespView] = useState<'raw' | 'pretty'>('raw')
 
   const getFindingContextItems = useCallback((finding: scanner.Finding): ContextMenuItem[] => {
     const rawReq = buildRawRequest(finding)
