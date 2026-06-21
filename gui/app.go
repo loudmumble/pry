@@ -173,20 +173,20 @@ type AppSettings struct {
 	ShowTimestamps  bool     `json:"show_timestamps"`
 	AutoScroll      bool     `json:"auto_scroll"`
 
-	InterceptRequests  bool                   `json:"intercept_requests"`
-	InterceptResponses bool                   `json:"intercept_responses"`
-	RequestFilterRules []RequestFilterRule    `json:"request_filter_rules"`
-	ResponseFilterRules []ResponseFilterRule  `json:"response_filter_rules"`
+	InterceptRequests   bool                 `json:"intercept_requests"`
+	InterceptResponses  bool                 `json:"intercept_responses"`
+	RequestFilterRules  []RequestFilterRule  `json:"request_filter_rules"`
+	ResponseFilterRules []ResponseFilterRule `json:"response_filter_rules"`
 
-	LogTraffic         bool   `json:"log_traffic"`
-	LogPath            string `json:"log_path"`
-	LogFormat          string `json:"log_format"`
-	MaxLogSize         int    `json:"max_log_size"`
-	LogRequestBodies   bool   `json:"log_request_bodies"`
-	LogResponseBodies  bool   `json:"log_response_bodies"`
+	LogTraffic        bool   `json:"log_traffic"`
+	LogPath           string `json:"log_path"`
+	LogFormat         string `json:"log_format"`
+	MaxLogSize        int    `json:"max_log_size"`
+	LogRequestBodies  bool   `json:"log_request_bodies"`
+	LogResponseBodies bool   `json:"log_response_bodies"`
 
-	MacroExecution bool   `json:"macro_execution"`
-	MacroStepTimeout int  `json:"macro_step_timeout"`
+	MacroExecution     bool   `json:"macro_execution"`
+	MacroStepTimeout   int    `json:"macro_step_timeout"`
 	MacroCookieJarPath string `json:"macro_cookie_jar_path"`
 
 	DomAutoApply      bool   `json:"dom_auto_apply"`
@@ -202,9 +202,9 @@ type AppSettings struct {
 	CrawlerUserAgent     string `json:"crawler_user_agent"`
 	CrawlerRespectRobots bool   `json:"crawler_respect_robots"`
 
-	ExtensionsDirs         []string `json:"extensions_dirs"`
-	ExtensionsAutoUpdate   bool     `json:"extensions_auto_update"`
-	ExtensionsMarketplaceURL string `json:"extensions_marketplace_url"`
+	ExtensionsDirs           []string `json:"extensions_dirs"`
+	ExtensionsAutoUpdate     bool     `json:"extensions_auto_update"`
+	ExtensionsMarketplaceURL string   `json:"extensions_marketplace_url"`
 
 	IntruderAttackType  string `json:"intruder_attack_type"`
 	IntruderThrottle    int    `json:"intruder_throttle"`
@@ -599,8 +599,19 @@ func (a *App) startup(ctx context.Context) {
 	}
 
 	a.domRulesPath = filepath.Join(pryDir, "dom_rules.json")
-	if loaded, err := dom.LoadRules(a.domRulesPath); err != nil {
-		runtime.LogWarningf(ctx, "Failed to load DOM rules: %v", err)
+	// Load the configured default ruleset (Settings → DOM) if set, otherwise the
+	// per-project dom_rules.json.
+	rulesPath := a.domRulesPath
+	if a.settings.DomDefaultRuleset != "" {
+		rulesPath = a.settings.DomDefaultRuleset
+		if strings.HasPrefix(rulesPath, "~/") {
+			if home, herr := os.UserHomeDir(); herr == nil {
+				rulesPath = filepath.Join(home, rulesPath[2:])
+			}
+		}
+	}
+	if loaded, err := dom.LoadRules(rulesPath); err != nil {
+		runtime.LogWarningf(ctx, "Failed to load DOM rules from %s: %v", rulesPath, err)
 	} else if loaded != nil {
 		a.domRules = loaded
 		for _, r := range loaded {
@@ -855,6 +866,14 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	// Apply the shared cookie jar setting (Settings → Sessions).
 	p.SetCookieJarEnabled(a.settings.CookieJar)
 
+	// Apply the configured initial interception state (Settings → Intercept).
+	if a.settings.InterceptRequests {
+		p.SetIntercept(true)
+	}
+	if a.settings.InterceptResponses {
+		p.SetResponseIntercept(true)
+	}
+
 	// Wire history handler so UI updates live
 	p.SetHistoryHandler(func(entry *proxy.RequestEntry) {
 		evt := map[string]interface{}{
@@ -1022,9 +1041,19 @@ func (a *App) GetProxyStatus() ProxyStatus {
 	defer a.mu.RUnlock()
 
 	if a.proxyInst == nil {
+		// Prefill from the configured default (Settings → Proxy) so the start
+		// control reflects the user's chosen port/addr, not just the hardcoded default.
+		port := proxy.DefaultProxyPort
+		addr := proxy.DefaultProxyAddr
+		if a.settings.ProxyPort > 0 {
+			port = a.settings.ProxyPort
+		}
+		if a.settings.ProxyAddr != "" {
+			addr = a.settings.ProxyAddr
+		}
 		return ProxyStatus{
-			Port: proxy.DefaultProxyPort,
-			Addr: proxy.DefaultProxyAddr,
+			Port: port,
+			Addr: addr,
 		}
 	}
 	return ProxyStatus{
@@ -1715,14 +1744,14 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 				a.intruderResultsMu.Unlock()
 
 				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
-					"id":          result.ID,
-					"payload":     result.Payload,
-					"status":      result.Status,
-					"length":      result.Length,
-					"duration_ms": result.Duration,
-					"error":       result.Error,
+					"id":           result.ID,
+					"payload":      result.Payload,
+					"status":       result.Status,
+					"length":       result.Length,
+					"duration_ms":  result.Duration,
+					"error":        result.Error,
 					"grep_matches": result.GrepMatchResults,
-					"extracts":    result.Extracts,
+					"extracts":     result.Extracts,
 				})
 
 				a.projectMu.Lock()
@@ -2208,6 +2237,7 @@ func (a *App) ExportReport(format string) (string, error) {
 	}
 	a.mu.RLock()
 	outDir := a.settings.ReportOutputDir
+	execSummary := a.settings.ReportExecutiveSummary
 	a.mu.RUnlock()
 	if outDir != "" {
 		if strings.HasPrefix(outDir, "~/") {
@@ -2239,8 +2269,9 @@ func (a *App) ExportReport(format string) (string, error) {
 	case "html":
 		rd := report.ReportData{
 			Config: report.ReportConfig{
-				Title:           "Pry Security Report",
-				IncludeEvidence: true,
+				Title:                   "Pry Security Report",
+				IncludeEvidence:         true,
+				IncludeExecutiveSummary: execSummary,
 			},
 			Issues:     issues,
 			ScanDate:   time.Now(),
@@ -4700,12 +4731,16 @@ func (a *App) ReportGenerate(title, author, target string, format string) (strin
 		return "", err
 	}
 
+	a.mu.RLock()
+	execSummary := a.settings.ReportExecutiveSummary
+	a.mu.RUnlock()
 	data := report.ReportData{
 		Config: report.ReportConfig{
-			Title:           title,
-			Author:          author,
-			Target:          target,
-			IncludeEvidence: true,
+			Title:                   title,
+			Author:                  author,
+			Target:                  target,
+			IncludeEvidence:         true,
+			IncludeExecutiveSummary: execSummary,
 		},
 		Issues:     issues,
 		ScanDate:   time.Now(),
@@ -4826,11 +4861,11 @@ func (a *App) CIRun(targetURL string, profile string, crawl bool, depth int, aut
 	}
 
 	output := map[string]interface{}{
-		"crawled_urls":    len(result.CrawledURLs),
-		"total_findings":  len(result.Findings),
-		"duration_ms":     result.Duration.Milliseconds(),
-		"findings":        result.Findings,
-		"crawled_list":    result.CrawledURLs,
+		"crawled_urls":   len(result.CrawledURLs),
+		"total_findings": len(result.Findings),
+		"duration_ms":    result.Duration.Milliseconds(),
+		"findings":       result.Findings,
+		"crawled_list":   result.CrawledURLs,
 	}
 
 	if failOn != "" {

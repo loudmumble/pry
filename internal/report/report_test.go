@@ -146,12 +146,13 @@ func TestGenerateHTML(t *testing.T) {
 
 	data := ReportData{
 		Config: ReportConfig{
-			Title:           "Security Assessment Report",
-			Author:          "pry Scanner",
-			Target:          "example.com",
-			Description:     "Automated vulnerability scan results",
-			IncludeEvidence: true,
-			IncludeRequests: true,
+			Title:                   "Security Assessment Report",
+			Author:                  "pry Scanner",
+			Target:                  "example.com",
+			Description:             "Automated vulnerability scan results",
+			IncludeEvidence:         true,
+			IncludeExecutiveSummary: true,
+			IncludeRequests:         true,
 		},
 		Issues:     issues,
 		ScanDate:   time.Now().UTC(),

@@ -23,14 +23,15 @@ var defaultTemplateFS embed.FS
 
 // ReportConfig configures report generation parameters.
 type ReportConfig struct {
-	Title           string   `json:"title"`
-	Author          string   `json:"author"`
-	Target          string   `json:"target"`
-	Description     string   `json:"description"`
-	IncludeEvidence bool     `json:"include_evidence"`
-	IncludeRequests bool     `json:"include_requests"`
-	SeverityFilter  []string `json:"severity_filter,omitempty"` // empty = all
-	TemplatePath    string   `json:"template_path,omitempty"`   // custom HTML template path; empty uses embedded default
+	Title                   string   `json:"title"`
+	Author                  string   `json:"author"`
+	Target                  string   `json:"target"`
+	Description             string   `json:"description"`
+	IncludeEvidence         bool     `json:"include_evidence"`
+	IncludeRequests         bool     `json:"include_requests"`
+	IncludeExecutiveSummary bool     `json:"include_executive_summary"`
+	SeverityFilter          []string `json:"severity_filter,omitempty"` // empty = all
+	TemplatePath            string   `json:"template_path,omitempty"`   // custom HTML template path; empty uses embedded default
 }
 
 // ReportData contains all data needed to render a report.

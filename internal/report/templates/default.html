@@ -158,6 +158,7 @@
   </div>
 
   <!-- Executive Summary -->
+  {{if .Config.IncludeExecutiveSummary}}
   <div class="card">
     <h2>Executive Summary</h2>
     <div class="summary-grid">
@@ -236,6 +237,7 @@
       {{end}}
     </p>
   </div>
+  {{end}}
 
   <!-- Statistics -->
   <div class="card">

@@ -91,13 +91,14 @@ var reportGenerateCmd = &cobra.Command{
 			}
 			data := report.ReportData{
 				Config: report.ReportConfig{
-					Title:           title,
-					Author:          reportFlags.author,
-					Target:          reportFlags.target,
-					Description:     reportFlags.desc,
-					IncludeEvidence: true,
-					IncludeRequests: true,
-					TemplatePath:    reportFlags.templatePath,
+					Title:                   title,
+					Author:                  reportFlags.author,
+					Target:                  reportFlags.target,
+					Description:             reportFlags.desc,
+					IncludeEvidence:         true,
+					IncludeExecutiveSummary: true,
+					IncludeRequests:         true,
+					TemplatePath:            reportFlags.templatePath,
 				},
 				Issues:     issues,
 				ScanDate:   time.Now().UTC(),
@@ -116,13 +117,14 @@ var reportGenerateCmd = &cobra.Command{
 			}
 			data := report.ReportData{
 				Config: report.ReportConfig{
-					Title:           title,
-					Author:          reportFlags.author,
-					Target:          reportFlags.target,
-					Description:     reportFlags.desc,
-					IncludeEvidence: true,
-					IncludeRequests: true,
-					TemplatePath:    reportFlags.templatePath,
+					Title:                   title,
+					Author:                  reportFlags.author,
+					Target:                  reportFlags.target,
+					Description:             reportFlags.desc,
+					IncludeEvidence:         true,
+					IncludeExecutiveSummary: true,
+					IncludeRequests:         true,
+					TemplatePath:            reportFlags.templatePath,
 				},
 				Issues:     issues,
 				ScanDate:   time.Now().UTC(),

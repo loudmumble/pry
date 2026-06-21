@@ -259,9 +259,10 @@ func generateCIOutput(findings []scanner.Finding, format string) ([]byte, error)
 		stats := report.ComputeStats(issues)
 		data := report.ReportData{
 			Config: report.ReportConfig{
-				Title:           "pry CI Security Scan",
-				Author:          "pry-ci",
-				IncludeEvidence: true,
+				Title:                   "pry CI Security Scan",
+				Author:                  "pry-ci",
+				IncludeEvidence:         true,
+				IncludeExecutiveSummary: true,
 			},
 			Issues:     issues,
 			ScanDate:   time.Now().UTC(),
