@@ -29,6 +29,23 @@ unit tests so the same regressions cannot silently return:
 
 Run the guards with `make test` (Go) and `npm test` (in `gui/frontend`).
 
+## End-to-end evidence (rc-v1)
+
+Beyond the unit guards above, live-behavior features are locked by end-to-end
+tests and reproducible via `make verify-evidence` (writes per-feature verbose
+output to `./evidence/` and fails if any suite fails):
+
+- Session handling re-auth: `TestSessionHandlingE2E` (`internal/macro`) — 401 →
+  run login macro → retry → 200.
+- Custom DNS resolution: `TestCustomDNSResolution` (`internal/proxy`) — stub DNS
+  server proves resolution routes through the configured server.
+- Cookie jar, intercept filter rules, round-trip session hook (`internal/proxy`).
+- File traffic logging + rotation (`internal/logger`).
+- Monte Carlo sequencer, morse/decimal encodings, tracker add/export, macro
+  list/record, extension update-diff, macro cookie-jar persistence.
+
+For desktop-only/live-browser verification, follow `GUI_SMOKE.md`.
+
 ## Purpose
 
 1. Identify the last known-good state of the codebase.

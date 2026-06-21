@@ -9,6 +9,22 @@ HTTP-message display are fixed and locked with tests (see `FOUNDATIONAL-COMMIT.m
 What remains are deeper *fidelity*, *structural*, and *scale* gaps that the v1.0.1
 targeted-fix pass deliberately did not take on. Those are the subject of this roadmap.
 
+**Progress since v1.0.1 (rc-v1):**
+- **Settings are 100% wired** — every persisted setting now drives live behavior
+  (display, per-tool defaults, intercept filter rules, custom DNS, cookie jar,
+  file traffic logging, tracker/report/extension config, session handling).
+- **Session Handling Rules** shipped (Phase 6): scope-matched rules auto-run a
+  macro to refresh auth, with re-auth + retry on 401/403, wrapped around every
+  upstream round trip. Covered by `TestSessionHandlingE2E`.
+- **CI + test harness exist** (Phase 5): `.gitlab-ci.yml` runs `go vet` + Go tests
+  + frontend tests + build on every push; component tests (vitest) and the
+  `make verify-evidence` E2E evidence target are in place.
+- **HTTP-message viewer partially consolidated** (Phase 2): shared
+  `HttpMessageViewer` used by Intruder Results + Logger; SiteMap gained the Hex
+  view; dead per-component view state removed. Remaining inline copies tracked below.
+- New capabilities: morse/decimal encodings, Monte Carlo sequencer test, scanner
+  reachability pre-flight, tracker add/export (CLI + MCP), macro list/record.
+
 ## Guiding principles
 
 1. **Single source of truth.** Every regression that "cycled back" did so because the
@@ -52,7 +68,7 @@ Evidence: `internal/proxy/repeater.go` (`Repeat` → `req.Header.Set`),
 
 ---
 
-## Phase 2 — Consolidate the HTTP-message viewer (kills display drift permanently)
+## Phase 2 — Consolidate the HTTP-message viewer (kills display drift permanently)  — *partially done*
 
 **Problem.** Seven components (`HttpHistory`, `Intercept`, `SiteMap`, `RepeaterTool`,
 `Intruder/Results`, `Scanner/ScannerTool`, `Logger/LoggerTool`) each re-implement the same
@@ -121,7 +137,7 @@ Concrete issues found during the v1.0.1 audit, not yet addressed:
 
 ---
 
-## Phase 5 — Test & CI infrastructure (lock the whole product)
+## Phase 5 — Test & CI infrastructure (lock the whole product)  — *done*
 
 **Problem.** v1.0.1 added unit tests for the canonical utils + intruder/repeater backend,
 but there is no component-test harness, no end-to-end coverage, and no CI gate. Without CI,
@@ -144,12 +160,13 @@ regressions can still merge.
 
 ---
 
-## Phase 6 — Burp-parity feature gaps & polish
+## Phase 6 — Burp-parity feature gaps & polish  — *in progress*
 
 Lower-priority once fidelity (1), structure (2), scale (3), and CI (5) are solid:
 
 - **WebSocket** intercept/repeat/intruder parity (partial today).
-- **Match & Replace / session handling rules** depth vs Burp.
+- **Session handling rules** — ✅ **done** (scope-matched macro re-auth + retry on
+  401/403; Settings → Sessions). Match & Replace depth vs Burp still open.
 - **Comparer / Sequencer** correctness and UX polish.
 - **Scanner** signal quality (false-positive rate, evidence accuracy).
 - **Performance**: large-history scrolling, search, and filter latency.

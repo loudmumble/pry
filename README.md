@@ -220,16 +220,19 @@ make all                # GUI first, then CLI
 make install-gui        # Build + install system-wide (requires sudo)
 make install            # Install CLI only to /usr/local/bin
 make test               # Run all tests
+make verify-evidence    # Regenerate per-feature end-to-end evidence into ./evidence/
 make clean              # Remove build artifacts
 ```
 
 GUI features:
 - **Proxy Dashboard**: Real-time traffic interception with modify/drop/forward, HTTP/2 MITM (ALPN negotiation), WebSocket frame editing
-- **Extensions Drawer**: Always-visible dropdown in the top bar — toggle extensions on/off, switch profiles, view live output logs without leaving any tool
+- **Proxy Options & Settings**: Upstream proxy (HTTP/SOCKS5), TLS-verify, follow-redirects, connection limits/timeouts, **intercept filter rules** (scope which requests are held by method/host/path/content-type and response status/content-type), **custom DNS resolver** (`dns_mode`/`custom_dns`), a Burp-style **shared cookie jar**, and **file traffic logging** (JSON/plain, with size-capped rotation) — all driven from Settings
+- **Settings**: Every control is wired to live behavior — display (font size, timestamps, auto-scroll), per-tool defaults (crawler, intruder), sessions, logging, DOM, tracker, report, extensions; changes apply without restart
+- **Extensions Drawer**: Always-visible dropdown in the top bar — toggle extensions on/off, switch profiles, view live output logs without leaving any tool; optional startup auto-update against the marketplace
 - **Intruder**: Visual payload configuration for Sniper, Battering-Ram, Pitchfork, and Cluster-Bomb attacks
 - **Repeater**: Tabbed interface for request manipulation and replay
 - **Decoder**: Multi-layer smart decoding (Base64, URL, Hex, HTML, JWT, etc.)
-- **Scanner**: Active/passive vulnerability scanner (65+ checks across 17 categories + GraphQL introspection + OOB/blind + timing-based), 5 scan profiles (Quick/Normal/Deep/API/Passive) with inline descriptions; BChecks and JS extensions run automatically during scans; per-scan configuration (user-agent, custom headers, rate limit, TLS verification, concurrency, timeout) fully applied to every scan; findings limit user-configurable in Settings (default 50,000)
+- **Scanner**: Active/passive vulnerability scanner (127 checks across 29 categories + GraphQL introspection + OOB/blind + timing-based), 5 scan profiles (Quick/Normal/Deep/API/Passive) with inline descriptions; BChecks and JS extensions run automatically during scans; per-scan configuration (user-agent, custom headers, rate limit, TLS verification, concurrency, timeout) fully applied to every scan; findings limit user-configurable in Settings (default 50,000). The CLI pre-flights target reachability so an unreachable host errors clearly instead of reporting a false "clean"
 - **Comparer**: Side-by-side request/response diffing
 - **Sequencer**: Token randomness analysis (FIPS 140-2, Shannon entropy, chi-squared, Monte Carlo)
 - **Crawler/Spider**: Scope-aware web crawler with form extraction, crawl graph, and robots.txt support
@@ -443,9 +446,16 @@ scope-check url="https://api.example.com/users"  # → inScope: true
 ```bash
 make test              # Run all tests
 go test ./...          # Direct
+make verify-evidence   # Regenerate per-feature end-to-end evidence into ./evidence/
 ```
 
-525+ tests across 17 packages.
+900+ tests across 27 packages. `make verify-evidence` runs the live-behavior suites
+(session-handling re-auth, custom-DNS resolution, cookie jar, intercept filters,
+file logging, Monte Carlo, scanner, encodings, tracker/macro) and writes their
+verbose output to `./evidence/`, failing if any suite fails.
+
+For the desktop GUI (visual rendering and live-browser wiring that automation can't
+cover), follow the manual checklist in [`GUI_SMOKE.md`](GUI_SMOKE.md).
 
 ## Security Warning
 

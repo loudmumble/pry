@@ -215,7 +215,9 @@ else
     fi
 fi
 
-VERSION="$(grep 'VERSION' Makefile | head -1 | awk '{print $NF}' || echo '0.1.0')"
+# Read the version straight from the VERSION file (the single source of truth),
+# matching the Makefile. Avoids parsing the Makefile's shell expression.
+VERSION="$(cat VERSION 2>/dev/null || echo 'v1.0.1')"
 LDFLAGS="-s -w -X github.com/loudmumble/pry/internal/config.Version=${VERSION}"
 
 # ─── Clean old build artifacts ───────────────────────────────────────────────
