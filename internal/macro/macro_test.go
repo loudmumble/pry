@@ -9,9 +9,83 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// TestSessionHandlingE2E exercises the full session-handling flow against a live
+// auth server: a protected request returns 401, the handler runs the login macro
+// to obtain a session cookie, then retries and succeeds.
+func TestSessionHandlingE2E(t *testing.T) {
+	var loginCount int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login" {
+			atomic.AddInt32(&loginCount, 1)
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "valid", Path: "/"})
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("logged in"))
+			return
+		}
+		// Protected resource: require a valid session cookie.
+		if c, err := r.Cookie("sid"); err != nil || c.Value != "valid" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte("unauthorized"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("secret data"))
+	}))
+	defer srv.Close()
+
+	loginMacro := &Macro{
+		ID:    "login",
+		Name:  "Login",
+		Steps: []MacroStep{{Method: "GET", URL: srv.URL + "/login", Timeout: 10 * time.Second}},
+	}
+
+	sh := NewSessionHandler()
+	sh.SetMacros([]*Macro{loginMacro})
+	sh.SetRules([]SessionRule{{Scope: ".*", MacroID: "login", RunWhen: "on_invalid_session"}})
+	sh.SetRetryOn401(true)
+
+	// First, prove the resource is genuinely protected (no session → 401).
+	bare, _ := http.NewRequest("GET", srv.URL+"/protected", nil)
+	if resp, err := http.DefaultClient.Do(bare); err != nil {
+		t.Fatalf("bare request: %v", err)
+	} else {
+		t.Logf("bare (no session) -> %d", resp.StatusCode)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 without session, got %d", resp.StatusCode)
+		}
+		resp.Body.Close()
+	}
+
+	// Now go through the session handler: 401 → run login macro → retry → 200.
+	attempts := 0
+	req, _ := http.NewRequest("GET", srv.URL+"/protected", nil)
+	resp, err := sh.HandleRequestWithRetry(req, func(r *http.Request) (*http.Response, error) {
+		attempts++
+		return http.DefaultClient.Do(r)
+	})
+	if err != nil {
+		t.Fatalf("HandleRequestWithRetry: %v", err)
+	}
+	defer resp.Body.Close()
+
+	t.Logf("through session handler -> %d after %d attempt(s), login macro ran %d time(s)",
+		resp.StatusCode, attempts, atomic.LoadInt32(&loginCount))
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected 200 after re-auth, got %d", resp.StatusCode)
+	}
+	if atomic.LoadInt32(&loginCount) < 1 {
+		t.Error("login macro was never executed")
+	}
+	if attempts < 2 {
+		t.Errorf("expected at least 2 attempts (initial + retry), got %d", attempts)
+	}
+}
 
 // newTestServer sets up an httptest server that simulates a login flow:
 //   - POST /login -> sets session cookie, returns JSON with csrf_token
