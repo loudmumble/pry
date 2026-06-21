@@ -832,6 +832,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	// Wire response intercept handler
 	p.SetResponseInterceptHandler(a.handleResponseIntercept)
 
+	// Apply configured intercept filter rules (Settings → Intercept).
+	a.applyInterceptFiltersLocked(p)
+
 	// Wire history handler so UI updates live
 	p.SetHistoryHandler(func(entry *proxy.RequestEntry) {
 		evt := map[string]interface{}{
@@ -5018,8 +5021,35 @@ func (a *App) SaveSettings(s AppSettings) error {
 	// read this field concurrently from the Wails event loop.
 	a.mu.Lock()
 	a.settings = s
+	// Re-apply intercept filter rules live so changes take effect without a
+	// proxy restart.
+	a.applyInterceptFiltersLocked(a.proxyInst)
 	a.mu.Unlock()
 	return nil
+}
+
+// applyInterceptFiltersLocked pushes the configured request/response intercept
+// filter rules from a.settings into the proxy. Caller must hold a.mu.
+func (a *App) applyInterceptFiltersLocked(p *proxy.Proxy) {
+	if p == nil {
+		return
+	}
+	var reqF []proxy.InterceptFilter
+	for _, r := range a.settings.RequestFilterRules {
+		if !r.Enabled {
+			continue
+		}
+		reqF = append(reqF, proxy.InterceptFilter{Method: r.Method, Host: r.Host, Path: r.Path, ContentType: r.ContentType})
+	}
+	var respF []proxy.ResponseInterceptFilter
+	for _, r := range a.settings.ResponseFilterRules {
+		if !r.Enabled {
+			continue
+		}
+		respF = append(respF, proxy.ResponseInterceptFilter{StatusFrom: r.StatusFrom, StatusTo: r.StatusTo, ContentType: r.ContentType})
+	}
+	p.SetInterceptFilters(reqF)
+	p.SetResponseInterceptFilters(respF)
 }
 
 func (a *App) LoadSettings() AppSettings {

@@ -25,6 +25,8 @@ type (
 	InterceptDecision         = internal.InterceptDecision
 	InterceptAction           = internal.InterceptAction
 	InterceptHandler          = internal.InterceptHandler
+	InterceptFilter           = internal.InterceptFilter
+	ResponseInterceptFilter   = internal.ResponseInterceptFilter
 	Option                    = internal.Option
 	HistoryFilter             = internal.HistoryFilter
 	RepeatRequest             = internal.RepeatRequest

@@ -828,3 +828,55 @@ func newCertPool(cert *x509.Certificate) *x509.CertPool {
 	pool.AddCert(cert)
 	return pool
 }
+
+func TestInterceptFilterMatches(t *testing.T) {
+	req, _ := http.NewRequest("POST", "http://api.example.com/login", nil)
+	req.Header.Set("Content-Type", "application/json")
+	const target = "http://api.example.com/login"
+
+	cases := []struct {
+		name string
+		f    InterceptFilter
+		want bool
+	}{
+		{"empty matches all", InterceptFilter{}, true},
+		{"method match (case-insensitive)", InterceptFilter{Method: "post"}, true},
+		{"method mismatch", InterceptFilter{Method: "GET"}, false},
+		{"host substring", InterceptFilter{Host: "example.com"}, true},
+		{"host mismatch", InterceptFilter{Host: "other.com"}, false},
+		{"path substring", InterceptFilter{Path: "/login"}, true},
+		{"path mismatch", InterceptFilter{Path: "/admin"}, false},
+		{"content-type substring", InterceptFilter{ContentType: "json"}, true},
+		{"content-type mismatch", InterceptFilter{ContentType: "xml"}, false},
+		{"combined all match", InterceptFilter{Method: "POST", Host: "api", Path: "/login", ContentType: "json"}, true},
+		{"combined one fails", InterceptFilter{Method: "POST", Path: "/admin"}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.f.matches(req, target); got != tc.want {
+			t.Errorf("%s: matches=%v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestShouldInterceptWithFilters(t *testing.T) {
+	p := New()
+	p.SetIntercept(true)
+	req, _ := http.NewRequest("GET", "http://x.test/page", nil)
+
+	// No filters: any in-scope request is intercepted.
+	if !p.shouldIntercept(req, "http://x.test/page") {
+		t.Fatal("expected intercept with no filters")
+	}
+
+	// Filter that does not match must exclude the request.
+	p.SetInterceptFilters([]InterceptFilter{{Method: "POST"}})
+	if p.shouldIntercept(req, "http://x.test/page") {
+		t.Error("expected non-match filter to exclude GET request")
+	}
+
+	// Matching filter intercepts.
+	p.SetInterceptFilters([]InterceptFilter{{Method: "GET", Path: "/page"}})
+	if !p.shouldIntercept(req, "http://x.test/page") {
+		t.Error("expected matching filter to intercept")
+	}
+}

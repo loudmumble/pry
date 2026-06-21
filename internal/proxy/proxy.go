@@ -121,6 +121,8 @@ type Proxy struct {
 	running          bool
 	stopping         bool // true while Stop() is draining connections — blocks concurrent Start()
 	interceptEnabled bool
+	interceptReqFilters  []InterceptFilter         // when non-empty, only matching requests are intercepted
+	interceptRespFilters []ResponseInterceptFilter // when non-empty, only matching responses are intercepted
 	scopeEnforced    bool
 	history          []*RequestEntry
 	historyMu        sync.RWMutex
@@ -468,6 +470,100 @@ func (p *Proxy) InterceptEnabled() bool {
 	return p.interceptEnabled
 }
 
+// InterceptFilter narrows which requests are held for interception. Empty fields
+// act as wildcards; a request matches a filter when all of its non-empty fields
+// match. When no filters are set, every in-scope request is intercepted.
+type InterceptFilter struct {
+	Method      string // exact, case-insensitive (e.g. "POST")
+	Host        string // substring match against the request host
+	Path        string // substring match against the request path
+	ContentType string // substring match against the request Content-Type header
+}
+
+// ResponseInterceptFilter narrows which responses are held for interception.
+// A status range of 0..0 matches any status.
+type ResponseInterceptFilter struct {
+	StatusFrom  int
+	StatusTo    int
+	ContentType string // substring match against the response Content-Type header
+}
+
+func (f InterceptFilter) matches(req *http.Request, targetURL string) bool {
+	if f.Method != "" && req != nil && !strings.EqualFold(f.Method, req.Method) {
+		return false
+	}
+	if f.Host != "" {
+		host := ""
+		if req != nil {
+			host = req.Host
+		}
+		if host == "" {
+			host = targetURL
+		}
+		if !strings.Contains(strings.ToLower(host), strings.ToLower(f.Host)) {
+			return false
+		}
+	}
+	if f.Path != "" {
+		path := targetURL
+		if req != nil && req.URL != nil {
+			path = req.URL.Path
+		}
+		if !strings.Contains(strings.ToLower(path), strings.ToLower(f.Path)) {
+			return false
+		}
+	}
+	if f.ContentType != "" {
+		ct := ""
+		if req != nil {
+			ct = req.Header.Get("Content-Type")
+		}
+		if !strings.Contains(strings.ToLower(ct), strings.ToLower(f.ContentType)) {
+			return false
+		}
+	}
+	return true
+}
+
+// SetInterceptFilters sets the request-interception filters. Pass an empty slice
+// to intercept all in-scope requests.
+func (p *Proxy) SetInterceptFilters(filters []InterceptFilter) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.interceptReqFilters = filters
+}
+
+// SetResponseInterceptFilters sets the response-interception filters. Pass an
+// empty slice to intercept all eligible responses.
+func (p *Proxy) SetResponseInterceptFilters(filters []ResponseInterceptFilter) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.interceptRespFilters = filters
+}
+
+func (p *Proxy) matchesResponseFilters(entry *RequestEntry) bool {
+	p.mu.RLock()
+	filters := p.interceptRespFilters
+	p.mu.RUnlock()
+	if len(filters) == 0 {
+		return true
+	}
+	ct := http.Header(entry.ResponseHeaders).Get("Content-Type")
+	for _, f := range filters {
+		if f.StatusFrom > 0 && entry.ResponseStatus < f.StatusFrom {
+			continue
+		}
+		if f.StatusTo > 0 && entry.ResponseStatus > f.StatusTo {
+			continue
+		}
+		if f.ContentType != "" && !strings.Contains(strings.ToLower(ct), strings.ToLower(f.ContentType)) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // SetInterceptHandler sets the handler for intercepted requests.
 // SetHistoryHandler sets the handler called when a request is saved to history.
 func (p *Proxy) SetHistoryHandler(h HistoryHandler) {
@@ -508,6 +604,9 @@ func (p *Proxy) shouldInterceptResponse() bool {
 
 func (p *Proxy) applyResponseIntercept(entry *RequestEntry) bool {
 	if !p.shouldInterceptResponse() {
+		return false
+	}
+	if !p.matchesResponseFilters(entry) {
 		return false
 	}
 	p.mu.RLock()
@@ -1320,7 +1419,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		}
 
 		// Check intercept
-		if p.shouldIntercept(targetURL) {
+		if p.shouldIntercept(req, targetURL) {
 			entry.IsIntercepted = true
 			p.mu.RLock()
 			handler := p.interceptHandler
@@ -1544,7 +1643,7 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	}
 
 	// Check scope and intercept
-	if p.shouldIntercept(targetURL) {
+	if p.shouldIntercept(req, targetURL) {
 		entry.IsIntercepted = true
 		p.mu.RLock()
 		handler := p.interceptHandler
@@ -1680,14 +1779,25 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 	}
 }
 
-func (p *Proxy) shouldIntercept(targetURL string) bool {
+func (p *Proxy) shouldIntercept(req *http.Request, targetURL string) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
 	if !p.interceptEnabled {
 		return false
 	}
-	return p.matchesScope(targetURL)
+	if !p.matchesScope(targetURL) {
+		return false
+	}
+	if len(p.interceptReqFilters) == 0 {
+		return true
+	}
+	for _, f := range p.interceptReqFilters {
+		if f.matches(req, targetURL) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Proxy) matchesScope(targetURL string) bool {
@@ -1837,7 +1947,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				Timestamp:      time.Now(),
 			}
 
-			if p.shouldIntercept(targetURL) {
+			if p.shouldIntercept(req, targetURL) {
 				entry.IsIntercepted = true
 				p.mu.RLock()
 				handler := p.interceptHandler
