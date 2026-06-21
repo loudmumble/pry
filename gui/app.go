@@ -4031,6 +4031,9 @@ type GUICrawlGraph struct {
 // "crawler:complete" (with {op_id, graph}) or "crawler:error" (with {op_id, error}).
 func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, scopePatterns, excludePatterns []string) string {
 	opID := fmt.Sprintf("crawl-%d", time.Now().UnixMilli())
+	a.mu.RLock()
+	crawlUA := a.settings.CrawlerUserAgent
+	a.mu.RUnlock()
 	go func() {
 		config := crawler.CrawlConfig{
 			Seeds:           seeds,
@@ -4042,6 +4045,7 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 			ExcludePatterns: excludePatterns,
 			FollowRedirects: true,
 			MaxRedirects:    5,
+			UserAgent:       crawlUA,
 		}
 		c := crawler.New(config)
 		graph, err := c.Start(a.ctx)
@@ -4085,6 +4089,9 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 }
 
 func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) error {
+	a.mu.RLock()
+	crawlUA := a.settings.CrawlerUserAgent
+	a.mu.RUnlock()
 	go func() {
 		browser := rod.New()
 		if err := browser.Connect(); err != nil {
@@ -4127,8 +4134,23 @@ func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scope
 					}
 				}
 
-				page, err := browser.Page(proto.TargetCreateTarget{URL: seedURL})
+				var page *rod.Page
+				var err error
+				if crawlUA != "" {
+					// Create a blank page, override the UA, then navigate so the
+					// configured user agent is sent on the initial request too.
+					page, err = browser.Page(proto.TargetCreateTarget{})
+					if err == nil {
+						_ = page.SetUserAgent(&proto.NetworkSetUserAgentOverride{UserAgent: crawlUA})
+						err = page.Navigate(seedURL)
+					}
+				} else {
+					page, err = browser.Page(proto.TargetCreateTarget{URL: seedURL})
+				}
 				if err != nil {
+					if page != nil {
+						page.Close()
+					}
 					continue
 				}
 				if err := page.WaitLoad(); err != nil {
@@ -5057,7 +5079,8 @@ func (a *App) applyLogging() {
 		return
 	}
 	if a.settings.LogTraffic && a.settings.LogPath != "" {
-		if err := a.logger.SetFileOutput(a.settings.LogPath, a.settings.LogFormat, a.settings.LogRequestBodies, a.settings.LogResponseBodies); err != nil {
+		maxBytes := int64(a.settings.MaxLogSize) * 1024 * 1024 // MaxLogSize is in MB
+		if err := a.logger.SetFileOutput(a.settings.LogPath, a.settings.LogFormat, a.settings.LogRequestBodies, a.settings.LogResponseBodies, maxBytes); err != nil {
 			a.logger.CloseFile()
 		}
 	} else {

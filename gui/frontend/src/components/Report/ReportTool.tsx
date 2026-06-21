@@ -2,6 +2,7 @@ import { useState } from 'react'
 import clsx from 'clsx'
 import { FileBarChart, Download, Trash2, RefreshCw, FileText, Shield, ClipboardCheck, Eye, EyeOff, Terminal } from 'lucide-react'
 import { useReportStore, type ReportFormat, type ReportConfig } from '../../store/reportStore'
+import { useSettingsStore } from '../../store/settingsStore'
 import { CIPanel } from './CIPanel'
 
 const FORMAT_OPTIONS: { value: ReportFormat; label: string; mime: string; ext: string; icon: string }[] = [
@@ -85,7 +86,7 @@ export function ReportTool() {
   const [includeEvidence, setIncludeEvidence] = useState(true)
   const [includeRequests, setIncludeRequests] = useState(true)
   const [severityFilter, setSeverityFilter] = useState<string[]>([])
-  const [activeTemplate, setActiveTemplate] = useState<string>('technical')
+  const [activeTemplate, setActiveTemplate] = useState<string>(() => useSettingsStore.getState().settings.report_template)
 
   const applyTemplate = (tpl: TemplatePreset) => {
     setActiveTemplate(tpl.id)

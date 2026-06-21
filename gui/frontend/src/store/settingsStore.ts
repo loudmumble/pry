@@ -21,9 +21,14 @@ export interface PrySettings {
   intruder_throttle: number
   intruder_concurrency: number
   // Tracker
+  tracker_db_path: string
+  tracker_auto_open: boolean
   tracker_severity_filter: string
   // Report
+  report_template: string
   report_executive_summary: boolean
+  // DOM
+  dom_auto_apply: boolean
 }
 
 export const SETTINGS_DEFAULTS: PrySettings = {
@@ -38,8 +43,12 @@ export const SETTINGS_DEFAULTS: PrySettings = {
   intruder_attack_type: 'sniper',
   intruder_throttle: 0,
   intruder_concurrency: 10,
+  tracker_db_path: '~/.pry/tracker.db',
+  tracker_auto_open: false,
   tracker_severity_filter: 'all',
+  report_template: 'technical',
   report_executive_summary: true,
+  dom_auto_apply: false,
 }
 
 interface SettingsStore {

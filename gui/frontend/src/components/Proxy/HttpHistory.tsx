@@ -134,6 +134,16 @@ function TableVirtualized({
     overscan: 20,
   })
 
+  // Auto-scroll to the newest entry (appended last) when the setting is enabled.
+  const autoScroll = useSettingsStore((s) => s.settings.auto_scroll)
+  const prevRowCount = useRef(0)
+  useEffect(() => {
+    if (autoScroll && rows.length > prevRowCount.current && rows.length > 0) {
+      virtualizer.scrollToIndex(rows.length - 1, { align: 'end' })
+    }
+    prevRowCount.current = rows.length
+  }, [rows.length, autoScroll, virtualizer])
+
   const headerGroups = table.getHeaderGroups()
 
   return (

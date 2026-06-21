@@ -62,9 +62,12 @@ type Logger struct {
 	// File output (optional). Guarded by fileMu, independent of the ring-buffer mutex.
 	fileMu        sync.Mutex
 	file          *os.File
+	filePath      string
 	fileFormat    string // "json" (default) or "plain"
 	logReqBodies  bool
 	logRespBodies bool
+	fileMaxBytes  int64 // rotate when the log file exceeds this size (0 = unlimited)
+	fileSize      int64 // current size of the open log file
 }
 
 // New creates a new Logger with the given maximum capacity.
@@ -109,7 +112,9 @@ func (l *Logger) Log(entry LogEntry) {
 
 // SetFileOutput enables writing each log entry to a file. An empty path disables
 // file logging and closes any open file. format is "json" (default) or "plain".
-func (l *Logger) SetFileOutput(path, format string, reqBodies, respBodies bool) error {
+// maxBytes caps the file size; when exceeded the file is rotated to "<path>.1"
+// (a single backup) and a fresh file is started. maxBytes <= 0 means unlimited.
+func (l *Logger) SetFileOutput(path, format string, reqBodies, respBodies bool, maxBytes int64) error {
 	l.fileMu.Lock()
 	defer l.fileMu.Unlock()
 
@@ -131,13 +136,37 @@ func (l *Logger) SetFileOutput(path, format string, reqBodies, respBodies bool) 
 		return fmt.Errorf("open log file: %w", err)
 	}
 	l.file = f
+	l.filePath = path
+	if fi, statErr := f.Stat(); statErr == nil {
+		l.fileSize = fi.Size()
+	} else {
+		l.fileSize = 0
+	}
 	if format == "" {
 		format = "json"
 	}
 	l.fileFormat = format
 	l.logReqBodies = reqBodies
 	l.logRespBodies = respBodies
+	if maxBytes < 0 {
+		maxBytes = 0
+	}
+	l.fileMaxBytes = maxBytes
 	return nil
+}
+
+// rotateLocked rotates the current log file to "<path>.1" and opens a fresh one.
+// Caller must hold fileMu and l.file must be non-nil.
+func (l *Logger) rotateLocked() {
+	l.file.Close()
+	l.file = nil
+	_ = os.Rename(l.filePath, l.filePath+".1") // best effort; replaces any prior backup
+	f, err := os.OpenFile(l.filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return // logging disabled until next SetFileOutput; do not crash the proxy
+	}
+	l.file = f
+	l.fileSize = 0
 }
 
 // CloseFile closes the log file if open.
@@ -162,14 +191,30 @@ func (l *Logger) writeToFile(entry LogEntry) {
 	if !l.logRespBodies {
 		entry.RespBody = nil
 	}
+
+	var line []byte
 	if l.fileFormat == "plain" {
-		fmt.Fprintf(l.file, "%s [%s] %s %s %d %dB %dms\n",
+		line = []byte(fmt.Sprintf("%s [%s] %s %s %d %dB %dms\n",
 			entry.Timestamp.Format(time.RFC3339), entry.Tool, entry.Method, entry.URL,
-			entry.Status, entry.Length, entry.Duration)
-		return
+			entry.Status, entry.Length, entry.Duration))
+	} else {
+		data, err := json.Marshal(entry)
+		if err != nil {
+			return
+		}
+		line = append(data, '\n')
 	}
-	if data, err := json.Marshal(entry); err == nil {
-		l.file.Write(append(data, '\n'))
+
+	// Rotate before writing if this line would exceed the size cap.
+	if l.fileMaxBytes > 0 && l.fileSize+int64(len(line)) > l.fileMaxBytes {
+		l.rotateLocked()
+		if l.file == nil {
+			return
+		}
+	}
+	n, err := l.file.Write(line)
+	if err == nil {
+		l.fileSize += int64(n)
 	}
 }
 

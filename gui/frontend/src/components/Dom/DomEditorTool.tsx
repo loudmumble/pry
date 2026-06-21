@@ -47,6 +47,7 @@ import {
 } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { useSettingsStore } from '../../store/settingsStore'
 import { Modal } from '../Common/Modal'
 
 interface DomRule {
@@ -576,7 +577,7 @@ export function DomEditorTool() {
   const [targetUrl, setTargetUrl] = useState('')
   const [urlInput, setUrlInput] = useState('')
   const [editorMode, setEditorMode] = useState<EditorMode>('inspect')
-  const [rulesEnabled, setRulesEnabled] = useState(false)
+  const [rulesEnabled, setRulesEnabled] = useState(() => useSettingsStore.getState().settings.dom_auto_apply)
   const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null)
   const [consoleOutput, setConsoleOutput] = useState<ConsoleEntry[]>([])
   const [consoleInput, setConsoleInput] = useState('')

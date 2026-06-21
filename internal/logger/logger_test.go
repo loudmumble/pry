@@ -12,7 +12,7 @@ import (
 func TestLoggerFileOutputJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "traffic.log")
 	l := New(100)
-	if err := l.SetFileOutput(path, "json", false, false); err != nil {
+	if err := l.SetFileOutput(path, "json", false, false, 0); err != nil {
 		t.Fatalf("SetFileOutput: %v", err)
 	}
 	l.Log(LogEntry{Tool: "proxy", Method: "GET", URL: "http://x/", Status: 200, ReqBody: []byte("secret")})
@@ -34,12 +34,12 @@ func TestLoggerFileOutputJSON(t *testing.T) {
 func TestLoggerFileOutputPlainAndDisable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "t.log")
 	l := New(100)
-	if err := l.SetFileOutput(path, "plain", false, false); err != nil {
+	if err := l.SetFileOutput(path, "plain", false, false, 0); err != nil {
 		t.Fatalf("SetFileOutput: %v", err)
 	}
 	l.Log(LogEntry{Tool: "scanner", Method: "POST", URL: "http://y/", Status: 404})
 	// Disabling must stop further writes.
-	l.SetFileOutput("", "", false, false)
+	l.SetFileOutput("", "", false, false, 0)
 	l.Log(LogEntry{Tool: "scanner", Method: "GET", URL: "http://z/", Status: 200})
 
 	data, _ := os.ReadFile(path)
@@ -525,5 +525,32 @@ func TestGetContentType(t *testing.T) {
 	ct2 := getContentType(e2)
 	if ct2 != "" {
 		t.Errorf("expected empty, got %q", ct2)
+	}
+}
+
+func TestLoggerFileRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rot.log")
+	l := New(100)
+	// Cap spans ~2 lines so writing several entries forces a rotation while each
+	// individual line still fits under the cap.
+	const cap = int64(200)
+	if err := l.SetFileOutput(path, "plain", false, false, cap); err != nil {
+		t.Fatalf("SetFileOutput: %v", err)
+	}
+	for i := 0; i < 6; i++ {
+		l.Log(LogEntry{Tool: "proxy", Method: "GET", URL: "http://example.test/some/long/path", Status: 200})
+	}
+	l.CloseFile()
+
+	// A backup file must exist after rotation, and the active file must stay under cap.
+	if _, err := os.Stat(path + ".1"); err != nil {
+		t.Errorf("expected rotated backup %s.1 to exist: %v", path, err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > cap {
+		t.Errorf("active log %d bytes exceeds cap %d", fi.Size(), cap)
 	}
 }

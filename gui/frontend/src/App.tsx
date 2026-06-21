@@ -11,6 +11,8 @@ import { setupErrorWatchers } from './store/errorWatcher'
 import { useAlertStore } from './store/alertStore'
 import { useToastStore } from './store/toastStore'
 import { useSettingsStore } from './store/settingsStore'
+import { useTrackerStore } from './store/trackerStore'
+import { useCrawlerStore } from './store/crawlerStore'
 
 import { proxy, main, scanner } from '../wailsjs/go/models'
 
@@ -44,6 +46,18 @@ export function App() {
       intr.setAttackType(s.intruder_attack_type as 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb')
       intr.setConcurrency(s.intruder_concurrency)
       intr.setThrottleMs(s.intruder_throttle)
+
+      // Crawler default: respect-robots toggle.
+      useCrawlerStore.getState().setRespectRobots(s.crawler_respect_robots)
+
+      // Tracker defaults: DB path, severity filter, and optional auto-open.
+      useTrackerStore.setState({ dbPath: s.tracker_db_path })
+      useTrackerStore.getState().setFilter({
+        severity: s.tracker_severity_filter === 'all' ? '' : s.tracker_severity_filter,
+      })
+      if (s.tracker_auto_open && s.tracker_db_path) {
+        void useTrackerStore.getState().openDB(s.tracker_db_path)
+      }
     })
     fetchStatus()
     fetchHistory()
