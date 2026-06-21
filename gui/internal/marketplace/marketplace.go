@@ -65,6 +65,12 @@ func NewClient(embedded *embed.FS) *Client {
 	}
 }
 
+// SetRemoteURL overrides the remote registry URL (e.g. from the
+// extensions_marketplace_url setting). Empty restores embedded-only mode.
+func (c *Client) SetRemoteURL(url string) {
+	c.remoteURL = url
+}
+
 // GetItems returns the extension catalog.
 // Uses the embedded catalog unless PRY_EXTENSIONS_URL is set, in which case it fetches remotely.
 func (c *Client) GetItems() ([]MarketplaceItem, error) {

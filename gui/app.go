@@ -584,6 +584,19 @@ func (a *App) startup(ctx context.Context) {
 	a.passiveScan = a.settings.PassiveScan
 	a.autoFuzz = a.settings.AutoFuzz
 	a.applyLogging()
+	// Load user-configured extension directories (Settings → Extensions).
+	for _, dir := range a.settings.ExtensionsDirs {
+		if dir == "" {
+			continue
+		}
+		if err := a.extRegistry.LoadFromDir(dir); err != nil {
+			runtime.LogWarningf(ctx, "Failed to load extensions from %s: %v", dir, err)
+		}
+	}
+	// Configure the marketplace remote registry URL if set.
+	if a.settings.ExtensionsMarketplaceURL != "" && a.marketClient != nil {
+		a.marketClient.SetRemoteURL(a.settings.ExtensionsMarketplaceURL)
+	}
 
 	a.domRulesPath = filepath.Join(pryDir, "dom_rules.json")
 	if loaded, err := dom.LoadRules(a.domRulesPath); err != nil {
@@ -2184,7 +2197,7 @@ func (a *App) importFindingToTracker(f scanner.Finding) {
 // ========== REPORT EXPORT ==========
 
 func (a *App) ExportReport(format string) (string, error) {
-	filePath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+	dialogOpts := runtime.SaveDialogOptions{
 		Title:           "Export Security Report",
 		DefaultFilename: "pry-report." + format,
 		Filters: []runtime.FileFilter{
@@ -2192,7 +2205,19 @@ func (a *App) ExportReport(format string) (string, error) {
 			{DisplayName: "JSON Report", Pattern: "*.json"},
 			{DisplayName: "CSV Report", Pattern: "*.csv"},
 		},
-	})
+	}
+	a.mu.RLock()
+	outDir := a.settings.ReportOutputDir
+	a.mu.RUnlock()
+	if outDir != "" {
+		if strings.HasPrefix(outDir, "~/") {
+			if home, herr := os.UserHomeDir(); herr == nil {
+				outDir = filepath.Join(home, outDir[2:])
+			}
+		}
+		dialogOpts.DefaultDirectory = outDir
+	}
+	filePath, err := runtime.SaveFileDialog(a.ctx, dialogOpts)
 	if err != nil || filePath == "" {
 		return "", err
 	}
@@ -4258,6 +4283,19 @@ func (a *App) MacroCreate(name string) *macro.Macro {
 }
 
 func (a *App) MacroExecute(m *macro.Macro) (*macro.MacroResult, error) {
+	a.mu.RLock()
+	stepTimeout := a.settings.MacroStepTimeout
+	a.mu.RUnlock()
+	// Apply the configured default step timeout to steps that don't set their own.
+	// (macro_execution gates auto-run during scans, not manual runs, so it is not
+	// enforced here — manual execution always works.)
+	if stepTimeout > 0 && m != nil {
+		for i := range m.Steps {
+			if m.Steps[i].Timeout == 0 {
+				m.Steps[i].Timeout = time.Duration(stepTimeout) * time.Second
+			}
+		}
+	}
 	client := &http.Client{Timeout: 30 * time.Second}
 	return m.Execute(client)
 }
