@@ -19,7 +19,7 @@ func AthenaSearch(cfg AthenaConfig, query string) (string, error) {
 
 	endpoint := fmt.Sprintf("%s/api/search?q=%s", trimURL(cfg.BaseURL), url.QueryEscape(query))
 	var result interface{}
-	if err := apiGet(endpoint, &result); err != nil {
+	if err := fleetGet(endpoint, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
@@ -33,7 +33,7 @@ func AthenaGetTechnique(cfg AthenaConfig, techniqueID string) (string, error) {
 
 	endpoint := fmt.Sprintf("%s/api/items/%s", trimURL(cfg.BaseURL), url.PathEscape(techniqueID))
 	var result interface{}
-	if err := apiGet(endpoint, &result); err != nil {
+	if err := fleetGet(endpoint, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
@@ -47,7 +47,7 @@ func AthenaListSources(cfg AthenaConfig) (string, error) {
 
 	endpoint := fmt.Sprintf("%s/api/sources", trimURL(cfg.BaseURL))
 	var result interface{}
-	if err := apiGet(endpoint, &result); err != nil {
+	if err := fleetGet(endpoint, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
@@ -61,7 +61,7 @@ func AthenaGetStats(cfg AthenaConfig) (string, error) {
 
 	endpoint := fmt.Sprintf("%s/api/stats", trimURL(cfg.BaseURL))
 	var result interface{}
-	if err := apiGet(endpoint, &result); err != nil {
+	if err := fleetGet(endpoint, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
@@ -75,7 +75,7 @@ func AthenaLoadPresets(cfg AthenaConfig) (string, error) {
 
 	endpoint := fmt.Sprintf("%s/api/presets", trimURL(cfg.BaseURL))
 	var result interface{}
-	if err := apiPost(endpoint, nil, &result); err != nil {
+	if err := fleetPost(endpoint, nil, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
@@ -89,5 +89,5 @@ func AthenaHealth(cfg AthenaConfig) error {
 
 	endpoint := fmt.Sprintf("%s/api/health", trimURL(cfg.BaseURL))
 	var result interface{}
-	return apiGet(endpoint, &result)
+	return fleetGet(endpoint, &result)
 }

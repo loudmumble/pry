@@ -30,7 +30,7 @@ func AgoraRegisterAgent(cfg AgoraConfig) (map[string]interface{}, error) {
 
 	endpoint := fmt.Sprintf("%s/agents", trimURL(cfg.BaseURL))
 	var result map[string]interface{}
-	if err := apiPost(endpoint, body, &result); err != nil {
+	if err := fleetPost(endpoint, body, &result); err != nil {
 		return nil, fmt.Errorf("register pry agent: %w", err)
 	}
 	return result, nil
@@ -56,7 +56,7 @@ func AgoraRegisterSentinel(cfg AgoraConfig) (map[string]interface{}, error) {
 
 	endpoint := fmt.Sprintf("%s/agents", trimURL(cfg.BaseURL))
 	var result map[string]interface{}
-	if err := apiPost(endpoint, body, &result); err != nil {
+	if err := fleetPost(endpoint, body, &result); err != nil {
 		return nil, fmt.Errorf("register sentinel agent: %w", err)
 	}
 	return result, nil
@@ -82,7 +82,7 @@ func AgoraRegisterAthena(cfg AgoraConfig) (map[string]interface{}, error) {
 
 	endpoint := fmt.Sprintf("%s/agents", trimURL(cfg.BaseURL))
 	var result map[string]interface{}
-	if err := apiPost(endpoint, body, &result); err != nil {
+	if err := fleetPost(endpoint, body, &result); err != nil {
 		return nil, fmt.Errorf("register athena agent: %w", err)
 	}
 	return result, nil
@@ -134,7 +134,7 @@ func AgoraSubmitTask(cfg AgoraConfig, agentName, description string) (map[string
 
 	endpoint := fmt.Sprintf("%s/tasks", trimURL(cfg.BaseURL))
 	var result map[string]interface{}
-	if err := apiPost(endpoint, body, &result); err != nil {
+	if err := fleetPost(endpoint, body, &result); err != nil {
 		return nil, fmt.Errorf("submit agora task: %w", err)
 	}
 	return result, nil
@@ -148,7 +148,7 @@ func AgoraListAgents(cfg AgoraConfig) (string, error) {
 
 	endpoint := fmt.Sprintf("%s/agents", trimURL(cfg.BaseURL))
 	var result interface{}
-	if err := apiGet(endpoint, &result); err != nil {
+	if err := fleetGet(endpoint, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
@@ -162,7 +162,7 @@ func AgoraGetTaskStatus(cfg AgoraConfig, taskID string) (map[string]interface{},
 
 	endpoint := fmt.Sprintf("%s/tasks/%s", trimURL(cfg.BaseURL), taskID)
 	var result map[string]interface{}
-	if err := apiGet(endpoint, &result); err != nil {
+	if err := fleetGet(endpoint, &result); err != nil {
 		return nil, err
 	}
 	return result, nil

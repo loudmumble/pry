@@ -36,9 +36,17 @@ func DefaultConfig() ToolchainConfig {
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
 
-// apiGet performs a GET request and JSON-decodes the response body.
-func apiGet(url string, result interface{}) error {
-	resp, err := httpClient.Get(url)
+// apiGet performs a GET on the plain client (non-fleet tools: burrow/jedi/tls).
+func apiGet(url string, result interface{}) error { return doGet(httpClient, url, result) }
+
+// apiPost performs a POST on the plain client (non-fleet tools).
+func apiPost(url string, payload, result interface{}) error {
+	return doPost(httpClient, url, payload, result)
+}
+
+// doGet performs a GET on the given client and JSON-decodes the response body.
+func doGet(client *http.Client, url string, result interface{}) error {
+	resp, err := client.Get(url)
 	if err != nil {
 		return fmt.Errorf("request failed: %w", err)
 	}
@@ -59,14 +67,14 @@ func apiGet(url string, result interface{}) error {
 	return nil
 }
 
-// apiPost performs a POST request with a JSON body and decodes the response.
-func apiPost(url string, payload interface{}, result interface{}) error {
+// doPost performs a POST with a JSON body on the given client and decodes the response.
+func doPost(client *http.Client, url string, payload, result interface{}) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
 
-	resp, err := httpClient.Post(url, "application/json", bytes.NewReader(data))
+	resp, err := client.Post(url, "application/json", bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("request failed: %w", err)
 	}

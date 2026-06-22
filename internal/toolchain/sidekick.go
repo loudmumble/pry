@@ -44,7 +44,7 @@ func SidekickPushFinding(cfg SidekickConfig, finding map[string]interface{}, aiA
 
 	var result map[string]interface{}
 	endpoint := fmt.Sprintf("%s/api/vulnerabilities", trimURL(cfg.BaseURL))
-	return apiPost(endpoint, payload, &result)
+	return fleetPost(endpoint, payload, &result)
 }
 
 // SidekickPushHost pushes a discovered host to Sidekick.
@@ -62,7 +62,7 @@ func SidekickPushHost(cfg SidekickConfig, ip, hostname string) error {
 
 	var result map[string]interface{}
 	endpoint := fmt.Sprintf("%s/api/hosts", trimURL(cfg.BaseURL))
-	return apiPost(endpoint, payload, &result)
+	return fleetPost(endpoint, payload, &result)
 }
 
 // SidekickQueryVulns queries existing vulnerabilities for a host.
@@ -73,7 +73,7 @@ func SidekickQueryVulns(cfg SidekickConfig, hostIP string) (string, error) {
 
 	endpoint := fmt.Sprintf("%s/api/vulnerabilities?host=%s", trimURL(cfg.BaseURL), url.QueryEscape(hostIP))
 	var result interface{}
-	if err := apiGet(endpoint, &result); err != nil {
+	if err := fleetGet(endpoint, &result); err != nil {
 		return "", err
 	}
 	return toJSON(result), nil
