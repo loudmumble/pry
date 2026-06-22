@@ -4,16 +4,16 @@ import (
 	"fmt"
 )
 
-// AgoraConfig for the multi-agent orchestration platform connection.
-type AgoraConfig struct {
+// MarshaldConfig for the multi-agent orchestration platform connection.
+type MarshaldConfig struct {
 	Enabled bool   `json:"enabled"`
 	BaseURL string `json:"base_url"` // e.g. "http://localhost:8420"
 }
 
-// AgoraRegisterAgent registers Pry as an agent in Agora.
-func AgoraRegisterAgent(cfg AgoraConfig) (map[string]interface{}, error) {
+// MarshaldRegisterAgent registers Pry as an agent in Marshald.
+func MarshaldRegisterAgent(cfg MarshaldConfig) (map[string]interface{}, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
-		return nil, fmt.Errorf("agora integration not enabled")
+		return nil, fmt.Errorf("marshald integration not enabled")
 	}
 
 	body := map[string]interface{}{
@@ -36,10 +36,10 @@ func AgoraRegisterAgent(cfg AgoraConfig) (map[string]interface{}, error) {
 	return result, nil
 }
 
-// AgoraRegisterSentinel registers Sentinel as an agent in Agora.
-func AgoraRegisterSentinel(cfg AgoraConfig) (map[string]interface{}, error) {
+// MarshaldRegisterSentinel registers Sentinel as an agent in Marshald.
+func MarshaldRegisterSentinel(cfg MarshaldConfig) (map[string]interface{}, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
-		return nil, fmt.Errorf("agora integration not enabled")
+		return nil, fmt.Errorf("marshald integration not enabled")
 	}
 
 	body := map[string]interface{}{
@@ -62,10 +62,10 @@ func AgoraRegisterSentinel(cfg AgoraConfig) (map[string]interface{}, error) {
 	return result, nil
 }
 
-// AgoraRegisterAthena registers Athena as an agent in Agora.
-func AgoraRegisterAthena(cfg AgoraConfig) (map[string]interface{}, error) {
+// MarshaldRegisterAthena registers Athena as an agent in Marshald.
+func MarshaldRegisterAthena(cfg MarshaldConfig) (map[string]interface{}, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
-		return nil, fmt.Errorf("agora integration not enabled")
+		return nil, fmt.Errorf("marshald integration not enabled")
 	}
 
 	body := map[string]interface{}{
@@ -88,30 +88,30 @@ func AgoraRegisterAthena(cfg AgoraConfig) (map[string]interface{}, error) {
 	return result, nil
 }
 
-// AgoraRegisterAll registers all three agents (Pry, Sentinel, Athena) in Agora.
+// MarshaldRegisterAll registers all three agents (Pry, Sentinel, Athena) in Marshald.
 // Returns a summary map with results for each registration.
-func AgoraRegisterAll(cfg AgoraConfig) (map[string]interface{}, error) {
+func MarshaldRegisterAll(cfg MarshaldConfig) (map[string]interface{}, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
-		return nil, fmt.Errorf("agora integration not enabled")
+		return nil, fmt.Errorf("marshald integration not enabled")
 	}
 
 	results := map[string]interface{}{}
 
-	pryResult, err := AgoraRegisterAgent(cfg)
+	pryResult, err := MarshaldRegisterAgent(cfg)
 	if err != nil {
 		results["pry"] = map[string]interface{}{"error": err.Error()}
 	} else {
 		results["pry"] = pryResult
 	}
 
-	sentinelResult, err := AgoraRegisterSentinel(cfg)
+	sentinelResult, err := MarshaldRegisterSentinel(cfg)
 	if err != nil {
 		results["sentinel"] = map[string]interface{}{"error": err.Error()}
 	} else {
 		results["sentinel"] = sentinelResult
 	}
 
-	athenaResult, err := AgoraRegisterAthena(cfg)
+	athenaResult, err := MarshaldRegisterAthena(cfg)
 	if err != nil {
 		results["athena"] = map[string]interface{}{"error": err.Error()}
 	} else {
@@ -121,10 +121,10 @@ func AgoraRegisterAll(cfg AgoraConfig) (map[string]interface{}, error) {
 	return results, nil
 }
 
-// AgoraSubmitTask submits a task to an agent via Agora.
-func AgoraSubmitTask(cfg AgoraConfig, agentName, description string) (map[string]interface{}, error) {
+// MarshaldSubmitTask submits a task to an agent via Marshald.
+func MarshaldSubmitTask(cfg MarshaldConfig, agentName, description string) (map[string]interface{}, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
-		return nil, fmt.Errorf("agora integration not enabled")
+		return nil, fmt.Errorf("marshald integration not enabled")
 	}
 
 	body := map[string]interface{}{
@@ -135,15 +135,15 @@ func AgoraSubmitTask(cfg AgoraConfig, agentName, description string) (map[string
 	endpoint := fmt.Sprintf("%s/tasks", trimURL(cfg.BaseURL))
 	var result map[string]interface{}
 	if err := fleetPost(endpoint, body, &result); err != nil {
-		return nil, fmt.Errorf("submit agora task: %w", err)
+		return nil, fmt.Errorf("submit marshald task: %w", err)
 	}
 	return result, nil
 }
 
-// AgoraListAgents lists registered agents from Agora.
-func AgoraListAgents(cfg AgoraConfig) (string, error) {
+// MarshaldListAgents lists registered agents from Marshald.
+func MarshaldListAgents(cfg MarshaldConfig) (string, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
-		return "", fmt.Errorf("agora integration not enabled")
+		return "", fmt.Errorf("marshald integration not enabled")
 	}
 
 	endpoint := fmt.Sprintf("%s/agents", trimURL(cfg.BaseURL))
@@ -154,10 +154,10 @@ func AgoraListAgents(cfg AgoraConfig) (string, error) {
 	return toJSON(result), nil
 }
 
-// AgoraGetTaskStatus gets the status of a task from Agora.
-func AgoraGetTaskStatus(cfg AgoraConfig, taskID string) (map[string]interface{}, error) {
+// MarshaldGetTaskStatus gets the status of a task from Marshald.
+func MarshaldGetTaskStatus(cfg MarshaldConfig, taskID string) (map[string]interface{}, error) {
 	if !cfg.Enabled || cfg.BaseURL == "" {
-		return nil, fmt.Errorf("agora integration not enabled")
+		return nil, fmt.Errorf("marshald integration not enabled")
 	}
 
 	endpoint := fmt.Sprintf("%s/tasks/%s", trimURL(cfg.BaseURL), taskID)

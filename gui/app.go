@@ -6780,30 +6780,30 @@ func (a *App) AthenaHealth() error {
 	return toolchain.AthenaHealth(cfg.Athena)
 }
 
-// --- Agora (multi-agent orchestration) ---
+// --- Marshald (multi-agent orchestration) ---
 
-// AgoraRegisterAll registers Pry, Sentinel, and Athena as agents in Agora.
-func (a *App) AgoraRegisterAll() (map[string]interface{}, error) {
+// MarshaldRegisterAll registers Pry, Sentinel, and Athena as agents in Marshald.
+func (a *App) MarshaldRegisterAll() (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.AgoraRegisterAll(cfg.Agora)
+	return toolchain.MarshaldRegisterAll(cfg.Marshald)
 }
 
-// AgoraListAgents lists all registered agents from Agora.
-func (a *App) AgoraListAgents() (string, error) {
+// MarshaldListAgents lists all registered agents from Marshald.
+func (a *App) MarshaldListAgents() (string, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.AgoraListAgents(cfg.Agora)
+	return toolchain.MarshaldListAgents(cfg.Marshald)
 }
 
-// AgoraSubmitTask submits a task to an agent via Agora.
-func (a *App) AgoraSubmitTask(agentName, description string) (map[string]interface{}, error) {
+// MarshaldSubmitTask submits a task to an agent via Marshald.
+func (a *App) MarshaldSubmitTask(agentName, description string) (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.AgoraSubmitTask(cfg.Agora, agentName, description)
+	return toolchain.MarshaldSubmitTask(cfg.Marshald, agentName, description)
 }
 
-// AgoraGetTaskStatus gets the status of an Agora task.
-func (a *App) AgoraGetTaskStatus(taskID string) (map[string]interface{}, error) {
+// MarshaldGetTaskStatus gets the status of an Marshald task.
+func (a *App) MarshaldGetTaskStatus(taskID string) (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.AgoraGetTaskStatus(cfg.Agora, taskID)
+	return toolchain.MarshaldGetTaskStatus(cfg.Marshald, taskID)
 }
 
 // buildSiteMapForExtensions groups proxy history entries by host and path,

@@ -32,7 +32,7 @@ interface ToolchainConfig {
   secret_handshake_url: string
   sidekick: { enabled: boolean; base_url: string; engagement_id: string }
   athena: { enabled: boolean; base_url: string }
-  agora: { enabled: boolean; base_url: string }
+  marshald: { enabled: boolean; base_url: string }
 }
 
 // ─── Wails bridge ────────────────────────────────────────────────────────────
@@ -139,14 +139,14 @@ const DEFAULT_CONFIG: ToolchainConfig = {
   secret_handshake_url: 'http://localhost:3003',
   sidekick: { enabled: false, base_url: 'http://localhost:3002', engagement_id: '' },
   athena: { enabled: false, base_url: 'http://localhost:8420' },
-  agora: { enabled: false, base_url: 'http://localhost:8420' },
+  marshald: { enabled: false, base_url: 'http://localhost:8420' },
 }
 
 export function DataFlowPanel() {
   const [services, setServices] = useState<ServiceStatus[]>([
     { name: 'Sidekick', key: 'sidekick', icon: <Database size={16} />, connected: false, loading: true },
     { name: 'Athena', key: 'athena', icon: <Brain size={16} />, connected: false, loading: true },
-    { name: 'Agora', key: 'agora', icon: <Users size={16} />, connected: false, loading: true },
+    { name: 'Marshald', key: 'marshald', icon: <Users size={16} />, connected: false, loading: true },
     { name: 'Sentinel', key: 'sentinel', icon: <Shield size={16} />, connected: false, loading: true },
     { name: 'Burrow', key: 'burrow', icon: <Network size={16} />, connected: false, loading: true },
     { name: 'SysReptor', key: 'sysreptor', icon: <FileText size={16} />, connected: false, loading: true },
@@ -212,10 +212,10 @@ export function DataFlowPanel() {
       updateService('athena', { connected: r.ok, loading: false, detail: r.ok ? r.detail : undefined, error: r.error })
     })
 
-    // Agora
-    checkService('AgoraListAgents').then((r) => {
-      updateService('agora', { connected: r.ok, loading: false, detail: r.ok ? r.detail : undefined, error: r.error })
-      if (r.ok) addEvent('Agora reachable', 'agora', 'query')
+    // Marshald
+    checkService('MarshaldListAgents').then((r) => {
+      updateService('marshald', { connected: r.ok, loading: false, detail: r.ok ? r.detail : undefined, error: r.error })
+      if (r.ok) addEvent('Marshald reachable', 'marshald', 'query')
     })
 
     // Burrow
@@ -223,13 +223,13 @@ export function DataFlowPanel() {
       updateService('burrow', { connected: r.ok, loading: false, detail: r.ok ? r.detail : undefined, error: r.error })
     })
 
-    // Sentinel — check via Agora registration
-    checkService('AgoraListAgents').then((r) => {
+    // Sentinel — check via Marshald registration
+    checkService('MarshaldListAgents').then((r) => {
       const hasSentinel = r.ok && typeof r.detail === 'string' && r.detail.includes('sentinel')
       updateService('sentinel', {
         connected: hasSentinel, loading: false,
-        detail: hasSentinel ? 'Registered in Agora' : undefined,
-        error: hasSentinel ? undefined : r.ok ? 'Not registered in Agora' : (r.error || 'Agora unavailable'),
+        detail: hasSentinel ? 'Registered in Marshald' : undefined,
+        error: hasSentinel ? undefined : r.ok ? 'Not registered in Marshald' : (r.error || 'Marshald unavailable'),
       })
     })
 
@@ -256,17 +256,17 @@ export function DataFlowPanel() {
 
   const handleRegisterAll = useCallback(async () => {
     try {
-      addEvent('Registering all agents in Agora...', 'agora', 'register')
-      const result = await callWails<Record<string, unknown>>('AgoraRegisterAll')
+      addEvent('Registering all agents in Marshald...', 'marshald', 'register')
+      const result = await callWails<Record<string, unknown>>('MarshaldRegisterAll')
       if (result) {
         for (const [agent, res] of Object.entries(result)) {
           const r = res as Record<string, unknown>
-          addEvent(r.error ? `Failed: ${agent}: ${r.error}` : `Registered: ${agent}`, 'agora', r.error ? 'error' : 'register')
+          addEvent(r.error ? `Failed: ${agent}: ${r.error}` : `Registered: ${agent}`, 'marshald', r.error ? 'error' : 'register')
         }
       }
       setTimeout(refreshStatuses, 1000)
     } catch (err) {
-      addEvent(`Agora registration failed: ${err instanceof Error ? err.message : String(err)}`, 'agora', 'error')
+      addEvent(`Marshald registration failed: ${err instanceof Error ? err.message : String(err)}`, 'marshald', 'error')
     }
   }, [addEvent, refreshStatuses])
 
@@ -344,8 +344,8 @@ export function DataFlowPanel() {
                 className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
             </div>
             <div>
-              <label className="block text-[10px] text-burp-text-muted mb-0.5">Agora URL</label>
-              <input value={config.agora.base_url} onChange={(e) => setConfig({ ...config, agora: { ...config.agora, base_url: e.target.value } })}
+              <label className="block text-[10px] text-burp-text-muted mb-0.5">Marshald URL</label>
+              <input value={config.marshald.base_url} onChange={(e) => setConfig({ ...config, marshald: { ...config.marshald, base_url: e.target.value } })}
                 className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
             </div>
             <div>
@@ -453,14 +453,14 @@ export function DataFlowPanel() {
               onChange={toggleAutoInvestigate}
             />
             <SyncToggle
-              label="Agora agent registration"
-              description="Auto-register pry in Agora on startup"
-              enabled={config.agora.enabled}
+              label="Marshald agent registration"
+              description="Auto-register pry in Marshald on startup"
+              enabled={config.marshald.enabled}
               onChange={() => {
-                const updated = { ...config, agora: { ...config.agora, enabled: !config.agora.enabled } }
+                const updated = { ...config, marshald: { ...config.marshald, enabled: !config.marshald.enabled } }
                 setConfig(updated)
                 callWails('SetToolchainConfig', updated).then(() => {
-                  addEvent(updated.agora.enabled ? 'Agora auto-register enabled' : 'Agora auto-register disabled', 'agora', 'config')
+                  addEvent(updated.marshald.enabled ? 'Marshald auto-register enabled' : 'Marshald auto-register disabled', 'marshald', 'config')
                 }).catch(() => {})
               }}
             />

@@ -21,7 +21,7 @@ type ToolchainConfig struct {
 	SecretHandshakeURL string         `json:"secret_handshake_url"` // e.g. "http://localhost:3003"
 	Sidekick           SidekickConfig `json:"sidekick"`
 	Athena             AthenaConfig   `json:"athena"`
-	Agora              AgoraConfig    `json:"agora"`
+	Marshald              MarshaldConfig    `json:"marshald"`
 }
 
 // DefaultConfig returns a ToolchainConfig with sensible defaults.

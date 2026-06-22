@@ -8,7 +8,7 @@ import (
 type ToolchainConfig = internal.ToolchainConfig
 type SidekickConfig = internal.SidekickConfig
 type AthenaConfig = internal.AthenaConfig
-type AgoraConfig = internal.AgoraConfig
+type MarshaldConfig = internal.MarshaldConfig
 
 var (
 	DefaultConfig = internal.DefaultConfig
@@ -44,12 +44,12 @@ var (
 	AthenaLoadPresets  = internal.AthenaLoadPresets
 	AthenaHealth       = internal.AthenaHealth
 
-	// Agora (multi-agent orchestration)
-	AgoraRegisterAgent    = internal.AgoraRegisterAgent
-	AgoraRegisterSentinel = internal.AgoraRegisterSentinel
-	AgoraRegisterAthena   = internal.AgoraRegisterAthena
-	AgoraRegisterAll      = internal.AgoraRegisterAll
-	AgoraSubmitTask       = internal.AgoraSubmitTask
-	AgoraListAgents       = internal.AgoraListAgents
-	AgoraGetTaskStatus    = internal.AgoraGetTaskStatus
+	// Marshald (multi-agent orchestration)
+	MarshaldRegisterAgent    = internal.MarshaldRegisterAgent
+	MarshaldRegisterSentinel = internal.MarshaldRegisterSentinel
+	MarshaldRegisterAthena   = internal.MarshaldRegisterAthena
+	MarshaldRegisterAll      = internal.MarshaldRegisterAll
+	MarshaldSubmitTask       = internal.MarshaldSubmitTask
+	MarshaldListAgents       = internal.MarshaldListAgents
+	MarshaldGetTaskStatus    = internal.MarshaldGetTaskStatus
 )

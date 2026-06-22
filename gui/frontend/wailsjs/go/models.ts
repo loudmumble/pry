@@ -1952,12 +1952,12 @@ export namespace sequencer {
 
 export namespace toolchain {
 	
-	export class AgoraConfig {
+	export class MarshaldConfig {
 	    enabled: boolean;
 	    base_url: string;
 	
 	    static createFrom(source: any = {}) {
-	        return new AgoraConfig(source);
+	        return new MarshaldConfig(source);
 	    }
 	
 	    constructor(source: any = {}) {
@@ -2003,7 +2003,7 @@ export namespace toolchain {
 	    secret_handshake_url: string;
 	    sidekick: SidekickConfig;
 	    athena: AthenaConfig;
-	    agora: AgoraConfig;
+	    marshald: MarshaldConfig;
 	
 	    static createFrom(source: any = {}) {
 	        return new ToolchainConfig(source);
@@ -2017,7 +2017,7 @@ export namespace toolchain {
 	        this.secret_handshake_url = source["secret_handshake_url"];
 	        this.sidekick = this.convertValues(source["sidekick"], SidekickConfig);
 	        this.athena = this.convertValues(source["athena"], AthenaConfig);
-	        this.agora = this.convertValues(source["agora"], AgoraConfig);
+	        this.marshald = this.convertValues(source["marshald"], MarshaldConfig);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

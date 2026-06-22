@@ -10,9 +10,9 @@ import (
 	"github.com/loudmumble/mtls-core/mtls"
 )
 
-// fleetHTTP returns the client used to reach the agentic fleet (Agora/Athena/
+// fleetHTTP returns the client used to reach the agentic fleet (Marshald/Athena/
 // Sidekick). When PRY_TLS_CERT/KEY/CA are set, pry presents its darkwarden-issued
-// SVID and verifies the fleet CA — mutual TLS, so Agora binds pry's registration to
+// SVID and verifies the fleet CA — mutual TLS, so Marshald binds pry's registration to
 // its proven identity (channel-binding). Otherwise it falls back to plain HTTP so an
 // un-provisioned dev setup still works. Non-fleet tools (burrow/jedi/tls) keep using
 // the plain apiGet/apiPost client and are unaffected.

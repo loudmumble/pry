@@ -17,13 +17,13 @@ import {tracker} from '../models';
 
 export function AddMatchReplaceRule(arg1:proxy.MatchReplaceRule):Promise<void>;
 
-export function AgoraGetTaskStatus(arg1:string):Promise<Record<string, any>>;
+export function MarshaldGetTaskStatus(arg1:string):Promise<Record<string, any>>;
 
-export function AgoraListAgents():Promise<string>;
+export function MarshaldListAgents():Promise<string>;
 
-export function AgoraRegisterAll():Promise<Record<string, any>>;
+export function MarshaldRegisterAll():Promise<Record<string, any>>;
 
-export function AgoraSubmitTask(arg1:string,arg2:string):Promise<Record<string, any>>;
+export function MarshaldSubmitTask(arg1:string,arg2:string):Promise<Record<string, any>>;
 
 export function AiChat(arg1:string,arg2:string,arg3:string,arg4:Array<ai.Message>):Promise<void>;
 

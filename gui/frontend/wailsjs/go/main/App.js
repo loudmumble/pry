@@ -6,20 +6,20 @@ export function AddMatchReplaceRule(arg1) {
   return window['go']['main']['App']['AddMatchReplaceRule'](arg1);
 }
 
-export function AgoraGetTaskStatus(arg1) {
-  return window['go']['main']['App']['AgoraGetTaskStatus'](arg1);
+export function MarshaldGetTaskStatus(arg1) {
+  return window['go']['main']['App']['MarshaldGetTaskStatus'](arg1);
 }
 
-export function AgoraListAgents() {
-  return window['go']['main']['App']['AgoraListAgents']();
+export function MarshaldListAgents() {
+  return window['go']['main']['App']['MarshaldListAgents']();
 }
 
-export function AgoraRegisterAll() {
-  return window['go']['main']['App']['AgoraRegisterAll']();
+export function MarshaldRegisterAll() {
+  return window['go']['main']['App']['MarshaldRegisterAll']();
 }
 
-export function AgoraSubmitTask(arg1, arg2) {
-  return window['go']['main']['App']['AgoraSubmitTask'](arg1, arg2);
+export function MarshaldSubmitTask(arg1, arg2) {
+  return window['go']['main']['App']['MarshaldSubmitTask'](arg1, arg2);
 }
 
 export function AiChat(arg1, arg2, arg3, arg4) {
