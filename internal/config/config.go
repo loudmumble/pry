@@ -2,7 +2,7 @@
 package config
 
 // Version is set via -ldflags at build time.
-var Version = "1.0.1"
+var Version = "1.0.2"
 
 // DefaultProxyPort is the default port for the intercepting proxy.
 const DefaultProxyPort = 8888
