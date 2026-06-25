@@ -4,8 +4,13 @@ package config
 // Version is set via -ldflags at build time.
 var Version = "1.0.2"
 
-// DefaultProxyPort is the default port for the intercepting proxy.
+// DefaultProxyPort is the default port for the intercepting proxy (where you point
+// your browser/target — a user-facing listener, not the fleet service port).
 const DefaultProxyPort = 8888
+
+// DefaultServePort is the default REST API port — pry's fleet service port, in the
+// Structured Anarchy purple/agents band (PORTS.md). Override with PRY_PORT.
+const DefaultServePort = 9305
 
 // DefaultProxyAddr is the default listen address.
 const DefaultProxyAddr = "127.0.0.1"

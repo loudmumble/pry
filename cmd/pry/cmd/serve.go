@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/loudmumble/pry/internal/apiserver"
@@ -37,15 +38,15 @@ Endpoints:
   POST /api/encode          Encode data
   POST /api/decode          Decode data
   POST /api/report          Generate a report`,
-	Example: `  # Start API server on default port 8899
+	Example: `  # Start API server on default port 9305
   pry serve
 
   # Start on custom port and address
   pry serve --port 9000 --addr 0.0.0.0
 
   # Use from curl:
-  curl http://localhost:8899/api/status
-  curl -X POST http://localhost:8899/api/repeat \
+  curl http://localhost:9305/api/status
+  curl -X POST http://localhost:9305/api/repeat \
     -d '{"method":"GET","url":"https://example.com"}'`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		srv := apiserver.New(servePort, serveAddr)
@@ -82,7 +83,14 @@ Endpoints:
 }
 
 func init() {
-	serveCmd.Flags().IntVar(&servePort, "port", 8899, "API server listen port")
+	// One env var owns the port (PORTS.md — purple/agents band 9305).
+	defPort := config.DefaultServePort
+	if v := os.Getenv("PRY_PORT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			defPort = n
+		}
+	}
+	serveCmd.Flags().IntVar(&servePort, "port", defPort, "API server listen port (env: PRY_PORT)")
 	serveCmd.Flags().StringVar(&serveAddr, "addr", "127.0.0.1", "API server listen address")
 	rootCmd.AddCommand(serveCmd)
 }
