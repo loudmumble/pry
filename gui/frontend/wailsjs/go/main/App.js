@@ -382,12 +382,12 @@ export function IsScanPaused() {
   return window['go']['main']['App']['IsScanPaused']();
 }
 
-export function JediRunProbe(arg1, arg2) {
-  return window['go']['main']['App']['JediRunProbe'](arg1, arg2);
+export function WraithRunProbe(arg1, arg2) {
+  return window['go']['main']['App']['WraithRunProbe'](arg1, arg2);
 }
 
-export function JediStatus() {
-  return window['go']['main']['App']['JediStatus']();
+export function WraithStatus() {
+  return window['go']['main']['App']['WraithStatus']();
 }
 
 export function LoadExtension(arg1) {

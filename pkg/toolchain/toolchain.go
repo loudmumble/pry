@@ -20,11 +20,11 @@ var (
 	BurrowListSessions        = internal.BurrowListSessions
 	GenerateForwardProxyConfig = internal.GenerateForwardProxyConfig
 
-	// Jedi-Mindtricks
-	JediStatus      = internal.JediStatus
-	JediRunProbe    = internal.JediRunProbe
-	JediListProbes  = internal.JediListProbes
-	JediATLASLookup = internal.JediATLASLookup
+	// Wraith
+	WraithStatus      = internal.WraithStatus
+	WraithRunProbe    = internal.WraithRunProbe
+	WraithListProbes  = internal.WraithListProbes
+	WraithATLASLookup = internal.WraithATLASLookup
 
 	// Secret-Handshake (TLS)
 	TLSAssess    = internal.TLSAssess

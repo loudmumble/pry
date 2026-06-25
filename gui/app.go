@@ -320,7 +320,7 @@ type App struct {
 	sysReptorMu     sync.RWMutex
 	sysReptorConfig SysReptorConfig
 
-	// Toolchain integrations (Burrow, Jedi-Mindtricks, Secret-Handshake)
+	// Toolchain integrations (Burrow, Wraith, Secret-Handshake)
 	toolchainMu     sync.RWMutex
 	toolchainConfig toolchain.ToolchainConfig
 
@@ -6608,7 +6608,7 @@ func (a *App) maybeSidekickPush(f scanner.Finding) {
 	go toolchain.SidekickPushFinding(cfg.Sidekick, findingMap, "")
 }
 
-// ========== TOOLCHAIN INTEGRATIONS (Burrow, Jedi-Mindtricks, Secret-Handshake) ==========
+// ========== TOOLCHAIN INTEGRATIONS (Burrow, Wraith, Secret-Handshake) ==========
 
 func (a *App) toolchainConfigPath() string {
 	home, _ := os.UserHomeDir()
@@ -6672,30 +6672,30 @@ func (a *App) BurrowGenerateConfig(targetHost string, listenPort int) string {
 	return toolchain.GenerateForwardProxyConfig(targetHost, listenPort)
 }
 
-// --- Jedi-Mindtricks ---
+// --- Wraith ---
 
-// JediStatus returns the current Jedi-Mindtricks service status.
-func (a *App) JediStatus() (map[string]interface{}, error) {
+// WraithStatus returns the current Wraith service status.
+func (a *App) WraithStatus() (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.JediStatus(cfg.JediMindtricksURL)
+	return toolchain.WraithStatus(cfg.WraithURL)
 }
 
-// JediRunProbe triggers an AI security probe run.
-func (a *App) JediRunProbe(targetModel, probeType string) (map[string]interface{}, error) {
+// WraithRunProbe triggers an AI security probe run.
+func (a *App) WraithRunProbe(targetModel, probeType string) (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.JediRunProbe(cfg.JediMindtricksURL, targetModel, probeType)
+	return toolchain.WraithRunProbe(cfg.WraithURL, targetModel, probeType)
 }
 
-// JediListProbes returns all available AI security probes from Jedi-Mindtricks.
-func (a *App) JediListProbes() ([]map[string]interface{}, error) {
+// WraithListProbes returns all available AI security probes from Wraith.
+func (a *App) WraithListProbes() ([]map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.JediListProbes(cfg.JediMindtricksURL)
+	return toolchain.WraithListProbes(cfg.WraithURL)
 }
 
-// JediATLASLookup retrieves ATLAS technique details by technique ID from Jedi-Mindtricks.
-func (a *App) JediATLASLookup(techniqueID string) (map[string]interface{}, error) {
+// WraithATLASLookup retrieves ATLAS technique details by technique ID from Wraith.
+func (a *App) WraithATLASLookup(techniqueID string) (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.JediATLASLookup(cfg.JediMindtricksURL, techniqueID)
+	return toolchain.WraithATLASLookup(cfg.WraithURL, techniqueID)
 }
 
 // --- Secret-Handshake (TLS) ---

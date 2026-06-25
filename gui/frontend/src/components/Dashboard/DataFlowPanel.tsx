@@ -28,7 +28,7 @@ interface DataFlowEvent {
 interface ToolchainConfig {
   burrow_binary: string
   burrow_api_url: string
-  jedi_mindtricks_url: string
+  wraith_url: string
   secret_handshake_url: string
   sidekick: { enabled: boolean; base_url: string; engagement_id: string }
   athena: { enabled: boolean; base_url: string }
@@ -135,9 +135,9 @@ function EventFeed({ events }: { events: DataFlowEvent[] }) {
 const DEFAULT_CONFIG: ToolchainConfig = {
   burrow_binary: 'burrow',
   burrow_api_url: 'http://localhost:8420',
-  jedi_mindtricks_url: 'http://localhost:3002',
+  wraith_url: 'http://localhost:9208',
   secret_handshake_url: 'http://localhost:3003',
-  sidekick: { enabled: false, base_url: 'http://localhost:3002', engagement_id: '' },
+  sidekick: { enabled: false, base_url: 'http://localhost:9208', engagement_id: '' },
   athena: { enabled: false, base_url: 'http://localhost:8420' },
   marshald: { enabled: false, base_url: 'http://localhost:8420' },
 }
@@ -336,7 +336,7 @@ export function DataFlowPanel() {
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Sidekick URL</label>
               <input value={config.sidekick.base_url} onChange={(e) => setConfig({ ...config, sidekick: { ...config.sidekick, base_url: e.target.value } })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:3002" />
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9208" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Athena URL</label>
@@ -349,9 +349,9 @@ export function DataFlowPanel() {
                 className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
             </div>
             <div>
-              <label className="block text-[10px] text-burp-text-muted mb-0.5">Jedi-Mindtricks URL</label>
-              <input value={config.jedi_mindtricks_url} onChange={(e) => setConfig({ ...config, jedi_mindtricks_url: e.target.value })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:3002" />
+              <label className="block text-[10px] text-burp-text-muted mb-0.5">Wraith URL</label>
+              <input value={config.wraith_url} onChange={(e) => setConfig({ ...config, wraith_url: e.target.value })}
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9208" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Secret-Handshake URL</label>

@@ -205,9 +205,9 @@ export function InstallFromMarketplace(arg1:string):Promise<void>;
 
 export function IsScanPaused():Promise<boolean>;
 
-export function JediRunProbe(arg1:string,arg2:string):Promise<Record<string, any>>;
+export function WraithRunProbe(arg1:string,arg2:string):Promise<Record<string, any>>;
 
-export function JediStatus():Promise<Record<string, any>>;
+export function WraithStatus():Promise<Record<string, any>>;
 
 export function LoadExtension(arg1:string):Promise<void>;
 

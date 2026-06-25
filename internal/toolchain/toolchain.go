@@ -1,5 +1,5 @@
 // Package toolchain provides integrations with external security tools:
-// Burrow (tunneling/pivoting), Jedi-Mindtricks (AI security testing),
+// Burrow (tunneling/pivoting), Wraith (AI security testing),
 // and Secret-Handshake (TLS/SSL assessment).
 package toolchain
 
@@ -17,7 +17,7 @@ import (
 type ToolchainConfig struct {
 	BurrowBinary       string         `json:"burrow_binary"`        // path to burrow binary
 	BurrowAPIURL       string         `json:"burrow_api_url"`       // e.g. "http://localhost:8420"
-	JediMindtricksURL  string         `json:"jedi_mindtricks_url"`  // e.g. "http://localhost:3002"
+	WraithURL  string         `json:"wraith_url"`  // e.g. "http://localhost:9208"
 	SecretHandshakeURL string         `json:"secret_handshake_url"` // e.g. "http://localhost:3003"
 	Sidekick           SidekickConfig `json:"sidekick"`
 	Athena             AthenaConfig   `json:"athena"`
@@ -29,14 +29,14 @@ func DefaultConfig() ToolchainConfig {
 	return ToolchainConfig{
 		BurrowBinary:       "burrow",
 		BurrowAPIURL:       "http://localhost:8420",
-		JediMindtricksURL:  "http://localhost:3002",
+		WraithURL:  "http://localhost:9208",
 		SecretHandshakeURL: "http://localhost:3003",
 	}
 }
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
 
-// apiGet performs a GET on the plain client (non-fleet tools: burrow/jedi/tls).
+// apiGet performs a GET on the plain client (non-fleet tools: burrow/wraith/tls).
 func apiGet(url string, result interface{}) error { return doGet(httpClient, url, result) }
 
 // apiPost performs a POST on the plain client (non-fleet tools).

@@ -14,7 +14,7 @@ import (
 // Sidekick). When PRY_TLS_CERT/KEY/CA are set, pry presents its darkwarden-issued
 // SVID and verifies the fleet CA — mutual TLS, so Marshald binds pry's registration to
 // its proven identity (channel-binding). Otherwise it falls back to plain HTTP so an
-// un-provisioned dev setup still works. Non-fleet tools (burrow/jedi/tls) keep using
+// un-provisioned dev setup still works. Non-fleet tools (burrow/wraith/tls) keep using
 // the plain apiGet/apiPost client and are unaffected.
 var (
 	fleetOnce   sync.Once
