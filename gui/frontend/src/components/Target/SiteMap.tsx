@@ -756,7 +756,7 @@ export function SiteMap() {
                       {activePane === 'response' && (
                         <div className="h-full flex flex-col">
                           <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                            {(['pretty', 'raw', 'headers', 'render', 'hex', 'inspector'] as const).map((v) => (
+                            {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((v) => (
                               <button key={v} onClick={() => setRespViewStyle(v)} className={clsx('px-2 py-1 text-xs', respViewStyle === v && 'text-burp-accent')}>{v}</button>
                             ))}
                             <button onClick={() => setWordWrap(!wordWrap)} className={clsx('px-2 py-1 text-xs', wordWrap && 'text-burp-accent')} title="Toggle Word Wrap">Wrap</button>
