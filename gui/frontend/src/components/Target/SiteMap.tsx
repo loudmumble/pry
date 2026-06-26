@@ -16,7 +16,7 @@ import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
 import { getHeaderLines } from '../../utils/copyAs'
 
@@ -515,6 +515,8 @@ export function SiteMap() {
       sep(),
       ...scanSection(url),
       openInBrowserItem(url),
+      launchProxyBrowserItem(url),
+      domInvaderItem(url),
       sep(),
       convertSelectionSubmenu(),
       engagementToolsSubmenu(url),

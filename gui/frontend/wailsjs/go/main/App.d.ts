@@ -97,6 +97,10 @@ export function CrawlerStart(arg1:Array<string>,arg2:number,arg3:number,arg4:num
 
 export function CrawlerStartHeadless(arg1:Array<string>,arg2:number,arg3:number,arg4:Array<string>):Promise<void>;
 
+export function DomInvaderScan(arg1:string):Promise<{url:string;hits:{sink:string;source:string}[]}>;
+
+export function LaunchBrowser(arg1:string):Promise<void>;
+
 export function Decode(arg1:string,arg2:string):Promise<string>;
 
 export function DeleteBCheck(arg1:string):Promise<void>;

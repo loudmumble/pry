@@ -32,7 +32,7 @@ import { changeMethodInRaw, parseRawRequest, parseRawResponse } from '../../util
 import { useSettingsStore } from '../../store/settingsStore'
 import {
   sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
-  openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
+  openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu,
   convertSelectionSubmenu, engagementToolsSubmenu,
   scopeSection, highlightSubmenu, commentItem,
 } from '../../utils/contextMenuItems'
@@ -522,6 +522,8 @@ export function HttpHistory() {
       sep(),
       extensionsSubmenu(url, raw),
       openInBrowserItem(url),
+      launchProxyBrowserItem(url),
+      domInvaderItem(url),
       openInDomEditorItem(url),
       sep(),
       convertSelectionSubmenu(),

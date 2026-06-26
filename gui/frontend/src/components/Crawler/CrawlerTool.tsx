@@ -5,7 +5,7 @@ import { useCrawlerStore, type CrawlResult } from '../../store/crawlerStore'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem,
+  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem,
 } from '../../utils/contextMenuItems'
 import { ScanURL } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
@@ -214,6 +214,8 @@ export function CrawlerTool() {
       sep(),
       ...scanSection(page.URL),
       openInBrowserItem(page.URL),
+      launchProxyBrowserItem(page.URL),
+      domInvaderItem(page.URL),
     ]
   }, [])
 

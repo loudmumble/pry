@@ -166,6 +166,14 @@ export function CrawlerStartHeadless(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['CrawlerStartHeadless'](arg1, arg2, arg3, arg4);
 }
 
+export function DomInvaderScan(arg1) {
+  return window['go']['main']['App']['DomInvaderScan'](arg1);
+}
+
+export function LaunchBrowser(arg1) {
+  return window['go']['main']['App']['LaunchBrowser'](arg1);
+}
+
 export function Decode(arg1, arg2) {
   return window['go']['main']['App']['Decode'](arg1, arg2);
 }

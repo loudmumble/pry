@@ -11,7 +11,7 @@ import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw, updateUrlInRaw } from '../../utils/copyAs'
 import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody, isHtmlResponse, getHeaderValue, buildRawHttpResponse } from '../../utils/decodeBody'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
   x: number
@@ -183,6 +183,8 @@ export function RepeaterTool() {
       ...scanSection(url),
       extensionsSubmenu(url, tab.rawRequest),
       openInBrowserItem(url),
+      launchProxyBrowserItem(url),
+      domInvaderItem(url),
       openInDomEditorItem(url),
       sep(),
       convertSelectionSubmenu(),

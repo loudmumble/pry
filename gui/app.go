@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/loudmumble/pry/pkg/ai"
 	"github.com/loudmumble/pry/pkg/bounty"
@@ -44,6 +45,7 @@ import (
 	"github.com/loudmumble/pry/pkg/tracker"
 	"github.com/loudmumble/pry/pkg/validator"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"pry-gui/internal/dominvader"
 	"pry-gui/internal/turbo"
 
 	"pry-gui/internal/bcheck"
@@ -4212,6 +4214,72 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 		})
 	}()
 	return opID
+}
+
+// DomInvaderResult mirrors dominvader.Result for the Wails boundary.
+type DomInvaderResult struct {
+	URL  string             `json:"url"`
+	Hits []dominvader.Hit   `json:"hits"`
+}
+
+// DomInvaderScan loads the target in a headless browser with DOM sinks
+// instrumented and canaries in every source, returning the observed DOM-XSS
+// source→sink flows (innerHTML, document.write, eval, setTimeout(string), ...).
+func (a *App) DomInvaderScan(targetURL string) (DomInvaderResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := dominvader.Scan(ctx, targetURL, "", 15*time.Second)
+	if err != nil {
+		return DomInvaderResult{}, err
+	}
+	return DomInvaderResult{URL: res.URL, Hits: res.Hits}, nil
+}
+
+// LaunchBrowser opens a real Chromium pre-configured to route through Pry's
+// proxy (Burp/ZAP/Caido-style embedded browser): traffic the user generates is
+// captured by Pry. Certificate errors are ignored so Pry's MITM CA works
+// without manual trust.
+func (a *App) LaunchBrowser(startURL string) error {
+	chromePath, ok := launcher.LookPath()
+	if !ok {
+		return fmt.Errorf("chromium/chrome not found — install it to use the embedded browser")
+	}
+
+	a.mu.RLock()
+	addr := a.settings.ProxyAddr
+	port := a.settings.ProxyPort
+	a.mu.RUnlock()
+	if addr == "" {
+		addr = "127.0.0.1"
+	}
+	if port <= 0 {
+		port = proxy.DefaultProxyPort
+	}
+	proxyServer := fmt.Sprintf("%s:%d", addr, port)
+
+	if startURL == "" {
+		startURL = "about:blank"
+	}
+
+	l := launcher.New().
+		Bin(chromePath).
+		Headless(false).
+		Set("proxy-server", proxyServer).
+		Set("ignore-certificate-errors").
+		Set("proxy-bypass-list", "<-loopback>")
+	controlURL, err := l.Launch()
+	if err != nil {
+		return fmt.Errorf("launch browser: %w", err)
+	}
+	browser := rod.New().ControlURL(controlURL)
+	if err := browser.Connect(); err != nil {
+		return fmt.Errorf("connect browser: %w", err)
+	}
+	// The browser lives independently of this call; navigate the first page.
+	if _, err := browser.Page(proto.TargetCreateTarget{URL: startURL}); err != nil {
+		return fmt.Errorf("open page: %w", err)
+	}
+	return nil
 }
 
 func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) error {

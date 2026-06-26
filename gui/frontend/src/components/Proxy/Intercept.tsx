@@ -15,7 +15,7 @@ import { StatusBadge } from '../Common/StatusBadge'
 import { main } from '../../../wailsjs/go/models'
 import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
 import { parseRawRequest, writeClipboard, changeMethodInRaw, getHeaderLines } from '../../utils/copyAs'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
 import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
@@ -219,6 +219,8 @@ export function Intercept() {
       sep(),
       ...scanSection(parsed.url),
       openInBrowserItem(parsed.url),
+      launchProxyBrowserItem(parsed.url),
+      domInvaderItem(parsed.url),
       openInDomEditorItem(parsed.url),
       sep(),
       extensionsSubmenu(parsed.url, raw),

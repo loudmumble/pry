@@ -23,6 +23,7 @@ import { useProxyStore } from '../store/proxyStore'
 import { useAiStore } from '../store/aiStore'
 import { useExtensionStore } from '../store/extensionStore'
 import type { main } from '../../wailsjs/go/models'
+import { DomInvaderScan, LaunchBrowser } from '../../wailsjs/go/main/App'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
 import {
   copyAsCurl,
@@ -276,6 +277,44 @@ export function openInBrowserItem(url: string): ContextMenuItem {
       } else {
         window.open(url, '_blank')
       }
+    },
+  }
+}
+
+// launchProxyBrowserItem opens a real Chromium routed through Pry's proxy
+// (Burp/ZAP/Caido-style embedded browser) so the user's browsing is captured.
+export function launchProxyBrowserItem(url: string): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  return {
+    label: 'Open in Proxy Browser',
+    icon: <Globe size={12} />,
+    action: () => {
+      toast('Launching proxy browser…', 'info')
+      void LaunchBrowser(url).catch((e) => toast(`Browser launch failed: ${e}`, 'error'))
+    },
+  }
+}
+
+// domInvaderItem runs a headless DOM Invader scan (canary source→sink flow
+// detection) against the URL and reports the flows it finds.
+export function domInvaderItem(url: string): ContextMenuItem {
+  const toast = useToastStore.getState().addToast
+  return {
+    label: 'DOM Invader scan',
+    icon: <Bug size={12} />,
+    action: () => {
+      toast('DOM Invader: scanning…', 'info')
+      void DomInvaderScan(url)
+        .then((res) => {
+          const hits = res?.hits || []
+          if (hits.length === 0) {
+            toast('DOM Invader: no DOM-XSS source→sink flows found', 'success')
+          } else {
+            const summary = hits.map((h) => `${h.sink}←${h.source}`).join(', ')
+            toast(`DOM Invader: ${hits.length} flow(s) — ${summary}`, 'warn')
+          }
+        })
+        .catch((e) => toast(`DOM Invader failed: ${e}`, 'error'))
     },
   }
 }
