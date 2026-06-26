@@ -71,10 +71,9 @@ export function Intercept() {
   const [selectedResponseItem, setSelectedResponseItem] = useState<main.ResponseInterceptQueueItem | null>(null)
   const [editedResponse, setEditedResponse] = useState('')
   const [forwardingResponse, setForwardingResponse] = useState(false)
-  const [responseViewStyle, setResponseViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render'>('pretty')
+  const [responseViewStyle, setResponseViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render' | 'hex' | 'inspector'>('pretty')
   const [responseShowNonprint, setResponseShowNonprint] = useState(false)
-  const [responseShowInspector, setResponseShowInspector] = useState(false)
-  const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers'>('pretty')
+  const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('pretty')
   const [reqShowNonprint, setReqShowNonprint] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
 
@@ -478,7 +477,7 @@ export function Intercept() {
                     </span>
                   )}
                   <div className="ml-auto flex">
-                    {(['pretty', 'raw', 'headers'] as const).map((v) => (
+                    {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((v) => (
                       <button
                         key={v}
                         onClick={() => setReqViewStyle(v)}
@@ -506,12 +505,23 @@ export function Intercept() {
                 <div className="flex-1 min-h-0 relative">
                   {(() => {
                     const raw = editedRequest || (currentItem ? getRawRequest(currentItem) : '')
-                    if (reqViewStyle === 'raw') return <MonacoEditor value={reqShowNonprint ? showNonPrintable(raw) : raw} onChange={setEditedRequest} language="http" height="100%" />
+                    if (reqViewStyle === 'raw') return <MonacoEditor value={reqShowNonprint ? showNonPrintable(raw) : raw} onChange={setEditedRequest} language="http" height="100%" wordWrap={wordWrap} />
                     if (reqViewStyle === 'pretty') {
-                      return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" onChange={setEditedRequest} height="100%" />
+                      return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" onChange={setEditedRequest} height="100%" wordWrap={wordWrap} />
                     }
                     if (reqViewStyle === 'headers') {
-                      return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
+                      return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" wordWrap={wordWrap} />
+                    }
+                    if (reqViewStyle === 'hex') {
+                      return <MonacoEditor value={toHex(raw)} language="text" readOnly height="100%" />
+                    }
+                    if (reqViewStyle === 'inspector') {
+                      const parsed = parseRawRequest(raw, currentItem?.entry ? `http://${currentItem.entry.host}${currentItem.entry.path}` : 'http://localhost')
+                      return (
+                        <div className="h-full overflow-auto bg-burp-panel">
+                          <InspectorView method={parsed.method || ''} url={parsed.url || ''} protocol="HTTP/1.1" headers={parsed.headers || {}} body={reqShowNonprint ? showNonPrintable(parsed.body || '') : (parsed.body || '')} />
+                        </div>
+                      )
                     }
                     return null
                   })()}
@@ -620,7 +630,7 @@ export function Intercept() {
                     </span>
                   )}
                   <div className="ml-auto flex">
-                    {(['pretty', 'raw', 'headers', 'render'] as const).map((v) => (
+                    {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((v) => (
                       <button
                         key={v}
                         onClick={() => setResponseViewStyle(v)}
@@ -630,17 +640,18 @@ export function Intercept() {
                       </button>
                     ))}
                     <button
+                      onClick={() => setWordWrap(!wordWrap)}
+                      className={clsx('burp-btn text-xs py-0.5 px-2', wordWrap && 'bg-burp-accent text-white')}
+                      title="Toggle Word Wrap"
+                    >
+                      Wrap
+                    </button>
+                    <button
                       onClick={() => setResponseShowNonprint(!responseShowNonprint)}
                       className={clsx('burp-btn text-xs py-0.5 px-2', responseShowNonprint && 'bg-burp-accent text-white')}
                       title="Show non-printable"
                     >
                       \n
-                    </button>
-                    <button
-                      onClick={() => setResponseShowInspector(!responseShowInspector)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowInspector && 'bg-burp-accent text-white')}
-                    >
-                      Insp
                     </button>
                   </div>
                 </div>
@@ -655,14 +666,17 @@ export function Intercept() {
                       .join('\n') : ''
                     
                     if (responseViewStyle === 'raw') {
-                      return <MonacoEditor value={responseShowNonprint ? showNonPrintable(rawValue) : rawValue} onChange={setEditedResponse} language="http" height="100%" />
+                      return <MonacoEditor value={responseShowNonprint ? showNonPrintable(rawValue) : rawValue} onChange={setEditedResponse} language="http" height="100%" wordWrap={wordWrap} />
                     }
                     if (responseViewStyle === 'pretty') {
                       const rawHttp = `HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${body}`
-                      return <MonacoEditor value={prettifyHttpMessage(rawHttp, { showNonPrintable: responseShowNonprint }).value} language="http" onChange={setEditedResponse} height="100%" />
+                      return <MonacoEditor value={prettifyHttpMessage(rawHttp, { showNonPrintable: responseShowNonprint }).value} language="http" onChange={setEditedResponse} height="100%" wordWrap={wordWrap} />
                     }
                     if (responseViewStyle === 'headers') {
-                      return <MonacoEditor value={headerLines} language="http" readOnly height="100%" />
+                      return <MonacoEditor value={headerLines} language="http" readOnly height="100%" wordWrap={wordWrap} />
+                    }
+                    if (responseViewStyle === 'hex') {
+                      return <MonacoEditor value={toHex(rawValue)} language="text" readOnly height="100%" />
                     }
                     if (responseViewStyle === 'render') {
                       if (isHtmlResponse(body, contentType)) {
@@ -670,14 +684,10 @@ export function Intercept() {
                       }
                       return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
                     }
-                    return null
-                  })()}
-                  {(() => {
-                    const entry = currentResponseItem?.entry
-                    if (responseShowInspector && entry) {
+                    if (responseViewStyle === 'inspector') {
                       return (
-                        <div className="w-1/3 border-l border-burp-border">
-                          <InspectorView method="" url="" protocol={`HTTP/1.1 ${entry.response_status || ''}`} headers={entry.response_headers || {}} body={responseShowNonprint ? showNonPrintable(decodeBody(entry.response_body)) : decodeBody(entry.response_body)} isResponse />
+                        <div className="h-full overflow-auto bg-burp-panel">
+                          <InspectorView method="" url="" protocol={`HTTP/1.1 ${entry?.response_status || ''}`} headers={entry?.response_headers || {}} body={responseShowNonprint ? showNonPrintable(body) : body} isResponse />
                         </div>
                       )
                     }

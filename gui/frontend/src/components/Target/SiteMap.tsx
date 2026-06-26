@@ -351,11 +351,11 @@ export function SiteMap() {
 
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
   const [activePane, setActivePane] = useState<'request' | 'response' | 'issues' | 'inspector'>('request')
-  const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'hex'>('pretty')
+  const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('pretty')
   const [reqShowNonprint, setReqShowNonprint] = useState(false)
-  const [respViewStyle, setRespViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render' | 'hex'>('pretty')
+  const [respViewStyle, setRespViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render' | 'hex' | 'inspector'>('pretty')
   const [respShowNonprint, setRespShowNonprint] = useState(false)
-  const [respShowInspector, setRespShowInspector] = useState(false)
+  const [wordWrap, setWordWrap] = useState(true)
   const [view, setView] = useState<'sitemap' | 'scope' | 'recon'>('sitemap')
   const [searchFilter, setSearchFilter] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
@@ -726,44 +726,50 @@ export function SiteMap() {
                       {activePane === 'request' && (
                         <div className="h-full flex flex-col">
                           <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                            {(['pretty', 'raw', 'headers', 'hex'] as const).map((v) => (
+                            {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((v) => (
                               <button key={v} onClick={() => setReqViewStyle(v)} className={clsx('px-2 py-1 text-xs', reqViewStyle === v && 'text-burp-accent')}>{v}</button>
                             ))}
+                            <button onClick={() => setWordWrap(!wordWrap)} className={clsx('px-2 py-1 text-xs', wordWrap && 'text-burp-accent')} title="Toggle Word Wrap">Wrap</button>
                             <button onClick={() => setReqShowNonprint(!reqShowNonprint)} className={clsx('px-2 py-1 text-xs', reqShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
                           </div>
                           <div className="flex-1 min-h-0 relative" onContextMenu={handleDetailPaneContextMenu}>
-                            {reqViewStyle === 'raw' && <MonacoEditor value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)} language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))} readOnly height="100%" />}
+                            {reqViewStyle === 'raw' && <MonacoEditor value={reqShowNonprint ? showNonPrintable(getEntryRawRequest(selectedEntry)) : getEntryRawRequest(selectedEntry)} language={detectRawRequestLanguage(getEntryRawRequest(selectedEntry))} readOnly height="100%" wordWrap={wordWrap} />}
                             {reqViewStyle === 'pretty' && (() => {
                               const raw = getEntryRawRequest(selectedEntry)
-                              return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" readOnly height="100%" />
+                              return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" readOnly height="100%" wordWrap={wordWrap} />
                             })()}
                             {reqViewStyle === 'headers' && (() => {
                               const raw = getEntryRawRequest(selectedEntry)
-                              return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" />
+                              return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" wordWrap={wordWrap} />
                             })()}
                             {reqViewStyle === 'hex' && <MonacoEditor value={toHex(getEntryRawRequest(selectedEntry))} language="text" readOnly height="100%" />}
+                            {reqViewStyle === 'inspector' && (
+                              <div className="h-full overflow-auto bg-burp-panel">
+                                <InspectorView method={selectedEntry.method} url={selectedEntry.url} protocol="HTTP/1.1" headers={(selectedEntry.request_headers || {}) as Record<string, string[]>} body={reqShowNonprint ? showNonPrintable(decodeBody(selectedEntry.request_body)) : decodeBody(selectedEntry.request_body)} />
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
                       {activePane === 'response' && (
                         <div className="h-full flex flex-col">
                           <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
-                            {(['pretty', 'raw', 'headers', 'render', 'hex'] as const).map((v) => (
+                            {(['pretty', 'raw', 'headers', 'render', 'hex', 'inspector'] as const).map((v) => (
                               <button key={v} onClick={() => setRespViewStyle(v)} className={clsx('px-2 py-1 text-xs', respViewStyle === v && 'text-burp-accent')}>{v}</button>
                             ))}
+                            <button onClick={() => setWordWrap(!wordWrap)} className={clsx('px-2 py-1 text-xs', wordWrap && 'text-burp-accent')} title="Toggle Word Wrap">Wrap</button>
                             <button onClick={() => setRespShowNonprint(!respShowNonprint)} className={clsx('px-2 py-1 text-xs', respShowNonprint && 'text-burp-accent')} title="Show non-printable">\n</button>
-                            <button onClick={() => setRespShowInspector(!respShowInspector)} className={clsx('px-2 py-1 text-xs', respShowInspector && 'text-burp-accent')}>Insp</button>
                           </div>
                           <div className="flex-1 min-h-0 relative flex" onContextMenu={handleDetailPaneContextMenu}>
-                            {respViewStyle === 'raw' && <MonacoEditor value={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : getEntryRawResponse(selectedEntry)} language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))} readOnly height="100%" />}
+                            {respViewStyle === 'raw' && <MonacoEditor value={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : getEntryRawResponse(selectedEntry)} language={detectRawResponseLanguage(getEntryRawResponse(selectedEntry))} readOnly height="100%" wordWrap={wordWrap} />}
                             {respViewStyle === 'pretty' && (() => {
                               const raw = getEntryRawResponse(selectedEntry)
-                              return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value} language="http" readOnly height="100%" />
+                              return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: respShowNonprint }).value} language="http" readOnly height="100%" wordWrap={wordWrap} />
                             })()}
                             {respViewStyle === 'headers' && (() => {
                               const raw = getEntryRawResponse(selectedEntry)
                               const headersOnly = getHeaderLines(raw).split('\n').slice(1).join('\n')
-                              return <MonacoEditor value={headersOnly} language="http" readOnly height="100%" />
+                              return <MonacoEditor value={headersOnly} language="http" readOnly height="100%" wordWrap={wordWrap} />
                             })()}
                             {respViewStyle === 'render' && (() => {
                               const body = decodeBody(selectedEntry.response_body, { sanitize: false })
@@ -774,8 +780,8 @@ export function SiteMap() {
                               return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
                             })()}
                             {respViewStyle === 'hex' && <MonacoEditor value={toHex(getEntryRawResponse(selectedEntry))} language="text" readOnly height="100%" />}
-                            {respShowInspector && (
-                              <div className="w-1/3 border-l border-burp-border">
+                            {respViewStyle === 'inspector' && (
+                              <div className="h-full overflow-auto bg-burp-panel">
                                 <InspectorView method="" url="" protocol={`HTTP/1.1 ${selectedEntry.response_status}`} headers={selectedEntry.response_headers || {}} body={respShowNonprint ? showNonPrintable(decodeBody(selectedEntry.response_body)) : decodeBody(selectedEntry.response_body)} isResponse />
                               </div>
                             )}
