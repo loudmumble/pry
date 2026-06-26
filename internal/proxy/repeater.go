@@ -24,6 +24,10 @@ type RepeatRequest struct {
 	// SameHostRedirects restricts redirect following to the original host only
 	// (Burp's "on-site only" mode). Ignored unless FollowRedirects is true.
 	SameHostRedirects bool `json:"same_host_redirects"`
+	// VerifyTLS mirrors the user's SSLVerify setting. When false (default) the
+	// repeater skips certificate verification; when true it validates like a
+	// normal client. Must stay consistent with the Intruder/proxy wiring.
+	VerifyTLS bool `json:"verify_tls"`
 }
 
 // RedirectHop records a single redirect in the chain.
@@ -90,7 +94,10 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 	}
 
 	transport := &http.Transport{
-		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		// Honour the user's SSLVerify setting (threaded via VerifyTLS), matching
+		// the Intruder and proxy paths. Default (VerifyTLS false) skips
+		// verification — standard for testing against self-signed targets.
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: !rr.VerifyTLS}, //nolint:gosec
 		ForceAttemptHTTP2: rr.ForceHTTP2,
 	}
 	client := &http.Client{

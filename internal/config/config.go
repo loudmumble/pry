@@ -1,8 +1,10 @@
 // Package config holds build-time configuration for Pry.
 package config
 
-// Version is set via -ldflags at build time.
-var Version = "1.0.2"
+// Version is the fallback build version when -ldflags does not override it.
+// Keep in lockstep with the VERSION file (the Makefile/install.sh inject that
+// value at build time); a stale constant here mislabels `go run` builds.
+var Version = "1.0.3"
 
 // DefaultProxyPort is the default port for the intercepting proxy (where you point
 // your browser/target — a user-facing listener, not the fleet service port).

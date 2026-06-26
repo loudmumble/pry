@@ -1012,6 +1012,8 @@ export namespace main {
 	}
 	export class RepeatResponse {
 	    status: number;
+	    status_text: string;
+	    protocol: string;
 	    headers: Record<string, string[]>;
 	    body: string;
 	    duration_ms: number;
@@ -1024,6 +1026,8 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.status = source["status"];
+	        this.status_text = source["status_text"];
+	        this.protocol = source["protocol"];
 	        this.headers = source["headers"];
 	        this.body = source["body"];
 	        this.duration_ms = source["duration_ms"];

@@ -32,7 +32,7 @@ import (
 )
 
 const serverName = "pry"
-const serverVersion = "1.0.2"
+const serverVersion = "1.0.3"
 
 // toolTimeout is the maximum duration a single tool invocation may run.
 const toolTimeout = 5 * time.Minute

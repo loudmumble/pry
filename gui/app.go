@@ -109,6 +109,8 @@ type RepeatRequest struct {
 // RepeatResponse holds the repeater response data.
 type RepeatResponse struct {
 	Status     int                 `json:"status"`
+	StatusText string              `json:"status_text"`
+	Protocol   string              `json:"protocol"`
 	Headers    map[string][]string `json:"headers"`
 	Body       string              `json:"body"`
 	DurationMs int64               `json:"duration_ms"`
@@ -1479,6 +1481,10 @@ func (a *App) SearchHistory(filter HistorySearchFilter) []*proxy.RequestEntry {
 
 // SendRepeat sends a repeated HTTP request.
 func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
+	a.mu.RLock()
+	verifyTLS := a.settings.SSLVerify
+	a.mu.RUnlock()
+
 	rr := proxy.RepeatRequest{
 		Method:            req.Method,
 		URL:               req.URL,
@@ -1488,6 +1494,7 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 		FollowRedirects:   req.FollowRedirects,
 		SameHostRedirects: req.SameHostRedirects,
 		ForceHTTP2:        req.ForceHTTP2,
+		VerifyTLS:         verifyTLS,
 	}
 
 	resp, err := proxy.Repeat(rr)
@@ -1506,6 +1513,8 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 
 	return RepeatResponse{
 		Status:     resp.Status,
+		StatusText: resp.StatusText,
+		Protocol:   resp.Protocol,
 		Headers:    resp.Headers,
 		Body:       strings.ToValidUTF8(resp.Body, ""),
 		DurationMs: resp.DurationMs,
@@ -1701,9 +1710,34 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 	a.attacks[attackID] = cancel
 	a.attacksMu.Unlock()
 
-	resultCh := make(chan proxy.IntruderResult, 100)
+	resultCh := make(chan proxy.IntruderResult, 1024)
+
+	// persistCh carries results to a dedicated writer goroutine so per-result disk
+	// I/O (project SQLite insert + traffic log) never runs on the hot path that
+	// drains resultCh. Previously persistence ran inline in the drain loop, so a
+	// slow disk backed the 100-slot resultCh up and stalled every worker once
+	// ~100 requests had been produced. Keeping the writer separate lets the
+	// workers run at full speed and the writer catch up independently.
+	persistCh := make(chan proxy.IntruderResult, 4096)
+	go func() {
+		for result := range persistCh {
+			a.projectMu.Lock()
+			if a.projectFile != nil {
+				a.projectFile.SaveIntruderResult(attackID, result)
+			}
+			a.projectMu.Unlock()
+
+			a.logger.Log(logger.LogEntry{
+				Tool:     "intruder",
+				Status:   result.Status,
+				Length:   result.Length,
+				Duration: result.Duration,
+			})
+		}
+	}()
 
 	go func() {
+		defer close(persistCh)
 		defer func() {
 			a.attacksMu.Lock()
 			delete(a.attacks, attackID)
@@ -1765,18 +1799,10 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 					"extracts":     result.Extracts,
 				})
 
-				a.projectMu.Lock()
-				if a.projectFile != nil {
-					a.projectFile.SaveIntruderResult(attackID, result)
-				}
-				a.projectMu.Unlock()
-
-				a.logger.Log(logger.LogEntry{
-					Tool:     "intruder",
-					Status:   result.Status,
-					Length:   result.Length,
-					Duration: result.Duration,
-				})
+				// Hand persistence + logging to the async writer. The buffer is
+				// large; only if the disk falls catastrophically behind do we
+				// apply backpressure here — never to the worker pool.
+				persistCh <- result
 			}
 		}
 	}()

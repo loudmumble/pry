@@ -10,7 +10,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw, updateUrlInRaw } from '../../utils/copyAs'
-import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
+import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody, isHtmlResponse, getHeaderValue, buildRawHttpResponse } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -658,15 +658,18 @@ export function RepeaterTool() {
                       </div>
                     ) : activeTab.response ? (
                       <div className="h-full relative">
-                        {activeTab.activeRespTab === 'raw' && (
-                          <MonacoEditor
-                            value={respShowNonprint ? showNonPrintable(decodeBody(activeTab.response.body)) : decodeBody(activeTab.response.body)}
-                            language={detectRawResponseLanguage(decodeBody(activeTab.response.body))}
-                            readOnly
-                            height="100%"
-                            wordWrap={wordWrap}
-                          />
-                        )}
+                        {activeTab.activeRespTab === 'raw' && (() => {
+                          const rawResponse = buildRawHttpResponse(activeTab.response, decodeBody(activeTab.response.body))
+                          return (
+                            <MonacoEditor
+                              value={respShowNonprint ? showNonPrintable(rawResponse) : rawResponse}
+                              language={detectRawResponseLanguage(rawResponse)}
+                              readOnly
+                              height="100%"
+                              wordWrap={wordWrap}
+                            />
+                          )
+                        })()}
                         {activeTab.activeRespTab === 'headers' && (() => {
                           return (
                             <MonacoEditor
@@ -695,10 +698,8 @@ export function RepeaterTool() {
                           );
                         })()}
 {activeTab.activeRespTab === 'pretty' && (() => {
-                           const headers = activeTab.response.headers as Record<string, string[]> | undefined
-                           const contentType = getHeaderValue(headers, 'content-type')
                            const decodedBody = decodeBody(activeTab.response.body, { sanitize: false })
-                           const rawHttp = `HTTP/1.1 ${activeTab.response.status}\n${Object.entries(headers || {}).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('\n')}\n\n${decodedBody}`
+                           const rawHttp = buildRawHttpResponse(activeTab.response, decodedBody)
                            return (
                              <MonacoEditor
                                value={prettifyHttpMessage(rawHttp, { showNonPrintable: respShowNonprint }).value}

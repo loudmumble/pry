@@ -2,9 +2,11 @@ import { describe, it, expect } from 'vitest'
 import {
   decodeBody,
   formatJSON,
+  prettify,
   prettifyHttpMessage,
   showNonPrintable,
   toHex,
+  buildRawHttpResponse,
 } from './decodeBody'
 
 describe('decodeBody', () => {
@@ -65,6 +67,58 @@ describe('prettifyHttpMessage', () => {
 
   it('returns empty for empty input', () => {
     expect(prettifyHttpMessage('').value).toBe('')
+  })
+})
+
+describe('prettify (Pretty view must differ from Raw for structured bodies)', () => {
+  it('pretty-prints JSON even when the content-type header is absent (sniff)', () => {
+    const compact = '{"a":1,"b":[2,3]}'
+    const out = prettify(compact, '')
+    expect(out).not.toBe(compact)
+    expect(out).toContain('\n')
+    expect(JSON.parse(out)).toEqual({ a: 1, b: [2, 3] })
+  })
+
+  it('formats x-www-form-urlencoded bodies as decoded key = value lines', () => {
+    const out = prettify('user=alice&pass=p%40ss+word', 'application/x-www-form-urlencoded')
+    expect(out).toBe('user = alice\npass = p@ss word')
+  })
+
+  it('leaves a plain-text body untouched (no false reformat)', () => {
+    expect(prettify('just some text', 'text/plain')).toBe('just some text')
+  })
+})
+
+describe('buildRawHttpResponse', () => {
+  const body = '{"status":false,"message":"Invalid Credentials"}'
+
+  it('includes the status line and headers, not just the body (Repeater head-truncation regression guard)', () => {
+    const raw = buildRawHttpResponse(
+      { status: 401, status_text: '401 Unauthorized', protocol: 'HTTP/1.1', headers: { 'Content-Type': ['application/json'] } },
+      body,
+    )
+    expect(raw).toBe('HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n\r\n' + body)
+    // The body alone must never be the entire rendered message.
+    expect(raw.startsWith('HTTP/')).toBe(true)
+    expect(raw).toContain(body)
+  })
+
+  it('does not double-print the status code (status_text already carries it)', () => {
+    const raw = buildRawHttpResponse({ status: 200, status_text: '200 OK', protocol: 'HTTP/2.0', headers: {} }, 'ok')
+    expect(raw).toBe('HTTP/2.0 200 OK\r\n\r\nok')
+  })
+
+  it('falls back to numeric status and HTTP/1.1 when meta is absent', () => {
+    const raw = buildRawHttpResponse({ status: 204, headers: {} }, '')
+    expect(raw).toBe('HTTP/1.1 204\r\n\r\n')
+  })
+
+  it('emits one line per repeated header value (e.g. Set-Cookie)', () => {
+    const raw = buildRawHttpResponse(
+      { status: 200, status_text: '200 OK', protocol: 'HTTP/1.1', headers: { 'Set-Cookie': ['a=1', 'b=2'] } },
+      '',
+    )
+    expect(raw).toContain('Set-Cookie: a=1\r\nSet-Cookie: b=2')
   })
 })
 

@@ -36,6 +36,26 @@ func TestRepeatBasicGET(t *testing.T) {
 	}
 }
 
+// TestRepeatVerifyTLS locks the SSLVerify→repeater wiring (historically a
+// recurring regression): VerifyTLS=false must skip cert checks, VerifyTLS=true
+// must enforce them against the self-signed httptest cert.
+func TestRepeatVerifyTLS(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "secure")
+	}))
+	defer ts.Close()
+
+	// Default (skip verification) — self-signed cert is accepted.
+	if _, err := Repeat(RepeatRequest{URL: ts.URL, Method: "GET", VerifyTLS: false}); err != nil {
+		t.Fatalf("VerifyTLS=false should accept self-signed cert, got error: %v", err)
+	}
+
+	// Verification enabled — the self-signed cert must be rejected.
+	if _, err := Repeat(RepeatRequest{URL: ts.URL, Method: "GET", VerifyTLS: true}); err == nil {
+		t.Fatal("VerifyTLS=true should reject the self-signed cert, but the request succeeded")
+	}
+}
+
 func TestRepeatPOST(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {

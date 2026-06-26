@@ -13,6 +13,15 @@ displayed path from `RawQuery`, and is now locked by tests:
 - Go: `TestParseHTTPTemplate_PreservesQuery` (`internal/proxy/intruder_test.go`)
 - TS: `parseRawRequest`/`extractUrlFromRaw` query cases (`gui/frontend/src/utils/copyAs.test.ts`)
 
+The **Repeater response-head omission** bug (the Raw response tab rendered the
+body alone, dropping the status line + headers — so a JSON body looked like the
+whole response) is **fixed**. Cause: the Repeater built its response view inline
+from the body field instead of reconstructing the full message. Resolved by a
+single shared `buildRawHttpResponse()` used by every Repeater response tab, with
+`StatusText`/`Protocol` now threaded from the backend so the status line is
+accurate (`HTTP/2 200 OK`, not a hardcoded `HTTP/1.1`). Locked by
+`buildRawHttpResponse` tests in `decodeBody.test.ts`.
+
 ## Regression guards
 
 The HTTP-message parse/prettify/header logic that historically regressed when
@@ -23,7 +32,9 @@ unit tests so the same regressions cannot silently return:
   `changeMethodInRaw`, `extractUrlFromRaw`, `getHeaderLines`
   (tests: `copyAs.test.ts`)
 - `gui/frontend/src/utils/decodeBody.ts` — `decodeBody`, `prettifyHttpMessage`,
-  `showNonPrintable`, `toHex` (tests: `decodeBody.test.ts`)
+  `buildRawHttpResponse`, `showNonPrintable`, `toHex` (tests: `decodeBody.test.ts`).
+  Response views MUST derive their string from `buildRawHttpResponse` — never
+  render `response.body` directly, or the status line + headers go missing again.
 - `internal/proxy/intruder.go` — `buildIntruderHeaders`, `ParseHTTPTemplate`,
   `FillTemplate`, deterministic result IDs (tests: `intruder_test.go`)
 
@@ -45,6 +56,23 @@ output to `./evidence/` and fails if any suite fails):
   list/record, extension update-diff, macro cookie-jar persistence.
 
 For desktop-only/live-browser verification, follow `GUI_SMOKE.md`.
+
+## v1.0.3 — settings-wiring audit + TurboIntruder
+
+Every field of `AppSettings` (~54) was traced end-to-end to the behaviour it
+claims to control. Result: all are genuinely wired — Go-consumed settings reach
+their tool (e.g. `CookieJar`→`SetCookieJarEnabled`, `DNSMode`→custom resolver,
+`Log*`→`logger.SetFileOutput`, `Scan*`→scan config, filter rules→intercept), and
+UI/tool-default settings are applied frontend-side in `App.tsx` + their component
+(`font_size`→Monaco, `intruder_*`→intruder store, `crawler_*`→crawler, etc.).
+The one defect found — `SSLVerify` ignored by the Repeater (`proxy.Repeat`
+hardcoded skip-verify) — was fixed and locked by `TestRepeatVerifyTLS`.
+
+**TurboIntruder** is a single engine (`gui/internal/turbo`) with three *genuine*
+modes: `http1_threaded` (raw-socket keep-alive throughput), `http1_last_byte`
+(last-byte synchronization race), `http2_single_packet` (real h2 multiplexed
+single-packet attack). The earlier duplicate `proxy.RunTurboIntruder` was removed.
+Guards: `gui/internal/turbo/engine_test.go`.
 
 ## Purpose
 

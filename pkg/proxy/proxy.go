@@ -72,9 +72,6 @@ type (
 	RequestModHandler         = internal.RequestModHandler
 	ResponseModifications     = internal.ResponseModifications
 	EngagementFinding         = internal.EngagementFinding
-	TurboEngine               = internal.TurboEngine
-	TurboIntruderConfig       = internal.TurboIntruderConfig
-	TurboResult               = internal.TurboResult
 	WSIntruderConfig          = internal.WSIntruderConfig
 	WSIntruderResult          = internal.WSIntruderResult
 	SSEEvent                  = internal.SSEEvent
@@ -128,17 +125,10 @@ var (
 	NewCopyOtherPayloadGenerator = internal.NewCopyOtherPayloadGenerator
 	NewIllegalUnicodeGenerator   = internal.NewIllegalUnicodeGenerator
 	GenerateCombinations         = internal.GenerateCombinations
-	RunTurboIntruder             = internal.RunTurboIntruder
 	RunWSIntruder                = internal.RunWSIntruder
 	SendToRepeater               = internal.SendToRepeater
 	SendToIntruder               = internal.SendToIntruder
 	SendToScanURL                = internal.SendToScanURL
-)
-
-const (
-	TurboEnginePipeline     = internal.TurboEnginePipeline
-	TurboEngineRace         = internal.TurboEngineRace
-	TurboEngineSinglePacket = internal.TurboEngineSinglePacket
 )
 
 // Engagement tools

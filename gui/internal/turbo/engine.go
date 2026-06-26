@@ -194,6 +194,30 @@ func (e *Engine) runScript(
 	gatePending := make(map[string][]queuedReq)
 	var gatesLaunched sync.WaitGroup
 
+	// isInterestingFn is populated after the script is parsed but before attack()
+	// runs, so gate fires triggered from within attack() can use it. goja is not
+	// goroutine-safe, so every VM call is serialized through vmMu.
+	var isInterestingFn goja.Callable
+	var vmMu sync.Mutex
+	emit := func(r Result) {
+		if isInterestingFn != nil {
+			vmMu.Lock()
+			v, err := isInterestingFn(goja.Undefined(),
+				vm.ToValue(r.Status), vm.ToValue(r.Length), vm.ToValue(r.DurationMs))
+			if err == nil {
+				r.Interesting = v.ToBoolean()
+			}
+			vmMu.Unlock()
+		}
+		select {
+		case resultCh <- r:
+		case <-ctx.Done():
+		}
+	}
+
+	// Resolve the connection target once — all queued requests share a host.
+	tgt, tgtErr := resolveTarget(rawRequest, targetURL)
+
 	// engine object
 	eng := vm.NewObject()
 	eng.Set("queue", func(call goja.FunctionCall) goja.Value {
@@ -225,13 +249,19 @@ func (e *Engine) runScript(
 		gatesLaunched.Add(1)
 		go func() {
 			defer gatesLaunched.Done()
-			e.fireGate(ctx, reqs, req.Engine, concurrency, resultCh)
+			if tgtErr != nil {
+				for _, qr := range reqs {
+					emit(Result{ID: int(e.idGen.Add(1)), Payload: qr.payload, Error: tgtErr.Error()})
+				}
+				return
+			}
+			e.fireRace(ctx, reqs, req.Engine, tgt, concurrency, emit)
 		}()
 		return goja.Undefined()
 	})
 	vm.Set("engine", eng)
 
-	// Run the attack() function.
+	// Parse the script (defines attack + optional isInteresting).
 	if _, err := vm.RunString(req.Script); err != nil {
 		return fmt.Errorf("script compile error: %w", err)
 	}
@@ -239,14 +269,14 @@ func (e *Engine) runScript(
 	if !ok {
 		return fmt.Errorf("script must define function attack(target, wordlists, engine)")
 	}
-	if _, err := attackFn(goja.Undefined(), vm.Get("target"), vm.Get("wordlists"), vm.Get("engine")); err != nil {
-		return fmt.Errorf("script runtime error: %w", err)
-	}
-
-	// Extract isInteresting function (optional).
-	var isInterestingFn goja.Callable
 	if fn := vm.Get("isInteresting"); fn != nil && !goja.IsUndefined(fn) && !goja.IsNull(fn) {
 		isInterestingFn, _ = goja.AssertFunction(fn)
+	}
+
+	// Run attack(): queues requests and may open gates (which fire immediately,
+	// using isInterestingFn set above).
+	if _, err := attackFn(goja.Undefined(), vm.Get("target"), vm.Get("wordlists"), vm.Get("engine")); err != nil {
+		return fmt.Errorf("script runtime error: %w", err)
 	}
 
 	// Wait for any gate goroutines launched during script execution.
@@ -263,137 +293,33 @@ func (e *Engine) runScript(
 	pendingMu.Unlock()
 
 	if len(remaining) > 0 {
-		e.fireConcurrent(ctx, remaining, req.Engine, concurrency, isInterestingFn, vm, resultCh)
+		if tgtErr != nil {
+			for _, qr := range remaining {
+				emit(Result{ID: int(e.idGen.Add(1)), Payload: qr.payload, Error: tgtErr.Error()})
+			}
+		} else {
+			e.fireThreaded(ctx, remaining, tgt, concurrency, emit)
+		}
 	}
 
 	return nil
 }
 
-// fireGate fires a slice of requests simultaneously (for gate mode).
-func (e *Engine) fireGate(ctx context.Context, reqs []queuedReq, engineMode string, concurrency int, resultCh chan<- Result) {
-	e.fireConcurrent(ctx, reqs, engineMode, concurrency, nil, nil, resultCh)
-}
-
-// fireConcurrent sends requests with bounded parallelism.
-func (e *Engine) fireConcurrent(
-	ctx context.Context,
-	reqs []queuedReq,
-	engineMode string,
-	concurrency int,
-	isInterestingFn goja.Callable,
-	vm *goja.Runtime,
-	resultCh chan<- Result,
-) {
-	sem := make(chan struct{}, concurrency)
-	var wg sync.WaitGroup
-	// goja.Runtime is not goroutine-safe. Serialize all VM access.
-	var vmMu sync.Mutex
-
-	client := buildHTTPClient(engineMode)
-
-	for _, r := range reqs {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(qr queuedReq) {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			id := int(e.idGen.Add(1))
-			result := sendRawRequest(ctx, client, qr.rawRequest, qr.payload, id)
-
-			if isInterestingFn != nil && vm != nil {
-				vmMu.Lock()
-				v, err := isInterestingFn(
-					goja.Undefined(),
-					vm.ToValue(result.Status),
-					vm.ToValue(result.Length),
-					vm.ToValue(result.DurationMs),
-				)
-				if err == nil {
-					result.Interesting = v.ToBoolean()
-				}
-				vmMu.Unlock()
-			}
-
-			select {
-			case resultCh <- result:
-			case <-ctx.Done():
-			}
-		}(r)
-	}
-
-	wg.Wait()
-}
-
-// ---------- HTTP execution ----------
-
-func buildHTTPClient(engineMode string) *http.Client {
+// fireRace dispatches a synchronized gate group to the engine the user selected.
+// http1_threaded is best-effort concurrent (not a true race primitive); the
+// last-byte and single-packet engines provide genuine race synchronization.
+func (e *Engine) fireRace(ctx context.Context, reqs []queuedReq, engineMode string, tgt connTarget, concurrency int, emit func(Result)) {
 	switch engineMode {
 	case "http2_single_packet", "http2":
-		return &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				ForceAttemptHTTP2:     true,
-				MaxIdleConnsPerHost:   200,
-				MaxConnsPerHost:       200,
-				IdleConnTimeout:       90 * time.Second,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ExpectContinueTimeout: 1 * time.Second,
-				DisableKeepAlives:     false,
-			},
-		}
-	default: // http1_threaded, http1_last_byte
-		return &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				MaxIdleConnsPerHost:   200,
-				MaxConnsPerHost:       200,
-				IdleConnTimeout:       90 * time.Second,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ExpectContinueTimeout: 1 * time.Second,
-				DisableKeepAlives:     false,
-				ForceAttemptHTTP2:     false,
-			},
-		}
+		e.fireH2SinglePacket(ctx, reqs, tgt, emit)
+	case "http1_last_byte":
+		e.fireLastByteSync(ctx, reqs, tgt, emit)
+	default: // http1_threaded
+		e.fireThreaded(ctx, reqs, tgt, concurrency, emit)
 	}
 }
 
-// sendRawRequest parses a raw HTTP request string (or uses targetURL) and sends it.
-func sendRawRequest(ctx context.Context, client *http.Client, rawRequest, payload string, id int) Result {
-	start := time.Now()
-	res := Result{ID: id, Payload: payload}
-
-	req, err := parseRawHTTPRequest(rawRequest)
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	req = req.WithContext(ctx)
-
-	resp, err := client.Do(req)
-	res.DurationMs = int(time.Since(start).Milliseconds())
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1 MB cap
-	if err != nil && len(body) == 0 {
-		res.Error = err.Error()
-		return res
-	}
-
-	res.Status = resp.StatusCode
-	res.Length = len(body)
-	return res
-}
+// ---------- HTTP/1.1 request parsing ----------
 
 // parseRawHTTPRequest converts a raw HTTP request string into an *http.Request.
 // Supports both HTTP/1.0 and HTTP/1.1 style with CRLF or LF line endings.

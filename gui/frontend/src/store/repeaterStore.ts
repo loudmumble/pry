@@ -8,6 +8,8 @@ import { parseRawRequest } from '../utils/copyAs'
 // with the actual response delivered via repeater:complete Wails event.
 export interface RepeatResponse {
   status: number
+  status_text?: string
+  protocol?: string
   headers: Record<string, string[]>
   body: string
   duration_ms: number

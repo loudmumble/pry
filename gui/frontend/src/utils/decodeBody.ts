@@ -231,12 +231,66 @@ export function formatHTML(body: string, indent: number = 2): string {
   }
 }
 
+/** Pretty-print an application/x-www-form-urlencoded body as one decoded
+ *  `key = value` per line. Decoding is best-effort: a malformed escape leaves
+ *  that pair as-is rather than throwing. */
+export function formatForm(body: string): string {
+  if (!body.includes('=')) return body
+  const dec = (s: string): string => {
+    try {
+      return decodeURIComponent(s.replace(/\+/g, ' '))
+    } catch {
+      return s
+    }
+  }
+  return body
+    .split('&')
+    .map((pair) => {
+      const idx = pair.indexOf('=')
+      if (idx === -1) return dec(pair)
+      return `${dec(pair.slice(0, idx))} = ${dec(pair.slice(idx + 1))}`
+    })
+    .join('\n')
+}
+
 export function prettify(body: string, contentType: string = ''): string {
   const ct = contentType.toLowerCase()
   if (ct.includes('json')) return formatJSON(body)
   if (ct.includes('html')) return formatHTML(body)
   if (ct.includes('xml')) return formatXML(body)
+  if (ct.includes('x-www-form-urlencoded')) return formatForm(body)
+  // No/unknown content-type: sniff JSON so APIs that omit the header still
+  // pretty-print instead of falling through to a view identical to Raw.
+  if (!ct) {
+    const trimmed = body.trimStart()
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      return formatJSON(body)
+    }
+  }
   return body
+}
+
+/**
+ * Reconstruct a full, canonical raw HTTP response string (status line + headers +
+ * body) from a structured response. This is the single source of truth used by
+ * every response view (Raw / Pretty / Hex / Headers) so the tabs cannot diverge —
+ * historically the Repeater Raw tab rendered the body alone, dropping the head.
+ *
+ * `statusText` is Go's http.Response.Status ("200 OK"), so it already contains the
+ * code; we never re-prepend `status` to avoid "200 200 OK".
+ */
+export function buildRawHttpResponse(
+  resp: { status: number; status_text?: string; protocol?: string; headers?: Record<string, string[]> },
+  decodedBody: string,
+): string {
+  const proto = resp.protocol || 'HTTP/1.1'
+  const statusLine = resp.status_text ? `${proto} ${resp.status_text}` : `${proto} ${resp.status}`
+  const headerLines = Object.entries(resp.headers || {})
+    .flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`))
+    .join('\r\n')
+  return headerLines
+    ? `${statusLine}\r\n${headerLines}\r\n\r\n${decodedBody}`
+    : `${statusLine}\r\n\r\n${decodedBody}`
 }
 
 export function prettifyHttpMessage(rawHttp: string, options?: { showNonPrintable?: boolean }): { value: string; language: string } {
