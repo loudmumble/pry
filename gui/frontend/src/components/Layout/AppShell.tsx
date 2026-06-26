@@ -29,6 +29,7 @@ import { TrackerTool } from '../Tracker/TrackerTool'
 import { ReportTool } from '../Report/ReportTool'
 import { AiTool } from '../AI/AiTool'
 import { BountyTool } from '../Bounty/BountyTool'
+import { BrowserTool } from '../Browser/BrowserTool'
 import { AlertsPanel } from '../Dashboard/AlertsPanel'
 import { DataFlowPanel } from '../Dashboard/DataFlowPanel'
 
@@ -54,6 +55,7 @@ const toolNames: Record<ToolId, string> = {
   report: 'Report',
   ai: 'AI',
   bounty: 'Bounty Hunt',
+  browser: 'Browser',
   dataflow: 'Data Flow',
   settings: 'Settings',
 }
@@ -137,6 +139,7 @@ export function AppShell() {
       case 'ai': component = <AiTool />; break
       case 'bounty': component = <BountyTool />; break
       case 'dataflow': component = <DataFlowPanel />; break
+      case 'browser': component = <BrowserTool />; break
       case 'settings': component = <SettingsTool />; break
       default: component = <Dashboard onNavigate={(t: string) => handleSetActiveTool(t as ToolId)} />; break
     }

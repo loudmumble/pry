@@ -23,7 +23,7 @@ import { useProxyStore } from '../store/proxyStore'
 import { useAiStore } from '../store/aiStore'
 import { useExtensionStore } from '../store/extensionStore'
 import type { main } from '../../wailsjs/go/models'
-import { DomInvaderScan, LaunchBrowser } from '../../wailsjs/go/main/App'
+import { DomInvaderScan } from '../../wailsjs/go/main/App'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
 import {
   copyAsCurl,
@@ -281,16 +281,21 @@ export function openInBrowserItem(url: string): ContextMenuItem {
   }
 }
 
-// launchProxyBrowserItem opens a real Chromium routed through Pry's proxy
-// (Burp/ZAP/Caido-style embedded browser) so the user's browsing is captured.
+// launchProxyBrowserItem opens the URL in Pry's embedded browser tool (in-app).
+// All traffic routes through Pry's MITM proxy for capture — true Burp/ZAP/Caido parity.
 export function launchProxyBrowserItem(url: string): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   return {
     label: 'Open in Proxy Browser',
     icon: <Globe size={12} />,
     action: () => {
-      toast('Launching proxy browser…', 'info')
-      void LaunchBrowser(url).catch((e) => toast(`Browser launch failed: ${e}`, 'error'))
+      toast('Opening in embedded browser…', 'info')
+      // Navigate to the browser tool tab
+      void (window as unknown as Record<string, Record<string, Record<string, (...args: unknown[]) => void>>).runtime?.navigation?.SetActiveTool?.('browser')
+      // Send navigation message to the browser tool's iframe
+      setTimeout(() => {
+        window.postMessage(JSON.stringify({ type: 'pry:navigate', url }), '*')
+      }, 150)
     },
   }
 }

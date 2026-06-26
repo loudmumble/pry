@@ -48,6 +48,7 @@ export type ToolId =
   | 'ai'
   | 'bounty'
   | 'dataflow'
+  | 'browser'
   | 'settings'
 
 interface Tool {
@@ -77,6 +78,7 @@ const tools: Tool[] = [
   { id: 'ai', label: 'AI', icon: <Brain size={18} /> },
   { id: 'bounty', label: 'Bounty', icon: <Trophy size={18} /> },
   { id: 'dataflow', label: 'Data Flow', icon: <Radio size={18} /> },
+  { id: 'browser', label: 'Browser', icon: <Globe size={18} /> },
   { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
 ]
 

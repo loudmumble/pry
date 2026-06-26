@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +21,6 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
-	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/loudmumble/pry/pkg/ai"
 	"github.com/loudmumble/pry/pkg/bounty"
@@ -4235,14 +4235,54 @@ func (a *App) DomInvaderScan(targetURL string) (DomInvaderResult, error) {
 	return DomInvaderResult{URL: res.URL, Hits: res.Hits}, nil
 }
 
-// LaunchBrowser opens a real Chromium pre-configured to route through Pry's
-// proxy (Burp/ZAP/Caido-style embedded browser): traffic the user generates is
-// captured by Pry. Certificate errors are ignored so Pry's MITM CA works
-// without manual trust.
+// LaunchBrowser opens the URL in Pry's embedded browser tool (in-app WebView).
+// All traffic routes through Pry's MITM proxy — true Burp/ZAP/Caido parity.
+// No external Chromium process is launched; the browser renders inside the app.
 func (a *App) LaunchBrowser(startURL string) error {
-	chromePath, ok := launcher.LookPath()
-	if !ok {
-		return fmt.Errorf("chromium/chrome not found — install it to use the embedded browser")
+	if startURL == "" {
+		startURL = "about:blank"
+	}
+	// Navigate the embedded browser tool via frontend message
+	runtime.EventsEmit(a.ctx, "pry-browser-navigate", startURL)
+	return nil
+}
+
+
+
+// GetProxyURL returns the proxy's base URL (e.g. "http://127.0.0.1:8888") or "" if not running.
+func (a *App) GetProxyURL() string {
+	a.mu.RLock()
+	addr := a.settings.ProxyAddr
+	port := a.settings.ProxyPort
+	a.mu.RUnlock()
+	if addr == "" {
+		addr = proxy.DefaultProxyAddr
+	}
+	if port <= 0 {
+		port = proxy.DefaultProxyPort
+	}
+	return fmt.Sprintf("http://%s:%d", addr, port)
+}
+
+// NavigateBrowser sends a navigation message to the embedded browser frontend.
+// The frontend's BrowserTool listens for 'pry:navigate' messages and navigates its iframe.
+func (a *App) NavigateBrowser(url string) error {
+	if url == "" {
+		return nil
+	}
+	// Send message to Wails frontend via EventsEmit
+	runtime.EventsEmit(a.ctx, "pry-browser-navigate", url)
+	return nil
+}
+
+// ProxyGatewayHandler serves as a gateway for the embedded browser iframe.
+// It fetches the target URL through Pry's own MITM proxy, so all traffic
+// is captured in the proxy history. The response is streamed back to the iframe.
+func (a *App) ProxyGatewayHandler(w http.ResponseWriter, r *http.Request) {
+	target := r.URL.Query().Get("url")
+	if target == "" {
+		http.Error(w, "missing url parameter", http.StatusBadRequest)
+		return
 	}
 
 	a.mu.RLock()
@@ -4250,36 +4290,59 @@ func (a *App) LaunchBrowser(startURL string) error {
 	port := a.settings.ProxyPort
 	a.mu.RUnlock()
 	if addr == "" {
-		addr = "127.0.0.1"
+		addr = proxy.DefaultProxyAddr
 	}
 	if port <= 0 {
 		port = proxy.DefaultProxyPort
 	}
-	proxyServer := fmt.Sprintf("%s:%d", addr, port)
 
-	if startURL == "" {
-		startURL = "about:blank"
+	// Fetch through Pry's proxy so the request is captured in history
+	proxyURL := fmt.Sprintf("http://%s:%d%s", addr, port, target)
+	
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			ForceAttemptHTTP2:   false,
+			DisableKeepAlives:   true,
+			MaxIdleConns:        1,
+			MaxIdleConnsPerHost: 1,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// Follow redirects through the proxy too
+			for i, v := range via {
+				if i >= 10 {
+					return errors.New("too many redirects")
+				}
+				v.URL.Scheme = "http"
+				if !strings.HasPrefix(v.URL.Host, addr) {
+					v.URL.Host = fmt.Sprintf("%s:%d", addr, port)
+				}
+			}
+			return nil
+		},
 	}
 
-	l := launcher.New().
-		Bin(chromePath).
-		Headless(false).
-		Set("proxy-server", proxyServer).
-		Set("ignore-certificate-errors").
-		Set("proxy-bypass-list", "<-loopback>")
-	controlURL, err := l.Launch()
+	resp, err := client.Get(proxyURL)
 	if err != nil {
-		return fmt.Errorf("launch browser: %w", err)
+		http.Error(w, fmt.Sprintf("proxy fetch failed: %v", err), http.StatusBadGateway)
+		return
 	}
-	browser := rod.New().ControlURL(controlURL)
-	if err := browser.Connect(); err != nil {
-		return fmt.Errorf("connect browser: %w", err)
+	defer resp.Body.Close()
+
+	// Copy response headers (skip hop-by-hop)
+	for k, vv := range resp.Header {
+		switch k {
+		case "Transfer-Encoding", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Upgrade":
+			continue
+		}
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
 	}
-	// The browser lives independently of this call; navigate the first page.
-	if _, err := browser.Page(proto.TargetCreateTarget{URL: startURL}); err != nil {
-		return fmt.Errorf("open page: %w", err)
-	}
-	return nil
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' http://127.0.0.1:*")
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, resp.Body)
 }
 
 func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) error {
