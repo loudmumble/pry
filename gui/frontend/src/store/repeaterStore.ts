@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { main } from '../../wailsjs/go/models'
-import { SendRepeat } from '../../wailsjs/go/main/App'
+import { SendRepeat, SendRepeatRaw } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
 import { parseRawRequest } from '../utils/copyAs'
 
@@ -56,6 +56,10 @@ export interface RepeaterTab {
   followRedirects: FollowRedirectsMode
   timeout: number
   forceHttp2: boolean
+  // rawMode (default on): send the request byte-exact over a raw socket
+  // (preserves header order/casing/duplicates and a deliberate Content-Length).
+  // When off, the normalizing net/http path is used (follows redirects).
+  rawMode: boolean
 }
 
 interface RepeaterStore {
@@ -70,6 +74,7 @@ interface RepeaterStore {
   setTabFollowRedirects: (tabId: string, mode: FollowRedirectsMode) => void
   setTabTimeout: (tabId: string, timeout: number) => void
   setTabForceHttp2: (tabId: string, enabled: boolean) => void
+  setTabRawMode: (tabId: string, enabled: boolean) => void
   sendRequest: (id: string) => Promise<void>
   toggleSequenceMode: (id: string) => void
   addSequenceStep: (tabId: string) => void
@@ -141,6 +146,7 @@ const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
     followRedirects: 'always',
     timeout: 30,
     forceHttp2: false,
+    rawMode: true,
     ...overrides,
   }
 }
@@ -246,6 +252,11 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     }))
   },
 
+  setTabRawMode: (tabId: string, enabled: boolean) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, rawMode: enabled } : t)),
+    }))
+  },
   setTabForceHttp2: (tabId, enabled) => {
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, forceHttp2: enabled } : t)),
@@ -314,26 +325,32 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     try {
       const { method, url, headers: rawHeaders, body } = parseRawRequest(tab.rawRequest, tab.url)
 
-      // Flatten string[] values to single string for the Go backend (map[string]string)
-      const flatHeaders: Record<string, string> = {}
-      for (const [k, v] of Object.entries(rawHeaders ?? {})) {
-        flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
+      let result: unknown
+      if (tab.rawMode) {
+        // Byte-exact: send the request text verbatim over a raw socket so header
+        // order/casing/duplicates and a deliberate Content-Length are preserved.
+        result = await SendRepeatRaw(tab.rawRequest, url || tab.url, tab.timeout)
+      } else {
+        // Flatten string[] values to single string for the Go backend (map[string]string)
+        const flatHeaders: Record<string, string> = {}
+        for (const [k, v] of Object.entries(rawHeaders ?? {})) {
+          flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
+        }
+
+        const req = new main.RepeatRequest({
+          method,
+          url,
+          headers: flatHeaders,
+          body,
+          timeout: tab.timeout,
+          // Plumb the per-tab redirect/HTTP2 controls through to the backend —
+          // previously these were never sent, so the UI toggles did nothing.
+          follow_redirects: tab.followRedirects !== 'never',
+          same_host_redirects: tab.followRedirects === 'on_site',
+          force_http2: tab.forceHttp2,
+        })
+        result = await SendRepeat(req)
       }
-
-      const req = new main.RepeatRequest({
-        method,
-        url,
-        headers: flatHeaders,
-        body,
-        timeout: tab.timeout,
-        // Plumb the per-tab redirect/HTTP2 controls through to the backend —
-        // previously these were never sent, so the UI toggles did nothing.
-        follow_redirects: tab.followRedirects !== 'never',
-        same_host_redirects: tab.followRedirects === 'on_site',
-        force_http2: tab.forceHttp2,
-      })
-
-      const result = await SendRepeat(req)
 
       const response = result as RepeatResponse
       const historyEntry = { request: tab.rawRequest, response }

@@ -95,6 +95,7 @@ var (
 	NewMatchReplaceEngine   = internal.NewMatchReplaceEngine
 	NewScope                = internal.NewScope
 	Repeat                  = internal.Repeat
+	SendRawHTTP1            = internal.SendRawHTTP1
 	RunIntruder             = internal.RunIntruder
 	ExtractPositions        = internal.ExtractPositions
 	Encode                    = internal.Encode

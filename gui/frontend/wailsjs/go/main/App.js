@@ -590,6 +590,10 @@ export function SendRepeat(arg1) {
   return window['go']['main']['App']['SendRepeat'](arg1);
 }
 
+export function SendRepeatRaw(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SendRepeatRaw'](arg1, arg2, arg3);
+}
+
 export function SendURLToScanner(arg1) {
   return window['go']['main']['App']['SendURLToScanner'](arg1);
 }

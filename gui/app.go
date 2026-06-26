@@ -1522,6 +1522,39 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 	}, nil
 }
 
+// SendRepeatRaw sends the request EXACTLY as typed over a raw socket (byte-exact:
+// header order, casing, duplicates, and a deliberately-wrong Content-Length are
+// all preserved). This is the Burp-style raw engine — required for request
+// smuggling / desync / header-ordering tests that net/http makes impossible.
+func (a *App) SendRepeatRaw(rawRequest, targetURL string, timeoutSec int) (RepeatResponse, error) {
+	a.mu.RLock()
+	verifyTLS := a.settings.SSLVerify
+	a.mu.RUnlock()
+
+	resp, err := proxy.SendRawHTTP1(rawRequest, targetURL, timeoutSec, verifyTLS)
+	if err != nil {
+		return RepeatResponse{}, err
+	}
+
+	a.logger.Log(logger.LogEntry{
+		Tool:     "repeater",
+		URL:      targetURL,
+		Status:   resp.Status,
+		Length:   resp.Size,
+		Duration: resp.DurationMs,
+	})
+
+	return RepeatResponse{
+		Status:     resp.Status,
+		StatusText: resp.StatusText,
+		Protocol:   resp.Protocol,
+		Headers:    resp.Headers,
+		Body:       strings.ToValidUTF8(resp.Body, ""),
+		DurationMs: resp.DurationMs,
+		Size:       resp.Size,
+	}, nil
+}
+
 // ========== SEND-TO (cross-tool workflow) ==========
 
 // SendHistoryToRepeater converts a proxy history entry to a RepeatRequest.

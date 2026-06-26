@@ -143,7 +143,7 @@ export function RepeaterTool() {
   const {
     tabs, activeTabId, addTab, closeTab, setActiveTab, updateTab, sendRequest,
     toggleSequenceMode, addSequenceStep, removeSequenceStep, updateSequenceStep, runSequence,
-    setTabFollowRedirects, setTabTimeout, setTabForceHttp2,
+    setTabFollowRedirects, setTabTimeout, setTabForceHttp2, setTabRawMode,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
   const updateActiveReqTab = (tab: 'pretty' | 'raw' | 'headers' | 'hex' | 'inspector') => {
@@ -444,6 +444,15 @@ export function RepeaterTool() {
                 className="accent-burp-accent"
               />
               HTTP/2
+            </label>
+            <label className="flex items-center gap-1.5 text-burp-text-muted cursor-pointer" title="Send byte-exact over a raw socket (preserves header order/casing/duplicates and a deliberate Content-Length). Off = normalize + follow redirects.">
+              <input
+                type="checkbox"
+                checked={activeTab.rawMode}
+                onChange={(e) => setTabRawMode(activeTab.id, e.target.checked)}
+                className="accent-burp-accent"
+              />
+              Raw/exact
             </label>
             <div className="ml-auto flex items-center gap-2">
               <button

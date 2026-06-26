@@ -309,6 +309,8 @@ export function SendHistoryToRepeater(arg1:string):Promise<main.RepeatRequest>;
 
 export function SendRepeat(arg1:main.RepeatRequest):Promise<main.RepeatResponse>;
 
+export function SendRepeatRaw(arg1:string,arg2:string,arg3:number):Promise<main.RepeatResponse>;
+
 export function SendURLToScanner(arg1:string):Promise<string>;
 
 export function SequencerAnalyze(arg1:Array<string>):Promise<sequencer.AnalysisResult>;
