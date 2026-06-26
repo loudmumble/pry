@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -720,6 +722,73 @@ func TestRecursiveGrepDefaultMaxRequests(t *testing.T) {
 	}
 	if cfg.MaxRequests != 0 {
 		t.Errorf("expected 0 (will default to 100 at runtime), got %d", cfg.MaxRequests)
+	}
+}
+
+// TestRunIntruderRawMode proves the Intruder raw path sends byte-exact requests
+// (lowercase + duplicate headers preserved) and surfaces the response for grep.
+func TestRunIntruderRawMode(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	gotWire := make(chan string, 4)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				br := bufio.NewReader(c)
+				var b strings.Builder
+				for {
+					line, err := br.ReadString('\n')
+					b.WriteString(line)
+					if line == "\r\n" || line == "\n" || err != nil {
+						break
+					}
+				}
+				gotWire <- b.String()
+				c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nPWNED"))
+			}(conn)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := IntruderConfig{
+		Template:    "GET /?q=§x§ HTTP/1.1\r\nx-DUP: a\r\nx-DUP: b\r\nHost: " + ln.Addr().String() + "\r\n\r\n",
+		Payloads:    []string{"inj"},
+		AttackType:  AttackSniper,
+		Timeout:     2000,
+		RawMode:     true,
+		GrepMatches: []GrepMatch{{Pattern: "PWNED"}},
+	}
+	resultCh := make(chan IntruderResult, 4)
+	go RunIntruder(ctx, cfg, resultCh)
+
+	select {
+	case r := <-resultCh:
+		if r.Error != "" || r.Status != 200 {
+			t.Fatalf("raw intruder: status=%d err=%q", r.Status, r.Error)
+		}
+		if !strings.Contains(r.Response, "PWNED") {
+			t.Errorf("response not captured: %q", r.Response)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out")
+	}
+
+	wire := <-gotWire
+	if !strings.Contains(wire, "x-DUP: a\r\n") || !strings.Contains(wire, "x-DUP: b\r\n") {
+		t.Errorf("duplicate/lowercase headers not sent byte-exact:\n%s", wire)
+	}
+	if !strings.Contains(wire, "/?q=inj ") {
+		t.Errorf("payload not injected into raw request:\n%s", wire)
 	}
 }
 

@@ -1441,7 +1441,8 @@ export namespace proxy {
 	    follow_redirects: boolean;
 	    max_redirects: number;
 	    custom_headers?: Record<string, string>;
-	
+	    raw_mode?: boolean;
+
 	    static createFrom(source: any = {}) {
 	        return new IntruderConfig(source);
 	    }
@@ -1469,6 +1470,7 @@ export namespace proxy {
 	        this.follow_redirects = source["follow_redirects"];
 	        this.max_redirects = source["max_redirects"];
 	        this.custom_headers = source["custom_headers"];
+	        this.raw_mode = source["raw_mode"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

@@ -14,22 +14,19 @@ import (
 	"github.com/loudmumble/pry/internal/config"
 )
 
-// SendRawHTTP1 sends a byte-exact HTTP/1.1 request over a raw TCP/TLS socket.
-// Unlike the net/http path, it preserves the request EXACTLY as written —
-// header order, header casing, duplicate headers, and a user-supplied
-// Content-Length that intentionally mismatches the body — which is what makes
-// request smuggling / desync / header-ordering / WAF-bypass testing possible
-// (Burp's raw-engine behaviour).
-//
-// targetURL supplies the connection address + TLS; the request line is sent
-// verbatim. verifyTLS=false (default) skips certificate verification.
-func SendRawHTTP1(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) (*RepeatResponse, error) {
+// rawRoundTrip is the single byte-exact transport shared by the Repeater and
+// Intruder raw paths (one engine, no duplicated socket logic that could drift).
+// It writes the request EXACTLY as written — header order, casing, duplicate
+// headers, and a user-supplied Content-Length that intentionally mismatches the
+// body — then reads one HTTP/1.1 response. targetURL supplies the connection
+// address + TLS; the request line is sent verbatim.
+func rawRoundTrip(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) (resp *http.Response, body []byte, durMs int64, err error) {
 	if strings.TrimSpace(rawRequest) == "" {
-		return nil, fmt.Errorf("raw request is empty")
+		return nil, nil, 0, fmt.Errorf("raw request is empty")
 	}
 	addr, useTLS, serverName, err := rawDialParams(rawRequest, targetURL)
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 	if timeoutSec <= 0 {
 		timeoutSec = 30
@@ -39,7 +36,7 @@ func SendRawHTTP1(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) 
 	d := net.Dialer{Timeout: time.Duration(timeoutSec) * time.Second}
 	conn, err := d.Dial("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("raw dial %s: %w", addr, err)
+		return nil, nil, 0, fmt.Errorf("raw dial %s: %w", addr, err)
 	}
 	defer conn.Close()
 	if tcp, ok := conn.(*net.TCPConn); ok {
@@ -51,7 +48,7 @@ func SendRawHTTP1(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) 
 			InsecureSkipVerify: !verifyTLS, //nolint:gosec — security tooling against arbitrary targets
 		})
 		if err := tc.Handshake(); err != nil {
-			return nil, fmt.Errorf("raw TLS handshake: %w", err)
+			return nil, nil, 0, fmt.Errorf("raw TLS handshake: %w", err)
 		}
 		conn = tc
 	}
@@ -59,18 +56,26 @@ func SendRawHTTP1(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) 
 
 	start := time.Now()
 	if _, err := conn.Write(rawHTTP1Bytes(rawRequest)); err != nil {
-		return nil, fmt.Errorf("raw write: %w", err)
+		return nil, nil, 0, fmt.Errorf("raw write: %w", err)
 	}
-
 	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, nil)
+	resp, err = http.ReadResponse(br, nil)
 	if err != nil {
-		return nil, fmt.Errorf("raw read response: %w", err)
+		return nil, nil, 0, fmt.Errorf("raw read response: %w", err)
 	}
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
+	body, _ = io.ReadAll(io.LimitReader(resp.Body, config.MaxBodyCaptureSize))
 	resp.Body.Close()
-	respBody = decompressBody(respBody, resp.Header.Get("Content-Encoding"))
+	body = decompressBody(body, resp.Header.Get("Content-Encoding"))
+	return resp, body, time.Since(start).Milliseconds(), nil
+}
 
+// SendRawHTTP1 sends a byte-exact HTTP/1.1 request and returns a RepeatResponse
+// (Burp's raw-engine behaviour). verifyTLS=false (default) skips cert checks.
+func SendRawHTTP1(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) (*RepeatResponse, error) {
+	resp, body, durMs, err := rawRoundTrip(rawRequest, targetURL, timeoutSec, verifyTLS)
+	if err != nil {
+		return nil, err
+	}
 	headers := make(map[string][]string, len(resp.Header))
 	for k, v := range resp.Header {
 		headers[k] = v
@@ -80,10 +85,26 @@ func SendRawHTTP1(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) 
 		StatusText: resp.Status,
 		Protocol:   resp.Proto,
 		Headers:    headers,
-		Body:       string(respBody),
-		Size:       len(respBody),
-		DurationMs: time.Since(start).Milliseconds(),
+		Body:       string(body),
+		Size:       len(body),
+		DurationMs: durMs,
 	}, nil
+}
+
+// RawSendForAttack sends a byte-exact request and returns the full raw response
+// (status line + headers + body) for Intruder grep/extract + display, plus the
+// status and body length. Same engine as the Repeater raw path.
+func RawSendForAttack(rawRequest, targetURL string, timeoutSec int, verifyTLS bool) (status int, fullRaw string, bodyLen int, durMs int64, err error) {
+	resp, body, durMs, err := rawRoundTrip(rawRequest, targetURL, timeoutSec, verifyTLS)
+	if err != nil {
+		return 0, "", 0, 0, err
+	}
+	var b strings.Builder
+	b.WriteString(resp.Proto + " " + resp.Status + "\r\n")
+	resp.Header.Write(&b)
+	b.WriteString("\r\n")
+	b.Write(body)
+	return resp.StatusCode, b.String(), len(body), durMs, nil
 }
 
 // rawHTTP1Bytes normalises line endings to CRLF and guarantees a header

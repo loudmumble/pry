@@ -447,6 +447,7 @@ function CustomHeadersEditor() {
 function AttackOptions() {
   const {
     concurrency, setConcurrency,
+    rawMode, setRawMode,
     throttleMs, setThrottleMs,
     timeout, setTimeout,
     followRedirects, setFollowRedirects,
@@ -498,6 +499,17 @@ function AttackOptions() {
               onChange={(e) => setThrottleMs(Number(e.target.value))}
               className="burp-input w-full text-xs"
             />
+          </div>
+          <div className="col-span-2">
+            <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer" title="Send each request byte-exact over a raw socket (preserves header order/casing/duplicates and a deliberate Content-Length). Off = net/http (normalizes + can follow redirects).">
+              <input
+                type="checkbox"
+                checked={rawMode}
+                onChange={(e) => setRawMode(e.target.checked)}
+                className="accent-burp-accent"
+              />
+              Raw/exact engine (byte-exact send)
+            </label>
           </div>
           <div>
             <label className="block text-xs text-burp-text-muted mb-1">Timeout (ms)</label>

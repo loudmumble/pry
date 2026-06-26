@@ -102,6 +102,10 @@ type IntruderConfig struct {
 	MaxRedirects    int               `json:"max_redirects"`
 	CustomHeaders   map[string]string `json:"custom_headers,omitempty"`
 	VerifyTLS       bool              `json:"verify_tls,omitempty"` // when true, validate server TLS certs
+	// RawMode sends each request byte-exact over a raw socket (shared raw engine
+	// with the Repeater): header order/casing/duplicates + a deliberate
+	// Content-Length are preserved, enabling smuggling/desync/ordering attacks.
+	RawMode bool `json:"raw_mode,omitempty"`
 }
 
 // ProcessingRule defines a single transformation in the payload processing pipeline.
@@ -1553,6 +1557,31 @@ func runRecursiveGrep(ctx context.Context, cfg IntruderConfig, resultCh chan<- I
 	return nil
 }
 
+// rawIntruderResult sends `filled` byte-exact via the shared raw engine and
+// returns a populated result. Used by both runners when cfg.RawMode is set, so
+// the raw path lives in exactly one place.
+func rawIntruderResult(cfg IntruderConfig, id int, label, filled, urlStr string, reqTimeout int, consecutiveErrors *int64) IntruderResult {
+	result := IntruderResult{ID: id, Payload: label, Request: filled}
+	status, fullRaw, bodyLen, durMs, err := RawSendForAttack(filled, urlStr, reqTimeout, cfg.VerifyTLS)
+	result.Duration = durMs
+	if err != nil {
+		result.Error = err.Error()
+		atomic.AddInt64(consecutiveErrors, 1)
+		return result
+	}
+	atomic.StoreInt64(consecutiveErrors, 0)
+	result.Status = status
+	result.Length = bodyLen
+	result.Response = fullRaw
+	if len(cfg.GrepMatches) > 0 {
+		result.GrepMatchResults = applyGrepMatches(fullRaw, cfg.GrepMatches)
+	}
+	if len(cfg.GrepExtracts) > 0 {
+		result.Extracts = applyGrepExtracts(fullRaw, cfg.GrepExtracts)
+	}
+	return result
+}
+
 func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- IntruderResult) error {
 	// Recursive grep mode: sequential requests where each payload comes from
 	// the previous response. Dispatch before normal combination-based logic.
@@ -1744,6 +1773,16 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 				}
 
 				start := time.Now()
+
+				if cfg.RawMode {
+					result := rawIntruderResult(cfg, id, c.Label, filled, urlStr, requestTimeout, &consecutiveErrors)
+					select {
+					case resultCh <- result:
+					case <-ctx.Done():
+						return
+					}
+					continue
+				}
 
 				// Build HTTP request using shared client (connection pooling)
 				var reqBody io.Reader
@@ -1943,6 +1982,17 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 				}
 
 				start := time.Now()
+
+				if cfg.RawMode {
+					result := rawIntruderResult(cfg, id, c.Label, filled, urlStr, requestTimeout, &consecutiveErrors)
+					select {
+					case resultCh <- result:
+					case <-ctx.Done():
+						return
+					}
+					continue
+				}
+
 				var reqBody io.Reader
 				if body != "" {
 					reqBody = strings.NewReader(body)

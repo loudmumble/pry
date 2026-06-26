@@ -120,6 +120,7 @@ interface IntruderStore {
   activePayloadSetIndex: number
   attackType: 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
   concurrency: number
+  rawMode: boolean
   throttleMs: number
   timeout: number
   followRedirects: boolean
@@ -152,6 +153,7 @@ interface IntruderStore {
   setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => void
   setAttackType: (type: 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb') => void
   setConcurrency: (n: number) => void
+  setRawMode: (b: boolean) => void
   setThrottleMs: (ms: number) => void
   setTimeout: (ms: number) => void
   setFollowRedirects: (v: boolean) => void
@@ -654,6 +656,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   activePayloadSetIndex: 0,
   attackType: 'sniper',
   concurrency: 10,
+  rawMode: true,
   throttleMs: 0,
   timeout: 30000,
   followRedirects: true,
@@ -717,6 +720,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   },
   setAttackType: (type: 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb') => set({ attackType: type }),
   setConcurrency: (n: number) => set({ concurrency: n }),
+  setRawMode: (b: boolean) => set({ rawMode: b }),
   setThrottleMs: (ms: number) => set({ throttleMs: ms }),
   setTimeout: (ms: number) => set({ timeout: ms }),
   setFollowRedirects: (v: boolean) => set({ followRedirects: v }),
@@ -898,6 +902,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       custom_headers: Object.fromEntries(
         state.customHeaders.filter(h => h.enabled && h.name).map(h => [h.name, h.value])
       ),
+      raw_mode: state.rawMode,
     })
 
     if (allExtracts.length > 0) {
