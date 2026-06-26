@@ -406,3 +406,9 @@ export function WSRunIntruder(arg1:proxy.WSIntruderConfig):Promise<void>;
 export function WSGetFrames(arg1:number,arg2:number):Promise<Array<proxy.WSFrame>>;
 
 export function WSSetInterceptEnabled(arg1:boolean):Promise<void>;
+
+export function GetProxyURL():Promise<string>;
+
+export function GetGatewayURL():Promise<string>;
+
+export function NavigateBrowser(arg1:string):Promise<void>;

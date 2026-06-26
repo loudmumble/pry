@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -282,6 +283,8 @@ type App struct {
 	notebookMu   sync.Mutex
 	macroHandler *macro.SessionHandler
 	settings     AppSettings
+	gatewayServer *http.Server
+	gatewayPort   int
 
 	bcheckMu      sync.RWMutex
 	bcheckEnabled map[string]bool
@@ -683,6 +686,26 @@ func (a *App) startup(ctx context.Context) {
 		a.tracker = t
 		runtime.LogInfof(ctx, "Tracker auto-opened at %s", trackerPath)
 	}
+
+	// Start proxy gateway HTTP server for the embedded browser iframe.
+	// This server fetches target URLs through Pry's MITM proxy so all
+	// embedded browser traffic is captured in the proxy history.
+	gatewayMux := http.NewServeMux()
+	gatewayMux.HandleFunc("/gateway", a.ProxyGatewayHandler)
+	
+	// Use a listener on port 0 to get a random available port
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		runtime.LogWarningf(ctx, "Failed to start proxy gateway: %v", err)
+	} else {
+		addr := listener.Addr().(*net.TCPAddr)
+		a.gatewayServer = &http.Server{Handler: gatewayMux}
+		a.mu.Lock()
+		a.gatewayPort = addr.Port
+		a.mu.Unlock()
+		go a.gatewayServer.Serve(listener)
+		runtime.LogInfof(ctx, "Proxy gateway started on 127.0.0.1:%d", addr.Port)
+	}
 }
 
 // shutdown is called when the app is closing.
@@ -735,6 +758,11 @@ func (a *App) shutdown(ctx context.Context) {
 	settings := a.settings
 	a.mu.RUnlock()
 	a.SaveSettings(settings)
+
+	// Stop proxy gateway server
+	if a.gatewayServer != nil {
+		_ = a.gatewayServer.Shutdown(ctx)
+	}
 }
 
 // ========== PROXY CONTROL ==========
@@ -4262,6 +4290,18 @@ func (a *App) GetProxyURL() string {
 		port = proxy.DefaultProxyPort
 	}
 	return fmt.Sprintf("http://%s:%d", addr, port)
+}
+
+// GetGatewayURL returns the proxy gateway URL for the embedded browser iframe.
+// The gateway fetches target URLs through Pry's MITM proxy.
+func (a *App) GetGatewayURL() string {
+	a.mu.RLock()
+	port := a.gatewayPort
+	a.mu.RUnlock()
+	if port <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d/gateway", port)
 }
 
 // NavigateBrowser sends a navigation message to the embedded browser frontend.

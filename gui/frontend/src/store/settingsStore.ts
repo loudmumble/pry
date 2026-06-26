@@ -16,6 +16,9 @@ export interface PrySettings {
   crawler_concurrency: number
   crawler_user_agent: string
   crawler_respect_robots: boolean
+  // Proxy
+  proxy_addr: string
+  proxy_port: number
   // Intruder defaults
   intruder_attack_type: string
   intruder_throttle: number
@@ -42,6 +45,8 @@ export const SETTINGS_DEFAULTS: PrySettings = {
   crawler_concurrency: 5,
   crawler_user_agent: '',
   crawler_respect_robots: true,
+  proxy_addr: "127.0.0.1",
+  proxy_port: 8080,
   intruder_attack_type: 'sniper',
   intruder_throttle: 0,
   intruder_concurrency: 10,

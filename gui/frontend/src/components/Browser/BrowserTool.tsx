@@ -3,7 +3,7 @@ import { Globe, ArrowLeft, ArrowRight, RefreshCw, Shield, ShieldAlert, Search, X
 import clsx from 'clsx'
 import { useToastStore } from '../../store/toastStore'
 import { useSettingsStore } from '../../store/settingsStore'
-import { NavigateBrowser, GetProxyURL, DomInvaderScan } from '../../../wailsjs/go/main/App'
+import { NavigateBrowser, GetGatewayURL, DomInvaderScan } from '../../../wailsjs/go/main/App'
 
 /**
  * BrowserTool — truly embedded proxy browser (Burp/ZAP/Caido parity).
@@ -24,7 +24,7 @@ export function BrowserTool() {
   const [inputUrl, setInputUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [proxyActive, setProxyActive] = useState(false)
-  const [proxyUrl, setProxyUrl] = useState('')
+  const [gatewayUrl, setGatewayUrl] = useState('')
   const [domHits, setDomHits] = useState<{ url: string; hits: unknown[] } | null>(null)
   const [showDomResults, setShowDomResults] = useState(false)
   const [scanning, setScanning] = useState(false)
@@ -34,9 +34,9 @@ export function BrowserTool() {
 
   // Get proxy URL on mount and when settings change
   useEffect(() => {
-    void GetProxyURL().then((p) => {
-      setProxyUrl(p)
-      setProxyActive(p.length > 0)
+    void GetGatewayURL().then((g) => {
+      setGatewayUrl(g)
+      setProxyActive(g.length > 0)
     })
   }, [settings.proxy_port, settings.proxy_addr])
 
@@ -50,10 +50,10 @@ export function BrowserTool() {
     }
 
     // Route through Pry's proxy so all traffic is captured
-    const proxyBase = proxyUrl
-    if (proxyBase) {
+    const gatewayBase = gatewayUrl
+    if (gatewayBase) {
       // Use the proxy gateway endpoint that fetches through Pry's MITM proxy
-      finalUrl = `${proxyBase}/browse?url=${encodeURIComponent(finalUrl)}`
+      finalUrl = `${gatewayBase}/gateway?url=${encodeURIComponent(finalUrl)}`
     }
 
     setUrl(finalUrl)
@@ -61,7 +61,7 @@ export function BrowserTool() {
     setLoading(true)
     setDomHits(null)
     setShowDomResults(false)
-  }, [proxyUrl])
+  }, [gatewayUrl])
 
   const handleNavigate = useCallback(() => {
     navigate(inputUrl)
@@ -104,7 +104,7 @@ export function BrowserTool() {
       setDomHits(result)
       setShowDomResults(true)
       const hits = result?.hits || []
-      toast(`DOM Invader: found ${hits.length} source→sink flow(s)`, hits.length > 0 ? 'warning' : 'success')
+      toast(`DOM Invader: found ${hits.length} source→sink flow(s)`, hits.length > 0 ? 'warn' : 'success')
     } catch (e: unknown) {
       toast(`DOM Invader failed: ${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
@@ -196,7 +196,7 @@ export function BrowserTool() {
       </div>
 
       {/* DOM Invader results panel */}
-      {showDomHits && domHits && (
+      {showDomResults && domHits && (
         <div className="border-b border-burp-border bg-purple-900/10 px-3 py-2 shrink-0">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs text-purple-400 font-medium">

@@ -291,7 +291,8 @@ export function launchProxyBrowserItem(url: string): ContextMenuItem {
     action: () => {
       toast('Opening in embedded browser…', 'info')
       // Navigate to the browser tool tab
-      void (window as unknown as Record<string, Record<string, Record<string, (...args: unknown[]) => void>>).runtime?.navigation?.SetActiveTool?.('browser')
+      const wails = (window as any).wails
+      wails?.calls?.['navigation.SetActiveTool']?.('browser')
       // Send navigation message to the browser tool's iframe
       setTimeout(() => {
         window.postMessage(JSON.stringify({ type: 'pry:navigate', url }), '*')
