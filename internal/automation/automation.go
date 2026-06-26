@@ -1,0 +1,282 @@
+// Package automation implements a declarative, YAML-defined automation
+// framework (ZAP Automation Framework / Caido Workflow parity): a Plan is a
+// sequence of typed Jobs (crawl, scan, report) executed in order over a shared
+// RunContext, so a full assessment can be driven headlessly from one file.
+package automation
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/loudmumble/pry/internal/crawler"
+	"github.com/loudmumble/pry/internal/report"
+	"github.com/loudmumble/pry/internal/scanner"
+	"github.com/loudmumble/pry/internal/tracker"
+	"gopkg.in/yaml.v3"
+)
+
+// Plan is a declarative automation plan.
+type Plan struct {
+	Name string            `yaml:"name" json:"name"`
+	Vars map[string]string `yaml:"vars" json:"vars"`
+	Jobs []Job             `yaml:"jobs" json:"jobs"`
+}
+
+// Job is a single typed step. With holds type-specific parameters.
+type Job struct {
+	Type string                 `yaml:"type" json:"type"`
+	Name string                 `yaml:"name" json:"name"`
+	With map[string]interface{} `yaml:"with" json:"with"`
+}
+
+// RunContext is threaded through jobs: discovered URLs and findings accumulate.
+type RunContext struct {
+	Vars     map[string]string
+	URLs     []string
+	Findings []scanner.Finding
+}
+
+// JobResult records the outcome of one job.
+type JobResult struct {
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	OK      bool   `json:"ok"`
+	Summary string `json:"summary"`
+	Error   string `json:"error,omitempty"`
+}
+
+// PlanResult is the aggregate output of a plan run.
+type PlanResult struct {
+	Plan     string            `json:"plan"`
+	Jobs     []JobResult       `json:"jobs"`
+	URLs     []string          `json:"urls"`
+	Findings []scanner.Finding `json:"findings"`
+	Duration time.Duration     `json:"duration"`
+}
+
+var validJobTypes = map[string]bool{"crawl": true, "scan": true, "report": true}
+
+// ParsePlan parses + validates a YAML plan.
+func ParsePlan(data []byte) (*Plan, error) {
+	var p Plan
+	if err := yaml.Unmarshal(data, &p); err != nil {
+		return nil, fmt.Errorf("parse plan: %w", err)
+	}
+	if len(p.Jobs) == 0 {
+		return nil, fmt.Errorf("plan has no jobs")
+	}
+	for i, j := range p.Jobs {
+		if !validJobTypes[j.Type] {
+			return nil, fmt.Errorf("job %d: unknown type %q (want crawl|scan|report)", i+1, j.Type)
+		}
+	}
+	return &p, nil
+}
+
+// Run executes the plan's jobs in order. A job error stops the plan.
+func (p *Plan) Run(ctx context.Context) (*PlanResult, error) {
+	start := time.Now()
+	rc := &RunContext{Vars: p.Vars}
+	if rc.Vars == nil {
+		rc.Vars = map[string]string{}
+	}
+	res := &PlanResult{Plan: p.Name}
+
+	for _, job := range p.Jobs {
+		if ctx.Err() != nil {
+			break
+		}
+		jr := JobResult{Name: jobName(job), Type: job.Type}
+		var err error
+		var summary string
+		switch job.Type {
+		case "crawl":
+			summary, err = runCrawl(ctx, job, rc)
+		case "scan":
+			summary, err = runScan(ctx, job, rc)
+		case "report":
+			summary, err = runReport(job, rc)
+		}
+		if err != nil {
+			jr.OK = false
+			jr.Error = err.Error()
+			res.Jobs = append(res.Jobs, jr)
+			res.URLs = rc.URLs
+			res.Findings = rc.Findings
+			res.Duration = time.Since(start)
+			return res, fmt.Errorf("job %q (%s): %w", jr.Name, job.Type, err)
+		}
+		jr.OK = true
+		jr.Summary = summary
+		res.Jobs = append(res.Jobs, jr)
+	}
+
+	res.URLs = rc.URLs
+	res.Findings = rc.Findings
+	res.Duration = time.Since(start)
+	return res, nil
+}
+
+func jobName(j Job) string {
+	if j.Name != "" {
+		return j.Name
+	}
+	return j.Type
+}
+
+func runCrawl(ctx context.Context, job Job, rc *RunContext) (string, error) {
+	seed := str(job.With, "target", rc.Vars["target"])
+	if seed == "" {
+		return "", fmt.Errorf("crawl needs 'target' (job param or vars.target)")
+	}
+	cfg := crawler.CrawlConfig{
+		Seeds:       []string{seed},
+		MaxDepth:    intOr(job.With, "max_depth", 2),
+		MaxPages:    intOr(job.With, "max_pages", 50),
+		Concurrency: intOr(job.With, "concurrency", 5),
+		Timeout:     time.Duration(intOr(job.With, "timeout_sec", 10)) * time.Second,
+	}
+	graph, err := crawler.New(cfg).Start(ctx)
+	if err != nil && ctx.Err() == nil {
+		return "", err
+	}
+	found := map[string]bool{}
+	for _, u := range rc.URLs {
+		found[u] = true
+	}
+	if !found[seed] {
+		rc.URLs = append(rc.URLs, seed)
+		found[seed] = true
+	}
+	if graph != nil {
+		for u := range graph.Nodes {
+			if !found[u] {
+				rc.URLs = append(rc.URLs, u)
+				found[u] = true
+			}
+		}
+	}
+	return fmt.Sprintf("%d URLs discovered", len(rc.URLs)), nil
+}
+
+func runScan(ctx context.Context, job Job, rc *RunContext) (string, error) {
+	targets := rc.URLs
+	if t := str(job.With, "target", ""); t != "" {
+		targets = []string{t}
+	} else if len(targets) == 0 && rc.Vars["target"] != "" {
+		targets = []string{rc.Vars["target"]}
+	}
+	if len(targets) == 0 {
+		return "", fmt.Errorf("scan has no targets (run a crawl first or set a target)")
+	}
+	profile := str(job.With, "profile", "")
+	s := scanner.New(intOr(job.With, "concurrency", 10), time.Duration(intOr(job.With, "timeout_sec", 10))*time.Second)
+
+	before := len(rc.Findings)
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		if profile != "" {
+			f, err := s.ScanWithProfile(target, profile)
+			if err != nil {
+				return "", fmt.Errorf("scan %s: %w", target, err)
+			}
+			rc.Findings = append(rc.Findings, f...)
+		} else {
+			rc.Findings = append(rc.Findings, s.Scan(target)...)
+		}
+	}
+	return fmt.Sprintf("%d findings from %d targets", len(rc.Findings)-before, len(targets)), nil
+}
+
+func runReport(job Job, rc *RunContext) (string, error) {
+	format := strings.ToLower(str(job.With, "format", "json"))
+	path := str(job.With, "path", "")
+	if path == "" {
+		return "", fmt.Errorf("report needs 'path'")
+	}
+
+	var out []byte
+	var err error
+	switch format {
+	case "json":
+		out, err = json.MarshalIndent(rc.Findings, "", "  ")
+	case "html", "csv":
+		data := report.ReportData{
+			Issues:   findingsToIssues(rc.Findings),
+			ScanDate: time.Now(),
+		}
+		data.Statistics = report.ComputeStats(data.Issues)
+		if format == "html" {
+			out, err = report.GenerateHTML(data)
+		} else {
+			out, err = report.GenerateCSV(data.Issues)
+		}
+	default:
+		return "", fmt.Errorf("unknown report format %q (want json|html|csv)", format)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, out, 0644); err != nil {
+		return "", fmt.Errorf("write report: %w", err)
+	}
+	return fmt.Sprintf("%s report → %s (%d findings)", format, path, len(rc.Findings)), nil
+}
+
+// findingsToIssues maps scanner findings to tracker issues for report rendering.
+func findingsToIssues(findings []scanner.Finding) []tracker.Issue {
+	issues := make([]tracker.Issue, 0, len(findings))
+	for i, f := range findings {
+		issues = append(issues, tracker.Issue{
+			ID:          fmt.Sprintf("AF-%d", i+1),
+			CheckName:   f.CheckName,
+			Severity:    strings.ToLower(string(f.Severity)),
+			Confidence:  strings.ToLower(string(f.Confidence)),
+			URL:         f.URL,
+			Parameter:   f.Parameter,
+			Payload:     f.Payload,
+			Evidence:    f.Evidence,
+			Description: f.Description,
+			CVSS:        f.CVSS,
+			Remediation: f.Remediation,
+			PoC:         f.PoC,
+		})
+	}
+	return issues
+}
+
+// ---------- param helpers ----------
+func str(with map[string]interface{}, key, def string) string {
+	if with == nil {
+		return def
+	}
+	if v, ok := with[key]; ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+		return fmt.Sprintf("%v", v)
+	}
+	return def
+}
+func intOr(with map[string]interface{}, key string, def int) int {
+	if with == nil {
+		return def
+	}
+	if v, ok := with[key]; ok {
+		switch n := v.(type) {
+		case int:
+			return n
+		case int64:
+			return int(n)
+		case float64:
+			return int(n)
+		}
+	}
+	return def
+}
