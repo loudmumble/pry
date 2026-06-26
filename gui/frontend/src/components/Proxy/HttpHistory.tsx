@@ -26,6 +26,7 @@ import { proxy } from '../../../wailsjs/go/models'
 import { format } from 'date-fns'
 import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
 import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
+import { compileHTTPQL } from '../../utils/httpql'
 import { parseRequestParams, parseResponseParams } from '../../utils/parseParams'
 import { changeMethodInRaw, parseRawRequest, parseRawResponse } from '../../utils/copyAs'
 import { useSettingsStore } from '../../store/settingsStore'
@@ -237,6 +238,7 @@ export function HttpHistory() {
   const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
   const [mimeFilter, setMimeFilter] = useState('')
+  const [httpql, setHttpql] = useState('')
   const [inScopeOnly, setInScopeOnly] = useState(false)
   const [bodySearch, setBodySearch] = useState('')
   const [notQuery, setNotQuery] = useState(false)
@@ -264,8 +266,21 @@ export function HttpHistory() {
     return () => clearTimeout(timer)
   }, [filter.query, filter.method, filter.host, filter.min_status, filter.max_status, bodySearch])
 
+  // HTTPQL compiles to a predicate; a parse error leaves the query inactive and
+  // is surfaced under the input (it never silently drops all rows).
+  const { pred: httpqlPred, error: httpqlError } = useMemo(() => {
+    type Pred = ReturnType<typeof compileHTTPQL>
+    if (!httpql.trim()) return { pred: null as null | Pred, error: '' }
+    try { return { pred: compileHTTPQL(httpql) as Pred, error: '' } }
+    catch (e) { return { pred: null as null | Pred, error: (e as Error).message } }
+  }, [httpql])
+
   const filteredHistory = useMemo(() => {
     let result = history
+
+    if (httpqlPred) {
+      result = result.filter((e) => httpqlPred(e))
+    }
 
     if (mimeFilter) {
       result = notMime
@@ -316,7 +331,7 @@ export function HttpHistory() {
     }
 
     return result
-  }, [history, mimeFilter, notMime, inScopeOnly, includeRules, bodySearch, notBody, bodyRegex, filter.query, notQuery, queryRegex, filter.host, notHost, hostRegex])
+  }, [history, httpqlPred, mimeFilter, notMime, inScopeOnly, includeRules, bodySearch, notBody, bodyRegex, filter.query, notQuery, queryRegex, filter.host, notHost, hostRegex])
 
   const handleExportCSV = () => {
     const rows = filteredHistory.map(e => [
@@ -549,6 +564,24 @@ export function HttpHistory() {
     <div className="flex flex-col h-full">
       {/* Filter bar */}
       <div className="flex items-center gap-2 px-3 py-2 bg-burp-panel border-b border-burp-border shrink-0 flex-wrap">
+        <div
+          className={`flex items-center gap-1 bg-burp-bg border rounded px-2 py-1 flex-1 min-w-[18rem] ${httpqlError ? 'border-burp-method-delete' : 'border-burp-border'}`}
+          title={httpqlError || 'HTTPQL — e.g. resp.status.gte:400 AND req.ext.eq:"php"'}
+        >
+          <span className="text-[10px] text-burp-accent font-mono shrink-0">HTTPQL</span>
+          <input
+            placeholder='resp.status.gte:400 AND req.path.cont:"admin"'
+            value={httpql}
+            onChange={(e) => setHttpql(e.target.value)}
+            className={`bg-transparent text-xs outline-none flex-1 font-mono ${httpqlError ? 'text-burp-method-delete' : 'text-burp-text'}`}
+          />
+          {httpql && (
+            <button onClick={() => setHttpql('')} className="text-burp-text-muted hover:text-burp-text shrink-0" title="Clear HTTPQL">
+              <XIcon size={11} />
+            </button>
+          )}
+        </div>
+        {httpqlError && <div className="w-full text-[10px] text-burp-method-delete font-mono">HTTPQL: {httpqlError}</div>}
         <div className="flex items-center gap-1 bg-burp-bg border border-burp-border rounded px-2 py-1">
           <Search size={12} className="text-burp-text-muted" />
           <input
