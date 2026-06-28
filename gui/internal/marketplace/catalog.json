@@ -7,7 +7,7 @@
       "description": "Suggests access control bypass techniques for 403/401 responses: header injection, path manipulation, method override",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/403_bypasser.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/403_bypasser.js",
       "tags": [
         "headers"
       ],
@@ -20,7 +20,7 @@
       "description": "Generates advanced LFI and RCE payloads for discovered parameters including PHP wrappers, OGNL, and command injection",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/agartha.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/agartha.js",
       "tags": [
         "discovery",
         "params"
@@ -34,7 +34,7 @@
       "description": "Aggregates discovered API endpoints from proxied traffic and logs them in a structured exportable format",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/api_exporter.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/api_exporter.js",
       "tags": [
         "api"
       ],
@@ -47,7 +47,7 @@
       "description": "Analyzes authentication mechanisms: login forms, OAuth, JWT, API keys, session cookies, CSRF tokens",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/auth_analyzer.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/auth_analyzer.js",
       "tags": [
         "jwt",
         "auth",
@@ -64,7 +64,7 @@
       "description": "Detects authorization patterns: auth headers, privileged endpoints, IDOR-susceptible parameters for auth testing",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/autorize.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/autorize.js",
       "tags": [
         "discovery",
         "params",
@@ -80,7 +80,7 @@
       "description": "Generates potential backup file paths for each URL to suggest active testing targets",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/backup_finder.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/backup_finder.js",
       "tags": [
         "discovery"
       ],
@@ -93,7 +93,7 @@
       "description": "Fingerprints CMS platforms (WordPress, Drupal, Joomla, Magento, Shopify, Ghost) from response signatures",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/cms_scanner.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/cms_scanner.js",
       "tags": [
         "scanner",
         "cms"
@@ -107,7 +107,7 @@
       "description": "Injects unique OOB identifiers into HTTP headers to detect SSRF, blind injection, and backend interactions",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/collaborator_everywhere.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/collaborator_everywhere.js",
       "tags": [
         "ssrf",
         "headers"
@@ -121,7 +121,7 @@
       "description": "Detects request content types and identifies conversion opportunities for security testing",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/content_type_converter.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/content_type_converter.js",
       "tags": [
         "utility"
       ],
@@ -134,7 +134,7 @@
       "description": "Advanced CORS misconfiguration detection including null origin, regex bypass, subdomain wildcards, and pre-flight cache poisoning",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/cors_additional.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/cors_additional.js",
       "tags": [
         "cors"
       ],
@@ -147,7 +147,7 @@
       "description": "Injects custom security testing headers and detects reflection in responses for SSRF and header injection",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/custom_header_injector.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/custom_header_injector.js",
       "tags": [
         "ssrf",
         "headers"
@@ -161,7 +161,7 @@
       "description": "Generates pentest documentation by capturing non-200 responses, error messages, auth endpoints, and sensitive data exposure",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/document_pentest.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/document_pentest.js",
       "tags": [
         "auth"
       ],
@@ -174,7 +174,7 @@
       "description": "Detects .NET-specific patterns: error pages, stack traces, session cookies, ELMAH, trace.axd endpoints",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/dotnet_beautifier.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/dotnet_beautifier.js",
       "tags": [
         "utility"
       ],
@@ -187,7 +187,7 @@
       "description": "Tracks request/response flow patterns including redirect chains, authentication flows, and API call sequences",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/flow_analyzer.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/flow_analyzer.js",
       "tags": [
         "api",
         "auth"
@@ -201,7 +201,7 @@
       "description": "Extracts all parameters from HTTP responses including form fields, JSON keys, URL params, and path segments",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/gap_param_discovery.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/gap_param_discovery.js",
       "tags": [
         "discovery",
         "params"
@@ -215,7 +215,7 @@
       "description": "Extended GraphQL security analysis including query complexity limits, field suggestions, alias batching bypass, and mutation discovery",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/graphql_raider.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/graphql_raider.js",
       "tags": [
         "graphql"
       ],
@@ -228,7 +228,7 @@
       "description": "Detects encoding patterns in requests/responses and suggests encoding chain transformations for testing",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/hackvertor.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/hackvertor.js",
       "tags": [
         "utility"
       ],
@@ -241,7 +241,7 @@
       "description": "Detects sensitive data patterns in HTTP responses including credit cards, SSNs, JWTs, and internal IPs",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/highlighter_extractor.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/highlighter_extractor.js",
       "tags": [
         "jwt",
         "auth"
@@ -255,7 +255,7 @@
       "description": "Detects IP-based rate limiting and access control by tracking response code changes per endpoint",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/ip_rotate.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/ip_rotate.js",
       "tags": [
         "utility"
       ],
@@ -268,7 +268,7 @@
       "description": "Analyzes JavaScript responses for API endpoints, hardcoded secrets, cloud credentials, and sensitive data",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/js_miner.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/js_miner.js",
       "tags": [
         "api"
       ],
@@ -281,7 +281,7 @@
       "description": "Detects and analyzes JWT tokens in HTTP responses for security weaknesses including alg:none and weak algorithms",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/jwt_editor.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/jwt_editor.js",
       "tags": [
         "jwt",
         "auth"
@@ -295,7 +295,7 @@
       "description": "Extracts endpoints, URLs, API routes, and file references from JavaScript and HTML responses",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/link_finder.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/link_finder.js",
       "tags": [
         "api"
       ],
@@ -308,7 +308,7 @@
       "description": "Detects server-specific path traversal patterns: NGINX alias, IIS short names, Tomcat path params, Apache rewrite bypass",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/nginx_iis_traversal.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/nginx_iis_traversal.js",
       "tags": [
         "discovery",
         "params",
@@ -323,7 +323,7 @@
       "description": "Detects OAuth authorization flows and checks for security misconfigurations including missing state and open redirect",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/oauth_scan.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/oauth_scan.js",
       "tags": [
         "oauth",
         "auth"
@@ -337,7 +337,7 @@
       "description": "HUNT-style classification of interesting HTTP parameters by vulnerability category",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/param_classifier.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/param_classifier.js",
       "tags": [
         "discovery",
         "params"
@@ -351,7 +351,7 @@
       "description": "Discovers hidden parameters by detecting common hidden headers, query parameters, and cache key manipulation opportunities",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/param_miner.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/param_miner.js",
       "tags": [
         "discovery",
         "params",
@@ -366,7 +366,7 @@
       "description": "Formats proxied requests into Postman Collection v2.1 JSON for copy-paste import",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/postman_integration.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/postman_integration.js",
       "tags": [
         "utility"
       ],
@@ -379,7 +379,7 @@
       "description": "Detects HTTP request smuggling indicators including TE/CL conflicts, TE.CL and CL.TE patterns, and HTTP/2 downgrade opportunities",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/request_smuggler.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/request_smuggler.js",
       "tags": [
         "http-smuggling"
       ],
@@ -392,7 +392,7 @@
       "description": "Detects common request/response patterns and suggests modifications for security testing",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/reshaper.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/reshaper.js",
       "tags": [
         "utility"
       ],
@@ -405,7 +405,7 @@
       "description": "Extended detection of vulnerable JavaScript libraries including Vue.js, Ember, Backbone, Handlebars, D3, Socket.io, Axios, and more",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/retire_extended.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/retire_extended.js",
       "tags": [
         "deps"
       ],
@@ -418,7 +418,7 @@
       "description": "Passive detection of vulnerable JavaScript libraries in HTTP responses",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/retire_scanner.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/retire_scanner.js",
       "tags": [
         "scanner",
         "deps"
@@ -432,7 +432,7 @@
       "description": "Detects SAML assertions in requests and responses, decodes them, and checks for signature validation weaknesses",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/saml_raider.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/saml_raider.js",
       "tags": [
         "saml",
         "auth"
@@ -446,7 +446,7 @@
       "description": "Identifies custom injection points by finding reflected parameters, JSON body values, cookies, and headers in responses",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/scan_insertion_point.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/scan_insertion_point.js",
       "tags": [
         "discovery",
         "params",
@@ -461,7 +461,7 @@
       "description": "Analyzes HTTP responses for missing or misconfigured security headers",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/security_headers.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/security_headers.js",
       "tags": [
         "headers"
       ],
@@ -474,7 +474,7 @@
       "description": "Comprehensive detection of secrets, credentials, API keys, private keys, and sensitive data in HTTP responses",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/sensitive_discoverer.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/sensitive_discoverer.js",
       "tags": [
         "api"
       ],
@@ -487,7 +487,7 @@
       "description": "Extracts server and technology version information from headers and response bodies for fingerprinting",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/server_version_reporter.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/server_version_reporter.js",
       "tags": [
         "headers"
       ],
@@ -500,7 +500,7 @@
       "description": "Server-Side Prototype Pollution scanner that detects __proto__ and constructor.prototype pollution patterns in requests and responses",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/sspp_scanner.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/sspp_scanner.js",
       "tags": [
         "scanner"
       ],
@@ -513,7 +513,7 @@
       "description": "Detects TLS/certificate issues: mixed content, HSTS, certificate transparency, and transport security problems",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/tls_passthrough.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/tls_passthrough.js",
       "tags": [
         "tls"
       ],
@@ -526,7 +526,7 @@
       "description": "High-precision detection of platform-specific API tokens including GitHub, GitLab, Slack, npm, and cloud provider secrets",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/trufflehog.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/trufflehog.js",
       "tags": [
         "api"
       ],
@@ -539,7 +539,7 @@
       "description": "Detects race condition opportunities by identifying state-changing endpoints and rate limiting patterns",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/turbo_intruder.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/turbo_intruder.js",
       "tags": [
         "utility"
       ],
@@ -552,7 +552,7 @@
       "description": "Detects and analyzes .NET ViewState: base64 decode, MAC validation check, structure analysis",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/viewstate_editor.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/viewstate_editor.js",
       "tags": [
         "utility"
       ],
@@ -565,7 +565,7 @@
       "description": "Fingerprints WAF products from response headers and bodies: Cloudflare, AWS WAF, Akamai, Imperva, ModSecurity, and more",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/waf_detect.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/waf_detect.js",
       "tags": [
         "waf",
         "headers"
@@ -579,7 +579,7 @@
       "description": "Generates Wayback Machine archive URLs for discovered hosts to check historical content",
       "author": "pry",
       "version": "1.0.0",
-      "url": "https://gitlab.loudmumble.com/loudmumble/pry-extensions/-/raw/main/extensions/wayback_machine.js",
+      "url": "https://git.example.com/loudmumble/pry-extensions/-/raw/main/extensions/wayback_machine.js",
       "tags": [
         "utility"
       ],
