@@ -143,7 +143,7 @@ export function RepeaterTool() {
   const {
     tabs, activeTabId, addTab, closeTab, setActiveTab, updateTab, sendRequest,
     toggleSequenceMode, addSequenceStep, removeSequenceStep, updateSequenceStep, runSequence,
-    setTabFollowRedirects, setTabTimeout, setTabForceHttp2, setTabRawMode,
+    setTabFollowRedirects, setTabTimeout, setTabForceHttp2, setTabRawMode, setTabTargetUrl,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
   const updateActiveReqTab = (tab: 'pretty' | 'raw' | 'headers' | 'hex' | 'inspector') => {
@@ -333,6 +333,14 @@ export function RepeaterTool() {
                   }}
                   placeholder="https://example.com/api"
                   className="burp-input flex-1 text-xs py-1 font-mono"
+                />
+                <input
+                  value={activeTab.targetUrl}
+                  onChange={(e) => setTabTargetUrl(activeTab.id, e.target.value)}
+                  placeholder="Target (optional)"
+                  title="Connection target override — where the TCP connection goes (host or scheme://host:port), independent of the Host header. Empty = use the request URL. For vhost testing (Burp/ZAP/Caido parity)."
+                  className="burp-input w-40 text-xs py-1 font-mono"
+                  spellCheck={false}
                 />
                 <button
                   onClick={() => sendRequest(activeTab.id)}

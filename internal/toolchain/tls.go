@@ -3,7 +3,7 @@ package toolchain
 import "fmt"
 
 // TLSAssess triggers a TLS/SSL assessment scan against the target host
-// via the Secret-Handshake service.
+// via the Scry service.
 func TLSAssess(apiURL, targetHost string) (map[string]interface{}, error) {
 	url := trimURL(apiURL) + "/api/scans"
 	payload := map[string]string{
@@ -16,12 +16,12 @@ func TLSAssess(apiURL, targetHost string) (map[string]interface{}, error) {
 	return result, nil
 }
 
-// TLSStatus returns the current status of the Secret-Handshake service.
+// TLSStatus returns the current status of the Scry service.
 func TLSStatus(apiURL string) (map[string]interface{}, error) {
 	url := trimURL(apiURL) + "/api/status"
 	var result map[string]interface{}
 	if err := apiGet(url, &result); err != nil {
-		return nil, fmt.Errorf("secret-handshake status: %w (is Secret-Handshake running at %s?)", err, apiURL)
+		return nil, fmt.Errorf("scry status: %w (is Scry running at %s?)", err, apiURL)
 	}
 	return result, nil
 }

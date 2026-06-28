@@ -41,6 +41,11 @@ export interface RepeaterTab {
   name: string
   method: string
   url: string
+  // Optional connection-target override (host or scheme://host:port). Empty =
+  // connect to the request URL (current behavior). When set, the TCP connection
+  // goes here while the Host header in the request stays as typed — for vhost
+  // testing, at parity with Intruder / Burp / ZAP / Caido.
+  targetUrl: string
   rawRequest: string
   response: RepeatResponse | null
   history: Array<{ request: string; response: RepeatResponse }>
@@ -75,6 +80,7 @@ interface RepeaterStore {
   setTabTimeout: (tabId: string, timeout: number) => void
   setTabForceHttp2: (tabId: string, enabled: boolean) => void
   setTabRawMode: (tabId: string, enabled: boolean) => void
+  setTabTargetUrl: (tabId: string, url: string) => void
   sendRequest: (id: string) => Promise<void>
   toggleSequenceMode: (id: string) => void
   addSequenceStep: (tabId: string) => void
@@ -131,6 +137,7 @@ const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
     name: `Repeater ${tabCounter}`,
     method: 'GET',
     url: '',
+    targetUrl: '',
     rawRequest: 'GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: pry/1.0\r\nAccept: */*\r\n\r\n',
     response: null,
     history: [],
@@ -257,6 +264,11 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, rawMode: enabled } : t)),
     }))
   },
+  setTabTargetUrl: (tabId, url) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, targetUrl: url } : t)),
+    }))
+  },
   setTabForceHttp2: (tabId, enabled) => {
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, forceHttp2: enabled } : t)),
@@ -325,11 +337,15 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     try {
       const { method, url, headers: rawHeaders, body } = parseRawRequest(tab.rawRequest, tab.url)
 
+      // Connection target: an explicit per-tab override (vhost testing) wins;
+      // otherwise connect to the request URL (unchanged default behavior).
+      const connectTarget = tab.targetUrl?.trim() || url || tab.url
+
       let result: unknown
       if (tab.rawMode) {
         // Byte-exact: send the request text verbatim over a raw socket so header
         // order/casing/duplicates and a deliberate Content-Length are preserved.
-        result = await SendRepeatRaw(tab.rawRequest, url || tab.url, tab.timeout)
+        result = await SendRepeatRaw(tab.rawRequest, connectTarget, tab.timeout)
       } else {
         // Flatten string[] values to single string for the Go backend (map[string]string)
         const flatHeaders: Record<string, string> = {}
@@ -339,7 +355,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
 
         const req = new main.RepeatRequest({
           method,
-          url,
+          url: connectTarget,
           headers: flatHeaders,
           body,
           timeout: tab.timeout,

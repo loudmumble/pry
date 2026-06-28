@@ -327,7 +327,7 @@ type App struct {
 	sysReptorMu     sync.RWMutex
 	sysReptorConfig SysReptorConfig
 
-	// Toolchain integrations (Burrow, Wraith, Secret-Handshake)
+	// Toolchain integrations (Burrow, Wraith, Scry)
 	toolchainMu     sync.RWMutex
 	toolchainConfig toolchain.ToolchainConfig
 
@@ -6838,7 +6838,7 @@ func (a *App) maybeSidekickPush(f scanner.Finding) {
 	go toolchain.SidekickPushFinding(cfg.Sidekick, findingMap, "")
 }
 
-// ========== TOOLCHAIN INTEGRATIONS (Burrow, Wraith, Secret-Handshake) ==========
+// ========== TOOLCHAIN INTEGRATIONS (Burrow, Wraith, Scry) ==========
 
 func (a *App) toolchainConfigPath() string {
 	home, _ := os.UserHomeDir()
@@ -6928,24 +6928,24 @@ func (a *App) WraithATLASLookup(techniqueID string) (map[string]interface{}, err
 	return toolchain.WraithATLASLookup(cfg.WraithURL, techniqueID)
 }
 
-// --- Secret-Handshake (TLS) ---
+// --- Scry (TLS) ---
 
 // TLSAssess triggers a TLS/SSL assessment scan.
 func (a *App) TLSAssess(targetHost string) (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.TLSAssess(cfg.SecretHandshakeURL, targetHost)
+	return toolchain.TLSAssess(cfg.ScryURL, targetHost)
 }
 
-// TLSStatus returns the current Secret-Handshake service status.
+// TLSStatus returns the current Scry service status.
 func (a *App) TLSStatus() (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.TLSStatus(cfg.SecretHandshakeURL)
+	return toolchain.TLSStatus(cfg.ScryURL)
 }
 
 // TLSGetReport retrieves the results of a completed TLS scan by scan ID.
 func (a *App) TLSGetReport(scanID string) (map[string]interface{}, error) {
 	cfg := a.GetToolchainConfig()
-	return toolchain.TLSGetReport(cfg.SecretHandshakeURL, scanID)
+	return toolchain.TLSGetReport(cfg.ScryURL, scanID)
 }
 
 // --- Sidekick (knowledge base) ---

@@ -8,7 +8,7 @@ import (
 // AthenaConfig for the offensive wiki connection.
 type AthenaConfig struct {
 	Enabled bool   `json:"enabled"`
-	BaseURL string `json:"base_url"` // e.g. "http://localhost:8420"
+	BaseURL string `json:"base_url"` // e.g. "http://localhost:9304"
 }
 
 // AthenaSearch searches the offensive wiki for techniques matching a query.

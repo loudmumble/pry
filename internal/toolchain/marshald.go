@@ -7,7 +7,7 @@ import (
 // MarshaldConfig for the multi-agent orchestration platform connection.
 type MarshaldConfig struct {
 	Enabled bool   `json:"enabled"`
-	BaseURL string `json:"base_url"` // e.g. "http://localhost:8420"
+	BaseURL string `json:"base_url"` // e.g. "http://localhost:9010"
 }
 
 // MarshaldRegisterAgent registers Pry as an agent in Marshald.

@@ -26,7 +26,7 @@ var (
 	WraithListProbes  = internal.WraithListProbes
 	WraithATLASLookup = internal.WraithATLASLookup
 
-	// Secret-Handshake (TLS)
+	// Scry (TLS)
 	TLSAssess    = internal.TLSAssess
 	TLSStatus    = internal.TLSStatus
 	TLSGetReport = internal.TLSGetReport

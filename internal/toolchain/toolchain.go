@@ -1,6 +1,6 @@
 // Package toolchain provides integrations with external security tools:
 // Burrow (tunneling/pivoting), Wraith (AI security testing),
-// and Secret-Handshake (TLS/SSL assessment).
+// and Scry (TLS/SSL assessment).
 package toolchain
 
 import (
@@ -15,22 +15,22 @@ import (
 
 // ToolchainConfig holds paths/URLs for external tool integrations.
 type ToolchainConfig struct {
-	BurrowBinary       string         `json:"burrow_binary"`        // path to burrow binary
-	BurrowAPIURL       string         `json:"burrow_api_url"`       // e.g. "http://localhost:8420"
-	WraithURL  string         `json:"wraith_url"`  // e.g. "http://localhost:9208"
-	SecretHandshakeURL string         `json:"secret_handshake_url"` // e.g. "http://localhost:3003"
-	Sidekick           SidekickConfig `json:"sidekick"`
-	Athena             AthenaConfig   `json:"athena"`
-	Marshald              MarshaldConfig    `json:"marshald"`
+	BurrowBinary string         `json:"burrow_binary"`  // path to burrow binary
+	BurrowAPIURL string         `json:"burrow_api_url"` // e.g. "http://localhost:9203"
+	WraithURL    string         `json:"wraith_url"`     // e.g. "http://localhost:9208"
+	ScryURL      string         `json:"scry_url"`       // e.g. "http://localhost:9210"
+	Sidekick     SidekickConfig `json:"sidekick"`
+	Athena       AthenaConfig   `json:"athena"`
+	Marshald     MarshaldConfig `json:"marshald"`
 }
 
 // DefaultConfig returns a ToolchainConfig with sensible defaults.
 func DefaultConfig() ToolchainConfig {
 	return ToolchainConfig{
-		BurrowBinary:       "burrow",
-		BurrowAPIURL:       "http://localhost:8420",
-		WraithURL:  "http://localhost:9208",
-		SecretHandshakeURL: "http://localhost:3003",
+		BurrowBinary: "burrow",
+		BurrowAPIURL: "http://localhost:9203",
+		WraithURL:    "http://localhost:9208",
+		ScryURL:      "http://localhost:9210",
 	}
 }
 

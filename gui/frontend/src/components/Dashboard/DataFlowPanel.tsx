@@ -29,7 +29,7 @@ interface ToolchainConfig {
   burrow_binary: string
   burrow_api_url: string
   wraith_url: string
-  secret_handshake_url: string
+  scry_url: string
   sidekick: { enabled: boolean; base_url: string; engagement_id: string }
   athena: { enabled: boolean; base_url: string }
   marshald: { enabled: boolean; base_url: string }
@@ -134,12 +134,12 @@ function EventFeed({ events }: { events: DataFlowEvent[] }) {
 
 const DEFAULT_CONFIG: ToolchainConfig = {
   burrow_binary: 'burrow',
-  burrow_api_url: 'http://localhost:8420',
+  burrow_api_url: 'http://localhost:9203',
   wraith_url: 'http://localhost:9208',
-  secret_handshake_url: 'http://localhost:3003',
-  sidekick: { enabled: false, base_url: 'http://localhost:9208', engagement_id: '' },
-  athena: { enabled: false, base_url: 'http://localhost:8420' },
-  marshald: { enabled: false, base_url: 'http://localhost:8420' },
+  scry_url: 'http://localhost:9210',
+  sidekick: { enabled: false, base_url: 'http://localhost:9303', engagement_id: '' },
+  athena: { enabled: false, base_url: 'http://localhost:9304' },
+  marshald: { enabled: false, base_url: 'http://localhost:9010' },
 }
 
 export function DataFlowPanel() {
@@ -326,7 +326,7 @@ export function DataFlowPanel() {
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Burrow API URL</label>
               <input value={config.burrow_api_url} onChange={(e) => setConfig({ ...config, burrow_api_url: e.target.value })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9203" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Burrow Binary</label>
@@ -336,17 +336,17 @@ export function DataFlowPanel() {
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Sidekick URL</label>
               <input value={config.sidekick.base_url} onChange={(e) => setConfig({ ...config, sidekick: { ...config.sidekick, base_url: e.target.value } })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9208" />
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9303" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Athena URL</label>
               <input value={config.athena.base_url} onChange={(e) => setConfig({ ...config, athena: { ...config.athena, base_url: e.target.value } })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9304" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Marshald URL</label>
               <input value={config.marshald.base_url} onChange={(e) => setConfig({ ...config, marshald: { ...config.marshald, base_url: e.target.value } })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:8420" />
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9010" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Wraith URL</label>
@@ -354,9 +354,9 @@ export function DataFlowPanel() {
                 className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9208" />
             </div>
             <div>
-              <label className="block text-[10px] text-burp-text-muted mb-0.5">Secret-Handshake URL</label>
-              <input value={config.secret_handshake_url} onChange={(e) => setConfig({ ...config, secret_handshake_url: e.target.value })}
-                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:3003" />
+              <label className="block text-[10px] text-burp-text-muted mb-0.5">Scry URL</label>
+              <input value={config.scry_url} onChange={(e) => setConfig({ ...config, scry_url: e.target.value })}
+                className="burp-input w-full text-xs px-2 py-1" placeholder="http://localhost:9210" />
             </div>
             <div>
               <label className="block text-[10px] text-burp-text-muted mb-0.5">Sidekick Engagement ID</label>

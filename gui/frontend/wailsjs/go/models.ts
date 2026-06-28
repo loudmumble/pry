@@ -2006,7 +2006,7 @@ export namespace toolchain {
 	    burrow_binary: string;
 	    burrow_api_url: string;
 	    wraith_url: string;
-	    secret_handshake_url: string;
+	    scry_url: string;
 	    sidekick: SidekickConfig;
 	    athena: AthenaConfig;
 	    marshald: MarshaldConfig;
@@ -2020,7 +2020,7 @@ export namespace toolchain {
 	        this.burrow_binary = source["burrow_binary"];
 	        this.burrow_api_url = source["burrow_api_url"];
 	        this.wraith_url = source["wraith_url"];
-	        this.secret_handshake_url = source["secret_handshake_url"];
+	        this.scry_url = source["scry_url"];
 	        this.sidekick = this.convertValues(source["sidekick"], SidekickConfig);
 	        this.athena = this.convertValues(source["athena"], AthenaConfig);
 	        this.marshald = this.convertValues(source["marshald"], MarshaldConfig);
