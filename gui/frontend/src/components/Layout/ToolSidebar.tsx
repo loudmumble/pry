@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import clsx from 'clsx'
 import {
   LayoutDashboard,
+  Bell,
   Globe,
   RotateCcw,
   Crosshair,
@@ -20,6 +21,8 @@ import {
   Radio,
   Brain,
   Trophy,
+  Share2,
+  AppWindow,
 } from 'lucide-react'
 import { PrybarIcon } from '../Common/PrybarIcon'
 import { useAlertStore } from '../../store/alertStore'
@@ -59,27 +62,28 @@ interface Tool {
 
 const tools: Tool[] = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
-  { id: 'proxy', label: 'Proxy', icon: <PrybarIcon size={18} /> },
-  { id: 'target', label: 'Target', icon: <Globe size={18} /> },
-  { id: 'crawler', label: 'Crawler', icon: <Network size={18} /> },
-  { id: 'repeater', label: 'Repeater', icon: <RotateCcw size={18} /> },
-  { id: 'intruder', label: 'Intruder', icon: <Crosshair size={18} /> },
-  { id: 'macros', label: 'Macros', icon: <Workflow size={18} /> },
-  { id: 'scanner', label: 'Scanner', icon: <ScanSearch size={18} /> },
+  { id: 'alerts',    label: 'Alerts',    icon: <Bell size={18} /> },
+  { id: 'proxy',     label: 'Proxy',     icon: <PrybarIcon size={18} /> },
+  { id: 'target',    label: 'Target',    icon: <Globe size={18} /> },
+  { id: 'crawler',   label: 'Crawler',   icon: <Network size={18} /> },
+  { id: 'repeater',  label: 'Repeater',  icon: <RotateCcw size={18} /> },
+  { id: 'intruder',  label: 'Intruder',  icon: <Crosshair size={18} /> },
+  { id: 'macros',    label: 'Macros',    icon: <Workflow size={18} /> },
+  { id: 'scanner',   label: 'Scanner',   icon: <ScanSearch size={18} /> },
   { id: 'collaborator', label: 'Collaborator', icon: <Radio size={18} /> },
-  { id: 'tracker', label: 'Tracker', icon: <ClipboardCheck size={18} /> },
+  { id: 'tracker',   label: 'Tracker',   icon: <ClipboardCheck size={18} /> },
   { id: 'sequencer', label: 'Sequencer', icon: <Dices size={18} /> },
-  { id: 'decoder', label: 'Decoder', icon: <Code size={18} /> },
-  { id: 'comparer', label: 'Comparer', icon: <Columns size={18} /> },
-  { id: 'dom', label: 'DOM Editor', icon: <Code2 size={18} /> },
-  { id: 'extensions', label: 'Extensions', icon: <Puzzle size={18} /> },
-  { id: 'logger', label: 'Logger', icon: <ScrollText size={18} /> },
-  { id: 'report', label: 'Report', icon: <FileBarChart size={18} /> },
-  { id: 'ai', label: 'AI', icon: <Brain size={18} /> },
-  { id: 'bounty', label: 'Bounty', icon: <Trophy size={18} /> },
-  { id: 'dataflow', label: 'Data Flow', icon: <Radio size={18} /> },
-  { id: 'browser', label: 'Browser', icon: <Globe size={18} /> },
-  { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
+  { id: 'decoder',   label: 'Decoder',   icon: <Code size={18} /> },
+  { id: 'comparer',  label: 'Comparer',  icon: <Columns size={18} /> },
+  { id: 'dom',       label: 'DOM Editor',icon: <Code2 size={18} /> },
+  { id: 'extensions',label: 'Extensions',icon: <Puzzle size={18} /> },
+  { id: 'logger',    label: 'Logger',    icon: <ScrollText size={18} /> },
+  { id: 'report',    label: 'Report',    icon: <FileBarChart size={18} /> },
+  { id: 'ai',        label: 'AI',        icon: <Brain size={18} /> },
+  { id: 'bounty',    label: 'Bounty',    icon: <Trophy size={18} /> },
+  { id: 'dataflow',  label: 'Data Flow', icon: <Share2 size={18} /> },
+  { id: 'browser',   label: 'Browser',   icon: <AppWindow size={18} /> },
+  { id: 'settings',  label: 'Settings',  icon: <Settings size={18} /> },
 ]
 
 interface Props {

@@ -1614,24 +1614,18 @@ export function ScannerTool() {
       <ScanStatisticsBar findings={findings} checkCount={profiles?.reduce((acc, p) => acc + (p.Checks?.length || 0), 0) || 0} />
 
       {/* ─── Tab Switcher ─── */}
-      <div className="flex items-center gap-2 px-2 py-1 bg-burp-bg border-b border-burp-border">
+      <div className="flex bg-burp-panel border-b border-burp-border">
         <button
           onClick={() => setActiveTab('findings')}
-          className={clsx(
-            'px-4 py-1 text-xs font-semibold rounded-t transition-colors',
-            activeTab === 'findings' ? 'bg-burp-sidebar text-burp-text-bright border-t-2 border-burp-accent' : 'text-burp-text-muted hover:text-burp-text'
-          )}
+          className={clsx('tool-tab', activeTab === 'findings' && 'active')}
         >
           Findings
         </button>
         <button
           onClick={() => setActiveTab('discovery')}
-          className={clsx(
-            'px-4 py-1 text-xs font-semibold rounded-t transition-colors flex items-center gap-1',
-            activeTab === 'discovery' ? 'bg-burp-sidebar text-burp-text-bright border-t-2 border-burp-accent' : 'text-burp-text-muted hover:text-burp-text'
-          )}
+          className={clsx('tool-tab flex items-center gap-1', activeTab === 'discovery' && 'active')}
         >
-          Discovery 
+          Discovery
           {discoveryResults.length > 0 && <span className="bg-burp-accent/20 text-burp-accent px-1.5 py-0.5 rounded text-[10px] ml-1">{discoveryResults.length}</span>}
           {discoveryRunning && <div className="w-2 h-2 ml-1 rounded-full bg-green-400 animate-pulse" />}
         </button>
