@@ -38,10 +38,7 @@ export function BountyTool() {
     <div className="flex flex-col h-full bg-burp-bg">
       <div className="flex items-center gap-0 border-b border-burp-border bg-burp-panel shrink-0">
         {tabs.map((tab) => (
-          <button key={tab.id} onClick={() => { setActiveTab(tab.id); setShowGuide(false); setShowStrategy(false) }} className={clsx(
-            'flex items-center gap-1.5 px-3 py-1.5 text-xs border-b-2 transition-colors',
-            activeTab === tab.id && !activeOverlay ? 'border-burp-accent text-burp-accent font-semibold' : 'border-transparent text-burp-text-muted hover:text-burp-text'
-          )}>{tab.icon}{tab.label}</button>
+          <button key={tab.id} onClick={() => { setActiveTab(tab.id); setShowGuide(false); setShowStrategy(false) }} className={clsx('tool-tab flex items-center gap-1.5', activeTab === tab.id && !activeOverlay && 'active')}>{tab.icon}{tab.label}</button>
         ))}
         <div className="flex-1" />
         {huntRunning && <span className="flex items-center gap-1 px-2 text-xs text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />Hunting...</span>}
@@ -53,7 +50,7 @@ export function BountyTool() {
         </button>
         <button onClick={() => { setShowGuide(!showGuide); setShowStrategy(false) }} className={clsx(
           'flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors mr-1',
-          showGuide ? 'bg-burp-accent text-black' : 'text-burp-text-muted hover:text-burp-text'
+          showGuide ? 'bg-burp-accent text-white' : 'text-burp-text-muted hover:text-burp-text'
         )} title="Quick Start Guide">
           <HelpCircle size={14} />
         </button>

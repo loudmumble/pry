@@ -801,7 +801,7 @@ export function HttpHistory() {
                             key={tab}
                             onClick={() => setActiveReqTab(tab)}
                             className={clsx(
-                              'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                              'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
                               activeReqTab === tab
                                 ? 'text-burp-accent border-burp-accent'
                                 : 'text-burp-text-muted border-transparent hover:text-burp-text'
@@ -888,7 +888,7 @@ export function HttpHistory() {
                             key={tab}
                             onClick={() => setActiveRespTab(tab)}
                             className={clsx(
-                              'px-3 py-1 text-[10px] capitalize transition-colors border-b-2',
+                              'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
                               activeRespTab === tab
                                 ? 'text-burp-accent border-burp-accent'
                                 : 'text-burp-text-muted border-transparent hover:text-burp-text'

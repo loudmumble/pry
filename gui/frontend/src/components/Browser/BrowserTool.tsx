@@ -135,13 +135,13 @@ export function BrowserTool() {
       {/* Toolbar */}
       <div className="flex items-center gap-1.5 px-2 py-1.5 bg-burp-panel border-b border-burp-border shrink-0">
         {/* Navigation controls */}
-        <button onClick={handleBack} className="p-1.5 rounded hover:bg-burp-hover text-burp-text-muted hover:text-burp-text" title="Back">
+        <button onClick={handleBack} className="p-1.5 rounded hover:bg-burp-selected text-burp-text-muted hover:text-burp-text" title="Back">
           <ArrowLeft size={14} />
         </button>
-        <button onClick={handleForward} className="p-1.5 rounded hover:bg-burp-hover text-burp-text-muted hover:text-burp-text" title="Forward">
+        <button onClick={handleForward} className="p-1.5 rounded hover:bg-burp-selected text-burp-text-muted hover:text-burp-text" title="Forward">
           <ArrowRight size={14} />
         </button>
-        <button onClick={handleReload} disabled={loading} className="p-1.5 rounded hover:bg-burp-hover text-burp-text-muted hover:text-burp-text disabled:opacity-30" title="Reload">
+        <button onClick={handleReload} disabled={loading} className="p-1.5 rounded hover:bg-burp-selected text-burp-text-muted hover:text-burp-text disabled:opacity-30" title="Reload">
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
         </button>
 
@@ -175,7 +175,7 @@ export function BrowserTool() {
           onClick={handleNavigate}
           disabled={!inputUrl.trim()}
           className={clsx('px-3 py-1 rounded text-xs font-medium shrink-0',
-            inputUrl.trim() ? 'bg-burp-accent text-white hover:bg-burp-accent/80' : 'bg-burp-hover text-burp-text-muted'
+            inputUrl.trim() ? 'bg-burp-accent text-white hover:bg-burp-accent/80' : 'bg-burp-selected text-burp-text-muted'
           )}
         >
           Go

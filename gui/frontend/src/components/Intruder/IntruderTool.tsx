@@ -663,7 +663,7 @@ function AttackOptions() {
                   updated[activeGroupIdx] = e.target.value
                   setRequestGroup(updated)
                 }}
-                className="w-full h-40 mt-2 bg-burp-bg border border-burp-border rounded text-xs font-mono text-burp-text p-2 resize-y focus:outline-none focus:border-burp-accent"
+                className="burp-input w-full h-40 mt-2 font-mono resize-y"
                 spellCheck={false}
                 placeholder="GET / HTTP/1.1&#10;Host: example.com&#10;..."
               />

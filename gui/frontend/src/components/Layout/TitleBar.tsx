@@ -250,14 +250,14 @@ export function TitleBar() {
         <input
           value={addr}
           onChange={(e) => setAddr(e.target.value)}
-          className="w-28 text-xs bg-burp-bg border border-burp-border rounded px-2 py-1 text-burp-text focus:border-burp-accent focus:outline-none font-mono"
+          className="burp-input w-28 font-mono"
           placeholder="127.0.0.1"
         />
         <span className="text-burp-text-muted text-xs">:</span>
         <input
           value={port}
           onChange={(e) => setPort(e.target.value)}
-          className="w-16 text-xs bg-burp-bg border border-burp-border rounded px-2 py-1 text-burp-text focus:border-burp-accent focus:outline-none font-mono"
+          className="burp-input w-16 font-mono"
           placeholder="8888"
         />
 

@@ -1056,13 +1056,13 @@ function SessionSettings() {
             {sessionRules.map((rule, i) => (
               <div key={i} className="flex items-center gap-2">
                 <input
-                  className="flex-1 bg-burp-bg border border-burp-border rounded px-2 py-1 text-xs font-mono text-burp-text"
+                  className="burp-input flex-1 font-mono"
                   placeholder="URL scope (regex)"
                   value={rule.scope}
                   onChange={(e) => updateSessionRule(i, { scope: e.target.value })}
                 />
                 <select
-                  className="bg-burp-bg border border-burp-border rounded px-2 py-1 text-xs text-burp-text"
+                  className="burp-input"
                   value={rule.macro_id}
                   onChange={(e) => updateSessionRule(i, { macro_id: e.target.value })}
                 >
@@ -1072,7 +1072,7 @@ function SessionSettings() {
                   ))}
                 </select>
                 <select
-                  className="bg-burp-bg border border-burp-border rounded px-2 py-1 text-xs text-burp-text"
+                  className="burp-input"
                   value={rule.run_when}
                   onChange={(e) => updateSessionRule(i, { run_when: e.target.value })}
                 >

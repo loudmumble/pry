@@ -178,12 +178,7 @@ export function Positions() {
             <button
               key={tab}
               onClick={() => setRightTab(tab)}
-              className={clsx(
-                'flex-1 text-xs py-1.5 transition-colors',
-                rightTab === tab
-                  ? 'bg-burp-bg text-burp-text-bright border-b-2 border-burp-accent'
-                  : 'text-burp-text-muted hover:text-burp-text'
-              )}
+              className={clsx('tool-tab flex-1', rightTab === tab && 'active')}
             >
               {tab === 'type' ? 'Attack Type' : 'Inspector'}
             </button>

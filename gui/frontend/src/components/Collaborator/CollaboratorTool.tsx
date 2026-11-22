@@ -282,12 +282,7 @@ export function CollaboratorTool() {
                           <button
                             key={tab}
                             onClick={() => setActiveDetailTab(tab)}
-                            className={clsx(
-                              'px-4 py-1.5 text-xs capitalize transition-colors border-b-2',
-                              activeDetailTab === tab
-                                ? 'text-burp-accent border-burp-accent'
-                                : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                            )}
+                            className={clsx('tool-tab capitalize', activeDetailTab === tab && 'active')}
                           >
                             {tab}
                           </button>

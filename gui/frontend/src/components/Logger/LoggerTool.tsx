@@ -304,7 +304,7 @@ export function LoggerTool() {
                     <button
                       key={p}
                       onClick={() => setActivePane(p)}
-                      className={clsx('px-4 py-1.5 text-xs capitalize border-b-2', activePane === p ? 'text-burp-accent border-burp-accent' : 'text-burp-text-muted border-transparent')}
+                      className={clsx('tool-tab capitalize', activePane === p && 'active')}
                     >
                       {p}
                     </button>

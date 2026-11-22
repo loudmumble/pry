@@ -704,12 +704,7 @@ export function SiteMap() {
                         <button
                           key={pane}
                           onClick={() => setActivePane(pane)}
-                          className={clsx(
-                            'px-4 py-1.5 text-xs capitalize transition-colors border-b-2',
-                            activePane === pane
-                              ? 'text-burp-accent border-burp-accent'
-                              : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                          )}
+                          className={clsx('tool-tab capitalize', activePane === pane && 'active')}
                         >
                           {pane === 'issues' ? (
                             <span className="flex items-center gap-1">

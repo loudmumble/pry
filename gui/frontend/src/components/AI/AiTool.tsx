@@ -636,13 +636,13 @@ export function AiTool() {
         <div className="flex items-center shrink-0 border-b border-burp-border bg-burp-panel">
           <button
             onClick={() => setMode('chat')}
-            className="px-3 py-1.5 text-xs text-burp-text-muted hover:text-burp-text transition-colors border-b-2 border-transparent"
+            className="tool-tab"
           >
             Chat
           </button>
           <button
             onClick={() => setMode('investigate')}
-            className="px-3 py-1.5 text-xs text-burp-accent font-semibold border-b-2 border-burp-accent"
+            className="tool-tab active"
           >
             Investigate
           </button>
@@ -660,13 +660,13 @@ export function AiTool() {
       <div className="flex items-center shrink-0 border-b border-burp-border bg-burp-panel">
         <button
           onClick={() => setMode('chat')}
-          className="px-3 py-1.5 text-xs text-burp-accent font-semibold border-b-2 border-burp-accent"
+          className="tool-tab active"
         >
           Chat
         </button>
         <button
           onClick={() => setMode('investigate')}
-          className="px-3 py-1.5 text-xs text-burp-text-muted hover:text-burp-text transition-colors border-b-2 border-transparent"
+          className="tool-tab"
         >
           Investigate
         </button>
@@ -687,7 +687,7 @@ export function AiTool() {
           onClick={handleToggleAutoAnalyze}
           className={clsx(
             'flex items-center gap-1.5 text-xs px-2 py-1 rounded transition-colors',
-            autoAnalyze ? 'bg-green-600 text-white' : 'bg-burp-surface border border-burp-border text-burp-text-muted'
+            autoAnalyze ? 'bg-green-600 text-white' : 'bg-burp-bg border border-burp-border text-burp-text-muted'
           )}
         >
           <Radio size={12} />

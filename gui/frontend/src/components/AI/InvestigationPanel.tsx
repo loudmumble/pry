@@ -35,7 +35,7 @@ function StepCard({ step }: { step: InvestigationStep }) {
     )}>
       <button
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-burp-surface/50 transition-colors"
+        className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-burp-selected/50 transition-colors"
       >
         <span className={clsx('shrink-0', meta.color)}>
           <Icon size={14} />

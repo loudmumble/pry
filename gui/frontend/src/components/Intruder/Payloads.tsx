@@ -1393,7 +1393,7 @@ export function Payloads() {
 
               <button
                 onClick={() => removeProcessingRule(ruleIdx)}
-                className="text-burp-text-muted hover:text-burp-error transition-colors shrink-0 p-0.5"
+                className="text-burp-text-muted hover:text-burp-method-delete transition-colors shrink-0 p-0.5"
               >
                 <X size={14} />
               </button>
@@ -1500,7 +1500,7 @@ export function Payloads() {
               </div>
               <button
                 onClick={() => removeGrepExtract(idx)}
-                className="text-burp-text-muted hover:text-burp-error transition-colors shrink-0 p-0.5"
+                className="text-burp-text-muted hover:text-burp-method-delete transition-colors shrink-0 p-0.5"
               >
                 <X size={14} />
               </button>
