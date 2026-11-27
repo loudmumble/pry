@@ -24,12 +24,14 @@ var categoryDescriptions = {
     cmdi: "Command Injection"
 };
 
+// A parameter's name only suggests what to test; nothing has been confirmed,
+// so every category is reported as information.
 var categorySeverity = {
-    ssrf: "high",
-    sqli: "high",
-    xss: "medium",
-    lfi: "high",
-    cmdi: "high"
+    ssrf: "info",
+    sqli: "info",
+    xss: "info",
+    lfi: "info",
+    cmdi: "info"
 };
 
 function extractQueryParams(urlStr) {

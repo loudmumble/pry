@@ -13,12 +13,9 @@ import { Square, ArrowUpDown, Filter, X } from 'lucide-react'
 import { useIntruderStore, IntruderResult } from '../../store/intruderStore'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
-import { InspectorView } from '../Common/InspectorView'
 import { HttpMessageViewer } from '../Common/HttpMessageViewer'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { detectBodyLanguage, detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
-import { parseRawRequest, parseRawResponse, extractUrlFromRaw, getHeaderLines } from '../../utils/copyAs'
-import { prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
+import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu,
@@ -431,23 +428,21 @@ export function Results() {
                 <div className="flex-1 flex min-h-0 bg-burp-bg overflow-hidden">
                   {/* Request Panel */}
                   <div className="flex-1 flex flex-col border-r border-burp-border overflow-hidden">
-                    <HttpMessageViewer 
-                      kind="request" 
-                      rawMessage={selectedResult.request || ''} 
-                      url={extractUrlFromRaw(selectedResult.request || '', scheme)}
+                    <HttpMessageViewer
+                      kind="request"
+                      rawMessage={selectedResult.request || ''}
                       onContextMenu={handleEditorContextMenu}
-                      readOnly 
+                      readOnly
                     />
                   </div>
 
                   {/* Response Panel */}
                   <div className="flex-1 flex flex-col overflow-hidden">
-                    <HttpMessageViewer 
-                      kind="response" 
-                      rawMessage={selectedResult.response || ''} 
-                      statusCode={selectedResult.status}
+                    <HttpMessageViewer
+                      kind="response"
+                      rawMessage={selectedResult.response || ''}
                       onContextMenu={handleEditorContextMenu}
-                      readOnly 
+                      readOnly
                     />
                   </div>
                 </div>

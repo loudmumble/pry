@@ -1,3 +1,6 @@
+import { MAX_GENERATED_PAYLOADS, payloadLines, numberRange } from '../utils/payloadGen'
+import { runGeneratorScript, cachedGeneratorResult } from '../utils/sandbox'
+import { useToastStore } from './toastStore'
 import { create } from 'zustand'
 import { proxy } from '../../wailsjs/go/models'
 import { StartIntruderAttack, StopIntruderAttack, GetIntruderResult, CleanupIntruderResults } from '../../wailsjs/go/main/App'
@@ -88,6 +91,12 @@ export interface PayloadSet {
   urlEncode: boolean
   base64Encode: boolean
   recursiveGrepPattern: string
+  /** Payload for the first request, before any response exists to extract from. */
+  recursiveGrepInitial: string
+  /** Capture group to take as the next payload (0 = whole match). */
+  recursiveGrepGroup: number
+  /** Stop after this many requests. */
+  recursiveGrepMaxRequests: number
   charSubstitutions: Record<string, string>
   caseModification: 'none' | 'lower' | 'upper' | 'proper' | 'toggle'
   processingRules: ProcessingRuleConfig[]
@@ -228,6 +237,9 @@ const defaultPayloadSet = (): PayloadSet => ({
   urlEncode: false,
   base64Encode: false,
   recursiveGrepPattern: '',
+  recursiveGrepInitial: '',
+  recursiveGrepGroup: 1,
+  recursiveGrepMaxRequests: 100,
   charSubstitutions: {},
   caseModification: 'none',
   processingRules: [],
@@ -457,25 +469,16 @@ function generateUsernameVariants(first: string, last: string): string[] {
   ]
 }
 
-function buildPayloadList(set: PayloadSet): string[] {
+export { MAX_GENERATED_PAYLOADS, payloadLines }
+
+export function buildPayloadList(set: PayloadSet): string[] {
   switch (set.type) {
     case 'runtime_file':
       return []
     case 'list':
-      return set.payloads.split('\n').map((p) => p.trim()).filter(Boolean)
-    case 'numbers': {
-      const list: string[] = []
-      if (set.numberStep <= 0) return list
-      for (let i = set.numberFrom; i <= set.numberTo; i += set.numberStep) {
-        let val: string
-        if (set.numberFormat === 'hex') val = i.toString(16)
-        else if (set.numberFormat === 'octal') val = i.toString(8)
-        else val = String(i)
-        if (set.numberMinLength > 0) val = val.padStart(set.numberMinLength, '0')
-        list.push(val)
-      }
-      return list
-    }
+      return payloadLines(set.payloads)
+    case 'numbers':
+      return numberRange(set.numberFrom, set.numberTo, set.numberStep, set.numberFormat, set.numberMinLength)
     case 'dates': {
       const list: string[] = []
       const from = new Date(set.dateFrom + 'T00:00:00')
@@ -505,7 +508,7 @@ function buildPayloadList(set: PayloadSet): string[] {
     case 'recursive_grep':
       return []
     case 'char_substitution': {
-      const baseList = set.payloads.split('\n').map(p => p.trim()).filter(Boolean)
+      const baseList = payloadLines(set.payloads)
       const subs = Object.entries(set.charSubstitutions)
       if (subs.length === 0) return baseList
       const expanded: string[] = []
@@ -520,7 +523,7 @@ function buildPayloadList(set: PayloadSet): string[] {
       return expanded
     }
     case 'case_modification': {
-      const baseList2 = set.payloads.split('\n').map(p => p.trim()).filter(Boolean)
+      const baseList2 = payloadLines(set.payloads)
       return baseList2.map(p => {
         switch (set.caseModification) {
           case 'lower': return p.toLowerCase()
@@ -540,7 +543,8 @@ function buildPayloadList(set: PayloadSet): string[] {
     case 'ecb_block_shuffler':
       return generateEcbBlockShuffler(set.ecbBaseValue, set.ecbBlockSize)
     case 'extension_generated':
-      return [] // Evaluated server-side by goja runtime
+      // The script runs in the sandbox worker; startAttack awaits it first.
+      return cachedGeneratorResult(set.extensionScript)?.payloads ?? []
     case 'copy_other_payload':
       return [] // Resolved at attack time via resolveCopyPayload
     case 'illegal_unicode':
@@ -802,6 +806,15 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     const payloadSets: string[][] = []
     const processors: (proxy.PayloadProcessor | undefined)[] = []
 
+    // Generator scripts run in the sandbox worker; wait for them before the
+    // lists are built.
+    const scripted = (useMultiSet ? state.payloadSets : state.payloadSets.slice(0, 1))
+      .filter((ps) => ps.type === 'extension_generated')
+    const scriptResults = new Map<string, { payloads: string[]; error: string | null }>()
+    for (const ps of scripted) {
+      scriptResults.set(ps.extensionScript, await runGeneratorScript(ps.extensionScript))
+    }
+
     if (useMultiSet) {
       // First pass: build all non-copy payload sets
       for (const ps of state.payloadSets) {
@@ -822,6 +835,33 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       const ps = state.payloadSets[0] || defaultPayloadSet()
       payloadSets.push(buildPayloadList(ps))
       processors.push(buildProcessor(ps))
+    }
+
+    // Refuse to start an attack that cannot send anything, and say why.
+    const usedSets = useMultiSet ? state.payloadSets : state.payloadSets.slice(0, 1)
+    for (let i = 0; i < usedSets.length; i++) {
+      const ps = usedSets[i]
+      let problem = ''
+      if (ps.type === 'recursive_grep') {
+        if (!ps.recursiveGrepPattern.trim()) problem = 'needs an extract pattern'
+        else { try { new RegExp(ps.recursiveGrepPattern) } catch { problem = 'has an invalid extract pattern' } }
+      } else if (ps.type === 'runtime_file') {
+        if (!ps.payloadFile) problem = 'has no file selected'
+      } else if (ps.type === 'extension_generated') {
+        const res = scriptResults.get(ps.extensionScript) ?? { payloads: [], error: 'script did not run' }
+        if (res.error) problem = `script failed: ${res.error}`
+        else if (res.payloads.length === 0) problem = 'script returned no payloads'
+      } else if (ps.type === 'copy_other_payload') {
+        if (ps.copyFromSet === i || ps.copyFromSet < 0 || ps.copyFromSet >= usedSets.length) problem = 'copies a set that does not exist'
+      } else if ((payloadSets[i] || []).length === 0) {
+        problem = 'has no payloads'
+      }
+      if (problem) {
+        const message = `Payload set ${i + 1} ${problem}`
+        set({ error: message, activeTab: 'payloads', activePayloadSetIndex: i })
+        useToastStore.getState().addToast(`Attack not started: ${message}`, 'error')
+        return
+      }
     }
 
     const grepMatches: proxy.GrepMatch[] = []
@@ -849,7 +889,7 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     } else if (state.attackType === 'cluster_bomb') {
       totalRequests = payloadSets.reduce((product, s) => product * Math.max(1, s.length), 1)
     } else if (state.attackType === 'pitchfork') {
-      totalRequests = Math.min(...payloadSets.map(s => s.length))
+      totalRequests = payloadSets.length > 0 ? Math.min(...payloadSets.map(s => s.length)) : 0
     } else {
       totalRequests = payloadSets[0]?.length || 0
     }
@@ -873,12 +913,16 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       }
     }
 
+    // Files are read by the backend. payloadFileSets says which payload set each
+    // file belongs to, so a file-backed set keeps its position.
     const payloadFiles: string[] = []
-    for (const ps of state.payloadSets) {
+    const payloadFileSets: number[] = []
+    usedSets.forEach((ps, i) => {
       if (ps.type === 'runtime_file' && ps.payloadFile) {
         payloadFiles.push(ps.payloadFile.path)
+        payloadFileSets.push(i)
       }
-    }
+    })
 
     const effectiveConcurrency = state.resourcePoolEnabled ? state.resourcePoolMaxConcurrency : state.concurrency
 
@@ -890,7 +934,10 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       attack_type: state.attackType,
       concurrency: effectiveConcurrency,
       processor: processors[0],
-      processors: useMultiSet ? processors.filter((p): p is proxy.PayloadProcessor => p !== undefined) : undefined,
+      // One entry per payload set, in order. A set without rules gets an empty
+      // processor: dropping it shifted every later set's rules onto the wrong
+      // set, and the backend falls back to set 1's rules for a missing entry.
+      processors: useMultiSet ? processors.map((p) => p ?? new proxy.PayloadProcessor({ rules: [] })) : undefined,
       grep_matches: grepMatches.length > 0 ? grepMatches : undefined,
       request_group: state.requestGroup.length > 0 ? state.requestGroup : undefined,
       request_delay: state.resourcePoolEnabled ? state.resourcePoolRequestDelay : state.throttleMs,
@@ -908,6 +955,9 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     if (allExtracts.length > 0) {
       Object.assign(cfg, { grep_extracts: allExtracts })
     }
+    if (payloadFileSets.length > 0) {
+      Object.assign(cfg, { payload_file_sets: payloadFileSets })
+    }
     if (state.scheme) {
       Object.assign(cfg, { scheme: state.scheme })
     }
@@ -919,14 +969,14 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     }
 
     // Wire recursive grep: pass pattern to backend for sequential extraction
-    const rgSet = state.payloadSets.find(ps => ps.type === 'recursive_grep')
+    const rgSet = usedSets.find(ps => ps.type === 'recursive_grep')
     if (rgSet && rgSet.recursiveGrepPattern.trim()) {
       Object.assign(cfg, {
         recursive_grep: {
           pattern: rgSet.recursiveGrepPattern.trim(),
-          initial_value: '',
-          max_requests: 100,
-          group: 1,
+          initial_value: rgSet.recursiveGrepInitial ?? '',
+          max_requests: Math.max(1, rgSet.recursiveGrepMaxRequests || 100),
+          group: Math.max(0, rgSet.recursiveGrepGroup ?? 1),
         },
       })
     }
@@ -942,7 +992,10 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       const attackId = await StartIntruderAttack(cfg)
       set({ attackId })
     } catch (e) {
-      set({ isRunning: false, error: String(e) })
+      // Nothing in the Intruder UI displayed this error, so a refused attack
+      // (no § positions, unreadable payload file…) just looked like no results.
+      set({ isRunning: false, error: String(e), activeTab: 'positions' })
+      useToastStore.getState().addToast(`Attack not started: ${e}`, 'error')
     }
   },
 
@@ -963,6 +1016,11 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     const config = {
       template: state.template,
       scheme: state.scheme,
+      // The connection target and send mode are part of the attack too; without
+      // them a loaded config was sent to whatever target was set before.
+      targetHost: state.targetHost,
+      targetPort: state.targetPort,
+      rawMode: state.rawMode,
       attackType: state.attackType,
       payloadSets: state.payloadSets,
       grepMatch: state.grepMatch,
@@ -989,6 +1047,9 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
     type SavedConfig = {
       template?: string
       scheme?: 'http' | 'https'
+      targetHost?: string
+      targetPort?: number
+      rawMode?: boolean
       attackType?: IntruderStore['attackType']
       payloadSets?: PayloadSet[]
       grepMatch?: string
@@ -1014,7 +1075,14 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       ...(cfg.template !== undefined && { template: cfg.template }),
       ...(cfg.scheme !== undefined && { scheme: cfg.scheme }),
       ...(cfg.attackType !== undefined && { attackType: cfg.attackType }),
-      ...(cfg.payloadSets !== undefined && { payloadSets: cfg.payloadSets }),
+      ...(cfg.targetHost !== undefined && { targetHost: cfg.targetHost }),
+      ...(cfg.targetPort !== undefined && { targetPort: cfg.targetPort }),
+      ...(cfg.rawMode !== undefined && { rawMode: cfg.rawMode }),
+      // Fill in fields added since the config was saved.
+      ...(cfg.payloadSets !== undefined && {
+        payloadSets: cfg.payloadSets.map((ps) => ({ ...defaultPayloadSet(), ...ps })),
+        activePayloadSetIndex: 0,
+      }),
       ...(cfg.grepMatch !== undefined && { grepMatch: cfg.grepMatch }),
       ...(cfg.grepMatchLines !== undefined && { grepMatchLines: cfg.grepMatchLines }),
       ...(cfg.grepExtracts !== undefined && { grepExtracts: cfg.grepExtracts }),

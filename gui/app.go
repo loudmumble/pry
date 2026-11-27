@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -179,6 +178,18 @@ type AppSettings struct {
 	ShowTimestamps  bool     `json:"show_timestamps"`
 	AutoScroll      bool     `json:"auto_scroll"`
 
+	// DisableHTTP2 turns off HTTP/2 ALPN negotiation in the intercepting proxy.
+	// Stored inverted so that settings files written before the option existed
+	// keep HTTP/2 on.
+	DisableHTTP2 bool `json:"disable_http2"`
+	// HistoryMaxEntries is the retention budget for stored proxy history: the
+	// newest N requests are kept and older ones are deleted (highlighted and
+	// commented entries are always kept). 0 keeps everything.
+	HistoryMaxEntries int `json:"history_max_entries"`
+	// ResponseModifications are the automatic HTML rewrites applied to proxied
+	// responses (unhide fields, strip scripts, drop the Secure cookie flag…).
+	ResponseModifications proxy.ResponseModifications `json:"response_modifications"`
+
 	InterceptRequests   bool                 `json:"intercept_requests"`
 	InterceptResponses  bool                 `json:"intercept_responses"`
 	RequestFilterRules  []RequestFilterRule  `json:"request_filter_rules"`
@@ -229,6 +240,12 @@ type RequestFilterRule struct {
 	Host        string `json:"host"`
 	Path        string `json:"path"`
 	ContentType string `json:"contentType"`
+	// Regex: host and path are regular expressions instead of substrings.
+	Regex bool `json:"regex"`
+	// Extensions: comma-separated file extensions the path must end in.
+	Extensions string `json:"extensions"`
+	// Skip: requests matching this rule are never held.
+	Skip bool `json:"skip"`
 }
 
 type ResponseFilterRule struct {
@@ -277,12 +294,12 @@ type App struct {
 	projectFile *project.ProjectFile
 	projectMu   sync.Mutex
 
-	tracker      *tracker.Tracker
-	trackerMu    sync.Mutex
-	notebook     *notebook.Notebook
-	notebookMu   sync.Mutex
-	macroHandler *macro.SessionHandler
-	settings     AppSettings
+	tracker       *tracker.Tracker
+	trackerMu     sync.Mutex
+	notebook      *notebook.Notebook
+	notebookMu    sync.Mutex
+	macroHandler  *macro.SessionHandler
+	settings      AppSettings
 	gatewayServer *http.Server
 	gatewayPort   int
 
@@ -386,6 +403,7 @@ func (a *App) startup(ctx context.Context) {
 		runtime.LogErrorf(ctx, "Failed to open history DB: %v", err)
 	} else {
 		a.historyDB = db
+		go a.historyRetentionLoop(ctx)
 	}
 
 	// Initialize MatchReplace engine
@@ -692,7 +710,7 @@ func (a *App) startup(ctx context.Context) {
 	// embedded browser traffic is captured in the proxy history.
 	gatewayMux := http.NewServeMux()
 	gatewayMux.HandleFunc("/gateway", a.ProxyGatewayHandler)
-	
+
 	// Use a listener on port 0 to get a random available port
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -819,6 +837,10 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	if a.settings.DNSMode == "custom" && a.settings.CustomDNS != "" {
 		opts = append(opts, proxy.WithDNSServer(a.settings.CustomDNS))
 	}
+	opts = append(opts,
+		proxy.WithHTTP2(!a.settings.DisableHTTP2),
+		proxy.WithResponseModifications(a.settings.ResponseModifications),
+	)
 
 	p := proxy.New(opts...)
 
@@ -927,14 +949,20 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 			"path":             entry.Path,
 			"protocol":         entry.Protocol,
 			"request_headers":  entry.RequestHeaders,
-			"request_body":     entry.RequestBody,
+			"request_body":     listBody(entry.RequestBody),
 			"response_status":  entry.ResponseStatus,
 			"response_headers": entry.ResponseHeaders,
-			"response_body":    entry.ResponseBody,
+			"response_body":    listBody(entry.ResponseBody),
 			"duration_ms":      entry.DurationMs,
-			"timestamp":        entry.Timestamp,
-			"is_intercepted":   entry.IsIntercepted,
-			"was_modified":     entry.WasModified,
+			// Bodies beyond historyListBodyLimit are cut here; the UI loads the
+			// whole entry with GetEntry when it is opened.
+			"request_body_truncated":  len(entry.RequestBody) > historyListBodyLimit,
+			"request_body_size":       len(entry.RequestBody),
+			"response_body_truncated": len(entry.ResponseBody) > historyListBodyLimit,
+			"response_body_size":      len(entry.ResponseBody),
+			"timestamp":               entry.Timestamp,
+			"is_intercepted":          entry.IsIntercepted,
+			"was_modified":            entry.WasModified,
 		}
 		runtime.EventsEmit(a.ctx, "proxy:request", map[string]interface{}{
 			"entry": evt,
@@ -1451,6 +1479,53 @@ func (a *App) GetHistory(limit int, offset int) []*proxy.RequestEntry {
 	return []*proxy.RequestEntry{}
 }
 
+// historyListBodyLimit caps the body bytes sent to the UI for each entry in
+// the history list and in live updates. The list never shows bodies; keeping
+// whole bodies for thousands of entries in the webview is what made large
+// histories slow. The full entry is fetched with GetEntry when it is opened.
+const historyListBodyLimit = 64 << 10
+
+func listBody(b []byte) []byte {
+	if len(b) > historyListBodyLimit {
+		return b[:historyListBodyLimit]
+	}
+	return b
+}
+
+// HistoryListEntry is a history entry as the list shows it: bodies cut to
+// historyListBodyLimit, with their real sizes alongside.
+type HistoryListEntry struct {
+	*proxy.RequestEntry
+	RequestBodyTruncated  bool `json:"request_body_truncated"`
+	RequestBodySize       int  `json:"request_body_size"`
+	ResponseBodyTruncated bool `json:"response_body_truncated"`
+	ResponseBodySize      int  `json:"response_body_size"`
+}
+
+// GetHistoryList returns a page of history for the list view, with large
+// bodies cut short (see historyListBodyLimit).
+func (a *App) GetHistoryList(limit int, offset int) []HistoryListEntry {
+	entries := a.GetHistory(limit, offset)
+	out := make([]HistoryListEntry, 0, len(entries))
+	for _, e := range entries {
+		if e == nil {
+			continue
+		}
+		cp := *e
+		item := HistoryListEntry{
+			RequestEntry:          &cp,
+			RequestBodySize:       len(e.RequestBody),
+			ResponseBodySize:      len(e.ResponseBody),
+			RequestBodyTruncated:  len(e.RequestBody) > historyListBodyLimit,
+			ResponseBodyTruncated: len(e.ResponseBody) > historyListBodyLimit,
+		}
+		cp.RequestBody = listBody(e.RequestBody)
+		cp.ResponseBody = listBody(e.ResponseBody)
+		out = append(out, item)
+	}
+	return out
+}
+
 // GetEntry returns a single history entry by ID.
 func (a *App) GetEntry(id string) *proxy.RequestEntry {
 	if a.historyDB != nil {
@@ -1536,6 +1611,40 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 		Tool:     "repeater",
 		Method:   req.Method,
 		URL:      req.URL,
+		Status:   resp.Status,
+		Length:   resp.Size,
+		Duration: resp.DurationMs,
+	})
+
+	return RepeatResponse{
+		Status:     resp.Status,
+		StatusText: resp.StatusText,
+		Protocol:   resp.Protocol,
+		Headers:    resp.Headers,
+		Body:       strings.ToValidUTF8(resp.Body, ""),
+		DurationMs: resp.DurationMs,
+		Size:       resp.Size,
+	}, nil
+}
+
+// SendRepeatRawH2 sends the request over HTTP/2 with the frames written by Pry
+// itself, so the header list is the editor's, in the editor's order. With
+// exact unset the list is tidied the way a normal client would (lower-case
+// names, no connection-specific headers); with exact set it is sent untouched,
+// which is what HTTP/2 downgrade and header-handling tests need.
+func (a *App) SendRepeatRawH2(rawRequest, targetURL string, timeoutSec int, exact bool) (RepeatResponse, error) {
+	a.mu.RLock()
+	verifyTLS := a.settings.SSLVerify
+	a.mu.RUnlock()
+
+	resp, err := proxy.SendRawHTTP2(rawRequest, targetURL, timeoutSec, verifyTLS, exact)
+	if err != nil {
+		return RepeatResponse{}, err
+	}
+
+	a.logger.Log(logger.LogEntry{
+		Tool:     "repeater",
+		URL:      targetURL,
 		Status:   resp.Status,
 		Length:   resp.Size,
 		Duration: resp.DurationMs,
@@ -2585,6 +2694,7 @@ func (a *App) ExportCACert() (string, error) {
 		DefaultFilename: "pry-ca.pem",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "PEM Certificates (*.pem)", Pattern: "*.pem"},
+			{DisplayName: "DER Certificates (*.der, *.cer, *.crt)", Pattern: "*.der;*.cer;*.crt"},
 			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
 		},
 	})
@@ -2596,7 +2706,11 @@ func (a *App) ExportCACert() (string, error) {
 		return "", nil
 	}
 
-	if err := os.WriteFile(path, a.ca.CertPEM(), 0644); err != nil {
+	data, err := caExportBytes(a.ca.CertPEM(), path)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
 		return "", err
 	}
 
@@ -2608,13 +2722,7 @@ func (a *App) GetCAFingerprint() string {
 	if a.ca == nil {
 		return ""
 	}
-	pemBytes := a.ca.CertPEM()
-	hash := sha256.Sum256(pemBytes)
-	parts := make([]string, len(hash))
-	for i, b := range hash {
-		parts[i] = fmt.Sprintf("%02X", b)
-	}
-	return strings.Join(parts, ":")
+	return caFingerprint(a.ca.CertPEM())
 }
 
 // ========== MATCH/REPLACE ==========
@@ -2914,23 +3022,7 @@ func (a *App) ToggleExtension(id string, enabled bool) error {
 // proxy history when available, giving the extension handler full request context.
 func (a *App) RunExtensionContextAction(extID, action, targetURL string) interface{} {
 	// Build request data from proxy history if we have an entry for this URL.
-	requestData := map[string]interface{}{
-		"url": targetURL,
-	}
-	entries := a.GetHistory(500, 0)
-	for _, e := range entries {
-		if e.URL == targetURL {
-			requestData["method"] = e.Method
-			requestData["host"] = e.Host
-			requestData["path"] = e.Path
-			requestData["status"] = e.ResponseStatus
-			requestData["request_body"] = string(e.RequestBody)
-			requestData["response_body"] = string(e.ResponseBody)
-			requestData["request_headers"] = flattenHeaders(e.RequestHeaders)
-			requestData["response_headers"] = flattenHeaders(e.ResponseHeaders)
-			break
-		}
-	}
+	requestData := contextActionRequestData(targetURL, a.GetHistory(500, 0))
 
 	result, err := a.extRegistry.InvokeContextMenuAction(extID, action, targetURL, requestData)
 	if err != nil {
@@ -3039,6 +3131,7 @@ type BountyHuntSummary struct {
 	CritiquedFindings int    `json:"critiqued_findings"`
 	Reports           int    `json:"reports"`
 	Submissions       int    `json:"submissions"`
+	Error             string `json:"error,omitempty"`
 }
 
 // BountyValidationResult is a frontend-facing validation result.
@@ -3126,6 +3219,17 @@ type BountyHuntResult struct {
 	RawFindings       []BountyFinding        `json:"raw_findings"`
 	Reports           []BountyReportView     `json:"reports"`
 	Submissions       []BountySubmissionView `json:"submissions"`
+	Ledger            BountyLedgerSummary    `json:"ledger"`
+}
+
+// BountyLedgerSummary is the traffic accounting of a hunt.
+type BountyLedgerSummary struct {
+	Total     int            `json:"total"`
+	Discovery int            `json:"discovery"`
+	BySource  map[string]int `json:"by_source"`
+	Budget    int            `json:"budget"`
+	Exhausted bool           `json:"exhausted"`
+	File      string         `json:"file"`
 }
 
 func bountyFindingFromScanner(f scanner.Finding) BountyFinding {
@@ -3185,6 +3289,10 @@ func buildBountyHuntResult(res *bountyagent.HuntResult) *BountyHuntResult {
 		Error:      res.Error,
 		TargetName: res.Target.Name,
 		Duration:   res.Duration.Round(time.Second).String(),
+		Ledger: BountyLedgerSummary{
+			Total: res.Ledger.Total, Discovery: res.Ledger.Discovery, BySource: res.Ledger.BySource,
+			Budget: res.Ledger.Budget, Exhausted: res.Ledger.Exhausted, File: res.Ledger.File,
+		},
 		Counts: BountyHuntSummary{
 			Status:            string(res.Status),
 			Duration:          res.Duration.Round(time.Second).String(),
@@ -3396,6 +3504,18 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	if err != nil {
 		return fmt.Errorf("target not found: %w", err)
 	}
+	if len(target.URLs) == 0 {
+		return fmt.Errorf("target %q has no URLs to hunt", target.Name)
+	}
+
+	// One hunt at a time: a second start used to replace the running agent, which
+	// left the first hunt running with no way to stop it or read its status.
+	a.bountyMu.Lock()
+	if a.bountyAgent != nil {
+		a.bountyMu.Unlock()
+		return fmt.Errorf("a hunt is already running — stop it before starting another")
+	}
+	a.bountyMu.Unlock()
 
 	// Build validator registry
 	a.collaboratorMu.Lock()
@@ -3423,9 +3543,13 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	cfg.Roles = bountyagent.LoadModelRoles()
 
 	huntCfg := a.GetBountyHuntConfig()
-	if huntCfg.TieredModels && huntCfg.HuntTimeoutMinutes > 0 {
+	if huntCfg.HuntTimeoutMinutes > 0 {
 		cfg.HuntTimeoutMinutes = huntCfg.HuntTimeoutMinutes
 	}
+	if huntCfg.MaxRequests > 0 {
+		cfg.MaxRequests = huntCfg.MaxRequests
+	}
+	cfg.RequireApproval = huntCfg.RequireApproval
 	if huntCfg.MinSeverity != "" {
 		cfg.MinSeverity = huntCfg.MinSeverity
 	}
@@ -3443,11 +3567,20 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	if scanProfile != "" {
 		cfg.ScanProfile = scanProfile
 	}
+	// The Hunt tab picks a provider and a model together. Unless per-role tiered
+	// models are enabled, both go to the agent — sending only the model paired
+	// it with whatever provider the role file happened to name.
 	if orchestratorModel != "" {
 		cfg.Roles.Orchestrator.Model = orchestratorModel
+		if !huntCfg.TieredModels && huntCfg.OrchestratorProvider != "" {
+			cfg.Roles.Orchestrator.Provider = huntCfg.OrchestratorProvider
+		}
 	}
 	if critiqueModel != "" {
 		cfg.Roles.Critique.Model = critiqueModel
+		if !huntCfg.TieredModels && huntCfg.CritiqueProvider != "" {
+			cfg.Roles.Critique.Provider = huntCfg.CritiqueProvider
+		}
 	}
 
 	// Auto-detect proxy
@@ -3526,6 +3659,62 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 		},
 	}
 
+	// Confine every tool that sends traffic to the target's scope. The models
+	// choose the URLs; the program rules decide which of them may be touched.
+	scopeCheck := func(u string) error {
+		if bountyagent.InScope(*target, u) {
+			return nil
+		}
+		return fmt.Errorf("refused: %s is outside the scope of target %q", u, target.Name)
+	}
+	// huntAgent is set once the agent exists; the tool wrappers below record
+	// every request a model sends in the hunt's ledger and stop when the
+	// request budget is spent.
+	var huntAgent *bountyagent.BountyAgent
+	spend := func(method, u, note string) error {
+		if huntAgent == nil {
+			return nil
+		}
+		return huntAgent.Ledger().Spend(bountyagent.LedgerAITool, method, u, note)
+	}
+	sendRequest, scanURL, runExtension, runExternalTools := td.SendRequest, td.ScanURL, td.RunExtension, td.RunExternalTools
+	td.SendRequest = func(method, url string, headers map[string]string, body string) (int, map[string][]string, string, int64, error) {
+		if err := scopeCheck(url); err != nil {
+			return 0, nil, "", 0, err
+		}
+		if err := spend(method, url, "send_request"); err != nil {
+			return 0, nil, "", 0, err
+		}
+		return sendRequest(method, url, headers, body)
+	}
+	td.ScanURL = func(url string) (string, error) {
+		if err := scopeCheck(url); err != nil {
+			return "", err
+		}
+		if err := spend("", url, "scan_url"); err != nil {
+			return "", err
+		}
+		return scanURL(url)
+	}
+	td.RunExtension = func(extID, url string) (string, error) {
+		if err := scopeCheck(url); err != nil {
+			return "", err
+		}
+		if err := spend("", url, "extension:"+extID); err != nil {
+			return "", err
+		}
+		return runExtension(extID, url)
+	}
+	td.RunExternalTools = func(url string) (string, error) {
+		if err := scopeCheck(url); err != nil {
+			return "", err
+		}
+		if err := spend("", url, "external_tools"); err != nil {
+			return "", err
+		}
+		return runExternalTools(url)
+	}
+
 	// SpawnSubagent is wired after td is defined (it references td's tools). The
 	// subagent inherits the basic tools but cannot spawn further subagents or run
 	// external tools, preventing unbounded recursion. It defaults to the hunt's
@@ -3571,14 +3760,62 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	}
 
 	agent := bountyagent.New(a.aiRegistry, scan, vals, platforms, store, oob, td, cfg)
+	huntAgent = agent
 
 	a.bountyMu.Lock()
+	if a.bountyAgent != nil {
+		a.bountyMu.Unlock()
+		return fmt.Errorf("a hunt is already running — stop it before starting another")
+	}
 	a.bountyAgent = agent
 	a.bountyMu.Unlock()
 
 	// Run in background goroutine, stream steps via events
 	go func() {
-		result, huntErr := agent.Hunt(context.Background(), *target, func(step bountyagent.HuntStep) {
+		var result *bountyagent.HuntResult
+		var huntErr error
+
+		// Whatever happens in the hunt — including a panic in a scanner check or
+		// a tool — the agent slot is released and the UI is told it is over.
+		defer func() {
+			if r := recover(); r != nil {
+				huntErr = fmt.Errorf("hunt crashed: %v", r)
+				if result == nil {
+					result = &bountyagent.HuntResult{Target: *target}
+				}
+				result.Status = bountyagent.StatusError
+				result.Error = huntErr.Error()
+			}
+
+			a.bountyMu.Lock()
+			a.bountyResult = result
+			if a.bountyAgent == agent {
+				a.bountyAgent = nil
+			}
+			a.bountyMu.Unlock()
+
+			summary := BountyHuntSummary{Status: "error"}
+			if result != nil {
+				// The result's own status tells a user stop or a timeout
+				// ("stopped") apart from a failure ("error").
+				summary = BountyHuntSummary{
+					Status:            string(result.Status),
+					Duration:          result.Duration.Round(time.Second).String(),
+					CrawledURLs:       len(result.CrawledURLs),
+					RawFindings:       len(result.RawFindings),
+					ValidatedFindings: len(result.ValidatedFindings),
+					CritiquedFindings: len(result.CritiquedFindings),
+					Reports:           len(result.Reports),
+					Submissions:       len(result.Submissions),
+					Error:             result.Error,
+				}
+			} else if huntErr != nil {
+				summary.Error = huntErr.Error()
+			}
+			runtime.EventsEmit(a.ctx, "bounty:done", summary)
+		}()
+
+		result, huntErr = agent.Hunt(context.Background(), *target, func(step bountyagent.HuntStep) {
 			runtime.EventsEmit(a.ctx, "bounty:step", BountyHuntStep{
 				Phase:   string(step.Phase),
 				Message: step.Message,
@@ -3586,29 +3823,6 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 				Data:    step.Data,
 			})
 		})
-
-		a.bountyMu.Lock()
-		a.bountyResult = result
-		a.bountyAgent = nil
-		a.bountyMu.Unlock()
-
-		summary := BountyHuntSummary{Status: "error"}
-		if result != nil {
-			summary = BountyHuntSummary{
-				Status:            string(result.Status),
-				Duration:          result.Duration.Round(time.Second).String(),
-				CrawledURLs:       len(result.CrawledURLs),
-				RawFindings:       len(result.RawFindings),
-				ValidatedFindings: len(result.ValidatedFindings),
-				CritiquedFindings: len(result.CritiquedFindings),
-				Reports:           len(result.Reports),
-				Submissions:       len(result.Submissions),
-			}
-		}
-		if huntErr != nil {
-			summary.Status = "error"
-		}
-		runtime.EventsEmit(a.ctx, "bounty:done", summary)
 	}()
 
 	return nil
@@ -3654,6 +3868,10 @@ type BountyHuntConfig struct {
 	MinSeverity          string `json:"min_severity"`
 	WebhookURL           string `json:"webhook_url"`
 	ProviderTimeout      int    `json:"provider_timeout"`
+	// MaxRequests caps discovery traffic per hunt (0 = unlimited).
+	MaxRequests int `json:"max_requests"`
+	// RequireApproval pauses the hunt after recon until the plan is approved.
+	RequireApproval bool `json:"require_approval"`
 }
 
 func (a *App) GetBountyHuntConfig() BountyHuntConfig {
@@ -3757,6 +3975,23 @@ func (a *App) StopBountyHunt() {
 	if a.bountyAgent != nil {
 		a.bountyAgent.Stop()
 	}
+}
+
+// DecideBountyHunt approves or rejects the plan of a hunt that is awaiting
+// approval. It does nothing when no hunt is waiting.
+func (a *App) DecideBountyHunt(approve bool) error {
+	a.bountyMu.Lock()
+	agent := a.bountyAgent
+	a.bountyMu.Unlock()
+	if agent == nil {
+		return fmt.Errorf("no hunt is running")
+	}
+	if approve {
+		agent.Approve()
+	} else {
+		agent.Reject()
+	}
+	return nil
 }
 
 // GetBountyHuntStatus returns whether a hunt is running.
@@ -4246,8 +4481,8 @@ func (a *App) CrawlerStart(seeds []string, maxDepth, maxPages, concurrency int, 
 
 // DomInvaderResult mirrors dominvader.Result for the Wails boundary.
 type DomInvaderResult struct {
-	URL  string             `json:"url"`
-	Hits []dominvader.Hit   `json:"hits"`
+	URL  string           `json:"url"`
+	Hits []dominvader.Hit `json:"hits"`
 }
 
 // DomInvaderScan loads the target in a headless browser with DOM sinks
@@ -4274,8 +4509,6 @@ func (a *App) LaunchBrowser(startURL string) error {
 	runtime.EventsEmit(a.ctx, "pry-browser-navigate", startURL)
 	return nil
 }
-
-
 
 // GetProxyURL returns the proxy's base URL (e.g. "http://127.0.0.1:8888") or "" if not running.
 func (a *App) GetProxyURL() string {
@@ -4338,7 +4571,7 @@ func (a *App) ProxyGatewayHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Fetch through Pry's proxy so the request is captured in history
 	proxyURL := fmt.Sprintf("http://%s:%d%s", addr, port, target)
-	
+
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
@@ -5356,12 +5589,19 @@ func severityRank(sev string) int {
 
 // ========== WEBSOCKET ==========
 
+// WSSetInterceptEnabled turns WebSocket frame interception on or off. While it
+// is on, each text or binary frame is held and announced as "ws:intercepted"
+// until WSInterceptDecide answers it. Turning it off releases held frames.
 func (a *App) WSSetInterceptEnabled(enabled bool) {
 	a.mu.RLock()
 	p := a.proxyInst
 	a.mu.RUnlock()
 	if p != nil {
+		p.SetWSInterceptHandler(a.wsHoldFrame)
 		p.SetWSInterceptEnabled(enabled)
+	}
+	if !enabled {
+		wsReleaseAll()
 	}
 }
 
@@ -5571,10 +5811,19 @@ func (a *App) SaveSettings(s AppSettings) error {
 	// Protect a.settings — other bound methods (e.g. GetSettings, proxy startup)
 	// read this field concurrently from the Wails event loop.
 	a.mu.Lock()
+	retentionChanged := a.settings.HistoryMaxEntries != s.HistoryMaxEntries
 	a.settings = s
+	if retentionChanged {
+		go a.pruneHistory()
+	}
 	// Re-apply intercept filter rules live so changes take effect without a
 	// proxy restart.
 	a.applyInterceptFiltersLocked(a.proxyInst)
+	// Re-apply HTTP/2 negotiation and response modifications live.
+	if a.proxyInst != nil {
+		a.proxyInst.SetHTTP2(!s.DisableHTTP2)
+		a.proxyInst.SetResponseModifications(s.ResponseModifications)
+	}
 	// Re-apply custom DNS live.
 	if a.proxyInst != nil {
 		if s.DNSMode == "custom" && s.CustomDNS != "" {
@@ -5622,13 +5871,24 @@ func extensionsToUpdate(installed []*extensions.Extension, market []marketplace.
 	}
 	var out []marketplace.MarketplaceItem
 	for _, ext := range installed {
-		item, ok := byID[ext.ID]
+		// Bundled extensions ship with the binary and are always current;
+		// downloading one would load a second copy next to it.
+		if ext.Builtin {
+			continue
+		}
+		item, ok := byID[marketplaceID(ext.ID)]
 		if !ok || item.Version == "" || item.Version == ext.Version {
 			continue
 		}
 		out = append(out, item)
 	}
 	return out
+}
+
+// marketplaceID maps an installed extension's ID (its file path, or the file
+// name for bundled ones) to the catalog ID: "/x/ext/jwt_editor.js" → "jwt_editor".
+func marketplaceID(extID string) string {
+	return strings.TrimSuffix(filepath.Base(extID), ".js")
 }
 
 // autoUpdateExtensions checks installed extensions against the marketplace and
@@ -5668,7 +5928,10 @@ func (a *App) applyInterceptFiltersLocked(p *proxy.Proxy) {
 		if !r.Enabled {
 			continue
 		}
-		reqF = append(reqF, proxy.InterceptFilter{Method: r.Method, Host: r.Host, Path: r.Path, ContentType: r.ContentType})
+		reqF = append(reqF, proxy.InterceptFilter{
+			Method: r.Method, Host: r.Host, Path: r.Path, ContentType: r.ContentType,
+			Regex: r.Regex, Extensions: r.Extensions, Skip: r.Skip,
+		})
 	}
 	var respF []proxy.ResponseInterceptFilter
 	for _, r := range a.settings.ResponseFilterRules {
@@ -6138,6 +6401,23 @@ func (a *App) AiListModels(providerName string) ([]string, error) {
 			return []string{pc.Model}, nil
 		}
 		return nil, fmt.Errorf("cannot reach %s — is the service running? (%v)", providerName, err)
+	}
+	return models, nil
+}
+
+// AiTestProvider asks a configured provider for its model list and reports
+// the real outcome. Unlike AiListModels it does not fall back to the
+// configured model name, so a wrong URL or key shows up as an error.
+func (a *App) AiTestProvider(providerName string) ([]string, error) {
+	provider := a.aiRegistry.Get(providerName)
+	if provider == nil {
+		return nil, fmt.Errorf("provider %q is not configured, or its type is not supported", providerName)
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	models, err := provider.ListModels(ctx)
+	if err != nil {
+		return nil, err
 	}
 	return models, nil
 }
@@ -7092,4 +7372,88 @@ func (a *App) buildSiteMapForExtensions() []map[string]interface{} {
 		})
 	}
 	return result
+}
+
+// ========== HISTORY RETENTION ==========
+
+// pruneHistory applies the retention budget from settings to the history
+// database and returns how many entries were removed.
+func (a *App) pruneHistory() int64 {
+	a.mu.RLock()
+	db, limit := a.historyDB, a.settings.HistoryMaxEntries
+	a.mu.RUnlock()
+	if db == nil || limit <= 0 {
+		return 0
+	}
+	removed, err := db.Prune(limit)
+	if err != nil {
+		if a.ctx != nil {
+			runtime.LogErrorf(a.ctx, "History retention: %v", err)
+		}
+		return 0
+	}
+	if removed > 0 && a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "history:pruned", removed)
+	}
+	return removed
+}
+
+// historyRetentionLoop prunes shortly after startup (once settings are
+// loaded) and then every ten minutes until the app exits.
+func (a *App) historyRetentionLoop(ctx context.Context) {
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			a.pruneHistory()
+			timer.Reset(10 * time.Minute)
+		}
+	}
+}
+
+// HistoryStats reports how many requests are stored and the retention budget.
+func (a *App) HistoryStats() map[string]int {
+	a.mu.RLock()
+	db, limit := a.historyDB, a.settings.HistoryMaxEntries
+	a.mu.RUnlock()
+	stats := map[string]int{"entries": 0, "max_entries": limit}
+	if db != nil {
+		if n, err := db.Count(); err == nil {
+			stats["entries"] = n
+		}
+	}
+	return stats
+}
+
+// contextActionRequestData builds the second argument extension context-menu
+// handlers receive. When the URL is in proxy history the captured request is
+// included, so active checks replay it with the user's session (cookies,
+// Authorization) and body rather than as an anonymous GET.
+//
+// The bundled extensions read requestData.headers and requestData.body; the
+// request_* / response_* names are kept for extensions written against them.
+func contextActionRequestData(targetURL string, history []*proxy.RequestEntry) map[string]interface{} {
+	data := map[string]interface{}{"url": targetURL}
+	for _, e := range history {
+		if e == nil || e.URL != targetURL {
+			continue
+		}
+		reqHeaders := flattenHeaders(e.RequestHeaders)
+		respHeaders := flattenHeaders(e.ResponseHeaders)
+		data["method"] = e.Method
+		data["host"] = e.Host
+		data["path"] = e.Path
+		data["status"] = e.ResponseStatus
+		data["headers"] = reqHeaders
+		data["body"] = string(e.RequestBody)
+		data["request_headers"] = reqHeaders
+		data["request_body"] = string(e.RequestBody)
+		data["response_headers"] = respHeaders
+		data["response_body"] = string(e.ResponseBody)
+		break
+	}
+	return data
 }

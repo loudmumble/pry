@@ -67,3 +67,41 @@ describe('bountyStore.loadResult', () => {
     expect(useBountyStore.getState().huntResult).toBeNull()
   })
 })
+
+describe('bountyStore hunt lifecycle', () => {
+  beforeEach(() => {
+    useBountyStore.setState({ huntRunning: false, huntStopping: false, huntError: null, huntSteps: [] })
+  })
+
+  it('reports why a hunt did not start instead of failing silently', async () => {
+    setApp({ StartBountyHunt: vi.fn(async () => { throw new Error('a hunt is already running') }) })
+    const started = await useBountyStore.getState().startHunt('t1', true, false, 'deep', 'm1', 'm2')
+    expect(started).toBe(false)
+    expect(useBountyStore.getState().huntRunning).toBe(false)
+    expect(useBountyStore.getState().huntError).toContain('already running')
+  })
+
+  it('keeps the hunt marked as running until the backend confirms the stop', async () => {
+    const stop = vi.fn(async () => {})
+    setApp({ StartBountyHunt: vi.fn(async () => {}), StopBountyHunt: stop })
+    expect(await useBountyStore.getState().startHunt('t1', true, false, 'deep', 'm1', 'm2')).toBe(true)
+    useBountyStore.getState().stopHunt()
+    expect(stop).toHaveBeenCalled()
+    expect(useBountyStore.getState().huntRunning).toBe(true)
+    expect(useBountyStore.getState().huntStopping).toBe(true)
+  })
+
+  it('recovers from a hunt that finished while no one was listening', async () => {
+    useBountyStore.setState({ huntRunning: true })
+    setApp({ GetBountyHuntStatus: vi.fn(async () => 'idle'), GetBountyResult: vi.fn(async () => richResult) })
+    await useBountyStore.getState().syncHuntStatus()
+    expect(useBountyStore.getState().huntRunning).toBe(false)
+    expect(useBountyStore.getState().huntResult?.target_name).toBe('acme')
+  })
+
+  it('picks up a hunt that is already running in the backend', async () => {
+    setApp({ GetBountyHuntStatus: vi.fn(async () => 'scan') })
+    await useBountyStore.getState().syncHuntStatus()
+    expect(useBountyStore.getState().huntRunning).toBe(true)
+  })
+})

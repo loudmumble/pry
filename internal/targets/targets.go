@@ -54,23 +54,24 @@ type ScopeConfig struct {
 // IsInScope returns true if the given URL matches in-scope patterns and
 // does not match any out-of-scope patterns.
 func (s *ScopeConfig) IsInScope(url string) bool {
-	if len(s.InScope) == 0 {
-		return true // no scope defined = everything in scope
-	}
-
-	inScope := false
-	for _, pattern := range s.InScope {
-		re, err := regexp.Compile(pattern)
-		if err != nil {
-			continue
+	// No in-scope patterns means nothing is excluded by inclusion — but the
+	// out-of-scope patterns below still apply. (They used to be skipped
+	// entirely for targets that only listed exclusions.)
+	if len(s.InScope) > 0 {
+		inScope := false
+		for _, pattern := range s.InScope {
+			re, err := regexp.Compile(pattern)
+			if err != nil {
+				continue
+			}
+			if re.MatchString(url) {
+				inScope = true
+				break
+			}
 		}
-		if re.MatchString(url) {
-			inScope = true
-			break
+		if !inScope {
+			return false
 		}
-	}
-	if !inScope {
-		return false
 	}
 
 	for _, pattern := range s.OutOfScope {

@@ -1,6 +1,6 @@
 import Editor, { OnMount, loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
-import { useRef, useEffect } from 'react'
+import { useMemo, useRef } from 'react'
 import { useInspectorStore } from '../../store/inspectorStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { registerHttpLanguage } from '../../utils/httpLanguage'
@@ -34,14 +34,31 @@ export function MonacoEditor({
 }: Props) {
   const fontSize = useSettingsStore((s) => s.settings.font_size)
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
+  // Handlers are read through refs: Monaco's listeners are attached once at
+  // mount, and would otherwise keep calling the props from the first render.
   const onSelectionChangeRef = useRef(onSelectionChange)
   onSelectionChangeRef.current = onSelectionChange
+  const onContextMenuRef = useRef(onContextMenu)
+  onContextMenuRef.current = onContextMenu
+  const languageRef = useRef(language)
+  languageRef.current = language
+
+  // Monaco stores one line ending per document and rewrites mixed input (an
+  // HTTP head with CRLF and a body with LF, which is most responses). The
+  // rewritten text never equals the `value` prop again, so every re-render
+  // replaced the whole document — dropping the selection and scroll position
+  // whenever anything else on screen updated. Giving Monaco LF-only text and
+  // an LF document keeps prop and document identical. Offsets reported by
+  // onSelectionChange are therefore offsets into the LF-normalized text.
+  const text = useMemo(() => (value.includes('\r') ? value.replace(/\r\n?/g, '\n') : value), [value])
 
   const handleMount: OnMount = (editor, monacoInstance) => {
     editor.updateOptions({ contextmenu: false })
+    editor.getModel()?.setEOL(monacoInstance.editor.EndOfLineSequence.LF)
     const domNode = editor.getDomNode()
     if (domNode) {
       domNode.addEventListener('contextmenu', (e: MouseEvent) => {
+        const onContextMenu = onContextMenuRef.current
         if (onContextMenu) {
           e.preventDefault()
           e.stopPropagation()
@@ -67,7 +84,7 @@ export function MonacoEditor({
       if (!model) return
       const selection = model.getValueInRange(e.selection)
       if (selection && selection.length > 0) {
-        setSelectedText(selection, language)
+        setSelectedText(selection, languageRef.current)
       }
       if (onSelectionChangeRef.current) {
         const startOffset = model.getOffsetAt(e.selection.getStartPosition())
@@ -107,21 +124,15 @@ export function MonacoEditor({
     monacoInstance.editor.setTheme('pry-dark')
   }
 
-  useEffect(() => {
-    // Update value if editor is mounted
-    if (editorRef.current) {
-      const currentValue = editorRef.current.getValue()
-      if (currentValue !== value) {
-        editorRef.current.setValue(value)
-      }
-    }
-  }, [value])
+  // The value prop is applied by @monaco-editor/react itself, as an edit that
+  // keeps the cursor and the undo history. (A setValue() here used to reset
+  // both on every external update.)
 
   return (
     <Editor
       height={height}
       language={language}
-      value={value}
+      value={text}
       theme="pry-dark"
       onMount={handleMount}
       onChange={(val) => onChange?.(val ?? '')}

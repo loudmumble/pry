@@ -16,20 +16,17 @@ import { useAiStore } from '../../store/aiStore'
 import { useInvestigationStore } from '../../store/investigationStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { SeverityBadge } from '../Common/SeverityBadge'
-import { MonacoEditor } from '../Common/MonacoEditor'
 import { Modal } from '../Common/Modal'
 import { SplitPane } from '../Common/SplitPane'
-import { InspectorView } from '../Common/InspectorView'
-import { decodeBody, prettifyHttpMessage, toHex, showNonPrintable, isHtmlResponse, getHeaderValue } from '../../utils/decodeBody'
+import { HttpMessageViewer, RequestTab, ResponseTab } from '../Common/HttpMessageViewer'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection,
   openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
 } from '../../utils/contextMenuItems'
-import { detectRawRequestLanguage, detectRawResponseLanguage, extractContentType } from '../../utils/detectLanguage'
 import {
-  parseRawRequest, parseRawResponse, writeClipboard, copyAsCurl,
+  writeClipboard, copyAsCurl,
 } from '../../utils/copyAs'
 import { scanner } from '../../../wailsjs/go/models'
 
@@ -435,26 +432,6 @@ function buildRawRequest(finding: scanner.Finding): string {
   }
 }
 
-/** True when a string looks like a real HTTP response (starts with a status line). */
-function looksLikeHttpResponse(s: string | undefined): boolean {
-  return /^HTTP\/\d/.test((s || '').trim())
-}
-
-/** Fallback for response sub-tabs when the check captured no HTTP response —
- *  shows the evidence as plain text instead of parsing a non-HTTP string as HTTP. */
-function RespNonHttp({ evidence }: { evidence: string | undefined }) {
-  return (
-    <div className="h-full flex flex-col">
-      <div className="px-2 py-1 text-[10px] text-burp-text-muted border-b border-burp-border shrink-0">
-        No raw HTTP response captured for this check — showing evidence.
-      </div>
-      <div className="flex-1 min-h-0">
-        <MonacoEditor value={evidence || '(no response captured)'} language="text" readOnly height="100%" wordWrap />
-      </div>
-    </div>
-  )
-}
-
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`
   const s = Math.floor(ms / 1000)
@@ -791,9 +768,8 @@ function FindingsTree({ findings, selectedFinding, onSelect }: {
 }
 
 function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu }: { finding: scanner.Finding; onDismiss?: (f: scanner.Finding) => void; onDismissType?: (checkName: string) => void; onEditorContextMenu?: (e: React.MouseEvent) => void }) {
-  const [activeReqTab, setActiveReqTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('raw')
-  const [activeRespTab, setActiveRespTab] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector'>('raw')
-  const [showNonprint, setShowNonprint] = useState(false)
+  const [activeReqTab, setActiveReqTab] = useState<RequestTab>('raw')
+  const [activeRespTab, setActiveRespTab] = useState<ResponseTab>('raw')
   const [wordWrap, setWordWrap] = useState(true)
 
   const toast = useToastStore.getState().addToast
@@ -1060,212 +1036,42 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
       <div className="h-[600px] flex flex-col border border-burp-border rounded overflow-hidden">
         <div className="px-3 py-1.5 bg-burp-sidebar text-xs font-semibold text-burp-text-bright border-b border-burp-border flex items-center justify-between">
           <span>Request / Response</span>
-          <button
-            onClick={() => setShowNonprint(!showNonprint)}
-            className={clsx('text-[10px] px-1.5 py-0.5 rounded transition-colors', showNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted')}
-          >
-            \n
-          </button>
         </div>
         <div className="h-[calc(100%-32px)]">
           <SplitPane vertical defaultSizes={[50, 50]}>
-            <div className="flex-1 flex flex-col border-b border-burp-border overflow-hidden">
-              <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setActiveReqTab(tab)}
-                    className={clsx(
-                      'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
-                      activeReqTab === tab
-                        ? 'text-burp-accent border-burp-accent'
-                        : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                    )}
-                  >
-                    {tab}
-                  </button>
-                ))}
-                <div className="flex-1" />
-                <button
-                  onClick={() => setWordWrap(!wordWrap)}
-                  className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
-                  title="Toggle Word Wrap"
-                >
-                  Wrap
-                </button>
-                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Request</div>
-              </div>
-              <div className="flex-1 min-h-0 relative" onContextMenu={onEditorContextMenu}>
-                {activeReqTab === 'raw' && (
-                  <MonacoEditor
-                    value={finding.raw_request || buildRawRequest(finding)}
-                    language={detectRawRequestLanguage(finding.raw_request || buildRawRequest(finding))}
-                    readOnly
-                    height="100%"
-                    wordWrap={wordWrap}
-                  />
-                )}
-                {activeReqTab === 'headers' && (() => {
-                  const req = finding.raw_request || buildRawRequest(finding);
-                  const parsed = parseRawRequest(req, finding.url);
-                  return (
-                    <MonacoEditor
-                      value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
-                      language="http"
-                      readOnly
-                      height="100%"
-                      wordWrap={wordWrap}
-                    />
-                  );
-                })()}
-                {activeReqTab === 'pretty' && (
-                  <MonacoEditor
-                    value={prettifyHttpMessage(finding.raw_request || buildRawRequest(finding), { showNonPrintable: showNonprint }).value}
-                    language="http"
-                    readOnly
-                    height="100%"
-                    wordWrap={wordWrap}
-                  />
-                )}
-                {activeReqTab === 'hex' && (
-                  <MonacoEditor
-                    value={toHex(finding.raw_request || buildRawRequest(finding))}
-                    language="text"
-                    readOnly
-                    height="100%"
-                    wordWrap={false}
-                  />
-                )}
-                {activeReqTab === 'inspector' && (
-                  <div className="h-full overflow-auto bg-burp-panel">
-                    <InspectorView
-                      method="GET"
-                      url={finding.url}
-                      protocol="HTTP/1.1"
-                      headers={{}}
-                      body={decodeBody(finding.payload)}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex-1 flex flex-col overflow-hidden">
-              <div className="flex border-b border-burp-border bg-burp-panel shrink-0 overflow-x-auto">
-                {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((tab) => (
-                  <button
-                    key={tab}
-                    onClick={() => setActiveRespTab(tab)}
-                    className={clsx(
-                      'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
-                      activeRespTab === tab
-                        ? 'text-burp-accent border-burp-accent'
-                        : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                    )}
-                  >
-                    {tab}
-                  </button>
-                ))}
-                <div className="flex-1" />
-                <button
-                  onClick={() => setWordWrap(!wordWrap)}
-                  className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
-                  title="Toggle Word Wrap"
-                >
-                  Wrap
-                </button>
-                <div className="px-2 py-1 text-[10px] text-burp-text-muted uppercase font-semibold">Response</div>
-              </div>
+            <HttpMessageViewer
+              kind="request"
+              rawMessage={finding.raw_request || buildRawRequest(finding)}
+              readOnly
+              activeTab={activeReqTab}
+              onTabChange={(t) => setActiveReqTab(t as RequestTab)}
+              wordWrap={wordWrap}
+              onWordWrapChange={setWordWrap}
+              onContextMenu={onEditorContextMenu}
+              className="border-b border-burp-border overflow-hidden"
+            />
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {finding.evidence && (
                 <div className="flex items-center justify-between px-2 py-1 bg-burp-bg border-b border-burp-border shrink-0">
-                  <span className="text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider">
-                    Response — evidence: "{finding.evidence.slice(0, 60)}{finding.evidence.length > 60 ? '...' : ''}"
+                  <span className="text-[10px] font-semibold text-burp-text-muted uppercase tracking-wider truncate">
+                    Evidence: "{finding.evidence.slice(0, 60)}{finding.evidence.length > 60 ? '...' : ''}"
                   </span>
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-900/30 text-yellow-400 border border-yellow-800/40">
-                    Use Ctrl+F to find evidence in response
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-yellow-900/30 text-yellow-400 border border-yellow-800/40 shrink-0">
+                    Ctrl+F in the response to find it
                   </span>
                 </div>
               )}
-              <div className="flex-1 min-h-0 relative" onContextMenu={onEditorContextMenu}>
-                {activeRespTab === 'raw' && (
-                  <MonacoEditor
-                    value={finding.raw_response || finding.evidence || ''}
-                    language={detectRawResponseLanguage(finding.raw_response || finding.evidence || '')}
-                    readOnly
-                    height="100%"
-                    wordWrap={wordWrap}
-                  />
-                )}
-                {activeRespTab === 'headers' && (
-                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (() => {
-                  const parsed = parseRawResponse(finding.raw_response || "");
-                  return (
-                    <MonacoEditor
-                      value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
-                      language="http"
-                      readOnly
-                      height="100%"
-                      wordWrap={wordWrap}
-                    />
-                  );
-                })())}
-                {activeRespTab === 'render' && (
-                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (() => {
-                  const res = finding.raw_response || '';
-                  const parsed = parseRawResponse(res);
-                  const body = decodeBody(parsed.body, { sanitize: false });
-                  const ct = getHeaderValue(parsed.headers as Record<string, string[]> | undefined, 'content-type');
-                  if (isHtmlResponse(body, ct)) {
-                    return (
-                      <div className="h-full overflow-auto bg-white">
-                        <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
-                      </div>
-                    );
-                  }
-                  return (
-                    <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
-                      Response is not HTML — render not available.
-                    </div>
-                  );
-                })())}
-                {activeRespTab === 'pretty' && (
-                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (
-                  <MonacoEditor
-                    value={prettifyHttpMessage(finding.raw_response || "", { showNonPrintable: showNonprint }).value}
-                    language="http"
-                    readOnly
-                    height="100%"
-                    wordWrap={wordWrap}
-                  />
-                ))}
-                {activeRespTab === 'hex' && (
-                  <MonacoEditor
-                    value={toHex(finding.raw_response || finding.evidence || '')}
-                    language="text"
-                    readOnly
-                    height="100%"
-                    wordWrap={false}
-                  />
-                )}
-                {activeRespTab === 'inspector' && (
-                  !looksLikeHttpResponse(finding.raw_response) ? <RespNonHttp evidence={finding.evidence} /> : (
-                  <div className="h-full overflow-auto bg-burp-panel">
-                    {(() => {
-                      const res = parseRawResponse(finding.raw_response || '')
-                      return (
-                        <InspectorView
-                          method=""
-                          url=""
-                          protocol={res.statusLine || "HTTP/1.1 200 OK"}
-                          headers={res.headers}
-                          body={res.body}
-                          isResponse
-                        />
-                      )
-                    })()}
-                  </div>
-                ))}
-              </div>
+              <HttpMessageViewer
+                kind="response"
+                rawMessage={finding.raw_response || finding.evidence || ''}
+                readOnly
+                activeTab={activeRespTab}
+                onTabChange={(t) => setActiveRespTab(t as ResponseTab)}
+                wordWrap={wordWrap}
+                onWordWrapChange={setWordWrap}
+                onContextMenu={onEditorContextMenu}
+                placeholder="No response was captured for this finding"
+              />
             </div>
           </SplitPane>
         </div>

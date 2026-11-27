@@ -1,11 +1,11 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
 import { main, proxy } from '../../wailsjs/go/models'
 import { isWailsReady } from './wailsEnv'
-import { decodeBody } from '../utils/decodeBody'
+import { bodyToBytes } from '../utils/decodeBody'
 import {
   GetProxyStatus,
   GetHistory,
+  GetEntry,
   GetInterceptQueue,
   GetResponseInterceptQueue,
   GetResponseInterceptEnabled,
@@ -22,106 +22,53 @@ import {
   SetResponseInterceptEnabled,
 } from '../../wailsjs/go/main/App'
 
+/**
+ * Go sends []byte bodies as base64. Decode them once, on arrival, into real
+ * bytes (a Uint8Array, which satisfies the generated number[] type for reading).
+ * Views then decode text, hex and length from the same bytes; keeping bodies as
+ * guessed-at strings used to leave short bodies as base64 on screen and
+ * double-decode bodies that happened to look like base64.
+ */
 export function normalizeEntry(entry: proxy.RequestEntry): proxy.RequestEntry {
-  entry.request_body = decodeBody(entry.request_body) as unknown as number[]
-  entry.response_body = decodeBody(entry.response_body) as unknown as number[]
+  entry.request_body = bodyToBytes(entry.request_body, 'base64') as unknown as number[]
+  entry.response_body = bodyToBytes(entry.response_body, 'base64') as unknown as number[]
   return entry
 }
 
-export interface InterceptRule {
-  id: string
-  enabled: boolean
-  matchType: 'url' | 'method' | 'host' | 'path' | 'mime' | 'extension' | 'status'
-  condition: 'matches' | 'not_matches'
-  value: string
-  isRegex: boolean
+/**
+ * History list entries carry at most 64 KiB of each body (the backend's
+ * historyListBodyLimit); these flags say when one was cut.
+ */
+interface ListFlags {
+  request_body_truncated?: boolean
+  response_body_truncated?: boolean
+  request_body_size?: number
+  response_body_size?: number
 }
 
-export interface UpstreamProxy {
-  enabled: boolean
-  host: string
-  port: number
-  type: 'HTTP' | 'SOCKS4' | 'SOCKS5'
+export function isTruncated(entry: proxy.RequestEntry | null | undefined): boolean {
+  const f = entry as (proxy.RequestEntry & ListFlags) | null | undefined
+  return !!f && (!!f.request_body_truncated || !!f.response_body_truncated)
 }
 
-const defaultInterceptRules: InterceptRule[] = [
-  { id: '1', enabled: true, matchType: 'url', condition: 'matches', value: '.*', isRegex: true },
-  { id: '2', enabled: true, matchType: 'extension', condition: 'not_matches', value: 'css|js|png|jpg|gif|ico|svg|woff|woff2|ttf|eot', isRegex: true },
-]
-
-const defaultResponseModifications: Record<string, boolean> = {
-  unhideHiddenFields: true,
-  highlightUnhiddenFields: true,
-  enableDisabledFields: true,
-  removeMaxlength: true,
-  removeFormValidation: true,
-  removeAllJavascript: false,
-  removeObjectTags: false,
-  convertHttpsToHttp: false,
-  removeSecureCookieFlag: false,
+/** The whole entry, bodies included. Returns the entry as given when it is already whole or cannot be fetched. */
+export async function loadFullEntry(entry: proxy.RequestEntry): Promise<proxy.RequestEntry> {
+  if (!isTruncated(entry) || !isWailsReady()) return entry
+  try {
+    const full = await GetEntry(entry.id)
+    return full ? normalizeEntry(full) : entry
+  } catch {
+    return entry
+  }
 }
 
-const defaultUpstreamProxy: UpstreamProxy = {
-  enabled: false,
-  host: '',
-  port: 8080,
-  type: 'HTTP',
+type HistoryListFn = (limit: number, offset: number) => Promise<proxy.RequestEntry[]>
+
+/** GetHistoryList (bodies capped) when the backend has it, else GetHistory. */
+function historyPage(limit: number, offset: number): Promise<proxy.RequestEntry[]> {
+  const list = (window as unknown as { go?: { main?: { App?: { GetHistoryList?: HistoryListFn } } } }).go?.main?.App?.GetHistoryList
+  return list ? list(limit, offset) : GetHistory(limit, offset)
 }
-
-interface PersistedProxyState {
-  interceptRules: InterceptRule[]
-  responseModifications: Record<string, boolean>
-  upstreamProxy: UpstreamProxy
-  http2Enabled: boolean
-}
-
-interface PersistedProxyActions {
-  addInterceptRule: (rule: InterceptRule) => void
-  removeInterceptRule: (id: string) => void
-  toggleInterceptRule: (id: string) => void
-  updateInterceptRule: (id: string, updates: Partial<InterceptRule>) => void
-  setResponseModification: (key: string, enabled: boolean) => void
-  setUpstreamProxy: (updates: Partial<UpstreamProxy>) => void
-  setHttp2Enabled: (enabled: boolean) => void
-}
-
-export const useProxyOptionsStore = create<PersistedProxyState & PersistedProxyActions>()(
-  persist(
-    (set) => ({
-      interceptRules: defaultInterceptRules,
-      responseModifications: defaultResponseModifications,
-      upstreamProxy: defaultUpstreamProxy,
-      http2Enabled: false,
-
-      addInterceptRule: (rule) =>
-        set((state) => ({ interceptRules: [...state.interceptRules, rule] })),
-      removeInterceptRule: (id) =>
-        set((state) => ({ interceptRules: state.interceptRules.filter((r) => r.id !== id) })),
-      toggleInterceptRule: (id) =>
-        set((state) => ({
-          interceptRules: state.interceptRules.map((r) =>
-            r.id === id ? { ...r, enabled: !r.enabled } : r
-          ),
-        })),
-      updateInterceptRule: (id, updates) =>
-        set((state) => ({
-          interceptRules: state.interceptRules.map((r) =>
-            r.id === id ? { ...r, ...updates } : r
-          ),
-        })),
-      setResponseModification: (key, enabled) =>
-        set((state) => ({
-          responseModifications: { ...state.responseModifications, [key]: enabled },
-        })),
-      setUpstreamProxy: (updates) =>
-        set((state) => ({
-          upstreamProxy: { ...state.upstreamProxy, ...updates },
-        })),
-      setHttp2Enabled: (enabled) => set({ http2Enabled: enabled }),
-    }),
-    { name: 'pry-proxy-options' }
-  )
-)
 
 interface ProxyStore {
   status: main.ProxyStatus
@@ -219,7 +166,15 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
     set((state) => ({
       responseInterceptQueue: state.responseInterceptQueue.filter((i) => i.id !== id),
     })),
-  setSelectedEntry: (entry) => set({ selectedEntry: entry }),
+  setSelectedEntry: (entry) => {
+    set({ selectedEntry: entry })
+    // List entries may hold cut-down bodies; swap in the whole entry.
+    if (entry && isTruncated(entry)) {
+      void loadFullEntry(entry).then((full) => {
+        if (full !== entry && get().selectedEntry?.id === entry.id) set({ selectedEntry: full })
+      })
+    }
+  },
   setFilter: (filter) =>
     set((state) => ({ filter: { ...state.filter, ...filter } })),
   setError: (error) => set({ error }),
@@ -250,7 +205,7 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
     if (!isWailsReady()) return
     try {
       set({ loading: true })
-      const history = await GetHistory(200, 0)
+      const history = await historyPage(200, 0)
       set({ history: (history || []).map(normalizeEntry).reverse(), loading: false })
     } catch (e) {
       set({ error: String(e), loading: false })

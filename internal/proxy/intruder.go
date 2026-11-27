@@ -79,6 +79,9 @@ type IntruderConfig struct {
 	Payloads     []string            `json:"payloads"`
 	PayloadSets  [][]string          `json:"payload_sets,omitempty"`
 	PayloadFiles []string            `json:"payload_files,omitempty"`
+	// PayloadFileSets[i] is the index of the payload set that PayloadFiles[i]
+	// supplies. Without it, file-backed sets are appended after the others.
+	PayloadFileSets []int `json:"payload_file_sets,omitempty"`
 	AttackType   AttackType          `json:"attack_type"`
 	Concurrency  int                 `json:"concurrency"`
 	Scheme       string              `json:"scheme,omitempty"`
@@ -1617,9 +1620,22 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 			}
 			fileSets = append(fileSets, lines)
 		}
-		if len(cfg.PayloadSets) == 0 {
+		switch {
+		case len(cfg.PayloadSets) == 0:
 			cfg.PayloadSets = fileSets
-		} else {
+		case len(cfg.PayloadFileSets) == len(fileSets):
+			// Each file fills the payload set it was configured for, so set N
+			// still feeds position N in pitchfork and cluster bomb attacks.
+			sets := append([][]string(nil), cfg.PayloadSets...)
+			for i, idx := range cfg.PayloadFileSets {
+				if idx >= 0 && idx < len(sets) {
+					sets[idx] = fileSets[i]
+				} else {
+					sets = append(sets, fileSets[i])
+				}
+			}
+			cfg.PayloadSets = sets
+		default:
 			cfg.PayloadSets = append(cfg.PayloadSets, fileSets...)
 		}
 	}

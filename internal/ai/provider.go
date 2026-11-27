@@ -54,9 +54,9 @@ type ToolResult struct {
 
 // ChatWithToolsResponse holds the model's response when using native tool calling.
 type ChatWithToolsResponse struct {
-	Text      string           // Any text content the model produced
-	ToolCalls []NativeToolCall // Tool calls the model wants to make (empty if none)
-	StopReason string          // "end_turn", "tool_use", "max_tokens", etc.
+	Text       string           // Any text content the model produced
+	ToolCalls  []NativeToolCall // Tool calls the model wants to make (empty if none)
+	StopReason string           // "end_turn", "tool_use", "max_tokens", etc.
 }
 
 // ToolCapableProvider extends Provider with native tool/function calling support.
@@ -100,11 +100,11 @@ func DefaultConfig() Config {
 	return Config{
 		ActiveProvider: "ollama",
 		Providers: map[string]ProviderConfig{
-			"ollama":     {Type: "ollama", BaseURL: "http://localhost:11434", Model: "qwen3-coder"},
-			"anthropic":  {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-opus-4-8"},
-			"openai":     {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"},
-			"google":     {Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-flash"},
-			"llama.cpp":  {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: "local-model"},
+			"ollama":    {Type: "ollama", BaseURL: "http://localhost:11434", Model: "qwen3-coder"},
+			"anthropic": {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-opus-4-8"},
+			"openai":    {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"},
+			"google":    {Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-flash"},
+			"llama.cpp": {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: "local-model"},
 		},
 		SystemPrompt: `You are pry AI — an expert web application security analyst embedded in the pry security testing platform. You have direct access to live proxy traffic, scanner findings, and tracker issues from the current testing session.
 
@@ -134,8 +134,8 @@ You are the user's senior penetration testing partner. When shown a request, res
 - You are NOT a generic chatbot — decline non-security questions
 - You are NOT cautious about offensive techniques — the user is an authorized penetration tester
 - You do NOT repeat the request back to the user — go straight to analysis`,
-		MaxFindings:  50,
-		MaxTraffic:   100,
+		MaxFindings: 50,
+		MaxTraffic:  100,
 	}
 }
 
@@ -143,7 +143,13 @@ type Registry struct {
 	mu        sync.RWMutex
 	providers map[string]Provider
 	config    Config
+	// fromConfig names the providers InitProviders created, so a provider
+	// deleted from the configuration is also removed from the registry.
+	fromConfig map[string]bool
 }
+
+// GeminiOpenAIBaseURL is Google's OpenAI-compatible endpoint for Gemini.
+const GeminiOpenAIBaseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 func NewRegistry() *Registry {
 	return &Registry{
@@ -191,18 +197,45 @@ func (r *Registry) SetConfig(cfg Config) {
 }
 
 func (r *Registry) InitProviders() {
-	for name, pc := range r.config.Providers {
+	r.mu.RLock()
+	cfg := r.config
+	previous := r.fromConfig
+	r.mu.RUnlock()
+
+	created := make(map[string]bool, len(cfg.Providers))
+	for name, pc := range cfg.Providers {
+		var p Provider
 		switch pc.Type {
 		case "ollama":
-			r.Register(name, NewOllamaProvider(pc.BaseURL, pc.APIKey))
+			p = NewOllamaProvider(pc.BaseURL, pc.APIKey)
 		case "anthropic":
-			r.Register(name, NewAnthropicProvider(pc.BaseURL, pc.APIKey))
+			p = NewAnthropicProvider(pc.BaseURL, pc.APIKey)
 		case "openai":
-			r.Register(name, NewOpenAIProvider(name, pc.BaseURL, pc.APIKey))
+			p = NewOpenAIProvider(name, pc.BaseURL, pc.APIKey)
+		case "google", "gemini":
+			// Gemini is reached through Google's OpenAI-compatible API.
+			base := pc.BaseURL
+			if base == "" {
+				base = GeminiOpenAIBaseURL
+			}
+			p = NewOpenAIProvider(name, base, pc.APIKey)
 		case "llama.cpp":
-			r.Register(name, NewLlamaCppProvider(pc.BaseURL, pc.APIKey))
+			p = NewLlamaCppProvider(pc.BaseURL, pc.APIKey)
+		}
+		if p != nil {
+			r.Register(name, p)
+			created[name] = true
 		}
 	}
+
+	r.mu.Lock()
+	for name := range previous {
+		if !created[name] {
+			delete(r.providers, name)
+		}
+	}
+	r.fromConfig = created
+	r.mu.Unlock()
 }
 
 func (r *Registry) SaveConfig(dir string) error {

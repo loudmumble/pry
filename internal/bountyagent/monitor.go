@@ -70,6 +70,11 @@ func NewMonitor(target targets.Target, cfg MonitorConfig, cb MonitorCallback) *M
 // Start begins continuous monitoring. Blocks until context is cancelled.
 func (m *Monitor) Start(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if m.config.Interval <= 0 {
+		// time.NewTicker panics on a non-positive interval.
+		m.config.Interval = DefaultMonitorConfig().Interval
+	}
 	m.mu.Lock()
 	m.running = true
 	m.cancel = cancel

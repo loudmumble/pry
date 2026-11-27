@@ -6,6 +6,8 @@ import {
   prettifyHttpMessage,
   showNonPrintable,
   toHex,
+  hexDump,
+  bodyToBytes,
   buildRawHttpResponse,
 } from './decodeBody'
 
@@ -14,14 +16,27 @@ describe('decodeBody', () => {
     expect(decodeBody([104, 105])).toBe('hi')
   })
 
-  it('decodes Wails base64 strings (length >= 16)', () => {
-    // btoa('1234567890') === 'MTIzNDU2Nzg5MA==' (16 chars — meets minimum threshold)
+  it('auto mode decodes base64-looking strings of 16+ characters', () => {
+    // btoa('1234567890') === 'MTIzNDU2Nzg5MA=='
     expect(decodeBody('MTIzNDU2Nzg5MA==')).toBe('1234567890')
   })
 
-  it('does not decode short base64-looking strings (< 16 chars — false positive guard)', () => {
-    // btoa('hello') === 'aGVsbG8=' (8 chars) — below threshold, must not decode
+  it('auto mode leaves short strings alone', () => {
     expect(decodeBody('aGVsbG8=')).toBe('aGVsbG8=')
+  })
+
+  it("'base64' decodes a Go []byte field whatever its length", () => {
+    // A 7-byte JSON body used to be shown as its base64 form.
+    expect(decodeBody(btoa('{"a":1}'), { encoding: 'base64' })).toBe('{"a":1}')
+    expect(decodeBody('aGk=', { encoding: 'base64' })).toBe('hi')
+  })
+
+  it("'text' never decodes, even when the text looks like base64", () => {
+    expect(decodeBody('MTIzNDU2Nzg5MA==', { encoding: 'text' })).toBe('MTIzNDU2Nzg5MA==')
+  })
+
+  it('decodes a Uint8Array', () => {
+    expect(decodeBody(new Uint8Array([104, 105]))).toBe('hi')
   })
 
   it('returns empty for nullish/empty input', () => {
@@ -126,6 +141,30 @@ describe('showNonPrintable', () => {
   it('escapes NUL and keeps a visible newline marker', () => {
     expect(showNonPrintable('A\x00')).toBe('A\\x00')
     expect(showNonPrintable('a\nb')).toBe('a\\n\nb')
+  })
+})
+
+describe('bodyToBytes', () => {
+  it('returns the real bytes of a base64 field', () => {
+    expect(Array.from(bodyToBytes('/wCA', 'base64'))).toEqual([0xff, 0x00, 0x80])
+  })
+  it('is idempotent on bytes it already produced', () => {
+    const bytes = bodyToBytes('aGk=', 'base64')
+    expect(bodyToBytes(bytes, 'base64')).toBe(bytes)
+  })
+  it('accepts a number array', () => {
+    expect(Array.from(bodyToBytes([1, 2, 3]))).toEqual([1, 2, 3])
+  })
+})
+
+describe('hexDump', () => {
+  it('shows bytes that are not valid text', () => {
+    const dump = hexDump(new Uint8Array([0xff, 0x00, 0x41]))
+    expect(dump).toContain('ff 00 41')
+    expect(dump).toContain('|..A|')
+  })
+  it('shows a multi-byte character as its UTF-8 bytes', () => {
+    expect(toHex('é')).toContain('c3 a9')
   })
 })
 

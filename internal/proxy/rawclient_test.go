@@ -53,8 +53,8 @@ func TestSendRawHTTP1_ByteExact(t *testing.T) {
 
 	wire := <-got
 	for _, want := range []string{
-		"x-FOO: 1\r\n",        // lowercase casing preserved (net/http would title-case)
-		"x-FOO: 2\r\n",        // duplicate header preserved
+		"x-FOO: 1\r\n",         // lowercase casing preserved (net/http would title-case)
+		"x-FOO: 2\r\n",         // duplicate header preserved
 		"Content-Length: 9999", // deliberate mismatch preserved
 	} {
 		if !strings.Contains(wire, want) {
@@ -64,5 +64,24 @@ func TestSendRawHTTP1_ByteExact(t *testing.T) {
 	// Header order preserved: x-FOO before Host.
 	if strings.Index(wire, "x-FOO") > strings.Index(wire, "Host:") {
 		t.Errorf("header order not preserved:\n%s", wire)
+	}
+}
+
+// TestRawHTTP1Bytes_BodyUntouched: only the head is normalised; the body's
+// bytes, including bare line feeds and blank lines, reach the wire as written.
+func TestRawHTTP1Bytes_BodyUntouched(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"LF head, LF body", "POST / HTTP/1.1\nHost: a\n\nline1\nline2\n\nend", "POST / HTTP/1.1\r\nHost: a\r\n\r\nline1\nline2\n\nend"},
+		{"CRLF head, mixed body", "POST / HTTP/1.1\r\nHost: a\r\n\r\na\nb\r\nc\rd", "POST / HTTP/1.1\r\nHost: a\r\n\r\na\nb\r\nc\rd"},
+		{"no terminator", "GET / HTTP/1.1\nHost: a", "GET / HTTP/1.1\r\nHost: a\r\n\r\n"},
+		{"single trailing newline", "GET / HTTP/1.1\r\nHost: a\r\n", "GET / HTTP/1.1\r\nHost: a\r\n\r\n"},
+		{"terminated, no body", "GET / HTTP/1.1\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\n\r\n"},
+		{"multipart keeps CRLF framing", "POST / HTTP/1.1\nContent-Type: multipart/form-data; boundary=x\n\n--x\nA: b\n\nv\n--x--\n", "POST / HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=x\r\n\r\n--x\r\nA: b\r\n\r\nv\r\n--x--\r\n"},
+		{"binary-ish body", "POST / HTTP/1.1\nHost: a\n\n\x00\x01\n\xff", "POST / HTTP/1.1\r\nHost: a\r\n\r\n\x00\x01\n\xff"},
+	}
+	for _, c := range cases {
+		if got := string(rawHTTP1Bytes(c.in)); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
 	}
 }

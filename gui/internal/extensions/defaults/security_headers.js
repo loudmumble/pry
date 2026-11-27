@@ -31,15 +31,24 @@ function hasAuthContext(reqHeaders) {
     return false;
 }
 
+// CSP, X-Frame-Options, Referrer-Policy and Permissions-Policy only affect
+// documents a browser renders; flagging them on JSON or images is noise.
+function isDocument(respHeaders) {
+    var ct = (getHeader(respHeaders, "Content-Type") || "").toLowerCase();
+    return ct === "" || ct.indexOf("html") !== -1 || ct.indexOf("svg") !== -1;
+}
+
 // Core analysis logic shared by passive scanner and active handler
 function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
     if (!respHeaders) return [];
     if (respStatus < 200 || respStatus >= 400) return [];
 
     var issues = [];
+    var document = isDocument(respHeaders);
+    var https = /^https:/i.test(url || "");
 
     var csp = getHeader(respHeaders, "Content-Security-Policy");
-    if (!csp) {
+    if (!csp && document) {
         issues.push({
             name: "Missing Content-Security-Policy Header",
             detail: "The response does not include a Content-Security-Policy header. CSP helps prevent XSS, clickjacking, and other code injection attacks.",
@@ -48,7 +57,7 @@ function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
             remediation: "Implement a Content-Security-Policy header. Start with a report-only policy and gradually tighten restrictions.",
             url: url
         });
-    } else if (csp.indexOf("unsafe-inline") !== -1 && csp.indexOf("unsafe-eval") !== -1) {
+    } else if (csp && csp.indexOf("unsafe-inline") !== -1 && csp.indexOf("unsafe-eval") !== -1) {
         issues.push({
             name: "Weak Content-Security-Policy",
             detail: "CSP contains both 'unsafe-inline' and 'unsafe-eval', significantly reducing its effectiveness against XSS. Value: " + csp,
@@ -60,7 +69,9 @@ function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
     }
 
     var hsts = getHeader(respHeaders, "Strict-Transport-Security");
-    if (!hsts) {
+    if (!https) {
+        // HSTS is ignored on plain HTTP responses.
+    } else if (!hsts) {
         issues.push({
             name: "Missing Strict-Transport-Security Header",
             detail: "The response does not include an HSTS header, making the application vulnerable to SSL stripping attacks.",
@@ -96,7 +107,10 @@ function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
     }
 
     var xfo = getHeader(respHeaders, "X-Frame-Options");
-    if (!xfo) {
+    var frameAncestors = csp && /frame-ancestors/i.test(csp);
+    if (!document || frameAncestors) {
+        // Not framed by browsers, or CSP frame-ancestors already covers it.
+    } else if (!xfo) {
         issues.push({
             name: "Missing X-Frame-Options Header",
             detail: "Without X-Frame-Options, the page may be embedded in iframes, enabling clickjacking attacks.",
@@ -119,7 +133,7 @@ function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
         }
     }
 
-    if (!getHeader(respHeaders, "Referrer-Policy")) {
+    if (document && !getHeader(respHeaders, "Referrer-Policy")) {
         issues.push({
             name: "Missing Referrer-Policy Header",
             detail: "Without Referrer-Policy, the browser may leak sensitive URL information in the Referer header when navigating to external sites.",
@@ -130,7 +144,7 @@ function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
         });
     }
 
-    if (!getHeader(respHeaders, "Permissions-Policy")) {
+    if (document && !getHeader(respHeaders, "Permissions-Policy")) {
         issues.push({
             name: "Missing Permissions-Policy Header",
             detail: "Without Permissions-Policy (formerly Feature-Policy), the page does not restrict access to browser features like camera, microphone, or geolocation.",
@@ -159,9 +173,9 @@ function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
     if (setCookie) {
         var cookieLower = setCookie.toLowerCase();
         var cookieFlags = [];
-        if (cookieLower.indexOf("secure") === -1) cookieFlags.push("Secure");
-        if (cookieLower.indexOf("httponly") === -1) cookieFlags.push("HttpOnly");
-        if (cookieLower.indexOf("samesite") === -1) cookieFlags.push("SameSite");
+        if (https && !/;\s*secure\b/.test(cookieLower)) cookieFlags.push("Secure");
+        if (!/;\s*httponly\b/.test(cookieLower)) cookieFlags.push("HttpOnly");
+        if (!/;\s*samesite=/.test(cookieLower)) cookieFlags.push("SameSite");
 
         if (cookieFlags.length > 0) {
             issues.push({
@@ -180,11 +194,26 @@ function analyzeSecurityHeaders(respHeaders, respStatus, reqHeaders, url) {
 
 // ========== PASSIVE DETECTION ==========
 
+var reportedPerHost = {};
+var reportedCount = 0;
+
 callbacks.addScannerCheck({
     passiveAuditRequest: function(req, resp) {
         if (!resp || !resp.headers) return [];
         var url = req ? req.url || "" : "";
-        var issues = analyzeSecurityHeaders(resp.headers, resp.status, req ? req.headers : null, url);
+        var found = analyzeSecurityHeaders(resp.headers, resp.status, req ? req.headers : null, url);
+        // Missing headers are a site-wide setting: report each once per host.
+        var hostMatch = /^https?:\/\/([^\/?#]+)/i.exec(url);
+        var host = hostMatch ? hostMatch[1].toLowerCase() : url;
+        var issues = [];
+        for (var fi = 0; fi < found.length; fi++) {
+            var key = host + "|" + found[fi].name;
+            if (reportedPerHost[key]) continue;
+            reportedPerHost[key] = true;
+            reportedCount++;
+            issues.push(found[fi]);
+        }
+        if (reportedCount > 5000) { reportedPerHost = {}; reportedCount = 0; }
 
         if (issues.length > 0) {
             callbacks.printOutput("[Security Headers] Found " + issues.length + " issue(s) at " + url);

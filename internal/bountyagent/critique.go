@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -217,16 +218,43 @@ Respond with your analysis. Start with "TRUE POSITIVE" or "FALSE POSITIVE" follo
 		return true, "AI critique returned empty response"
 	}
 
-	lower := strings.ToLower(summary)
-	if strings.Contains(lower, "false positive") ||
-		strings.Contains(lower, "not reproducible") ||
-		strings.Contains(lower, "cannot confirm") ||
-		strings.Contains(lower, "insufficient evidence") ||
-		strings.Contains(lower, "likely false") {
-		return false, "AI critique (model: " + critiqueModel + "): " + truncate(summary, 300)
+	if !critiqueVerdict(summary) {
+		return false, "AI critique (model: " + critiqueModel + "): " + truncate(stripThinking(summary), 300)
 	}
 
-	return true, "AI critique confirmed (model: " + critiqueModel + "): " + truncate(summary, 300)
+	return true, "AI critique confirmed (model: " + critiqueModel + "): " + truncate(stripThinking(summary), 300)
+}
+
+var thinkBlockRe = regexp.MustCompile(`(?is)<think(?:ing)?>.*?</think(?:ing)?>`)
+
+// stripThinking removes reasoning blocks that some local models emit before
+// their answer.
+func stripThinking(s string) string {
+	return strings.TrimSpace(thinkBlockRe.ReplaceAllString(s, ""))
+}
+
+// critiqueVerdict reads the reviewer's verdict. The model is told to open with
+// "TRUE POSITIVE" or "FALSE POSITIVE", so the verdict is whichever of the two
+// comes first — a true-positive answer that goes on to explain why the finding
+// is "not a false positive" must not be read as a rejection. Answers that give
+// neither phrase are rejected only when they clearly say the finding does not
+// hold up.
+func critiqueVerdict(response string) bool {
+	lower := strings.ToLower(stripThinking(response))
+	truePos := strings.Index(lower, "true positive")
+	falsePos := strings.Index(lower, "false positive")
+	switch {
+	case truePos >= 0 && (falsePos < 0 || truePos < falsePos):
+		return true
+	case falsePos >= 0:
+		return false
+	}
+	for _, phrase := range []string{"not reproducible", "cannot confirm", "insufficient evidence", "likely false"} {
+		if strings.Contains(lower, phrase) {
+			return false
+		}
+	}
+	return true
 }
 
 func parseRawRequestFull(raw string) (method string, headers map[string]string, body string) {

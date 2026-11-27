@@ -3,6 +3,8 @@ import { main } from '../../wailsjs/go/models'
 import { SendRepeat, SendRepeatRaw } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
 import { parseRawRequest } from '../utils/copyAs'
+import { syncContentLength } from '../utils/httpMessage'
+import type { RequestTab, ResponseTab } from '../components/Common/HttpMessageViewer'
 
 // RepeatResponse — local type since SendRepeat now returns opID string,
 // with the actual response delivered via repeater:complete Wails event.
@@ -55,8 +57,8 @@ export interface RepeaterTab {
   sequenceMode: boolean
   sequenceSteps: SequenceStep[]
   sequenceRunning: boolean
-  activeReqTab: 'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'
-  activeRespTab: 'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector'
+  activeReqTab: RequestTab
+  activeRespTab: ResponseTab
   extractedVariables: Record<string, string>
   followRedirects: FollowRedirectsMode
   timeout: number
@@ -65,6 +67,12 @@ export interface RepeaterTab {
   // (preserves header order/casing/duplicates and a deliberate Content-Length).
   // When off, the normalizing net/http path is used (follows redirects).
   rawMode: boolean
+  // In raw mode, fix the Content-Length header to match the body on send
+  // (default on, as in Burp). Turn off to send a deliberately wrong length.
+  updateContentLength: boolean
+  // With raw mode and HTTP/2: send the header list untouched (upper-case
+  // names, connection headers and all) instead of tidying it first.
+  h2Exact?: boolean
 }
 
 interface RepeaterStore {
@@ -154,6 +162,7 @@ const createTab = (overrides?: Partial<RepeaterTab>): RepeaterTab => {
     timeout: 30,
     forceHttp2: false,
     rawMode: true,
+    updateContentLength: true,
     ...overrides,
   }
 }
@@ -342,10 +351,26 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       const connectTarget = tab.targetUrl?.trim() || url || tab.url
 
       let result: unknown
+      let sentRequest = tab.rawRequest
       if (tab.rawMode) {
         // Byte-exact: send the request text verbatim over a raw socket so header
-        // order/casing/duplicates and a deliberate Content-Length are preserved.
-        result = await SendRepeatRaw(tab.rawRequest, connectTarget, tab.timeout)
+        // order/casing/duplicates are preserved. Content-Length follows the
+        // body unless the tab opts out to send a deliberately wrong value.
+        if (tab.updateContentLength !== false) {
+          // The body goes out byte for byte, so its length is its real length.
+          sentRequest = syncContentLength(tab.rawRequest)
+          if (sentRequest !== tab.rawRequest) updateTab(id, { rawRequest: sentRequest })
+        }
+        if (tab.forceHttp2) {
+          // Frame-level HTTP/2: the header list goes out in editor order.
+          const sendH2 = (window as unknown as {
+            go?: { main?: { App?: { SendRepeatRawH2?: (raw: string, target: string, timeout: number, exact: boolean) => Promise<unknown> } } }
+          }).go?.main?.App?.SendRepeatRawH2
+          if (!sendH2) throw new Error('Raw HTTP/2 needs a rebuilt application (run ./install.sh)')
+          result = await sendH2(sentRequest, connectTarget, tab.timeout, tab.h2Exact === true)
+        } else {
+          result = await SendRepeatRaw(sentRequest, connectTarget, tab.timeout)
+        }
       } else {
         // Flatten string[] values to single string for the Go backend (map[string]string)
         const flatHeaders: Record<string, string> = {}
@@ -369,12 +394,15 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       }
 
       const response = result as RepeatResponse
-      const historyEntry = { request: tab.rawRequest, response }
+      const historyEntry = { request: sentRequest, response }
+      // Read the history again: another send on this tab may have finished
+      // while this one was in flight.
+      const history = get().tabs.find((t) => t.id === id)?.history ?? tab.history
       updateTab(id, {
         response,
         loading: false,
-        history: [...tab.history, historyEntry],
-        historyIndex: tab.history.length,
+        history: [...history, historyEntry],
+        historyIndex: history.length,
       })
       get().saveToProject()
     } catch (e) {

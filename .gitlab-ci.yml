@@ -10,6 +10,7 @@
 
 stages:
   - test
+  - package
 
 # Root Go module: build, vet, and unit tests. Does not need the frontend dist.
 go-root:
@@ -64,3 +65,76 @@ gui-go:
     - cd gui
     - go build ./...
     - go vet ./...
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Packaged releases. These run only for version tags (v1.2.3) and attach the
+# desktop app for each platform to the pipeline as downloadable artifacts.
+#
+# The Windows and macOS jobs are allowed to fail: Windows is cross-compiled
+# from Linux, and macOS needs a macOS runner (GitLab's hosted ones carry the
+# tag below; change it to match a self-hosted runner). A failure there does
+# not block the Linux package.
+# ─────────────────────────────────────────────────────────────────────────────
+
+.package:
+  stage: package
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/'
+  variables:
+    WAILS_VERSION: "v2.11.0"
+    LDFLAGS: "-s -w -X github.com/loudmumble/pry/internal/config.Version=$CI_COMMIT_TAG"
+  artifacts:
+    name: "pry-$CI_COMMIT_TAG-$CI_JOB_NAME"
+    expire_in: never
+    paths:
+      - dist/
+
+package-linux:
+  extends: .package
+  image: golang:1.25
+  script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends nodejs npm libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config build-essential
+    - go install github.com/wailsapp/wails/v2/cmd/wails@$WAILS_VERSION
+    - cd gui
+    - wails build -clean -platform linux/amd64 -tags webkit2_41 -ldflags "$LDFLAGS"
+    - cd ..
+    - CGO_ENABLED=0 go build -ldflags "$LDFLAGS" -o build/pry .
+    - mkdir -p dist stage
+    - cp gui/build/bin/pry-gui build/pry pry-gui.desktop README.md LICENSE stage/
+    - tar -czf dist/pry-$CI_COMMIT_TAG-linux-amd64.tar.gz -C stage .
+    - cd dist && sha256sum * > SHA256SUMS-linux.txt
+
+package-windows:
+  extends: .package
+  image: golang:1.25
+  allow_failure: true
+  script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends nodejs npm zip
+    - go install github.com/wailsapp/wails/v2/cmd/wails@$WAILS_VERSION
+    - cd gui
+    - wails build -clean -platform windows/amd64 -ldflags "$LDFLAGS"
+    - cd ..
+    - CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS" -o build/pry.exe .
+    - mkdir -p dist
+    - zip -j dist/pry-$CI_COMMIT_TAG-windows-amd64.zip gui/build/bin/pry-gui.exe build/pry.exe README.md LICENSE
+    - cd dist && sha256sum * > SHA256SUMS-windows.txt
+
+package-macos:
+  extends: .package
+  tags:
+    - saas-macos-medium-m1
+  allow_failure: true
+  script:
+    - go version && node --version
+    - go install github.com/wailsapp/wails/v2/cmd/wails@$WAILS_VERSION
+    - export PATH="$PATH:$(go env GOPATH)/bin"
+    - cd gui
+    - wails build -clean -platform darwin/universal -ldflags "$LDFLAGS"
+    - cd ..
+    - CGO_ENABLED=0 go build -ldflags "$LDFLAGS" -o build/pry .
+    - mkdir -p dist
+    - ditto -c -k --keepParent gui/build/bin/pry-gui.app dist/pry-$CI_COMMIT_TAG-macos-universal.zip
+    - cp build/pry dist/pry-$CI_COMMIT_TAG-macos-cli
+    - cd dist && shasum -a 256 * > SHA256SUMS-macos.txt

@@ -7,6 +7,7 @@ import { useExtensionStore } from './store/extensionStore'
 import { useIntruderStore } from './store/intruderStore'
 import type { IntruderResult } from './store/intruderStore'
 import { useBambdaStore } from './store/bambdaStore'
+import { evaluateBambdas } from './utils/sandbox'
 import { setupErrorWatchers } from './store/errorWatcher'
 import { useAlertStore } from './store/alertStore'
 import { useToastStore } from './store/toastStore'
@@ -15,6 +16,14 @@ import { useTrackerStore } from './store/trackerStore'
 import { useCrawlerStore } from './store/crawlerStore'
 
 import { proxy, main, scanner } from '../wailsjs/go/models'
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ''
+  }
+}
 
 export function App() {
   const {
@@ -88,36 +97,40 @@ export function App() {
           const cur = useProxyStore.getState().status
           setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })
 
-          // Evaluate enabled bambdas — highlight matching entries in HTTP history
-          // NOTE: Function() is intentional — bambdas are user-authored JS filter scripts
+          // Evaluate enabled bambdas in the script sandbox and highlight the
+          // entry when one matches.
           if (d.entry.id) {
-            const { bambdas } = useBambdaStore.getState()
-            const active = bambdas.filter((b) => b.enabled)
+            const entryId = d.entry.id
+            const active = useBambdaStore.getState().bambdas.filter((b) => b.enabled)
             if (active.length > 0) {
-              const req = {
-                url: d.entry.url,
-                method: d.entry.method,
-                headers: d.entry.request_headers ?? {},
-                body: decodeBody(d.entry.request_body),
-              }
-              const resp = {
-                status: d.entry.response_status ?? 0,
-                headers: d.entry.response_headers ?? {},
-                body: decodeBody(d.entry.response_body),
-              }
-              for (const bambda of active) {
-                try {
-                  // eslint-disable-next-line no-new-func
-                  const fn = Function('request', 'response',
-                    bambda.code + "\nreturn typeof bambda === 'function' ? bambda(request, response) : false;")
-                  if (fn(req, resp) === true) {
-                    useProxyStore.getState().setAnnotation(d.entry.id, 'yellow', undefined)
-                    break
+              void evaluateBambdas(
+                active.map((b) => ({ id: b.id, code: b.code })),
+                {
+                  request: {
+                    url: d.entry.url,
+                    host: hostOf(d.entry.url),
+                    method: d.entry.method,
+                    headers: d.entry.request_headers ?? {},
+                    body: decodeBody(d.entry.request_body),
+                  },
+                  response: {
+                    status: d.entry.response_status ?? 0,
+                    headers: d.entry.response_headers ?? {},
+                    body: decodeBody(d.entry.response_body),
+                  },
+                },
+              ).then((outcome) => {
+                if (outcome.matchId) useProxyStore.getState().setAnnotation(entryId, 'yellow', undefined)
+                if (outcome.timedOutId) {
+                  // A bambda that never returns would stall every later entry.
+                  const store = useBambdaStore.getState()
+                  const hung = store.bambdas.find((b) => b.id === outcome.timedOutId)
+                  if (hung?.enabled) {
+                    store.updateBambda(hung.id, { enabled: false })
+                    useToastStore.getState().addToast(`Bambda "${hung.name}" did not return in time and was disabled`, 'error')
                   }
-                } catch {
-                  // Malformed bambda code — skip silently
                 }
-              }
+              })
             }
           }
         }

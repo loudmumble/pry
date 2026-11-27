@@ -6,8 +6,8 @@ import {
   GetMatchReplaceRules, AddMatchReplaceRule, DeleteMatchReplaceRule, ToggleMatchReplaceRule,
 } from '../../../wailsjs/go/main/App'
 import { proxy } from '../../../wailsjs/go/models'
-import { useProxyStore, useProxyOptionsStore } from '../../store/proxyStore'
-import type { InterceptRule } from '../../store/proxyStore'
+import { useProxyStore } from '../../store/proxyStore'
+import { Http2Option, HistoryRetentionOption, InterceptFilterRules, ResponseModificationOptions } from '../Proxy/ProxyBehaviour'
 import { useScopeStore } from '../../store/scopeStore'
 import { useToastStore } from '../../store/toastStore'
 import { Modal } from '../Common/Modal'
@@ -28,6 +28,9 @@ interface RequestFilterRule {
   host: string
   path: string
   contentType: string
+  regex?: boolean
+  extensions?: string
+  skip?: boolean
 }
 
 interface ResponseFilterRule {
@@ -124,6 +127,12 @@ function getSessionApp(): SessionHandlingApp {
 }
 
 const RUN_WHEN_OPTIONS = ['always', 'on_401', 'on_403', 'on_invalid_session']
+const RUN_WHEN_LABELS: Record<string, string> = {
+  always: 'Before every request',
+  on_401: 'When a response is 401',
+  on_403: 'When a response is 403',
+  on_invalid_session: 'When the session looks invalid',
+}
 
 type SettingsTab = 'proxy' | 'certificates' | 'scanner' | 'network' | 'sessions' | 'connections' | 'display' | 'scope' | 'intercept' | 'logging' | 'ai' | 'dom' | 'tracker' | 'crawler' | 'extensions' | 'intruder' | 'macros' | 'report'
 
@@ -250,42 +259,8 @@ function SaveButton({ onSave }: { onSave: () => Promise<void> }) {
 
 // ─── Proxy Settings ───────────────────────────────────────────────────────────
 
-const MATCH_TYPES: InterceptRule['matchType'][] = ['url', 'method', 'host', 'path', 'mime', 'extension', 'status']
-const CONDITIONS: InterceptRule['condition'][] = ['matches', 'not_matches']
-
-const RESPONSE_MOD_LABELS: Record<string, string> = {
-  unhideHiddenFields: 'Unhide hidden form fields',
-  highlightUnhiddenFields: 'Prominently highlight unhidden fields',
-  enableDisabledFields: 'Enable disabled form fields',
-  removeMaxlength: 'Remove input field length limits',
-  removeFormValidation: 'Remove JavaScript form validation',
-  removeAllJavascript: 'Remove all JavaScript',
-  removeObjectTags: 'Remove <object> tags',
-  convertHttpsToHttp: 'Convert HTTPS links to HTTP',
-  removeSecureCookieFlag: 'Remove Secure flag from cookies',
-}
-
-const RESPONSE_MOD_DESCS: Record<string, string> = {
-  unhideHiddenFields: 'Changes type="hidden" to type="text"',
-  highlightUnhiddenFields: 'Adds yellow background',
-  enableDisabledFields: 'Removes disabled attribute',
-  removeMaxlength: 'Removes maxlength attributes',
-  removeFormValidation: 'Strips onsubmit handlers',
-  removeAllJavascript: 'Strips all <script> tags',
-  removeObjectTags: 'Removes plugin embeds',
-  convertHttpsToHttp: 'Rewrites https:// to http://',
-  removeSecureCookieFlag: 'Strips Secure from Set-Cookie',
-}
-
 function ProxySettings() {
   const { status } = useProxyStore()
-  const {
-    interceptRules, addInterceptRule, removeInterceptRule, toggleInterceptRule, updateInterceptRule,
-    responseModifications, setResponseModification,
-    upstreamProxy, setUpstreamProxy,
-    http2Enabled, setHttp2Enabled,
-  } = useProxyOptionsStore()
-
   const [addr, setAddr] = useState(status?.addr || '127.0.0.1')
   const [port, setPort] = useState(status?.port ? String(status.port) : '8888')
   const [matchRules, setMatchRules] = useState<proxy.MatchReplaceRule[]>([])
@@ -317,6 +292,16 @@ function ProxySettings() {
   }
 
   const handleAddRule = async () => {
+    if (!newRule.match) {
+      useToastStore.getState().addToast('A rule needs something to match', 'error')
+      return
+    }
+    if (newRule.is_regex) {
+      try { new RegExp(newRule.match) } catch {
+        useToastStore.getState().addToast(`Match is not a valid regular expression: ${newRule.match}`, 'error')
+        return
+      }
+    }
     try {
       await AddMatchReplaceRule(new proxy.MatchReplaceRule(newRule))
       await loadMatchRules()
@@ -347,7 +332,10 @@ function ProxySettings() {
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
-    const newPort = parseInt(port) || 8888
+    const newPort = parseInt(port, 10)
+    if (!addr.trim() || isNaN(newPort) || newPort < 1 || newPort > 65535) {
+      throw new Error('listen address is required and the port must be between 1 and 65535')
+    }
     const addrChanged = current.proxy_addr !== addr
     const portChanged = current.proxy_port !== newPort
     await saveAndSync({
@@ -382,9 +370,10 @@ function ProxySettings() {
             className="burp-input text-xs w-24"
           />
         </SettingRow>
-        <SettingRow label="HTTP/2 ALPN">
-          <Toggle checked={http2Enabled} onChange={setHttp2Enabled} />
-        </SettingRow>
+        <div className="py-2">
+          <Http2Option />
+          <HistoryRetentionOption />
+        </div>
       </div>
 
       <div>
@@ -449,159 +438,14 @@ function ProxySettings() {
       </div>
 
       <div>
-        <div className="flex items-center justify-between mb-4 pb-2 border-b border-burp-border">
-          <h3 className="text-sm font-semibold text-burp-text-bright">Intercept Rules</h3>
-          <button
-            onClick={() => {
-              const id = String(Date.now())
-              addInterceptRule({ id, enabled: true, matchType: 'url', condition: 'matches', value: '', isRegex: false })
-            }}
-            className="burp-btn text-xs py-1 flex items-center gap-1"
-          >
-            <Plus size={12} /> Add Rule
-          </button>
-        </div>
-        <p className="text-xs text-burp-text-muted mb-3">Requests are intercepted only if they match ALL enabled rules</p>
-        <div className="border border-burp-border rounded overflow-hidden">
-          <table className="w-full text-xs">
-            <thead className="bg-burp-sidebar">
-              <tr>
-                <th className="text-left px-3 py-2 text-burp-text-muted font-medium w-8">On</th>
-                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Match Type</th>
-                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Condition</th>
-                <th className="text-left px-3 py-2 text-burp-text-muted font-medium">Value</th>
-                <th className="text-left px-3 py-2 text-burp-text-muted font-medium w-8">Rx</th>
-                <th className="text-right px-3 py-2 text-burp-text-muted font-medium w-8"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {interceptRules.map((rule) => (
-                <tr key={rule.id} className="border-t border-burp-border">
-                  <td className="px-3 py-1.5">
-                    <input
-                      type="checkbox"
-                      checked={rule.enabled}
-                      onChange={() => toggleInterceptRule(rule.id)}
-                      className="accent-burp-accent"
-                    />
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <select
-                      value={rule.matchType}
-                      onChange={(e) => updateInterceptRule(rule.id, { matchType: e.target.value as InterceptRule['matchType'] })}
-                      className="burp-input text-xs py-0.5 w-full"
-                    >
-                      {MATCH_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <select
-                      value={rule.condition}
-                      onChange={(e) => updateInterceptRule(rule.id, { condition: e.target.value as InterceptRule['condition'] })}
-                      className="burp-input text-xs py-0.5 w-full"
-                    >
-                      {CONDITIONS.map((c) => <option key={c} value={c}>{c.replace('_', ' ')}</option>)}
-                    </select>
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <input
-                      value={rule.value}
-                      onChange={(e) => updateInterceptRule(rule.id, { value: e.target.value })}
-                      className="burp-input text-xs py-0.5 w-full font-mono"
-                      placeholder="Pattern..."
-                    />
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <input
-                      type="checkbox"
-                      checked={rule.isRegex}
-                      onChange={(e) => updateInterceptRule(rule.id, { isRegex: e.target.checked })}
-                      className="accent-burp-accent"
-                    />
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    <button
-                      onClick={() => removeInterceptRule(rule.id)}
-                      className="text-burp-method-delete hover:opacity-70"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {interceptRules.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="text-center py-4 text-burp-text-muted">
-                    No intercept rules configured — all requests will be intercepted
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div>
         <SectionTitle>Response Modification</SectionTitle>
-        <p className="text-xs text-burp-text-muted mb-3">Automatic modifications applied to all HTML responses passing through the proxy.</p>
-        <div className="border border-burp-border rounded p-3 space-y-2">
-          {Object.keys(RESPONSE_MOD_LABELS).map((key) => (
-            <label key={key} className="flex items-start gap-2 text-xs text-burp-text cursor-pointer">
-              <input
-                type="checkbox"
-                checked={responseModifications[key] ?? false}
-                onChange={(e) => setResponseModification(key, e.target.checked)}
-                className="accent-burp-accent mt-0.5"
-              />
-              <span>
-                {RESPONSE_MOD_LABELS[key]}
-                <span className="text-burp-text-muted ml-1">&mdash; {RESPONSE_MOD_DESCS[key]}</span>
-              </span>
-            </label>
-          ))}
-        </div>
+        <p className="text-xs text-burp-text-muted mb-3">Applied by the proxy to HTML responses before they reach the browser. Changes here take effect immediately.</p>
+        <ResponseModificationOptions />
       </div>
 
-      <div>
-        <SectionTitle>Upstream Proxy</SectionTitle>
-        <div className="border border-burp-border rounded p-3 space-y-3">
-          <SettingRow label="Use upstream proxy">
-            <Toggle checked={upstreamProxy.enabled} onChange={(v) => setUpstreamProxy({ enabled: v })} />
-          </SettingRow>
-          {upstreamProxy.enabled && (
-            <>
-              <SettingRow label="Host">
-                <input
-                  value={upstreamProxy.host}
-                  onChange={(e) => setUpstreamProxy({ host: e.target.value })}
-                  className="burp-input text-xs w-48"
-                  placeholder="127.0.0.1"
-                />
-              </SettingRow>
-              <SettingRow label="Port">
-                <input
-                  type="number"
-                  value={upstreamProxy.port}
-                  onChange={(e) => setUpstreamProxy({ port: parseInt(e.target.value, 10) || 0 })}
-                  className="burp-input text-xs w-24"
-                  placeholder="8080"
-                />
-              </SettingRow>
-              <SettingRow label="Type">
-                <select
-                  value={upstreamProxy.type}
-                  onChange={(e) => setUpstreamProxy({ type: e.target.value as 'HTTP' | 'SOCKS4' | 'SOCKS5' })}
-                  className="burp-input text-xs w-36"
-                >
-                  <option value="HTTP">HTTP</option>
-                  <option value="SOCKS4">SOCKS4</option>
-                  <option value="SOCKS5">SOCKS5</option>
-                </select>
-              </SettingRow>
-            </>
-          )}
-        </div>
-      </div>
+      <p className="text-xs text-burp-text-muted">
+        Intercept rules are under <span className="text-burp-text">Intercept</span>; the upstream proxy is under <span className="text-burp-text">Network</span>.
+      </p>
 
       <SaveButton onSave={handleSave} />
 
@@ -674,12 +518,33 @@ function ProxySettings() {
 function CertificateSettings() {
   const [pem, setPem] = useState('')
   const [fingerprint, setFingerprint] = useState('')
+  const [regenerating, setRegenerating] = useState(false)
 
-  useEffect(() => {
+  const load = () =>
     Promise.all([GetCACertPEM(), GetCAFingerprint()])
       .then(([p, fp]) => { setPem(p); setFingerprint(fp) })
       .catch((e: unknown) => { useToastStore.getState().addToast(`Failed to load certificate: ${e}`, 'error') })
-  }, [])
+
+  useEffect(() => { void load() }, [])
+
+  const regenerate = async () => {
+    const app = (window as unknown as { go?: { main?: { App?: { RegenerateCA?: () => Promise<string> } } } }).go?.main?.App
+    if (!app?.RegenerateCA) {
+      useToastStore.getState().addToast('Regenerating the CA needs a rebuilt application (run ./install.sh)', 'error')
+      return
+    }
+    if (!window.confirm('Create a new CA certificate? Browsers and devices that trust the current one must import the new one, and the proxy must be restarted to use it. The old certificate and key are kept in ~/.pry with a .bak suffix.')) return
+    setRegenerating(true)
+    try {
+      await app.RegenerateCA()
+      await load()
+      useToastStore.getState().addToast('New CA created. Restart the proxy and import the new certificate into your browser.', 'success')
+    } catch (e) {
+      useToastStore.getState().addToast(`Could not regenerate the CA: ${e}`, 'error')
+    } finally {
+      setRegenerating(false)
+    }
+  }
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -709,16 +574,29 @@ function CertificateSettings() {
           <button
             onClick={async () => {
               try {
-                await ExportCACert()
+                const path = await ExportCACert()
+                if (path) useToastStore.getState().addToast(`Certificate saved to ${path}`, 'success')
               } catch (e) {
                 useToastStore.getState().addToast(`Export failed: ${e}`, 'error')
               }
             }}
             className="burp-btn text-xs py-1"
+            title="Save as .pem, or as .der / .cer / .crt for Windows, macOS and Android"
           >
             Export Certificate
           </button>
+          <button
+            onClick={() => { void regenerate() }}
+            disabled={regenerating}
+            className="burp-btn text-xs py-1 text-burp-method-delete"
+            title="Replace the CA with a new one"
+          >
+            {regenerating ? 'Regenerating…' : 'Regenerate CA'}
+          </button>
         </div>
+        <p className="text-[11px] text-burp-text-muted mt-2">
+          Export as <code>.pem</code> for Firefox and Linux, or as <code>.der</code>, <code>.cer</code> or <code>.crt</code> for Windows, macOS and Android. The fingerprint above is the certificate's SHA-256, the same value your browser shows.
+        </p>
       </div>
 
       <div>
@@ -732,7 +610,19 @@ function CertificateSettings() {
           <div className="bg-burp-panel border border-burp-border rounded p-3">
             <strong className="text-burp-accent block mb-1">Chrome / Edge</strong>
             Settings &rarr; Privacy &amp; Security &rarr; Security &rarr; Manage certificates &rarr; Trusted Root Authorities &rarr; Import<br />
-            Import the exported .pem file
+            Import the exported file (on Windows, export it as .crt)
+          </div>
+          <div className="bg-burp-panel border border-burp-border rounded p-3">
+            <strong className="text-burp-accent block mb-1">macOS</strong>
+            Open the exported .crt in Keychain Access, add it to the System keychain, then set &ldquo;When using this certificate&rdquo; to Always Trust
+          </div>
+          <div className="bg-burp-panel border border-burp-border rounded p-3">
+            <strong className="text-burp-accent block mb-1">Linux (system-wide)</strong>
+            <code>sudo cp pry-ca.pem /usr/local/share/ca-certificates/pry-ca.crt &amp;&amp; sudo update-ca-certificates</code>
+          </div>
+          <div className="bg-burp-panel border border-burp-border rounded p-3">
+            <strong className="text-burp-accent block mb-1">Android</strong>
+            Copy the .crt to the device, then Settings &rarr; Security &rarr; Encryption &amp; credentials &rarr; Install a certificate &rarr; CA certificate. Apps targeting Android 7+ only trust user CAs if their network security config allows it.
           </div>
         </div>
       </div>
@@ -991,12 +881,32 @@ function SessionSettings() {
   const removeSessionRule = (i: number) => {
     setSessionRules(sessionRules.filter((_, idx) => idx !== i))
   }
+  const sessionRuleError = (rule: SessionRule): string | null => {
+    if (!rule.macro_id) return 'choose a macro'
+    try {
+      new RegExp(rule.scope || '.*')
+    } catch {
+      return `"${rule.scope}" is not a valid regular expression`
+    }
+    return null
+  }
   const saveSessionHandling = async () => {
     const app = getSessionApp()
-    if (app.SessionHandlingSetConfig) {
+    if (!app.SessionHandlingSetConfig) {
+      useToastStore.getState().addToast('Session handling needs a rebuilt application (run ./install.sh)', 'error')
+      return
+    }
+    const bad = sessionRules.map((r, i) => [i, sessionRuleError(r)] as const).find(([, e]) => e)
+    if (bad) {
+      useToastStore.getState().addToast(`Session rule ${bad[0] + 1}: ${bad[1]}`, 'error')
+      return
+    }
+    try {
       await app.SessionHandlingSetConfig(retryOn401, sessionRules)
       setSessionSaved(true)
       setTimeout(() => setSessionSaved(false), 1500)
+    } catch (e) {
+      useToastStore.getState().addToast(`Could not save session rules: ${e}`, 'error')
     }
   }
 
@@ -1056,7 +966,8 @@ function SessionSettings() {
             {sessionRules.map((rule, i) => (
               <div key={i} className="flex items-center gap-2">
                 <input
-                  className="burp-input flex-1 font-mono"
+                  className={`burp-input flex-1 font-mono ${sessionRuleError(rule) && rule.macro_id ? 'border-burp-method-delete' : ''}`}
+                  title={sessionRuleError(rule) || undefined}
                   placeholder="URL scope (regex)"
                   value={rule.scope}
                   onChange={(e) => updateSessionRule(i, { scope: e.target.value })}
@@ -1077,7 +988,7 @@ function SessionSettings() {
                   onChange={(e) => updateSessionRule(i, { run_when: e.target.value })}
                 >
                   {RUN_WHEN_OPTIONS.map((o) => (
-                    <option key={o} value={o}>{o}</option>
+                    <option key={o} value={o}>{RUN_WHEN_LABELS[o] || o}</option>
                   ))}
                 </select>
                 <button onClick={() => removeSessionRule(i)} className="text-burp-text-muted hover:text-burp-severity-high text-sm px-1" title="Remove rule">✕</button>
@@ -1099,7 +1010,7 @@ function SessionSettings() {
       <div>
         <SectionTitle>Session Tokens</SectionTitle>
         <p className="text-xs text-burp-text-muted mb-3">
-          Parameter names used to identify session tokens (matched in requests and responses).
+          Parameter and cookie names treated as session tokens. They are marked in the Params tab and the Inspector so they stand out when you edit a request.
         </p>
 
         <div className="space-y-1.5 mb-3 max-h-40 overflow-y-auto">
@@ -1331,6 +1242,8 @@ function ScopeSettings() {
   const handleSave = async () => {
     const incRules = includeText.split('\n').map((l) => l.trim()).filter(Boolean)
     const excRules = excludeText.split('\n').map((l) => l.trim()).filter(Boolean)
+    const bad = [...incRules, ...excRules].find((p) => { try { new RegExp(p); return false } catch { return true } })
+    if (bad) throw new Error(`not a valid regular expression: ${bad}`)
     setIncludeRules(incRules)
     setExcludeRules(excRules)
     await setEnforced(!includeAll)
@@ -1388,41 +1301,13 @@ function ScopeSettings() {
 function InterceptRulesSettings() {
   const [interceptRequests, setInterceptRequests] = useState(false)
   const [interceptResponses, setInterceptResponses] = useState(false)
-  const [requestRules, setRequestRules] = useState<RequestFilterRule[]>([])
-  const [responseRules, setResponseRules] = useState<ResponseFilterRule[]>([])
 
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
       if (s.intercept_requests !== undefined) setInterceptRequests(s.intercept_requests)
       if (s.intercept_responses !== undefined) setInterceptResponses(s.intercept_responses)
-      if (s.request_filter_rules) setRequestRules(s.request_filter_rules)
-      if (s.response_filter_rules) setResponseRules(s.response_filter_rules)
     }).catch(() => {})
   }, [])
-
-  const addRequestRule = () => {
-    setRequestRules([...requestRules, { enabled: true, method: '', host: '', path: '', contentType: '' }])
-  }
-
-  const removeRequestRule = (idx: number) => {
-    setRequestRules(requestRules.filter((_, i) => i !== idx))
-  }
-
-  const updateRequestRule = (idx: number, field: keyof RequestFilterRule, value: string | boolean) => {
-    setRequestRules(requestRules.map((r, i) => i === idx ? { ...r, [field]: value } : r))
-  }
-
-  const addResponseRule = () => {
-    setResponseRules([...responseRules, { enabled: true, statusFrom: 100, statusTo: 599, contentType: '' }])
-  }
-
-  const removeResponseRule = (idx: number) => {
-    setResponseRules(responseRules.filter((_, i) => i !== idx))
-  }
-
-  const updateResponseRule = (idx: number, field: keyof ResponseFilterRule, value: string | boolean | number) => {
-    setResponseRules(responseRules.map((r, i) => i === idx ? { ...r, [field]: value } : r))
-  }
 
   const handleSave = async () => {
     const current = await LoadSettings() as AppSettings
@@ -1430,8 +1315,6 @@ function InterceptRulesSettings() {
       ...current,
       intercept_requests: interceptRequests,
       intercept_responses: interceptResponses,
-      request_filter_rules: requestRules,
-      response_filter_rules: responseRules,
     }
     await saveAndSync(updated)
   }
@@ -1439,125 +1322,23 @@ function InterceptRulesSettings() {
   return (
     <div className="max-w-2xl space-y-6">
       <div>
-        <SectionTitle>Intercept Master Toggles</SectionTitle>
+        <SectionTitle>Interception at Startup</SectionTitle>
+        <p className="text-xs text-burp-text-muted mb-2">
+          Whether interception is already on when the proxy starts. While it is running, use the toggles on the Intercept tab.
+        </p>
         <SettingRow label="Intercept Requests">
           <Toggle checked={interceptRequests} onChange={setInterceptRequests} />
         </SettingRow>
         <SettingRow label="Intercept Responses">
           <Toggle checked={interceptResponses} onChange={setInterceptResponses} />
         </SettingRow>
+        <SaveButton onSave={handleSave} />
       </div>
 
       <div>
-        <SectionTitle>Request Filter Rules</SectionTitle>
-        <div className="space-y-2 mb-3">
-          {requestRules.map((rule, i) => (
-            <div key={i} className="flex items-center gap-2 bg-burp-bg border border-burp-border rounded p-2">
-              <input
-                type="checkbox"
-                checked={rule.enabled}
-                onChange={(e) => updateRequestRule(i, 'enabled', e.target.checked)}
-                className="accent-burp-accent"
-              />
-              <select
-                value={rule.method}
-                onChange={(e) => updateRequestRule(i, 'method', e.target.value)}
-                className="burp-input text-xs w-24"
-              >
-                <option value="">Any Method</option>
-                <option value="GET">GET</option>
-                <option value="POST">POST</option>
-                <option value="PUT">PUT</option>
-                <option value="DELETE">DELETE</option>
-                <option value="PATCH">PATCH</option>
-                <option value="OPTIONS">OPTIONS</option>
-                <option value="HEAD">HEAD</option>
-              </select>
-              <input
-                value={rule.host}
-                onChange={(e) => updateRequestRule(i, 'host', e.target.value)}
-                placeholder="Host"
-                className="burp-input text-xs w-32"
-              />
-              <input
-                value={rule.path}
-                onChange={(e) => updateRequestRule(i, 'path', e.target.value)}
-                placeholder="Path"
-                className="burp-input text-xs w-32"
-              />
-              <input
-                value={rule.contentType}
-                onChange={(e) => updateRequestRule(i, 'contentType', e.target.value)}
-                placeholder="Content-Type"
-                className="burp-input text-xs w-32"
-              />
-              <button
-                onClick={() => removeRequestRule(i)}
-                className="text-burp-text-muted hover:text-burp-severity-high transition-colors text-sm px-2 py-0.5 rounded hover:bg-burp-selected"
-                title="Remove rule"
-              >
-                ✕
-              </button>
-            </div>
-          ))}
-        </div>
-        <button onClick={addRequestRule} className="burp-btn text-xs py-1 px-3">
-          Add Rule
-        </button>
+        <SectionTitle>Intercept Rules</SectionTitle>
+        <InterceptFilterRules />
       </div>
-
-      <div>
-        <SectionTitle>Response Filter Rules</SectionTitle>
-        <div className="space-y-2 mb-3">
-          {responseRules.map((rule, i) => (
-            <div key={i} className="flex items-center gap-2 bg-burp-bg border border-burp-border rounded p-2">
-              <input
-                type="checkbox"
-                checked={rule.enabled}
-                onChange={(e) => updateResponseRule(i, 'enabled', e.target.checked)}
-                className="accent-burp-accent"
-              />
-              <input
-                type="number"
-                value={rule.statusFrom}
-                onChange={(e) => updateResponseRule(i, 'statusFrom', Number(e.target.value))}
-                placeholder="From"
-                min={100}
-                max={599}
-                className="burp-input text-xs w-20"
-              />
-              <span className="text-xs text-burp-text-muted">to</span>
-              <input
-                type="number"
-                value={rule.statusTo}
-                onChange={(e) => updateResponseRule(i, 'statusTo', Number(e.target.value))}
-                placeholder="To"
-                min={100}
-                max={599}
-                className="burp-input text-xs w-20"
-              />
-              <input
-                value={rule.contentType}
-                onChange={(e) => updateResponseRule(i, 'contentType', e.target.value)}
-                placeholder="Content-Type"
-                className="burp-input text-xs w-40"
-              />
-              <button
-                onClick={() => removeResponseRule(i)}
-                className="text-burp-text-muted hover:text-burp-severity-high transition-colors text-sm px-2 py-0.5 rounded hover:bg-burp-selected"
-                title="Remove rule"
-              >
-                ✕
-              </button>
-            </div>
-          ))}
-        </div>
-        <button onClick={addResponseRule} className="burp-btn text-xs py-1 px-3">
-          Add Rule
-        </button>
-      </div>
-
-      <SaveButton onSave={handleSave} />
     </div>
   )
 }
@@ -1659,10 +1440,21 @@ function LoggingSettings() {
 
 // ─── AI Settings ──────────────────────────────────────────────────────────────
 
+// What the Base URL looks like for each provider type. Empty for Google uses
+// the Gemini OpenAI-compatible endpoint.
+const BASE_URL_HINTS: Record<string, string> = {
+  ollama: 'http://localhost:11434',
+  openai: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com (leave empty for the default)',
+  google: 'leave empty for https://generativelanguage.googleapis.com/v1beta/openai',
+  'llama.cpp': 'http://localhost:8080',
+}
+
 function AISettings() {
   const { config, loadConfig, saveConfig, listModels } = useAiStore()
   const [activeTab, setActiveTab] = useState<string | null>(null)
   const [localConfig, setLocalConfig] = useState<AiConfig | null>(null)
+  const [testModels, setTestModels] = useState<string[]>([])
 
   useEffect(() => {
     loadConfig().then(() => {
@@ -1751,7 +1543,7 @@ function AISettings() {
             {providers.map(id => (
               <div key={id} className="relative group">
                 <button
-                  onClick={() => setActiveTab(id)}
+                  onClick={() => { setActiveTab(id); setTestModels([]) }}
                   className={clsx(
                     "w-full text-left px-3 py-2.5 rounded text-xs transition-all flex items-center justify-between border",
                     activeTab === id 
@@ -1791,14 +1583,28 @@ function AISettings() {
                 <div className="flex gap-2">
                   <button
                     onClick={async () => {
+                      // Test what is on screen: save first so the backend uses these values.
+                      const toast = useToastStore.getState().addToast
+                      const app = (window as unknown as { go?: { main?: { App?: { AiTestProvider?: (p: string) => Promise<string[]> } } } }).go?.main?.App
                       try {
-                        await listModels(activeTab)
-                        useToastStore.getState().addToast(`Connected to ${activeTab} successfully`, 'success')
+                        await saveConfig(localConfig)
+                        if (app?.AiTestProvider) {
+                          const models = await app.AiTestProvider(activeTab)
+                          setTestModels(models || [])
+                          toast(`Connected to ${activeTab}: ${(models || []).length} model(s) available (settings saved)`, 'success')
+                        } else {
+                          await listModels(activeTab)
+                          const err = useAiStore.getState().error
+                          if (err) toast(err, 'error')
+                          else toast(`Connected to ${activeTab} (settings saved)`, 'success')
+                        }
                       } catch (e) {
-                        useToastStore.getState().addToast(`Failed to connect: ${e}`, 'error')
+                        setTestModels([])
+                        toast(`Could not reach ${activeTab}: ${e}`, 'error')
                       }
                     }}
                     className="burp-btn text-[10px] py-1 px-3 font-medium"
+                    title="Save these settings and ask the provider for its models"
                   >
                     Test
                   </button>
@@ -1831,7 +1637,7 @@ function AISettings() {
                     value={localConfig.providers[activeTab].base_url}
                     onChange={(e) => updateProvider(activeTab, 'base_url', e.target.value)}
                     className="burp-input text-xs w-full font-mono"
-                    placeholder="http://localhost:11434"
+                    placeholder={BASE_URL_HINTS[localConfig.providers[activeTab].type] || 'http://localhost:11434'}
                   />
                 </SettingRow>
 
@@ -1851,8 +1657,15 @@ function AISettings() {
                     onChange={(e) => updateProvider(activeTab, 'model', e.target.value)}
                     className="burp-input text-xs w-full font-mono"
                     placeholder="gpt-4o, qwen2.5-coder, etc."
+                    list="ai-test-models"
                   />
+                  <datalist id="ai-test-models">
+                    {testModels.map((m) => <option key={m} value={m} />)}
+                  </datalist>
                 </SettingRow>
+                {testModels.length > 0 && (
+                  <p className="text-[10px] text-burp-text-muted -mt-3">{testModels.length} models found by Test; pick one from the list.</p>
+                )}
               </div>
             </>
           ) : (

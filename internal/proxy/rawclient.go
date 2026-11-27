@@ -107,16 +107,47 @@ func RawSendForAttack(rawRequest, targetURL string, timeoutSec int, verifyTLS bo
 	return resp.StatusCode, b.String(), len(body), durMs, nil
 }
 
-// rawHTTP1Bytes normalises line endings to CRLF and guarantees a header
-// terminator, without otherwise altering the bytes (order/casing preserved).
+// rawHTTP1Bytes prepares a raw request for the wire. The head (request line
+// and headers) gets CRLF line endings and a terminating blank line; header
+// order, casing and duplicates are untouched. The body is sent exactly as
+// given — its line endings are data, and rewriting them changed both the
+// payload and its length behind a hand-set Content-Length. (Multipart bodies
+// are the exception; see below.)
 func rawHTTP1Bytes(raw string) []byte {
-	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	raw = strings.ReplaceAll(raw, "\r", "\n")
-	raw = strings.ReplaceAll(raw, "\n", "\r\n")
-	if !strings.Contains(raw, "\r\n\r\n") {
-		raw += "\r\n\r\n"
+	head, body := raw, ""
+	// The head ends at the first blank line, whichever line ending is in use.
+	crlf := strings.Index(raw, "\r\n\r\n")
+	lf := strings.Index(raw, "\n\n")
+	switch {
+	case crlf >= 0 && (lf < 0 || crlf < lf):
+		head, body = raw[:crlf], raw[crlf+4:]
+	case lf >= 0:
+		head, body = raw[:lf], raw[lf+2:]
+	default:
+		head = strings.TrimRight(raw, "\r\n")
 	}
-	return []byte(raw)
+	head = strings.ReplaceAll(head, "\r\n", "\n")
+	head = strings.ReplaceAll(head, "\r", "\n")
+	head = strings.ReplaceAll(head, "\n", "\r\n")
+	// One exception: multipart framing is defined with CRLF, and a body that
+	// passed through the text editor arrives with bare line feeds. Sending it
+	// that way breaks every upload, so multipart bodies keep the old
+	// behaviour of CRLF throughout.
+	if rawIsMultipart(head) {
+		body = strings.ReplaceAll(body, "\r\n", "\n")
+		body = strings.ReplaceAll(body, "\n", "\r\n")
+	}
+	return []byte(head + "\r\n\r\n" + body)
+}
+
+func rawIsMultipart(head string) bool {
+	for _, line := range strings.Split(head, "\r\n") {
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "content-type:") && strings.Contains(lower, "multipart/") {
+			return true
+		}
+	}
+	return false
 }
 
 // rawDialParams resolves the dial address, TLS flag and SNI. An explicit

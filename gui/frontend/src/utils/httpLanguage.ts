@@ -10,35 +10,28 @@ export function registerHttpLanguage(monaco: Monaco) {
 
   monaco.languages.setMonarchTokensProvider('http', {
     tokenizer: {
+      // The head is tokenized one whole line at a time, with no per-line state,
+      // so a header with an empty value or trailing spaces cannot leave the
+      // tokenizer stuck in the wrong state for the lines that follow.
       root: [
-        [/^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|CONNECT)\s/, 'keyword', '@requestLine'],
-        [/^HTTP\/[\d.]+\s+(\d{3})/, 'keyword', '@statusLine'],
-        [/^[A-Za-z][\w-]*:/, 'type', '@headerValue'],
+        [/^([A-Z][A-Z-]*)(\s+)(\S+)(\s+)(HTTP\/[\d.]+)(\s*)$/, ['keyword', '', 'string', '', 'keyword', '']],
+        [/^(HTTP\/[\d.]+)(\s+)(\d{3})(.*)$/, ['keyword', '', 'number', 'string']],
+        [/^([A-Z][A-Z-]*)(\s+)(.*)$/, ['keyword', '', 'string']],
+        [/^([^\s:]+:)(.*)$/, ['type', 'string']],
         [/^\s*$/, '', '@body'],
+        [/.+$/, 'string'],
       ],
 
-      requestLine: [
-        [/HTTP\/[\d.]+/, 'keyword'],
-        [/[^\s]+/, 'string'],
-        [/\s/, ''],
-        [/$/, '', '@pop'],
-      ],
-
-      statusLine: [
-        [/\d{3}/, 'number'],
-        [/.*$/, 'string'],
-        [/$/, '', '@pop'],
-      ],
-
-      headerValue: [
-        [/.*$/, 'string'],
-        [/$/, '', '@pop'],
-      ],
-
+      // First non-blank characters of the body pick its highlighting.
       body: [
-        [/[{[]/, 'delimiter.bracket', '@jsonBody'],
-        [/<[!?/]?\w+/, 'tag', '@htmlBody'],
-        [/./, 'string'],
+        [/^\s*$/, ''],
+        [/(?=\s*[{[])/, { token: '', switchTo: '@jsonBody' }],
+        [/(?=\s*<)/, { token: '', switchTo: '@htmlBody' }],
+        [/(?=.)/, { token: '', switchTo: '@textBody' }],
+      ],
+
+      textBody: [
+        [/.+$/, ''],
       ],
 
       jsonBody: [
@@ -51,6 +44,12 @@ export function registerHttpLanguage(monaco: Monaco) {
       ],
 
       htmlBody: [
+        // Embedded CSS
+        [/<style[\s>]/, 'tag', '@cssBlock'],
+        // Embedded JS
+        [/<script[\s>]/, 'tag', '@jsBlock'],
+        // Comments
+        [/<!--/, 'comment', '@htmlComment'],
         // Tags
         [/<\/?[\w-]+/, 'tag'],
         [/\/?>/, 'tag'],
@@ -59,12 +58,6 @@ export function registerHttpLanguage(monaco: Monaco) {
         [/=/, 'delimiter'],
         [/"[^"]*"/, 'attribute.value'],
         [/'[^']*'/, 'attribute.value'],
-        // Embedded CSS
-        [/<style[\s>]/, 'tag', '@cssBlock'],
-        // Embedded JS
-        [/<script[\s>]/, 'tag', '@jsBlock'],
-        // Comments
-        [/<!--/, 'comment', '@htmlComment'],
         // Entities
         [/&[\w#]+;/, 'string.escape'],
         // Text content

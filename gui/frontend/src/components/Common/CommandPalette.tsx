@@ -1,3 +1,4 @@
+import { shortcutCombo } from '../../utils/shortcuts'
 import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   Search,
@@ -84,9 +85,9 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
     { id: 'nav-intruder', label: 'Go to Intruder', category: 'Navigation', icon: <Crosshair size={14} />, shortcut: 'Ctrl+Shift+I', action: () => onNavigate('intruder') },
     { id: 'nav-scanner', label: 'Go to Scanner', category: 'Navigation', icon: <ScanSearch size={14} />, shortcut: 'Ctrl+Shift+S', action: () => onNavigate('scanner') },
     { id: 'nav-decoder', label: 'Go to Decoder', category: 'Navigation', icon: <Code size={14} />, action: () => onNavigate('decoder') },
-    { id: 'nav-target', label: 'Go to Target', category: 'Navigation', icon: <Globe size={14} />, action: () => onNavigate('target') },
+    { id: 'nav-target', label: 'Go to Target', category: 'Navigation', icon: <Globe size={14} />, shortcut: shortcutCombo('nav-target'), action: () => onNavigate('target') },
     { id: 'nav-crawler', label: 'Go to Crawler', category: 'Navigation', icon: <Network size={14} />, action: () => onNavigate('crawler') },
-    { id: 'nav-logger', label: 'Go to Logger', category: 'Navigation', icon: <ScrollText size={14} />, action: () => onNavigate('logger') },
+    { id: 'nav-logger', label: 'Go to Logger', category: 'Navigation', icon: <ScrollText size={14} />, shortcut: shortcutCombo('nav-logger'), action: () => onNavigate('logger') },
     { id: 'nav-comparer', label: 'Go to Comparer', category: 'Navigation', icon: <Columns size={14} />, action: () => onNavigate('comparer') },
     { id: 'nav-sequencer', label: 'Go to Sequencer', category: 'Navigation', icon: <Dices size={14} />, action: () => onNavigate('sequencer') },
     { id: 'nav-macros', label: 'Go to Macros', category: 'Navigation', icon: <Workflow size={14} />, action: () => onNavigate('macros') },

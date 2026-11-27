@@ -233,6 +233,33 @@ func (h *HistoryDB) Count() (int, error) {
 	return count, err
 }
 
+// Prune enforces a retention budget: it keeps the newest maxEntries requests
+// and deletes the rest, oldest first. Entries the user highlighted or
+// commented on are never deleted and do not count towards the budget. It
+// returns how many rows were removed. maxEntries <= 0 means no limit.
+func (h *HistoryDB) Prune(maxEntries int) (int64, error) {
+	if maxEntries <= 0 {
+		return 0, nil
+	}
+	res, err := h.db.Exec(`
+		DELETE FROM requests WHERE id IN (
+			SELECT id FROM requests
+			WHERE COALESCE(highlight, '') = '' AND COALESCE(comment, '') = ''
+			ORDER BY timestamp DESC
+			LIMIT -1 OFFSET ?
+		)`, maxEntries)
+	if err != nil {
+		return 0, err
+	}
+	removed, _ := res.RowsAffected()
+	if removed > 0 {
+		// Hand freed pages back to the WAL-mode file without blocking writers
+		// for long; a failure here only delays reclaiming disk space.
+		h.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)") //nolint:errcheck
+	}
+	return removed, nil
+}
+
 // Clear removes all entries from the database.
 func (h *HistoryDB) Clear() error {
 	_, err := h.db.Exec("DELETE FROM requests")

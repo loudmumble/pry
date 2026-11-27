@@ -21,6 +21,7 @@ import {
   Radio,
   Brain,
   Trophy,
+  ShieldAlert,
   Share2,
   AppWindow,
 } from 'lucide-react'
@@ -37,6 +38,7 @@ export type ToolId =
   | 'crawler'
   | 'repeater'
   | 'intruder'
+  | 'authz'
   | 'macros'
   | 'scanner'
   | 'collaborator'
@@ -68,6 +70,7 @@ const tools: Tool[] = [
   { id: 'crawler',   label: 'Crawler',   icon: <Network size={18} /> },
   { id: 'repeater',  label: 'Repeater',  icon: <RotateCcw size={18} /> },
   { id: 'intruder',  label: 'Intruder',  icon: <Crosshair size={18} /> },
+  { id: 'authz',     label: 'Authz',     icon: <ShieldAlert size={18} /> },
   { id: 'macros',    label: 'Macros',    icon: <Workflow size={18} /> },
   { id: 'scanner',   label: 'Scanner',   icon: <ScanSearch size={18} /> },
   { id: 'collaborator', label: 'Collaborator', icon: <Radio size={18} /> },

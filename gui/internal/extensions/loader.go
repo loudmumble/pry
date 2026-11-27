@@ -27,16 +27,16 @@ type ExtensionCapabilities struct {
 
 // Extension represents a loaded JavaScript extension.
 type Extension struct {
-	ID               string             `json:"id"`
-	Name             string             `json:"name"`
-	Description      string             `json:"description"`
-	Version          string             `json:"version"`
-	Author           string             `json:"author"`
-	Enabled          bool               `json:"enabled"`
-	HasErrors        bool               `json:"has_errors"`
-	Builtin          bool               `json:"builtin"`
-	Path             string             `json:"path"`
-	ContextMenuItems []ContextMenuEntry `json:"context_menu_items"`
+	ID               string                `json:"id"`
+	Name             string                `json:"name"`
+	Description      string                `json:"description"`
+	Version          string                `json:"version"`
+	Author           string                `json:"author"`
+	Enabled          bool                  `json:"enabled"`
+	HasErrors        bool                  `json:"has_errors"`
+	Builtin          bool                  `json:"builtin"`
+	Path             string                `json:"path"`
+	ContextMenuItems []ContextMenuEntry    `json:"context_menu_items"`
 	Capabilities     ExtensionCapabilities `json:"capabilities"`
 
 	vmMu                sync.Mutex // protects all goja Runtime access (goja is not goroutine-safe)
@@ -558,7 +558,9 @@ func (ext *Extension) CallScannerChecks(req RequestInfo, resp ResponseInfo) []Is
 			fn, ok := goja.AssertFunction(passiveFn)
 			if ok {
 				result, err := fn(check, vm.ToValue(req), vm.ToValue(resp))
-				if err == nil && result != nil && !goja.IsUndefined(result) {
+				if err != nil {
+					ext.api.AddOutput(fmt.Sprintf("[%s] passiveAuditRequest error: %v", ext.Name, err), "error")
+				} else if result != nil && !goja.IsUndefined(result) {
 					issues = append(issues, extractIssues(vm, result)...)
 				}
 			}

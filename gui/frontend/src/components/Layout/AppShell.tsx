@@ -8,6 +8,7 @@ import { InspectorPanel } from '../Common/InspectorPanel'
 import { CommandPalette } from '../Common/CommandPalette'
 import { useInspectorStore } from '../../store/inspectorStore'
 import { useNavigationStore } from '../../store/navigationStore'
+import { SHORTCUTS, matchesCombo } from '../../utils/shortcuts'
 import { ProxyTool } from '../Proxy/ProxyTool'
 import { SiteMap } from '../Target/SiteMap'
 import { RepeaterTool } from '../Repeater/RepeaterTool'
@@ -29,6 +30,7 @@ import { TrackerTool } from '../Tracker/TrackerTool'
 import { ReportTool } from '../Report/ReportTool'
 import { AiTool } from '../AI/AiTool'
 import { BountyTool } from '../Bounty/BountyTool'
+import { AuthzTool } from '../Authz/AuthzTool'
 import { BrowserTool } from '../Browser/BrowserTool'
 import { AlertsPanel } from '../Dashboard/AlertsPanel'
 import { DataFlowPanel } from '../Dashboard/DataFlowPanel'
@@ -55,6 +57,7 @@ const toolNames: Record<ToolId, string> = {
   report: 'Report',
   ai: 'AI',
   bounty: 'Bounty Hunt',
+  authz: 'Authorization Tester',
   browser: 'Browser',
   dataflow: 'Data Flow',
   settings: 'Settings',
@@ -88,25 +91,12 @@ export function AppShell() {
         setCommandPaletteOpen((prev) => !prev)
         return
       }
-      // Ctrl+Shift shortcuts for tool switching
-      if (e.ctrlKey && e.shiftKey) {
-        switch (e.key) {
-          case 'R':
-            e.preventDefault()
-            setActiveTool('repeater')
-            break
-          case 'P':
-            e.preventDefault()
-            setActiveTool('proxy')
-            break
-          case 'I':
-            e.preventDefault()
-            setActiveTool('intruder')
-            break
-          case 'S':
-            e.preventDefault()
-            setActiveTool('scanner')
-            break
+      // Tool switching: every "nav-<tool>" entry in the shortcut list.
+      for (const s of SHORTCUTS) {
+        if (s.id.startsWith('nav-') && matchesCombo(e, s.combo)) {
+          e.preventDefault()
+          setActiveTool(s.id.slice(4) as ToolId)
+          return
         }
       }
     }
@@ -138,6 +128,7 @@ export function AppShell() {
       case 'report': component = <ReportTool />; break
       case 'ai': component = <AiTool />; break
       case 'bounty': component = <BountyTool />; break
+      case 'authz': component = <AuthzTool />; break
       case 'dataflow': component = <DataFlowPanel />; break
       case 'browser': component = <BrowserTool />; break
       case 'settings': component = <SettingsTool />; break

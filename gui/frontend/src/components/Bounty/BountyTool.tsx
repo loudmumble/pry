@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import {
   Trophy, Plus, Trash2, Play, Square, Shield, Globe, CheckCircle2, XCircle,
@@ -7,20 +7,37 @@ import {
   HelpCircle, X, DollarSign, TrendingUp, Target, Clock, ArrowRight, Download,
   Copy, FileText, ListChecks,
 } from 'lucide-react'
-import { useBountyStore, BountyTab, BountyTarget, BountyAuthProfile, BountyFinding, BountyReportView, BountyHuntResult } from '../../store/bountyStore'
+import { useBountyStore, BountyTab, BountyTarget, BountyAuthProfile, BountyFinding, BountyReportView, BountyHuntResult, BountyHuntPlan } from '../../store/bountyStore'
 import { useToastStore } from '../../store/toastStore'
 import { useAiStore } from '../../store/aiStore'
 import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
+import { isWailsReady } from '../../store/wailsEnv'
+import { AiListModels } from '../../../wailsjs/go/main/App'
+
+/** Models offered by one AI provider; empty when it cannot be reached. */
+async function fetchProviderModels(provider: string): Promise<string[]> {
+  if (!provider || !isWailsReady()) return []
+  try {
+    return (await AiListModels(provider)) || []
+  } catch {
+    return []
+  }
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // MAIN BOUNTY TOOL
 // ═══════════════════════════════════════════════════════════════════════
 
 export function BountyTool() {
-  const { activeTab, setActiveTab, huntRunning, loadTargets, loadPlatforms, loadHuntConfig, subscribe } = useBountyStore()
+  const { activeTab, setActiveTab, huntRunning, huntStopping, loadTargets, loadPlatforms, loadHuntConfig, subscribe, syncHuntStatus } = useBountyStore()
   const [showGuide, setShowGuide] = useState(false)
   const [showStrategy, setShowStrategy] = useState(false)
-  useEffect(() => { loadTargets(); loadPlatforms(); loadHuntConfig(); const u = subscribe(); return u }, [loadTargets, loadPlatforms, loadHuntConfig, subscribe])
+  useEffect(() => {
+    subscribe()
+    loadTargets(); loadPlatforms(); loadHuntConfig()
+    // Pick up a hunt that started or finished while this tool was not on screen.
+    void syncHuntStatus()
+  }, [loadTargets, loadPlatforms, loadHuntConfig, subscribe, syncHuntStatus])
 
   const tabs: { id: BountyTab; label: string; icon: React.ReactNode }[] = [
     { id: 'targets', label: 'Targets', icon: <Globe size={13} /> },
@@ -41,7 +58,7 @@ export function BountyTool() {
           <button key={tab.id} onClick={() => { setActiveTab(tab.id); setShowGuide(false); setShowStrategy(false) }} className={clsx('tool-tab flex items-center gap-1.5', activeTab === tab.id && !activeOverlay && 'active')}>{tab.icon}{tab.label}</button>
         ))}
         <div className="flex-1" />
-        {huntRunning && <span className="flex items-center gap-1 px-2 text-xs text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />Hunting...</span>}
+        {huntRunning && <span className="flex items-center gap-1 px-2 text-xs text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />{huntStopping ? 'Stopping...' : 'Hunting...'}</span>}
         <button onClick={() => { setShowStrategy(!showStrategy); setShowGuide(false) }} className={clsx(
           'flex items-center gap-1 px-2 py-1 text-xs rounded transition-colors',
           showStrategy ? 'bg-green-600 text-white' : 'text-green-400 hover:text-green-300'
@@ -354,10 +371,24 @@ function StrategyPanel({ onClose }: { onClose: () => void }) {
 // TARGETS PANEL — Full editing with scope, auth, Docker, source
 // ═══════════════════════════════════════════════════════════════════════
 
+/** Non-empty, trimmed lines of a textarea. */
+function lines(text: string): string[] {
+  return text.split('\n').map((l) => l.trim()).filter(Boolean)
+}
+
+/** Scope patterns are regular expressions; one that does not compile is
+ *  skipped by the scope check, which silently changes what is in scope. */
+function firstInvalidPattern(patterns: string[]): string | null {
+  for (const p of patterns) {
+    try { new RegExp(p) } catch { return p }
+  }
+  return null
+}
+
 const emptyAuth: BountyAuthProfile = { name: '', type: 'bearer', headers: {}, token: '', username: '', password: '' }
 
 function TargetsPanel() {
-  const { targets, selectedTarget, loadTargets, addTarget, updateTarget, deleteTarget, selectTarget, startHunt } = useBountyStore()
+  const { targets, selectedTarget, loadTargets, addTarget, updateTarget, deleteTarget, selectTarget } = useBountyStore()
   const toast = useToastStore((s) => s.addToast)
   const [showAdd, setShowAdd] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -367,25 +398,34 @@ function TargetsPanel() {
   const resetForm = () => { setForm({ name: '', type: 'web', platform: 'hackerone', program: '', urls: '', notes: '', inScope: '', outOfScope: '', rules: '', dockerImage: '', sourcePath: '' }); setAuthProfiles([]) }
 
   const handleAdd = async () => {
-    if (!form.name || !form.urls) { toast('Name and URLs required', 'warn'); return }
-    const urls = form.urls.split('\n').map(u => u.trim()).filter(Boolean)
-    await addTarget(form.name, form.type, form.platform, form.program, form.notes, urls)
-    // Now update with scope/auth/docker/source
-    const tgts = await useBountyStore.getState().loadTargets().then(() => useBountyStore.getState().targets)
-    const added = useBountyStore.getState().targets.find(t => t.name === form.name)
-    if (added) {
-      await updateTarget({
-        ...added,
-        in_scope: form.inScope.split('\n').filter(Boolean),
-        out_of_scope: form.outOfScope.split('\n').filter(Boolean),
-        rules: form.rules,
-        auth_profiles: authProfiles,
-        docker_image: form.dockerImage,
-        source_path: form.sourcePath,
-      })
+    if (!form.name.trim() || !form.urls.trim()) { toast('Name and URLs required', 'warn'); return }
+    const urls = lines(form.urls)
+    const badPattern = firstInvalidPattern([...lines(form.inScope), ...lines(form.outOfScope)])
+    if (badPattern) { toast(`Scope pattern is not a valid regular expression: ${badPattern}`, 'error'); return }
+    try {
+      const knownIds = new Set(useBountyStore.getState().targets.map(t => t.id))
+      await addTarget(form.name.trim(), form.type, form.platform, form.program, form.notes, urls)
+      // The add call only takes the basics; scope, auth and the rest follow in
+      // an update. Find the target that was just created by its id — matching
+      // on the name wrote the scope onto an older target of the same name and
+      // left the new one without any.
+      const added = useBountyStore.getState().targets.find(t => !knownIds.has(t.id))
+      if (added) {
+        await updateTarget({
+          ...added,
+          in_scope: lines(form.inScope),
+          out_of_scope: lines(form.outOfScope),
+          rules: form.rules,
+          auth_profiles: authProfiles,
+          docker_image: form.dockerImage,
+          source_path: form.sourcePath,
+        })
+      }
+      toast(`Target "${form.name.trim()}" added`, 'success')
+      setShowAdd(false); resetForm()
+    } catch (e) {
+      toast(`Could not add target: ${e instanceof Error ? e.message : String(e)}`, 'error')
     }
-    toast(`Target "${form.name}" added`, 'success')
-    setShowAdd(false); resetForm()
   }
 
   const startEdit = (t: BountyTarget) => {
@@ -402,14 +442,21 @@ function TargetsPanel() {
 
   const handleSave = async () => {
     if (!selectedTarget) return
-    await updateTarget({
-      ...selectedTarget, name: form.name, type: form.type, platform: form.platform, program: form.program,
-      urls: form.urls.split('\n').filter(Boolean), notes: form.notes,
-      in_scope: form.inScope.split('\n').filter(Boolean), out_of_scope: form.outOfScope.split('\n').filter(Boolean),
-      rules: form.rules,
-      auth_profiles: authProfiles, docker_image: form.dockerImage, source_path: form.sourcePath,
-    })
-    toast('Target updated', 'success'); setEditing(false)
+    if (!form.name.trim() || lines(form.urls).length === 0) { toast('Name and URLs required', 'warn'); return }
+    const badPattern = firstInvalidPattern([...lines(form.inScope), ...lines(form.outOfScope)])
+    if (badPattern) { toast(`Scope pattern is not a valid regular expression: ${badPattern}`, 'error'); return }
+    try {
+      await updateTarget({
+        ...selectedTarget, name: form.name.trim(), type: form.type, platform: form.platform, program: form.program,
+        urls: lines(form.urls), notes: form.notes,
+        in_scope: lines(form.inScope), out_of_scope: lines(form.outOfScope),
+        rules: form.rules,
+        auth_profiles: authProfiles, docker_image: form.dockerImage, source_path: form.sourcePath,
+      })
+      toast('Target updated', 'success'); setEditing(false)
+    } catch (e) {
+      toast(`Could not save target: ${e instanceof Error ? e.message : String(e)}`, 'error')
+    }
   }
 
   const addAuthProfile = () => setAuthProfiles([...authProfiles, { ...emptyAuth, name: `Profile ${authProfiles.length + 1}` }])
@@ -552,16 +599,20 @@ function TargetsPanel() {
 }
 
 function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit: () => void; onHunt: () => void }) {
-  const { startHunt } = useBountyStore()
+  const { startHunt, huntConfig } = useBountyStore()
   const toast = useToastStore((s) => s.addToast)
-  const [huntProfile, setHuntProfile] = useState('deep')
-  const [huntCritique, setHuntCritique] = useState(true)
-  const [discovery, setDiscovery] = useState(false)
+  const [huntProfile, setHuntProfile] = useState(huntConfig.profile || 'deep')
+  const [huntCritique, setHuntCritique] = useState(huntConfig.critique)
+  const [discovery, setDiscovery] = useState(huntConfig.discovery)
 
   const doHunt = async () => {
-    // Note: This uses default models for simplicity in TargetDetail view.
-    // Full model selection is available in the Hunt tab.
-    await startHunt(target.id, huntCritique, discovery, huntProfile, 'qwen3.5:35b', 'mistral-small3.2:latest')
+    // Uses the models chosen in the Hunt tab (they are saved with the hunt
+    // configuration), not a hard-coded pair that may not be installed.
+    const started = await startHunt(target.id, huntCritique, discovery, huntProfile, huntConfig.orch_model, huntConfig.crit_model)
+    if (!started) {
+      toast(`Hunt not started: ${useBountyStore.getState().huntError || 'unknown error'}`, 'error')
+      return
+    }
     toast(`Hunt started: ${target.name}`, 'success')
     onHunt()
   }
@@ -653,7 +704,7 @@ const ROLE_META: { key: string; label: string; desc: string }[] = [
 
 function ModelsPanel() {
   const { modelRoles, loadModelRoles, saveModelRoles, presets, loadPresets, applyPreset, providerEndpoints, loadProviderEndpoints, saveProviderEndpoints } = useBountyStore()
-  const { config, listModels } = useAiStore()
+  const { config } = useAiStore()
   const toast = useToastStore((s) => s.addToast)
   const [roleModels, setRoleModels] = useState<Record<string, string[]>>({})
   const [showProviders, setShowProviders] = useState(false)
@@ -661,8 +712,9 @@ function ModelsPanel() {
   useEffect(() => { loadModelRoles(); loadPresets(); loadProviderEndpoints() }, [loadModelRoles, loadPresets, loadProviderEndpoints])
 
   const fetchModels = async (provider: string, roleKey: string) => {
-    await listModels(provider)
-    const m = useAiStore.getState().models
+    // Fetched per role: the shared AI store holds one list, and five roles
+    // loading at once would all end up with whichever answer came last.
+    const m = await fetchProviderModels(provider)
     setRoleModels(prev => ({ ...prev, [roleKey]: m }))
   }
 
@@ -761,15 +813,12 @@ function ModelsPanel() {
 
 function HuntPanel() {
   const {
-    targets, huntRunning, huntSteps, huntSummary, huntResult, startHunt, stopHunt, clearHunt, exportFindings,
+    targets, huntRunning, huntStopping, huntError, huntSteps, huntSummary, huntResult, startHunt, stopHunt, decideHunt, clearHunt, exportFindings,
     huntConfig, updateHuntConfig, presets, loadPresets, applyPreset
   } = useBountyStore()
   // Activity (live step log) vs Results (the structured findings/reports).
   const [resultView, setResultView] = useState<'activity' | 'results'>('activity')
-  const {
-    config, models, selectedProvider, selectedModel,
-    setSelectedProvider, setSelectedModel, listModels
-  } = useAiStore()
+  const config = useAiStore((s) => s.config)
   
   const toast = useToastStore((s) => s.addToast)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -814,44 +863,60 @@ function HuntPanel() {
 
   useEffect(() => { loadPresets() }, [loadPresets])
 
-  // Fetch models for providers
-  useEffect(() => {
-    listModels(orchProvider).then(() => {
-      setOrchModels(useAiStore.getState().models)
-      if (!orchModel && useAiStore.getState().models.length > 0) {
-        setOrchModel(useAiStore.getState().models[0])
-      }
-    })
-  }, [orchProvider, listModels])
+  // Each role lists the models of its own provider. The two lists are fetched
+  // independently: going through the shared AI store made them overwrite each
+  // other, so a dropdown could offer the other provider's models.
+  const refreshOrchModels = useCallback(async () => {
+    const list = await fetchProviderModels(orchProvider)
+    setOrchModels(list)
+    const current = useBountyStore.getState().huntConfig.orch_model
+    if (list.length > 0 && !current) updateHuntConfig({ orch_model: list[0] })
+  }, [orchProvider, updateHuntConfig])
 
-  useEffect(() => {
-    listModels(critProvider).then(() => {
-      setCritModels(useAiStore.getState().models)
-      if (!critModel && useAiStore.getState().models.length > 0) {
-        setCritModel(useAiStore.getState().models[0])
-      }
-    })
-  }, [critProvider, listModels])
+  const refreshCritModels = useCallback(async () => {
+    const list = await fetchProviderModels(critProvider)
+    setCritModels(list)
+    const current = useBountyStore.getState().huntConfig.crit_model
+    if (list.length > 0 && !current) updateHuntConfig({ crit_model: list[0] })
+  }, [critProvider, updateHuntConfig])
 
+  useEffect(() => { void refreshOrchModels() }, [refreshOrchModels])
+  useEffect(() => { void refreshCritModels() }, [refreshCritModels])
+
+  // Auto-export once per finished hunt. Depending on the path as well re-ran
+  // the export on every keystroke in the path field.
+  const exportedSummary = useRef<typeof huntSummary>(null)
   useEffect(() => {
-    if (huntSummary && autoExport && exportPath) {
-      exportFindings(exportPath).then(() => {
-        toast(`Auto-exported findings to ${exportPath}`, 'success')
-      }).catch((err: any) => toast(`Export failed: ${err}`, 'error'))
-    }
-  }, [huntSummary, autoExport, exportPath, exportFindings, toast])
+    if (!huntSummary || exportedSummary.current === huntSummary) return
+    exportedSummary.current = huntSummary
+    const { auto_export, export_path } = useBountyStore.getState().huntConfig
+    if (!auto_export || !export_path) return
+    exportFindings(export_path).then(() => {
+      toast(`Auto-exported findings to ${export_path}`, 'success')
+    }).catch((err: unknown) => toast(`Export failed: ${err}`, 'error'))
+  }, [huntSummary, exportFindings, toast])
+
+  // The hunt is waiting for a decision when its latest step is the approval
+  // request; that step carries the plan.
+  const pendingPlan = useMemo<BountyHuntPlan | null>(() => {
+    const last = huntSteps[huntSteps.length - 1]
+    if (!last || last.phase !== 'awaiting_approval' || !last.data) return null
+    try { return JSON.parse(last.data) as BountyHuntPlan } catch { return null }
+  }, [huntSteps])
 
   const doStart = async () => {
     if (!selectedTargetId) { toast('Select a target first', 'warn'); return }
     if (!orchModel) { toast('Select orchestrator model', 'warn'); return }
-    await startHunt(selectedTargetId, critique, discovery, profile, orchModel, critModel)
-    toast('Hunt started', 'success')
+    const started = await startHunt(selectedTargetId, critique, discovery, profile, orchModel, critModel)
+    if (started) toast('Hunt started', 'success')
+    else toast(`Hunt not started: ${useBountyStore.getState().huntError || 'unknown error'}`, 'error')
   }
 
   const phaseColors: Record<string, string> = {
     recon: 'text-blue-400', hypothesis: 'text-purple-400', explore: 'text-cyan-400',
     scan: 'text-yellow-400', validate: 'text-green-400', critique: 'text-orange-400',
     report: 'text-pink-400', done: 'text-green-300', error: 'text-red-400', stopped: 'text-gray-400',
+    auth_differential: 'text-amber-400', chain_compose: 'text-fuchsia-400', awaiting_approval: 'text-burp-accent',
   }
 
   return (
@@ -881,14 +946,14 @@ function HuntPanel() {
           <span className="text-[9px] text-burp-text-muted px-1 uppercase font-bold">Orch</span>
           <ProviderDropdown value={orchProvider} onChange={setOrchProvider} config={config} />
           <ModelDropdown value={orchModel} models={orchModels} onChange={setOrchModel} />
-          <button onClick={() => listModels(orchProvider)} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Orch Models"><RefreshCw size={10} /></button>
+          <button onClick={() => void refreshOrchModels()} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Orch Models"><RefreshCw size={10} /></button>
         </div>
 
         <div className="flex items-center gap-1 border border-burp-border rounded bg-burp-bg p-0.5">
           <span className="text-[9px] text-burp-text-muted px-1 uppercase font-bold">Crit</span>
           <ProviderDropdown value={critProvider} onChange={setCritProvider} config={config} />
           <ModelDropdown value={critModel} models={critModels} onChange={setCritModel} />
-          <button onClick={() => listModels(critProvider)} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Crit Models"><RefreshCw size={10} /></button>
+          <button onClick={() => void refreshCritModels()} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Crit Models"><RefreshCw size={10} /></button>
         </div>
 
         <div className="flex items-center gap-2 border border-burp-border rounded bg-burp-bg px-2 py-1">
@@ -904,7 +969,9 @@ function HuntPanel() {
         </div>
 
         {huntRunning ? (
-          <button onClick={stopHunt} className="burp-btn flex items-center gap-1 text-xs text-red-400"><Square size={12} /> Stop</button>
+          <button onClick={stopHunt} disabled={huntStopping} className="burp-btn flex items-center gap-1 text-xs text-red-400 disabled:opacity-60" title={huntStopping ? 'Waiting for the step in progress to finish' : 'Stop the hunt (progress is saved and can be resumed)'}>
+            <Square size={12} /> {huntStopping ? 'Stopping...' : 'Stop'}
+          </button>
         ) : (
           <button onClick={doStart} className="burp-btn flex items-center gap-1 text-xs bg-green-700 text-white font-semibold px-4 py-1" disabled={!selectedTargetId}>
             <Play size={12} /> Hunt
@@ -936,7 +1003,61 @@ function HuntPanel() {
         </button>
       </div>
 
+      {/* Safety: what the agent may send, and whether it asks first */}
+      <div className="flex items-center gap-3 px-3 py-1.5 border-b border-burp-border bg-burp-panel shrink-0 text-[10px] text-burp-text">
+        <label className="flex items-center gap-1 cursor-pointer" title="Pause after recon and show the list of endpoints; nothing is probed until you approve.">
+          <input type="checkbox" checked={!!huntConfig.require_approval} disabled={huntRunning} onChange={e => updateHuntConfig({ require_approval: e.target.checked })} className="accent-burp-accent" />
+          Approve plan before testing
+        </label>
+        <div className="w-[1px] h-3 bg-burp-border" />
+        <label className="flex items-center gap-1" title="Cap on discovery traffic per hunt: model tool requests, cross-user comparison requests and scanned endpoints. 0 = no cap. Confirming findings already made is not capped.">
+          Request budget
+          <input type="number" min={0} step={50} disabled={huntRunning} className="burp-input text-[10px] h-6 w-20" value={huntConfig.max_requests || 0} onChange={e => updateHuntConfig({ max_requests: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
+        </label>
+        <label className="flex items-center gap-1" title="Stop the hunt after this many minutes. 0 = no limit.">
+          Timeout (min)
+          <input type="number" min={0} step={15} disabled={huntRunning} className="burp-input text-[10px] h-6 w-16" value={huntConfig.hunt_timeout_minutes || 0} onChange={e => updateHuntConfig({ hunt_timeout_minutes: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
+        </label>
+        <label className="flex items-center gap-1" title="Findings below this severity are not reported.">
+          Min severity
+          <select disabled={huntRunning} className="burp-input text-[10px] h-6" value={huntConfig.min_severity || ''} onChange={e => updateHuntConfig({ min_severity: e.target.value })}>
+            <option value="">Any</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="critical">Critical</option>
+          </select>
+        </label>
+      </div>
+
+      {/* Approval gate */}
+      {huntRunning && !huntStopping && pendingPlan && (
+        <div className="px-3 py-2 border-b border-burp-accent/50 bg-burp-accent/10 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-burp-text-bright flex-1">
+              Recon finished. Approve testing {pendingPlan.scan_limit} of {pendingPlan.total_urls} endpoints with the "{pendingPlan.scan_profile}" profile
+              {pendingPlan.ai_explore ? ', AI exploration' : ''}{pendingPlan.nuclei ? ', Nuclei' : ''}
+              {pendingPlan.max_requests > 0 ? ` (budget ${pendingPlan.max_requests} requests)` : ' (no request budget)'}?
+            </span>
+            <button onClick={() => void decideHunt(true)} className="burp-btn-accent text-xs py-0.5 px-3">Approve</button>
+            <button onClick={() => void decideHunt(false)} className="burp-btn text-xs py-0.5 px-3 text-red-400">Reject</button>
+          </div>
+          <div className="mt-1.5 max-h-28 overflow-y-auto font-mono text-[10px] text-burp-text-muted border border-burp-border rounded bg-burp-bg p-1.5">
+            {pendingPlan.urls.map((u) => <div key={u} className="truncate">{u}</div>)}
+          </div>
+        </div>
+      )}
+
       {/* Summary */}
+      {huntResult?.ledger && huntResult.ledger.total > 0 && (
+        <div className="px-3 py-1 border-b border-burp-border bg-burp-panel text-[10px] text-burp-text-muted shrink-0 truncate" title={huntResult.ledger.file}>
+          Traffic: {huntResult.ledger.discovery} discovery
+          {huntResult.ledger.budget > 0 ? ` of ${huntResult.ledger.budget} budgeted` : ''}
+          {huntResult.ledger.exhausted ? ' (budget reached)' : ''}
+          {' · '}{Object.entries(huntResult.ledger.by_source || {}).map(([k, v]) => `${k} ${v}`).join(' · ')}
+          {huntResult.ledger.file ? ` · log: ${huntResult.ledger.file}` : ''}
+        </div>
+      )}
       {huntSummary && (
         <div className="flex flex-wrap justify-center gap-4 p-3 border-b border-burp-border bg-burp-panel text-center text-xs">
           <Stat label="Crawled" value={huntSummary.crawled_urls} />
@@ -949,7 +1070,7 @@ function HuntPanel() {
       )}
 
       {/* Activity / Results view toggle */}
-      {(huntResult || huntSteps.length > 0) && (
+      {(huntResult || huntSteps.length > 0 || huntError) && (
         <div className="flex items-center gap-1 px-3 py-1 border-b border-burp-border bg-burp-panel shrink-0">
           <button
             onClick={() => setResultView('activity')}
@@ -964,7 +1085,7 @@ function HuntPanel() {
           >
             Results{huntResult ? ` (${huntResult.critiqued_findings.length + huntResult.validated_findings.length + huntResult.raw_findings.length + huntResult.reports.length})` : ''}
           </button>
-          {huntResult?.error && <span className="text-[10px] text-red-400 ml-2 truncate">{huntResult.error}</span>}
+          {(huntError || huntResult?.error) && <span className="text-[10px] text-red-400 ml-2 truncate" title={huntError || huntResult?.error}>{huntError || huntResult?.error}</span>}
         </div>
       )}
 
@@ -984,7 +1105,7 @@ function HuntPanel() {
               <span className="text-burp-text">{step.message}</span>
             </div>
           ))}
-          {huntRunning && <div className="flex items-center gap-2 py-1 text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />Running...</div>}
+          {huntRunning && <div className="flex items-center gap-2 py-1 text-yellow-400 animate-pulse"><RefreshCw size={12} className="animate-spin" />{huntStopping ? 'Stopping after the current step...' : 'Running...'}</div>}
         </div>
       )}
     </div>

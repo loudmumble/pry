@@ -8,6 +8,12 @@
 #   --uninstall   Remove pry from the system
 #   --upgrade     git pull + rebuild + reinstall
 #   --test        Run test suite after building
+#   --no-tools    Skip the optional external tools (see Step 8b)
+#
+# This is the only install script. One run builds pry and installs everything
+# its features call out to: Nuclei and subfinder (bounty agent), sqlmap, commix,
+# ghauri, arjun and trufflehog (scanner tool bridges), Chromium (headless
+# crawler) and Docker (containerised bounty targets).
 set -euo pipefail
 
 # ─── colours ────────────────────────────────────────────────────────────────
@@ -42,13 +48,23 @@ RUN_TESTS=false
 if [[ "${1:-}" == "--upgrade" ]]; then
     step "Upgrading pry"
     git pull --ff-only || die "git pull failed"
-    set -- "--install"
+    shift
+    set -- "--install" "$@"
 fi
 
 # ─── --test flag (can combine: --install --test or standalone --test) ────────
+# Flags may be given in any order.
+INSTALL_TOOLS=true
+DO_INSTALL=false
 for arg in "$@"; do
+    if [[ "$arg" == "--install" ]]; then
+        DO_INSTALL=true
+    fi
     if [[ "$arg" == "--test" ]]; then
         RUN_TESTS=true
+    fi
+    if [[ "$arg" == "--no-tools" ]]; then
+        INSTALL_TOOLS=false
     fi
 done
 
@@ -255,6 +271,71 @@ CGO_ENABLED=0 go build \
 
 ok "CLI binary built: build/pry"
 
+# ─── Step 8b: Optional external tools ────────────────────────────────────────
+# pry works without these; each one switches on a feature that shells out to it.
+# A tool that fails to install is reported and skipped — it never fails the build.
+TOOLS_OK=()
+TOOLS_MISSING=()
+GO_BIN_DIR="$(go env GOPATH)/bin"
+
+have() { command -v "$1" &>/dev/null || [[ -x "${GO_BIN_DIR}/$1" ]] || [[ -x "${HOME}/.local/bin/$1" ]]; }
+
+pkg_install() {   # pkg_install <arch-package> <debian-package>
+    if $IS_ARCH; then
+        [[ -n "$1" ]] && sudo pacman -S --needed --noconfirm "$1" &>/dev/null
+    else
+        [[ -n "$2" ]] && sudo apt-get install -y "$2" &>/dev/null
+    fi
+}
+
+# ensure_tool <binary> <feature> <install command...>
+ensure_tool() {
+    local bin="$1" feature="$2"; shift 2
+    if have "$bin"; then
+        TOOLS_OK+=("$bin")
+        return 0
+    fi
+    step "  Installing ${bin} (${feature})"
+    if "$@" && have "$bin"; then
+        TOOLS_OK+=("$bin")
+        ok "${bin} installed"
+    else
+        TOOLS_MISSING+=("${bin} — ${feature}")
+        warn "${bin} could not be installed automatically; ${feature} stays off until it is on PATH"
+    fi
+    return 0
+}
+
+pipx_install() {
+    command -v pipx &>/dev/null || pkg_install python-pipx pipx || return 1
+    # $1 is the PyPI name; $2, if given, is a fallback source (a git URL) for
+    # tools that are not published there.
+    pipx install "$1" &>/dev/null && return 0
+    [[ -n "${2:-}" ]] && pipx install "$2" &>/dev/null
+}
+
+if $INSTALL_TOOLS; then
+    step "Installing optional external tools (skip with --no-tools)"
+    ensure_tool nuclei     "Nuclei templates in the bounty agent" \
+        go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+    ensure_tool subfinder  "subdomain discovery in recon" \
+        go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+    ensure_tool sqlmap     "SQL injection tool bridge"      pkg_install sqlmap sqlmap
+    ensure_tool commix     "command injection tool bridge"  pkg_install "" commix
+    ensure_tool ghauri     "SQL injection tool bridge"      \
+        pipx_install ghauri "git+https://github.com/r0oth3x49/ghauri.git"
+    ensure_tool arjun      "hidden parameter discovery"     pipx_install arjun
+    ensure_tool trufflehog "secret scanning tool bridge"    pkg_install "" trufflehog
+    ensure_tool docker     "containerised bounty targets"   pkg_install docker docker.io
+    if have chromium || have chromium-browser || have google-chrome || have google-chrome-stable; then
+        TOOLS_OK+=("chromium")
+    else
+        ensure_tool chromium "headless crawler" pkg_install chromium chromium
+    fi
+else
+    warn "Skipping optional external tools (--no-tools)"
+fi
+
 # ─── Create config directory ─────────────────────────────────────────────────
 mkdir -p "${HOME}/.pry"
 
@@ -263,7 +344,18 @@ if $RUN_TESTS; then
     step "Running test suite"
     cd "$SCRIPT_DIR"
     make test
-    ok "All tests passed"
+    ok "Core Go tests passed"
+
+    # The GUI is its own Go module and the frontend has its own suite; run
+    # both so --test covers everything that was just built.
+    step "Running GUI module tests"
+    (cd "$SCRIPT_DIR/gui" && go test -tags "$GUI_TAGS" -count=1 ./...) \
+        || die "GUI module tests failed"
+    ok "GUI module tests passed"
+
+    step "Running frontend tests"
+    (cd "$SCRIPT_DIR/gui/frontend" && npm test) || die "Frontend tests failed"
+    ok "Frontend tests passed"
 fi
 
 # ─── Step 9: Verify builds ───────────────────────────────────────────────────
@@ -295,6 +387,9 @@ cat > "${GUI_BIN}" << 'WRAPPER'
 # WEBKIT_DISABLE_DMABUF_RENDERER=1 → compatibility fix for WebKit on some Wayland setups
 export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
 export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+# Tools installed by install.sh with `go install` / pipx live here; a desktop
+# launcher does not inherit the shell PATH that would include them.
+export PATH="${PATH}:${HOME}/go/bin:${HOME}/.local/bin"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec "$SCRIPT_DIR/pry-gui.bin" "$@"
 WRAPPER
@@ -320,13 +415,25 @@ echo -e "  ${CYAN}Shell completion:${RESET} pry completion bash >> ~/.bashrc"
 echo -e "                     pry completion zsh >> ~/.zshrc"
 echo -e "                     pry completion fish > ~/.config/fish/completions/pry.fish"
 echo ""
-if [[ "${1:-}" != "--install" ]]; then
+if $INSTALL_TOOLS; then
+  echo -e "  ${CYAN}External tools:${RESET} ${TOOLS_OK[*]:-none}"
+  if (( ${#TOOLS_MISSING[@]} > 0 )); then
+    echo -e "  ${YELLOW}Not installed (install by hand to enable):${RESET}"
+    for t in "${TOOLS_MISSING[@]}"; do echo "    - $t"; done
+  fi
+  case ":${PATH}:" in
+    *":${GO_BIN_DIR}:"*) ;;
+    *) echo -e "  ${YELLOW}!${RESET} Add ${BOLD}${GO_BIN_DIR}${RESET} to PATH so pry can find nuclei and subfinder" ;;
+  esac
+  echo ""
+fi
+if [[ "$DO_INSTALL" != true ]]; then
   echo -e "  To install system-wide:  ${BOLD}./install.sh --install${RESET}  (requires sudo)"
   echo ""
 fi
 
 # ─── Step 12: System install (--install flag) ─────────────────────────────────
-if [[ "${1:-}" == "--install" ]]; then
+if [[ "$DO_INSTALL" == true ]]; then
   step "Installing pry system-wide (requires sudo)"
 
   INSTALL_BIN_DIR="/usr/local/bin"
@@ -355,6 +462,9 @@ if [[ "${1:-}" == "--install" ]]; then
 # pry GUI — system Wayland-first launcher
 export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
 export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+# Tools installed by install.sh with `go install` / pipx live here; a desktop
+# launcher does not inherit the shell PATH that would include them.
+export PATH="${PATH}:${HOME}/go/bin:${HOME}/.local/bin"
 exec /usr/local/bin/pry-gui.bin "$@"
 SYSWRAPPER
   sudo chmod 755 "${INSTALL_BIN_DIR}/pry-gui"

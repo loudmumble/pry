@@ -19,9 +19,10 @@ targeted-fix pass deliberately did not take on. Those are the subject of this ro
 - **CI + test harness exist** (Phase 5): `.gitlab-ci.yml` runs `go vet` + Go tests
   + frontend tests + build on every push; component tests (vitest) and the
   `make verify-evidence` E2E evidence target are in place.
-- **HTTP-message viewer partially consolidated** (Phase 2): shared
-  `HttpMessageViewer` used by Intruder Results + Logger; SiteMap gained the Hex
-  view; dead per-component view state removed. Remaining inline copies tracked below.
+- **HTTP-message viewer consolidated** (Phase 2, done in v1.0.3): one
+  `HttpMessageViewer` now serves HTTP history, Intercept, Repeater, Site map,
+  Scanner findings, Intruder results and Logger, with shared Pretty / Raw / Hex /
+  Headers / Params / Render / Cookies tabs backed by `utils/httpMessage.ts`.
 - New capabilities: morse/decimal encodings, Monte Carlo sequencer test, scanner
   reachability pre-flight, tracker add/export (CLI + MCP), macro list/record.
 
@@ -68,7 +69,7 @@ Evidence: `internal/proxy/repeater.go` (`Repeat` → `req.Header.Set`),
 
 ---
 
-## Phase 2 — Consolidate the HTTP-message viewer (kills display drift permanently)  — *partially done*
+## Phase 2 — Consolidate the HTTP-message viewer (kills display drift permanently)  — *done*
 
 **Problem.** Seven components (`HttpHistory`, `Intercept`, `SiteMap`, `RepeaterTool`,
 `Intruder/Results`, `Scanner/ScannerTool`, `Logger/LoggerTool`) each re-implement the same

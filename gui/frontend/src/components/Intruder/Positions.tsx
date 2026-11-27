@@ -92,16 +92,18 @@ export function Positions() {
 
   const handleAddMarker = () => {
     const sel = editorSelectionRef.current
+    // Selection offsets come from the editor, which works on LF-only text.
+    const text = template.replace(/\r\n?/g, '\n')
     if (sel && sel.start !== sel.end) {
-      const before = template.substring(0, sel.start)
-      const selected = template.substring(sel.start, sel.end)
-      const after = template.substring(sel.end)
+      const before = text.substring(0, sel.start)
+      const selected = text.substring(sel.start, sel.end)
+      const after = text.substring(sel.end)
       const newTemplate = before + '§' + selected + '§' + after
       setTemplate(newTemplate)
       updatePositionCount(newTemplate)
     } else {
-      const cursor = sel?.start ?? template.length
-      const newTemplate = template.substring(0, cursor) + '§§' + template.substring(cursor)
+      const cursor = sel?.start ?? text.length
+      const newTemplate = text.substring(0, cursor) + '§§' + text.substring(cursor)
       setTemplate(newTemplate)
       updatePositionCount(newTemplate)
     }
@@ -120,7 +122,8 @@ export function Positions() {
 
   const handleStartAttack = async () => {
     await startAttack()
-    setActiveTab('results')
+    // startAttack moves to the tab that needs attention when it refuses to run.
+    if (!useIntruderStore.getState().error) setActiveTab('results')
   }
 
   const markerCount = (template.match(/§/g) || []).length / 2
@@ -137,11 +140,11 @@ export function Positions() {
           </span>
           <button
             onClick={handleAutoMark}
-            disabled={false}
-            className="burp-btn flex items-center gap-1.5 text-xs py-1 disabled:opacity-60"
+            className="burp-btn flex items-center gap-1.5 text-xs py-1"
+            title="Mark every query, body, cookie and JSON value as a payload position"
           >
             <Wand2 size={12} />
-            'Auto §'
+            Auto §
           </button>
           <button
             onClick={handleAddMarker}
@@ -167,6 +170,7 @@ export function Positions() {
             onSelectionChange={(start, end) => {
               editorSelectionRef.current = { start, end }
             }}
+            language="http"
             height="100%"
           />
         </div>

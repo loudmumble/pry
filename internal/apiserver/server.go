@@ -5,8 +5,12 @@ package apiserver
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,17 +36,104 @@ type Server struct {
 	port    int
 	addr    string
 	mu      sync.Mutex
+
+	// token must accompany every request as "Authorization: Bearer <token>".
+	// Without it any web page open in the user's browser could drive the API
+	// on localhost: start the proxy, scan arbitrary hosts, read history.
+	token string
+	// allowedOrigins are the browser origins allowed to call the API (CORS).
+	// Empty means no cross-origin browser access.
+	allowedOrigins map[string]bool
 }
 
 // New creates a new API server on the given address and port.
 func New(port int, addr string) *Server {
 	s := &Server{
-		port: port,
-		addr: addr,
-		mux:  http.NewServeMux(),
+		port:           port,
+		addr:           addr,
+		mux:            http.NewServeMux(),
+		token:          randomToken(),
+		allowedOrigins: map[string]bool{},
 	}
 	s.registerRoutes()
 	return s
+}
+
+func randomToken() string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		panic("apiserver: no randomness for the API token: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
+
+// Token is the bearer token clients must send.
+func (s *Server) Token() string { return s.token }
+
+// SetToken replaces the generated token (e.g. from PRY_API_TOKEN). An empty
+// token is ignored: the API is never left open.
+func (s *Server) SetToken(token string) {
+	if token = strings.TrimSpace(token); token != "" {
+		s.token = token
+	}
+}
+
+// SetAllowedOrigins lists browser origins (scheme://host[:port]) allowed to
+// call the API from a web page.
+func (s *Server) SetAllowedOrigins(origins []string) {
+	s.allowedOrigins = map[string]bool{}
+	for _, o := range origins {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
+			s.allowedOrigins[o] = true
+		}
+	}
+}
+
+// Handler is the full request pipeline: CORS, then host and token checks.
+func (s *Server) Handler() http.Handler {
+	return s.corsMiddleware(s.authMiddleware(s.mux))
+}
+
+// authMiddleware rejects requests without the bearer token, and — when the
+// server listens on loopback — requests whose Host is not a loopback name,
+// which is how DNS-rebinding pages reach localhost services.
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isLoopback(s.addr) && !isLoopbackHost(r.Host) {
+			jsonError(w, "host not allowed", http.StatusForbidden)
+			return
+		}
+		got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="pry"`)
+			jsonError(w, "missing or wrong API token (Authorization: Bearer <token>)", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isLoopback reports whether the listen address only accepts local
+// connections. An empty address listens on every interface.
+func isLoopback(addr string) bool {
+	if strings.EqualFold(addr, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(addr)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isLoopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Start begins listening for HTTP requests. It blocks until the server is
@@ -51,7 +142,7 @@ func (s *Server) Start() error {
 	listenAddr := fmt.Sprintf("%s:%d", s.addr, s.port)
 	s.server = &http.Server{
 		Addr:              listenAddr,
-		Handler:           s.corsMiddleware(s.mux),
+		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return s.server.ListenAndServe()
@@ -78,14 +169,24 @@ func (s *Server) Stop() error {
 	return s.server.Shutdown(ctx)
 }
 
-// corsMiddleware adds CORS headers for browser access.
+// corsMiddleware answers browsers for the configured origins only. A
+// wildcard would let any page the user visits read the API's responses.
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
+		origin := r.Header.Get("Origin")
+		allowed := origin != "" && s.allowedOrigins[origin]
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		}
+		if r.Method == http.MethodOptions && origin != "" {
+			if allowed {
+				w.WriteHeader(http.StatusNoContent)
+			} else {
+				w.WriteHeader(http.StatusForbidden)
+			}
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -351,11 +452,11 @@ func (s *Server) handleCrawl(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := crawler.CrawlConfig{
-		Seeds:    []string{body.URL},
-		MaxDepth: depth,
-		MaxPages: maxPages,
+		Seeds:       []string{body.URL},
+		MaxDepth:    depth,
+		MaxPages:    maxPages,
 		Concurrency: 5,
-		Timeout:  10 * time.Second,
+		Timeout:     10 * time.Second,
 	}
 	c := crawler.New(cfg)
 
@@ -373,9 +474,9 @@ func (s *Server) handleCrawl(w http.ResponseWriter, r *http.Request) {
 		nodeCount = len(graph.Nodes)
 	}
 	jsonOK(w, map[string]interface{}{
-		"status":   "complete",
-		"pages":    nodeCount,
-		"results":  results,
+		"status":  "complete",
+		"pages":   nodeCount,
+		"results": results,
 	})
 }
 
@@ -502,10 +603,10 @@ func (s *Server) handleDecode(w http.ResponseWriter, r *http.Request) {
 
 // reportRequestBody is the JSON body for POST /api/report.
 type reportRequestBody struct {
-	Format string           `json:"format"` // html, json, csv
-	Issues []tracker.Issue  `json:"issues"`
-	Title  string           `json:"title"`
-	Target string           `json:"target"`
+	Format string          `json:"format"` // html, json, csv
+	Issues []tracker.Issue `json:"issues"`
+	Title  string          `json:"title"`
+	Target string          `json:"target"`
 }
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {

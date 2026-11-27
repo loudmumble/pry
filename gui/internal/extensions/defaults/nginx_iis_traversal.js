@@ -121,6 +121,9 @@ callbacks.addScannerCheck({
         var serverType = detectServerType(resp);
 
         if (/\.(css|js|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|map)$/i.test(path)) return [];
+        // Without a Server header there is nothing server-specific to suggest;
+        // the context-menu action still tries every technique on request.
+        if (serverType === "unknown") return [];
 
         var pathKey = host + ":" + path;
         if (seenPaths[pathKey]) return [];
@@ -140,7 +143,7 @@ callbacks.addScannerCheck({
             issues.push({
                 name: "Server Path Traversal Candidates" + detectedServer,
                 detail: "For " + url + ", the following server-specific path traversal techniques should be tested:\n\n" + candidateList,
-                severity: "medium",
+                severity: "info",
                 confidence: "tentative",
                 remediation: "Test each traversal candidate. If any returns unexpected content, the server may be vulnerable to path traversal.",
                 url: url

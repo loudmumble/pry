@@ -44,6 +44,7 @@ export interface BountyHuntSummary {
   critiqued_findings: number
   reports: number
   submissions: number
+  error?: string
 }
 
 export interface BountyValidationResult {
@@ -117,6 +118,28 @@ export interface BountyHuntResult {
   raw_findings: BountyFinding[]
   reports: BountyReportView[]
   submissions: BountySubmissionView[]
+  ledger?: BountyLedgerSummary
+}
+
+/** What the hunt sent: totals by source, the budget, and the full log's path. */
+export interface BountyLedgerSummary {
+  total: number
+  discovery: number
+  by_source: Record<string, number> | null
+  budget: number
+  exhausted: boolean
+  file: string
+}
+
+/** The plan a hunt publishes when it stops to wait for approval. */
+export interface BountyHuntPlan {
+  urls: string[]
+  total_urls: number
+  scan_limit: number
+  scan_profile: string
+  nuclei: boolean
+  ai_explore: boolean
+  max_requests: number
 }
 
 export interface BountyPlatform {
@@ -135,6 +158,7 @@ interface BountyGoApp {
   DeleteBountyTarget?: (id: string) => Promise<void>
   StartBountyHunt?: (targetID: string, critique: boolean, discovery: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<void>
   StopBountyHunt?: () => Promise<void>
+  DecideBountyHunt?: (approve: boolean) => Promise<void>
   GetBountyHuntStatus?: () => Promise<string>
   GetBountyResult?: () => Promise<BountyHuntResult | null>
   ExportBountyFindings?: (path: string) => Promise<void>
@@ -167,6 +191,10 @@ export interface BountyHuntConfig {
 	min_severity: string
 	webhook_url: string
 	provider_timeout: number
+	/** Cap on discovery requests per hunt; 0 = unlimited. */
+	max_requests: number
+	/** Pause after recon until the plan is approved. */
+	require_approval: boolean
 }
 
 export interface BountyRoleConfig {
@@ -220,6 +248,16 @@ function getRuntime(): WailsRuntime | null {
 
 // ─── Store ───────────────────────────────────────────────────────────
 
+let subscribed = false
+
+/** A long hunt emits tens of thousands of steps; keep the log bounded. */
+const MAX_HUNT_STEPS = 5000
+
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message
+  return typeof e === 'string' ? e : String(e)
+}
+
 export type BountyTab = 'targets' | 'hunt' | 'validation' | 'platforms' | 'models'
 
 interface BountyStore {
@@ -237,11 +275,20 @@ interface BountyStore {
 
   // Hunt
   huntRunning: boolean
+  /** Stop was requested; the backend is still winding the hunt down. */
+  huntStopping: boolean
+  /** Why the last hunt failed to start or ended in an error. */
+  huntError: string | null
   huntSteps: BountyHuntStep[]
   huntSummary: BountyHuntSummary | null
   huntResult: BountyHuntResult | null
-  startHunt: (targetID: string, critique: boolean, discovery: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<void>
+  /** Resolves true when the backend accepted the hunt. */
+  startHunt: (targetID: string, critique: boolean, discovery: boolean, scanProfile: string, orchestratorModel: string, critiqueModel: string) => Promise<boolean>
   stopHunt: () => void
+  /** Approve or reject the plan of a hunt that is awaiting approval. */
+  decideHunt: (approve: boolean) => Promise<void>
+  /** Bring huntRunning back in line with the backend (missed events, reloads). */
+  syncHuntStatus: () => Promise<void>
   clearHunt: () => void
   loadResult: () => Promise<void>
   exportFindings: (path: string) => Promise<void>
@@ -325,28 +372,79 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
   selectTarget: (t) => set({ selectedTarget: t }),
 
   huntRunning: false,
+  huntStopping: false,
+  huntError: null,
   huntSteps: [],
   huntSummary: null,
   huntResult: null,
 
   startHunt: async (targetID, critique, discovery, scanProfile, orchestratorModel, critiqueModel) => {
     const app = getApp()
-    if (!app.StartBountyHunt) return
-    set({ huntRunning: true, huntSteps: [], huntSummary: null, huntResult: null, activeTab: 'hunt' })
+    if (!app.StartBountyHunt) {
+      set({ huntError: 'The hunt backend is not available' })
+      return false
+    }
+    if (get().huntRunning) {
+      set({ huntError: 'A hunt is already running' })
+      return false
+    }
+    // Events must be flowing before the first step is emitted.
+    get().subscribe()
+    set({ huntRunning: true, huntStopping: false, huntError: null, huntSteps: [], huntSummary: null, huntResult: null, activeTab: 'hunt' })
     try {
       await app.StartBountyHunt(targetID, critique, discovery, scanProfile, orchestratorModel, critiqueModel)
-    } catch {
-      set({ huntRunning: false })
+      return true
+    } catch (e) {
+      // The backend refused (unknown target, no URLs, a hunt already running…).
+      set({ huntRunning: false, huntError: errorText(e) })
+      return false
     }
   },
 
+  // The hunt is over when the backend says so (bounty:done), not when Stop is
+  // clicked: the step in flight has to finish first, and until then a new hunt
+  // cannot start.
   stopHunt: () => {
     const app = getApp()
-    app.StopBountyHunt?.()
-    set({ huntRunning: false })
+    if (!get().huntRunning) return
+    set({ huntStopping: true })
+    void Promise.resolve(app.StopBountyHunt?.()).catch((e) => set({ huntError: errorText(e) }))
   },
 
-  clearHunt: () => set({ huntSteps: [], huntSummary: null, huntResult: null }),
+  decideHunt: async (approve) => {
+    const app = getApp()
+    if (!app.DecideBountyHunt) {
+      set({ huntError: 'This build cannot approve hunts — rebuild the application' })
+      return
+    }
+    try {
+      if (!approve) set({ huntStopping: true })
+      await app.DecideBountyHunt(approve)
+    } catch (e) {
+      set({ huntError: errorText(e), huntStopping: false })
+    }
+  },
+
+  syncHuntStatus: async () => {
+    const app = getApp()
+    if (!app.GetBountyHuntStatus) return
+    try {
+      const status = await app.GetBountyHuntStatus()
+      const backendRunning = !!status && !['idle', 'done', 'error', 'stopped'].includes(status)
+      const { huntRunning, huntResult } = get()
+      if (backendRunning && !huntRunning) {
+        set({ huntRunning: true })
+      } else if (!backendRunning && huntRunning) {
+        // The hunt ended while nothing was listening.
+        set({ huntRunning: false, huntStopping: false })
+        await get().loadResult()
+      } else if (!backendRunning && !huntResult) {
+        await get().loadResult()
+      }
+    } catch { /* ignore */ }
+  },
+
+  clearHunt: () => set({ huntSteps: [], huntSummary: null, huntResult: null, huntError: null }),
 
   // Fetch the full structured result (findings, PoCs, reports, submissions).
   // Lightweight bounty:done event carries only counts; detail is pulled here.
@@ -403,22 +501,36 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
     await get().loadPlatforms()
   },
 
+  // The listeners are installed once and stay for the life of the app. They
+  // used to be removed whenever the Bounty tool was hidden, so a hunt that
+  // finished while another tool was open left the UI on "Hunting…" for good,
+  // and every step emitted in the meantime was lost.
   subscribe: () => {
+    if (subscribed) return () => {}
     const rt = getRuntime()
     if (!rt) return () => {}
-    const unsubs: (() => void)[] = []
-    unsubs.push(rt.EventsOn('bounty:step', (data: unknown) => {
+    subscribed = true
+    rt.EventsOn('bounty:step', (data: unknown) => {
       const step = data as BountyHuntStep | null
       if (!step) return
-      set((s) => ({ huntSteps: [...s.huntSteps, step] }))
-    }))
-    unsubs.push(rt.EventsOn('bounty:done', (data: unknown) => {
+      set((s) => ({
+        huntSteps: s.huntSteps.length >= MAX_HUNT_STEPS
+          ? [...s.huntSteps.slice(s.huntSteps.length - MAX_HUNT_STEPS + 1), step]
+          : [...s.huntSteps, step],
+      }))
+    })
+    rt.EventsOn('bounty:done', (data: unknown) => {
       const summary = data as BountyHuntSummary | null
-      set({ huntRunning: false, huntSummary: summary })
+      set({
+        huntRunning: false,
+        huntStopping: false,
+        huntSummary: summary,
+        huntError: summary?.status === 'error' ? (summary.error || 'The hunt ended with an error') : null,
+      })
       // Pull the full structured result (findings + PoCs + reports + submissions).
       void get().loadResult()
-    }))
-    return () => unsubs.forEach((fn) => fn())
+    })
+    return () => {}
   },
 
 	huntConfig: {
@@ -436,6 +548,8 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
 		min_severity: '',
 		webhook_url: '',
 		provider_timeout: 0,
+		max_requests: 0,
+		require_approval: false,
 	},
 
   loadHuntConfig: async () => {

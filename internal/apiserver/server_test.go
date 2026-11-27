@@ -296,31 +296,87 @@ func TestHandleScanFindings_Empty(t *testing.T) {
 
 func TestCORSMiddleware(t *testing.T) {
 	s := New(8899, "127.0.0.1")
+	s.SetAllowedOrigins([]string{"https://dash.example"})
 	handler := s.corsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", "https://dash.example")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
+	if w.Header().Get("Access-Control-Allow-Origin") != "https://dash.example" {
+		t.Error("configured origin not allowed")
+	}
 
-	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Error("missing CORS header")
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("unlisted origin got Access-Control-Allow-Origin %q", got)
 	}
 }
 
 func TestCORSMiddleware_Options(t *testing.T) {
 	s := New(8899, "127.0.0.1")
+	s.SetAllowedOrigins([]string{"https://dash.example"})
 	handler := s.corsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
 	req := httptest.NewRequest(http.MethodOptions, "/", nil)
+	req.Header.Set("Origin", "https://dash.example")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
-
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("OPTIONS status = %d, want 204", w.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodOptions, "/", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("preflight from an unlisted origin: status %d, want 403", w.Code)
+	}
+}
+
+func TestAPIRequiresToken(t *testing.T) {
+	s := New(8899, "127.0.0.1")
+	s.SetToken("s3cret")
+	h := s.Handler()
+
+	do := func(host, auth string) int {
+		req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+		req.Host = host
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	if c := do("127.0.0.1:8899", ""); c != http.StatusUnauthorized {
+		t.Errorf("no token: %d, want 401", c)
+	}
+	if c := do("127.0.0.1:8899", "Bearer wrong"); c != http.StatusUnauthorized {
+		t.Errorf("wrong token: %d, want 401", c)
+	}
+	if c := do("localhost:8899", "Bearer s3cret"); c != http.StatusOK {
+		t.Errorf("right token: %d, want 200", c)
+	}
+	// A DNS-rebinding page reaches 127.0.0.1 under its own host name.
+	if c := do("attacker.example:8899", "Bearer s3cret"); c != http.StatusForbidden {
+		t.Errorf("foreign Host on a loopback listener: %d, want 403", c)
+	}
+
+	s.SetToken("")
+	if s.Token() != "s3cret" {
+		t.Error("an empty token must not replace the current one")
+	}
+	if New(1, "127.0.0.1").Token() == New(1, "127.0.0.1").Token() {
+		t.Error("generated tokens should differ")
 	}
 }
 

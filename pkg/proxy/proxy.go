@@ -74,6 +74,8 @@ type (
 	EngagementFinding         = internal.EngagementFinding
 	WSIntruderConfig          = internal.WSIntruderConfig
 	WSIntruderResult          = internal.WSIntruderResult
+	WSSession                 = internal.WSSession
+	WSSessionFrame            = internal.WSSessionFrame
 	SSEEvent                  = internal.SSEEvent
 	SavedFilter               = internal.SavedFilter
 	GRPCMessage               = internal.GRPCMessage
@@ -96,6 +98,7 @@ var (
 	NewScope                = internal.NewScope
 	Repeat                  = internal.Repeat
 	SendRawHTTP1            = internal.SendRawHTTP1
+	SendRawHTTP2            = internal.SendRawHTTP2
 	RunIntruder             = internal.RunIntruder
 	ExtractPositions        = internal.ExtractPositions
 	Encode                    = internal.Encode
@@ -127,6 +130,8 @@ var (
 	NewIllegalUnicodeGenerator   = internal.NewIllegalUnicodeGenerator
 	GenerateCombinations         = internal.GenerateCombinations
 	RunWSIntruder                = internal.RunWSIntruder
+	OpenWSSession                = internal.OpenWSSession
+	ErrWSSessionClosed           = internal.ErrWSSessionClosed
 	SendToRepeater               = internal.SendToRepeater
 	SendToIntruder               = internal.SendToIntruder
 	SendToScanURL                = internal.SendToScanURL

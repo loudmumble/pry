@@ -1,16 +1,18 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2, Zap, ArrowLeftRight } from 'lucide-react'
 import { useRepeaterStore, SequenceStep, VariableExtraction, FollowRedirectsMode } from '../../store/repeaterStore'
 import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
+import { HttpMessageViewer, RequestTab, ResponseTab } from '../Common/HttpMessageViewer'
+import { useShortcut } from '../../utils/shortcuts'
+import { openTextFile } from '../../utils/files'
+import { parseImport, importedToRaw } from '../../utils/interchange'
 import { StatusBadge } from '../Common/StatusBadge'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import { InspectorView } from '../Common/InspectorView'
-import { detectBodyLanguage, extractContentTypeFromMap, detectRawRequestLanguage, detectRawResponseLanguage } from '../../utils/detectLanguage'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw, updateUrlInRaw } from '../../utils/copyAs'
-import { prettifyHttpMessage, showNonPrintable, toHex, decodeBody, isHtmlResponse, getHeaderValue, buildRawHttpResponse } from '../../utils/decodeBody'
+import { decodeBody, buildRawHttpResponse } from '../../utils/decodeBody'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
@@ -85,6 +87,7 @@ function SequenceStepEditor({
         <MonacoEditor
           value={step.rawRequest}
           onChange={(v) => onUpdate({ rawRequest: v })}
+          language="http"
           height="100%"
         />
       </div>
@@ -146,17 +149,6 @@ export function RepeaterTool() {
     setTabFollowRedirects, setTabTimeout, setTabForceHttp2, setTabRawMode, setTabTargetUrl,
   } = useRepeaterStore()
   const addToast = useToastStore((s) => s.addToast)
-  const updateActiveReqTab = (tab: 'pretty' | 'raw' | 'headers' | 'hex' | 'inspector') => {
-    if (activeTabId) updateTab(activeTabId, { activeReqTab: tab })
-  }
-  const updateActiveRespTab = (tab: 'pretty' | 'raw' | 'headers' | 'hex' | 'render' | 'inspector') => {
-    if (activeTabId) updateTab(activeTabId, { activeRespTab: tab })
-  }
-  // Per-pane non-printable toggles — request and response are independent so
-  // flipping one does not silently change the other (they share a single
-  // useState previously, which coupled the two panes).
-  const [reqShowNonprint, setReqShowNonprint] = useState(false)
-  const [respShowNonprint, setRespShowNonprint] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
 
@@ -216,6 +208,15 @@ export function RepeaterTool() {
   }, [tabs, activeTabId, setActiveTab])
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0]
+  const activeResponse = activeTab?.response ?? null
+  useShortcut('repeater-send', () => {
+    if (activeTab && !activeTab.loading && activeTab.rawRequest.trim()) void sendRequest(activeTab.id)
+  })
+  // The body is a Go string here, so it is text already — never base64.
+  const rawResponse = useMemo(
+    () => (activeResponse ? buildRawHttpResponse(activeResponse, decodeBody(activeResponse.body, { encoding: 'text' })) : ''),
+    [activeResponse],
+  )
 
   const handleHistoryNav = (direction: 'back' | 'forward') => {
     if (!activeTab) return
@@ -235,11 +236,32 @@ export function RepeaterTool() {
     }
   }
 
-  const formatResponseHeaders = (headers: Record<string, string[]> | undefined): string => {
-    if (!headers) return ''
-    return Object.entries(headers)
-      .flatMap(([k, vs]) => (vs || []).map((v) => `${k}: ${v}`))
-      .join('\n')
+  // Each imported request becomes a tab. Large files are capped so one import
+  // cannot create thousands of tabs.
+  const handleImport = async () => {
+    try {
+      const file = await openTextFile('Import requests')
+      if (!file) return
+      let base: string | undefined
+      try { base = activeTab?.url ? new URL(activeTab.url).origin : undefined } catch { base = undefined }
+      const result = parseImport(file.content, base)
+      if (result.requests.length === 0) {
+        addToast(`${file.name} contains no requests`, 'warn')
+        return
+      }
+      const MAX_IMPORT_TABS = 50
+      for (const req of result.requests.slice(0, MAX_IMPORT_TABS)) {
+        addTab({ rawRequest: importedToRaw(req), url: req.url, method: req.method })
+      }
+      const skipped = result.requests.length - MAX_IMPORT_TABS
+      addToast(
+        `Imported ${Math.min(result.requests.length, MAX_IMPORT_TABS)} request(s) from ${file.name}` +
+          (skipped > 0 ? ` — ${skipped} more were skipped (limit ${MAX_IMPORT_TABS} per import)` : ''),
+        skipped > 0 ? 'warn' : 'success',
+      )
+    } catch (e) {
+      addToast(`Import failed: ${e instanceof Error ? e.message : String(e)}`, 'error')
+    }
   }
 
   const handleSendParallel = async () => {
@@ -247,12 +269,6 @@ export function RepeaterTool() {
     const promises = tabs.filter((t) => t.rawRequest.trim()).map((t) => sendRequest(t.id))
     await Promise.all(promises)
     addToast('Parallel send complete', 'success')
-  }
-
-  const isResponseHtml = (body: string | undefined): boolean => {
-    if (!body) return false
-    const trimmed = body.trimStart().toLowerCase()
-    return trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')
   }
 
   if (tabs.length === 0) {
@@ -297,6 +313,13 @@ export function RepeaterTool() {
           title="New Tab"
         >
           <Plus size={14} />
+        </button>
+        <button
+          onClick={() => void handleImport()}
+          className="px-2 py-1.5 text-[10px] text-burp-text-muted hover:text-burp-text hover:bg-burp-selected transition-colors shrink-0"
+          title="Import requests from a HAR file, a Postman collection or an OpenAPI / Swagger JSON document"
+        >
+          Import
         </button>
       </div>
 
@@ -446,7 +469,7 @@ export function RepeaterTool() {
               />
               <span>s</span>
             </label>
-            <label className="flex items-center gap-1.5 text-burp-text-muted cursor-pointer">
+            <label className="flex items-center gap-1.5 text-burp-text-muted cursor-pointer" title="Send over HTTP/2. With Raw/exact on, Pry writes the frames itself and the headers go out in the order shown.">
               <input
                 type="checkbox"
                 checked={activeTab.forceHttp2}
@@ -464,6 +487,28 @@ export function RepeaterTool() {
               />
               Raw/exact
             </label>
+            {activeTab.rawMode && activeTab.forceHttp2 && (
+              <label className="flex items-center gap-1.5 text-burp-text-muted cursor-pointer" title="Off: header names are lower-cased and Connection, Transfer-Encoding and similar HTTP/1-only headers are left out, as a normal HTTP/2 client would. On: every line is sent as typed, and a line such as ':path: /x' sets a pseudo-header directly. Servers may reject the result; that is what HTTP/2 downgrade tests look for.">
+                <input
+                  type="checkbox"
+                  checked={activeTab.h2Exact === true}
+                  onChange={(e) => updateTab(activeTab.id, { h2Exact: e.target.checked })}
+                  className="accent-burp-accent"
+                />
+                Unmodified HTTP/2 headers
+              </label>
+            )}
+            {activeTab.rawMode && (
+              <label className="flex items-center gap-1.5 text-burp-text-muted cursor-pointer" title="Set Content-Length to the real body length when sending. Turn off to send the header exactly as typed (request smuggling, length mismatch tests).">
+                <input
+                  type="checkbox"
+                  checked={activeTab.updateContentLength !== false}
+                  onChange={(e) => updateTab(activeTab.id, { updateContentLength: e.target.checked })}
+                  className="accent-burp-accent"
+                />
+                Update Content-Length
+              </label>
+            )}
             <div className="ml-auto flex items-center gap-2">
               <button
                 onClick={handleSendParallel}
@@ -535,229 +580,42 @@ export function RepeaterTool() {
             ) : (
               /* Single request mode */
               <SplitPane defaultSizes={[50, 50]}>
-                {/* Request */}
-                <div className="flex-1 flex flex-col min-h-0" onContextMenu={(e) => handleEditorContextMenu(e, 'request')}>
-                  <div className="flex items-center section-header gap-2 overflow-x-auto">
-                    {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((tab) => (
-                      <button
-                        key={tab}
-                        onClick={() => updateActiveReqTab(tab)}
-                        className={clsx(
-                          'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
-                          activeTab.activeReqTab === tab
-                            ? 'text-burp-accent border-burp-accent'
-                            : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                        )}
-                      >
-                        {tab}
-                      </button>
-                    ))}
-                    <div className="flex-1" />
-                    <button
-                      onClick={() => setWordWrap(!wordWrap)}
-                      className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
-                      title="Toggle Word Wrap"
-                    >
-                      Wrap
-                    </button>
-                    <button
-                      onClick={() => setReqShowNonprint(!reqShowNonprint)}
-                      className={`px-2 py-1 text-[10px] transition-colors ${reqShowNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
-                      title="Show non-printable"
-                    >
-                      \n
-                    </button>
-                    <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Request</span>
+                <HttpMessageViewer
+                  kind="request"
+                  rawMessage={activeTab.rawRequest}
+                  onChange={(v) => {
+                    // Preserve the current scheme so editing the request never
+                    // silently downgrades an https:// tab to http://.
+                    const scheme = activeTab.url.toLowerCase().startsWith('https') ? 'https' : 'http'
+                    const parsed = parseRawRequest(v, undefined, scheme)
+                    updateTab(activeTab.id, { rawRequest: v, url: parsed.url, method: parsed.method })
+                  }}
+                  activeTab={activeTab.activeReqTab}
+                  onTabChange={(t) => updateTab(activeTab.id, { activeReqTab: t as RequestTab })}
+                  wordWrap={wordWrap}
+                  onWordWrapChange={setWordWrap}
+                  onContextMenu={(e) => handleEditorContextMenu(e, 'request')}
+                />
+                {activeTab.loading ? (
+                  <div className="flex-1 flex items-center justify-center h-full text-burp-text-muted text-sm">
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="w-6 h-6 border-2 border-burp-accent border-t-transparent rounded-full animate-spin" />
+                      Sending request...
+                    </div>
                   </div>
-                  <div className="flex-1 min-h-0 relative">
-                    {activeTab.activeReqTab === 'raw' && (
-                      <MonacoEditor
-                        value={reqShowNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest}
-                        onChange={(v) => {
-                          // Preserve the current scheme so editing the raw request
-                          // never silently downgrades an https:// tab to http://.
-                          const scheme = activeTab.url.toLowerCase().startsWith('https') ? 'https' : 'http'
-                          const parsed = parseRawRequest(v, undefined, scheme)
-                          updateTab(activeTab.id, { rawRequest: v, url: parsed.url, method: parsed.method })
-                        }}
-                        language={detectRawRequestLanguage(reqShowNonprint ? showNonPrintable(activeTab.rawRequest) : activeTab.rawRequest)}
-                        height="100%"
-                        wordWrap={wordWrap}
-                      />
-                    )}
-                    {activeTab.activeReqTab === 'headers' && (() => {
-                      const parsed = parseRawRequest(activeTab.rawRequest, activeTab.url);
-                      return (
-                        <MonacoEditor
-                          value={Object.entries(parsed.headers || {}).flatMap(([k, vs]) => (vs || []).map(v => `${k}: ${v}`)).join('\n')}
-                          language="http"
-                          readOnly
-                          height="100%"
-                          wordWrap={wordWrap}
-                        />
-                      );
-                    })()}
-                    {activeTab.activeReqTab === 'pretty' && (
-                      <MonacoEditor
-                        value={prettifyHttpMessage(activeTab.rawRequest, { showNonPrintable: reqShowNonprint }).value}
-                        language="http"
-                        readOnly
-                        height="100%"
-                        wordWrap={wordWrap}
-                      />
-                    )}
-                    {activeTab.activeReqTab === 'hex' && (
-                      <MonacoEditor
-                        value={toHex(activeTab.rawRequest)}
-                        readOnly
-                        language="text"
-                        height="100%"
-                        wordWrap={false}
-                      />
-                    )}
-                    {activeTab.activeReqTab === 'inspector' && (
-                      <div className="h-full overflow-auto bg-burp-panel">
-                        {(() => {
-                          const parsed = parseRawRequest(activeTab.rawRequest, activeTab.url)
-                          return (
-                            <InspectorView
-                              method={parsed.method}
-                              url={parsed.url}
-                              protocol="HTTP/1.1"
-                              headers={parsed.headers || {}}
-                              body={parsed.body || ''}
-                            />
-                          )
-                        })()}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex-1 flex flex-col min-h-0" onContextMenu={(e) => handleEditorContextMenu(e, 'response')}>
-                  <div className="flex items-center section-header gap-2 overflow-x-auto">
-                    {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((tab) => (
-                      <button
-                        key={tab}
-                        onClick={() => updateActiveRespTab(tab)}
-                        className={clsx(
-                          'px-3 py-0.5 text-[10px] capitalize transition-colors border-b-2',
-                          activeTab.activeRespTab === tab
-                            ? 'text-burp-accent border-burp-accent'
-                            : 'text-burp-text-muted border-transparent hover:text-burp-text'
-                        )}
-                      >
-                        {tab}
-                      </button>
-                    ))}
-                    <div className="flex-1" />
-                    <button
-                      onClick={() => setWordWrap(!wordWrap)}
-                      className={`px-2 py-1 text-[10px] transition-colors ${wordWrap ? 'text-burp-accent' : 'text-burp-text-muted'}`}
-                      title="Toggle Word Wrap"
-                    >
-                      Wrap
-                    </button>
-                    <button
-                      onClick={() => setRespShowNonprint(!respShowNonprint)}
-                      className={`px-2 py-1 text-[10px] transition-colors ${respShowNonprint ? 'text-burp-accent bg-burp-accent/10' : 'text-burp-text-muted'}`}
-                      title="Show non-printable"
-                    >
-                      \n
-                    </button>
-                    <span className="text-[10px] text-burp-text-muted uppercase font-semibold mr-2">Response</span>
-                  </div>
-                  <div className="flex-1 min-h-0 relative">
-                    {activeTab.loading ? (
-                      <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
-                        <div className="flex flex-col items-center gap-2">
-                          <div className="w-6 h-6 border-2 border-burp-accent border-t-transparent rounded-full animate-spin" />
-                          Sending request...
-                        </div>
-                      </div>
-                    ) : activeTab.response ? (
-                      <div className="h-full relative">
-                        {activeTab.activeRespTab === 'raw' && (() => {
-                          const rawResponse = buildRawHttpResponse(activeTab.response, decodeBody(activeTab.response.body))
-                          return (
-                            <MonacoEditor
-                              value={respShowNonprint ? showNonPrintable(rawResponse) : rawResponse}
-                              language={detectRawResponseLanguage(rawResponse)}
-                              readOnly
-                              height="100%"
-                              wordWrap={wordWrap}
-                            />
-                          )
-                        })()}
-                        {activeTab.activeRespTab === 'headers' && (() => {
-                          return (
-                            <MonacoEditor
-                              value={Object.entries(activeTab.response.headers || {}).flatMap(([k, vs]) => (vs as string[] || []).map(v => `${k}: ${v}`)).join('\n')}
-                              language="http"
-                              readOnly
-                              height="100%"
-                              wordWrap={wordWrap}
-                            />
-                          );
-                        })()}
-                        {activeTab.activeRespTab === 'render' && (() => {
-                          const headers = activeTab.response.headers as Record<string, string[]> | undefined
-                          const body = decodeBody(activeTab.response.body, { sanitize: false });
-                          if (isHtmlResponse(body, getHeaderValue(headers, 'content-type'))) {
-                            return (
-                              <div className="h-full overflow-auto bg-white">
-                                <iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" title="Response render" />
-                              </div>
-                            );
-                          }
-                          return (
-                            <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
-                              Response is not HTML — render not available.
-                            </div>
-                          );
-                        })()}
-{activeTab.activeRespTab === 'pretty' && (() => {
-                           const decodedBody = decodeBody(activeTab.response.body, { sanitize: false })
-                           const rawHttp = buildRawHttpResponse(activeTab.response, decodedBody)
-                           return (
-                             <MonacoEditor
-                               value={prettifyHttpMessage(rawHttp, { showNonPrintable: respShowNonprint }).value}
-                               language="http"
-                               readOnly
-                               height="100%"
-                               wordWrap={wordWrap}
-                             />
-                           )
-                         })()}
-                        {activeTab.activeRespTab === 'hex' && (
-                          <MonacoEditor
-                            value={toHex(decodeBody(activeTab.response.body))}
-                            readOnly
-                            language="text"
-                            height="100%"
-                            wordWrap={false}
-                          />
-                        )}
-                        {activeTab.activeRespTab === 'inspector' && (
-                          <div className="h-full overflow-auto bg-burp-panel">
-                            <InspectorView
-                              method=""
-                              url=""
-                              protocol={`HTTP/1.1 ${activeTab.response.status}`}
-                              headers={activeTab.response.headers || {}}
-                              body={decodeBody(activeTab.response.body)}
-                              isResponse
-                            />
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">
-                        Send a request to see the response
-                      </div>
-                    )}
-                  </div>
-                </div>
+                ) : (
+                  <HttpMessageViewer
+                    kind="response"
+                    rawMessage={rawResponse}
+                    readOnly
+                    activeTab={activeTab.activeRespTab}
+                    onTabChange={(t) => updateTab(activeTab.id, { activeRespTab: t as ResponseTab })}
+                    wordWrap={wordWrap}
+                    onWordWrapChange={setWordWrap}
+                    onContextMenu={(e) => handleEditorContextMenu(e, 'response')}
+                    placeholder={activeTab.error ? `Request failed: ${activeTab.error}` : 'Send a request to see the response'}
+                  />
+                )}
               </SplitPane>
             )}
           </div>

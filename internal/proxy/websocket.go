@@ -20,7 +20,8 @@ import (
 	proxydialer "golang.org/x/net/proxy"
 )
 
-const websocketGUID = "258EAFA5-E914-47DA-95CA-5AB5DF11C855"
+// websocketGUID is the fixed GUID from RFC 6455 section 1.3.
+const websocketGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 type WSFrameAction int
 
@@ -148,6 +149,9 @@ func (ws *WebSocketRelay) Relay(clientConn net.Conn, req *http.Request, targetHo
 	}
 	defer targetConn.Close()
 
+	// Do not negotiate permessage-deflate: compressed frames cannot be read
+	// in the history or edited when intercepted.
+	req.Header.Del("Sec-WebSocket-Extensions")
 	// Forward the original upgrade request to the target
 	if err := req.Write(targetConn); err != nil {
 		return fmt.Errorf("forward upgrade request: %w", err)
@@ -204,6 +208,9 @@ func (ws *WebSocketRelay) Relay(clientConn net.Conn, req *http.Request, targetHo
 // RelayTLS performs a WebSocket relay over already-decrypted TLS connections.
 // Used in MITM mode where both connections are already plain text.
 func (ws *WebSocketRelay) RelayTLS(clientConn, targetConn net.Conn, req *http.Request) error {
+	// Do not negotiate permessage-deflate: compressed frames cannot be read
+	// in the history or edited when intercepted.
+	req.Header.Del("Sec-WebSocket-Extensions")
 	// Forward the upgrade request to the target
 	if err := req.Write(targetConn); err != nil {
 		return fmt.Errorf("forward upgrade request: %w", err)

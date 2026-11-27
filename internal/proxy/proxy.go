@@ -47,6 +47,8 @@ var (
 	reOnSubmit     = regexp.MustCompile(`(?i)\s*onsubmit=["'][^"']*["']`)
 	reScriptTag    = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
 	reObjectTag    = regexp.MustCompile(`(?is)<(object|embed|applet)[^>]*>.*?</(object|embed|applet)>`)
+	reHiddenType   = regexp.MustCompile(`(?i)(\s)type\s*=\s*(?:"hidden"|'hidden'|hidden\b)`)
+	reSecureAttr   = regexp.MustCompile(`(?i);\s*secure\s*(;|$)`)
 	reDisabledAttr = regexp.MustCompile(`(?i)\s+disabled(?:="[^"]*")?`)
 )
 
@@ -199,6 +201,9 @@ type Proxy struct {
 // ResponseModifications controls automatic HTML response transformations.
 type ResponseModifications struct {
 	UnhideHiddenFields   bool `json:"unhide_hidden_fields"`
+	// HighlightUnhiddenFields outlines fields revealed by UnhideHiddenFields so
+	// they stand out on the page. It has no effect on its own.
+	HighlightUnhiddenFields bool `json:"highlight_unhidden_fields"`
 	EnableDisabledFields bool `json:"enable_disabled_fields"`
 	RemoveMaxLength      bool `json:"remove_maxlength"`
 	RemoveFormValidation bool `json:"remove_form_validation"`
@@ -297,6 +302,20 @@ func WithDomRules(h DomRulesHandler) Option {
 // WithHTTP2 enables or disables HTTP/2 ALPN negotiation in MITM mode.
 func WithHTTP2(enabled bool) Option {
 	return func(p *Proxy) { p.http2Enabled = enabled }
+}
+
+// SetHTTP2 turns HTTP/2 ALPN negotiation on or off at runtime. Connections
+// that are already open keep the protocol they negotiated.
+func (p *Proxy) SetHTTP2(enabled bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.http2Enabled = enabled
+}
+
+func (p *Proxy) http2On() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.http2Enabled
 }
 
 // WithUpstreamProxyType sets the upstream proxy type: "http" (default), "socks4", or "socks5".
@@ -606,9 +625,51 @@ func (p *Proxy) InterceptEnabled() bool {
 // match. When no filters are set, every in-scope request is intercepted.
 type InterceptFilter struct {
 	Method      string // exact, case-insensitive (e.g. "POST")
-	Host        string // substring match against the request host
-	Path        string // substring match against the request path
+	Host        string // substring match against the request host (regex when Regex is set)
+	Path        string // substring match against the request path (regex when Regex is set)
 	ContentType string // substring match against the request Content-Type header
+	// Regex makes Host and Path case-insensitive regular expressions.
+	Regex bool
+	// Extensions is a comma-separated list of file extensions ("js,css,png");
+	// when set, the path must end in one of them.
+	Extensions string
+	// Skip turns the rule into an exclusion: a request it matches is never
+	// held, whatever the other rules say.
+	Skip bool
+
+	hostRe, pathRe *regexp.Regexp
+	invalid        bool
+	extensions     map[string]bool
+}
+
+// compile prepares the rule's regular expressions and extension set once, so
+// matching a request does no parsing. A rule whose pattern does not compile
+// matches nothing.
+func (f *InterceptFilter) compile() {
+	f.hostRe, f.pathRe, f.invalid, f.extensions = nil, nil, false, nil
+	if f.Regex {
+		var err error
+		if f.Host != "" {
+			if f.hostRe, err = regexp.Compile("(?i)" + f.Host); err != nil {
+				f.invalid = true
+			}
+		}
+		if f.Path != "" {
+			if f.pathRe, err = regexp.Compile("(?i)" + f.Path); err != nil {
+				f.invalid = true
+			}
+		}
+	}
+	for _, ext := range strings.Split(f.Extensions, ",") {
+		ext = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+		if ext == "" {
+			continue
+		}
+		if f.extensions == nil {
+			f.extensions = make(map[string]bool)
+		}
+		f.extensions[ext] = true
+	}
 }
 
 // ResponseInterceptFilter narrows which responses are held for interception.
@@ -620,6 +681,9 @@ type ResponseInterceptFilter struct {
 }
 
 func (f InterceptFilter) matches(req *http.Request, targetURL string) bool {
+	if f.invalid {
+		return false
+	}
 	if f.Method != "" && req != nil && !strings.EqualFold(f.Method, req.Method) {
 		return false
 	}
@@ -631,7 +695,11 @@ func (f InterceptFilter) matches(req *http.Request, targetURL string) bool {
 		if host == "" {
 			host = targetURL
 		}
-		if !strings.Contains(strings.ToLower(host), strings.ToLower(f.Host)) {
+		if f.hostRe != nil {
+			if !f.hostRe.MatchString(host) {
+				return false
+			}
+		} else if !strings.Contains(strings.ToLower(host), strings.ToLower(f.Host)) {
 			return false
 		}
 	}
@@ -640,7 +708,23 @@ func (f InterceptFilter) matches(req *http.Request, targetURL string) bool {
 		if req != nil && req.URL != nil {
 			path = req.URL.Path
 		}
-		if !strings.Contains(strings.ToLower(path), strings.ToLower(f.Path)) {
+		if f.pathRe != nil {
+			if !f.pathRe.MatchString(path) {
+				return false
+			}
+		} else if !strings.Contains(strings.ToLower(path), strings.ToLower(f.Path)) {
+			return false
+		}
+	}
+	if f.extensions != nil {
+		path := targetURL
+		if req != nil && req.URL != nil {
+			path = req.URL.Path
+		} else if i := strings.IndexAny(path, "?#"); i >= 0 {
+			path = path[:i]
+		}
+		dot := strings.LastIndex(path, ".")
+		if dot < 0 || dot < strings.LastIndex(path, "/") || !f.extensions[strings.ToLower(path[dot+1:])] {
 			return false
 		}
 	}
@@ -659,9 +743,14 @@ func (f InterceptFilter) matches(req *http.Request, targetURL string) bool {
 // SetInterceptFilters sets the request-interception filters. Pass an empty slice
 // to intercept all in-scope requests.
 func (p *Proxy) SetInterceptFilters(filters []InterceptFilter) {
+	compiled := make([]InterceptFilter, len(filters))
+	copy(compiled, filters)
+	for i := range compiled {
+		compiled[i].compile()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.interceptReqFilters = filters
+	p.interceptReqFilters = compiled
 }
 
 // SetResponseInterceptFilters sets the response-interception filters. Pass an
@@ -825,7 +914,7 @@ func (p *Proxy) applyDomRules(entry *RequestEntry) {
 			break
 		}
 	}
-	if !strings.Contains(ct, "text/html") {
+	if !strings.Contains(strings.ToLower(ct), "text/html") {
 		return
 	}
 	modified := handler(entry.URL, entry.ResponseBody)
@@ -879,11 +968,13 @@ func (p *Proxy) applyResponseMods(entry *RequestEntry) {
 				continue
 			}
 			for i, v := range vals {
-				vals[i] = strings.Replace(v, "; Secure", "", 1)
-				vals[i] = strings.Replace(vals[i], ";Secure", "", 1)
+				// Attribute names are case-insensitive ("; secure" is common).
+				if stripped := reSecureAttr.ReplaceAllString(v, "$1"); stripped != v {
+					vals[i] = stripped
+					entry.WasModified = true
+				}
 			}
 			entry.ResponseHeaders[k] = vals
-			entry.WasModified = true
 		}
 	}
 
@@ -895,7 +986,7 @@ func (p *Proxy) applyResponseMods(entry *RequestEntry) {
 			break
 		}
 	}
-	if !strings.Contains(ct, "text/html") {
+	if !strings.Contains(strings.ToLower(ct), "text/html") {
 		return
 	}
 
@@ -903,8 +994,12 @@ func (p *Proxy) applyResponseMods(entry *RequestEntry) {
 	changed := false
 
 	if mods.UnhideHiddenFields {
-		newBody := strings.ReplaceAll(body, `type="hidden"`, `type="text"`)
-		newBody = strings.ReplaceAll(newBody, `type='hidden'`, `type='text'`)
+		// Matches type=hidden with double, single or no quotes, in any case.
+		replacement := `${1}type="text"`
+		if mods.HighlightUnhiddenFields {
+			replacement += ` style="outline:2px solid #e8612c;background:#fff3cd;color:#000" title="hidden field revealed by the proxy"`
+		}
+		newBody := reHiddenType.ReplaceAllString(body, replacement)
 		if newBody != body {
 			body = newBody
 			changed = true
@@ -1276,8 +1371,8 @@ func (p *Proxy) handleConnection(conn net.Conn) {
 		relay.UpstreamProxy = p.upstreamProxy
 		relay.UpstreamProxyType = p.upstreamProxyType
 		p.mu.RLock()
-		relay.InterceptEnabled = p.wsInterceptEnabled
-		relay.InterceptHandler = p.wsInterceptHandler
+		relay.InterceptEnabled = true
+		relay.InterceptHandler = p.wsIntercept
 		p.mu.RUnlock()
 		relay.FrameRecorder = p.addWSFrame
 		if err := relay.Relay(conn, req, targetHost); err != nil {
@@ -1444,7 +1539,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	clientTLSCfg := &tls.Config{
 		Certificates: []tls.Certificate{*leafCert},
 	}
-	if p.http2Enabled {
+	if p.http2On() {
 		clientTLSCfg.NextProtos = []string{"h2", "http/1.1"}
 	}
 
@@ -1475,7 +1570,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	if p.clientCert != nil {
 		serverTLSCfg.Certificates = []tls.Certificate{*p.clientCert}
 	}
-	if p.http2Enabled {
+	if p.http2On() {
 		serverTLSCfg.NextProtos = []string{"h2", "http/1.1"}
 	}
 
@@ -1506,8 +1601,8 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			relay.UpstreamProxy = p.upstreamProxy
 			relay.UpstreamProxyType = p.upstreamProxyType
 			p.mu.RLock()
-			relay.InterceptEnabled = p.wsInterceptEnabled
-			relay.InterceptHandler = p.wsInterceptHandler
+			relay.InterceptEnabled = true
+			relay.InterceptHandler = p.wsIntercept
 			p.mu.RUnlock()
 			relay.FrameRecorder = p.addWSFrame
 			if err := relay.RelayTLS(tlsClientConn, tlsTargetConn, req); err != nil {
@@ -1926,15 +2021,27 @@ func (p *Proxy) shouldIntercept(req *http.Request, targetURL string) bool {
 	if !p.matchesScope(targetURL) {
 		return false
 	}
-	if len(p.interceptReqFilters) == 0 {
-		return true
-	}
-	for _, f := range p.interceptReqFilters {
-		if f.matches(req, targetURL) {
-			return true
+	return interceptDecision(p.interceptReqFilters, req, targetURL)
+}
+
+// interceptDecision applies the filter rules: a request matched by any Skip
+// rule is never held; otherwise it is held when there are no hold rules or at
+// least one of them matches.
+func interceptDecision(filters []InterceptFilter, req *http.Request, targetURL string) bool {
+	holdRules, held := 0, false
+	for _, f := range filters {
+		if f.Skip {
+			if f.matches(req, targetURL) {
+				return false
+			}
+			continue
+		}
+		holdRules++
+		if !held && f.matches(req, targetURL) {
+			held = true
 		}
 	}
-	return false
+	return holdRules == 0 || held
 }
 
 func (p *Proxy) matchesScope(targetURL string) bool {
@@ -2225,6 +2332,20 @@ func (p *Proxy) SetWSInterceptHandler(h WSInterceptHandler) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.wsInterceptHandler = h
+}
+
+// wsIntercept is the handler every relay uses. It looks the setting up for
+// each frame, so turning interception on or off applies to connections that
+// are already open. Control frames (close, ping, pong) are never held: a
+// delayed pong gets the connection dropped.
+func (p *Proxy) wsIntercept(frame *WSFrame) WSInterceptDecision {
+	p.mu.RLock()
+	enabled, handler := p.wsInterceptEnabled, p.wsInterceptHandler
+	p.mu.RUnlock()
+	if !enabled || handler == nil || frame == nil || frame.Opcode >= 0x8 {
+		return WSInterceptDecision{Action: WSForward}
+	}
+	return handler(frame)
 }
 
 func (p *Proxy) GetWSFrames(limit, offset int) []*WSFrame {

@@ -49,7 +49,7 @@ var cmsSignatures = [
             { header: "x-drupal-dynamic-cache", value: "" },
             { header: "x-generator", value: "drupal" }
         ],
-        pathPatterns: ["/sites/default/", "/core/misc/", "/CHANGELOG.txt"],
+        pathPatterns: ["/sites/default/files/", "/core/misc/drupal"],
         probeFiles: [
             { path: "/CHANGELOG.txt", expect: "Drupal" },
             { path: "/core/misc/drupal.js", expect: "Drupal" },
@@ -71,7 +71,7 @@ var cmsSignatures = [
             { header: "x-content-encoded-by", value: "joomla" },
             { header: "x-powered-by", value: "joomla" }
         ],
-        pathPatterns: ["/administrator/", "/components/", "/media/jui/"],
+        pathPatterns: ["/administrator/", "/components/com_", "/media/jui/"],
         probeFiles: [
             { path: "/administrator/", expect: "Joomla" },
             { path: "/administrator/manifests/files/joomla.xml", expect: "version" },
@@ -178,11 +178,12 @@ var cmsSignatures = [
     {
         name: "Django CMS",
         bodyPatterns: ["csrfmiddlewaretoken", "__django_"],
+        // X-Frame-Options and an /admin/ path are on half the web; only the
+        // csrftoken cookie and Django's form field are Django-specific.
         headerPatterns: [
-            { header: "x-frame-options", value: "" },
-            { header: "set-cookie", value: "csrftoken" }
+            { header: "set-cookie", value: "csrftoken=" }
         ],
-        pathPatterns: ["/admin/"],
+        pathPatterns: [],
         probeFiles: [
             { path: "/admin/", expect: "login" },
             { path: "/admin/login/", expect: "csrfmiddlewaretoken" }

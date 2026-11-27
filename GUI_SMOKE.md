@@ -24,9 +24,16 @@ Collaborator, Project, Settings. Status bar shows the proxy address/port.
    (this is `proxy_addr`/`proxy_port` — wired so the start control reflects the setting).
 2. Start the proxy; configure your browser to use it; import the CA (Settings → Certificates).
 3. Browse an HTTPS site → entries appear in **Proxy → HTTP history**.
-4. Select an entry. For both **Request** and **Response** confirm every tab renders:
-   **Pretty, Raw, Headers, Hex, Inspector** (Response also has **Render**).
-   - **Expected:** all tabs show content; no blank panes; Hex shows an offset/hex/ASCII dump.
+4. Select an entry and confirm every tab renders. **Request:** Pretty, Raw, Hex, Headers,
+   Params. **Response:** Pretty, Raw, Hex, Render, Headers, Cookies.
+   - **Expected:** all tabs show content; no blank panes; Hex shows an offset/hex/ASCII dump
+     of the real bytes; Headers and Params are tables; Cookies lists each `Set-Cookie` with
+     its Secure / HttpOnly / SameSite flags.
+   - Select text in the response, then let more traffic arrive: the selection and scroll
+     position must stay put.
+5. Send the entry to **Repeater**. Edit a value in the **Params** tab and a header in the
+   **Headers** tab; switch to **Raw** and confirm only those parts of the request changed.
+   Change the body and send: with **Update Content-Length** on, the header matches the body.
 
 ## 2. Settings → Display
 
@@ -48,7 +55,7 @@ Collaborator, Project, Settings. Status bar shows the proxy address/port.
 ## 5. Settings → Sessions
 
 - **Cookie Jar** on → the proxy maintains cookies across requests that lack a Cookie header.
-- **Session Tokens** (e.g. `sid`, `csrf`): open any request's **Inspector → Parameters**;
+- **Session Tokens** (e.g. `sid`, `csrf`): open any request's **Params** tab;
   a parameter whose name matches is tagged with a **`session` badge** and highlighted row.
 - **Session Handling Rules** (requires **Macro Execution** on):
   1. Create a login macro: `pry macro record --name login --host <target>` (or Macro tool),
@@ -71,8 +78,8 @@ Collaborator, Project, Settings. Status bar shows the proxy address/port.
 
 ## 8. Site Map (Target)
 
-- Select a sitemap entry → Request and Response panes both expose a **Hex** view
-  (alongside Pretty/Raw/Headers/Render) plus the Inspector pane.
+- Select a sitemap entry → Request and Response panes show the same tabs as HTTP history
+  (Pretty/Raw/Hex/Headers plus Params or Render/Cookies), next to the Inspector pane.
 
 ## 9. Scanner
 

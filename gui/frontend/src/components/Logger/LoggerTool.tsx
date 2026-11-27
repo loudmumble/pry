@@ -17,19 +17,18 @@ import { StatusBadge } from '../Common/StatusBadge'
 import {
   clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, extensionsSubmenu,
 } from '../../utils/contextMenuItems'
-import { detectRawRequestLanguage, detectRawResponseLanguage, detectBodyLanguage } from '../../utils/detectLanguage'
-import { prettifyHttpMessage, showNonPrintable, toHex } from '../../utils/decodeBody'
-import { getHeaderLines } from '../../utils/copyAs'
+import { bodyToBytes } from '../../utils/decodeBody'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
 const METHOD_OPTIONS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']
 
 function getEntryRawRequest(entry: LogEntry): string {
   const headers = entry.req_headers || {}
-  const body = decodeBody(entry.req_body)
+  const body = decodeBody(entry.req_body, { encoding: 'base64' })
   let path = entry.url
   try {
-    path = new URL(entry.url).pathname
+    const u = new URL(entry.url)
+    path = u.pathname + u.search
   } catch { /* use full url */ }
   const firstLine = `${entry.method} ${path} HTTP/1.1`
   const headerLines = Object.entries(headers)
@@ -41,7 +40,7 @@ function getEntryRawRequest(entry: LogEntry): string {
 function getEntryRawResponse(entry: LogEntry): string {
   if (!entry.status) return ''
   const headers = entry.resp_headers || {}
-  const body = decodeBody(entry.resp_body)
+  const body = decodeBody(entry.resp_body, { encoding: 'base64' })
   const statusLine = `HTTP/1.1 ${entry.status}`
   const headerLines = Object.entries(headers)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
@@ -312,20 +311,21 @@ export function LoggerTool() {
                 </div>
                 <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
                   {activePane === 'request' ? (
-                    <HttpMessageViewer 
-                      kind="request" 
-                      rawMessage={getEntryRawRequest(selectedEntry)} 
-                      url={selectedEntry.url}
+                    <HttpMessageViewer
+                      kind="request"
+                      rawMessage={getEntryRawRequest(selectedEntry)}
+                      bodyBytes={bodyToBytes(selectedEntry.req_body, 'base64')}
                       onContextMenu={handleEditorContextMenu}
-                      readOnly 
+                      readOnly
                     />
                   ) : (
-                    <HttpMessageViewer 
-                      kind="response" 
-                      rawMessage={getEntryRawResponse(selectedEntry)} 
-                      statusCode={selectedEntry.status}
+                    <HttpMessageViewer
+                      kind="response"
+                      placeholder="No response was logged for this request"
+                      rawMessage={getEntryRawResponse(selectedEntry)}
+                      bodyBytes={bodyToBytes(selectedEntry.resp_body, 'base64')}
                       onContextMenu={handleEditorContextMenu}
-                      readOnly 
+                      readOnly
                     />
                   )}
                 </div>

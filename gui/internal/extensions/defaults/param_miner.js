@@ -206,13 +206,20 @@ callbacks.addScannerCheck({
         // Hidden query params in use
         var qIdx = url.indexOf("?");
         if (qIdx !== -1) {
-            var queryStr = url.substring(qIdx + 1);
+            var queryStr = url.substring(qIdx + 1).split("#")[0];
+            var present = {};
+            var pairs = queryStr.split("&");
+            for (var pi = 0; pi < pairs.length; pi++) {
+                var pname = pairs[pi].split("=")[0];
+                try { pname = decodeURIComponent(pname); } catch (e) {}
+                if (pname) present[pname.toLowerCase()] = true;
+            }
             for (var qp = 0; qp < hiddenQueryParams.length; qp++) {
-                if (queryStr.indexOf(hiddenQueryParams[qp].name + "=") !== -1) {
+                if (present[hiddenQueryParams[qp].name.toLowerCase()]) {
                     issues.push({
-                        name: "Hidden Parameter in Use: " + hiddenQueryParams[qp].name,
-                        detail: "Hidden parameter '" + hiddenQueryParams[qp].name + "' found in request to " + url + ". " + hiddenQueryParams[qp].desc,
-                        severity: "medium", confidence: "firm", url: url
+                        name: "Interesting Parameter in Use: " + hiddenQueryParams[qp].name,
+                        detail: "Parameter '" + hiddenQueryParams[qp].name + "' found in request to " + url + ". " + hiddenQueryParams[qp].desc,
+                        severity: "info", confidence: "tentative", url: url
                     });
                 }
             }

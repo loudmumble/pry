@@ -14,6 +14,16 @@ Builds the GUI (primary) and CLI (secondary) in a single run. Auto-detects your 
 
 Requires Go 1.25+. Supports Arch/Manjaro/EndeavourOS and Debian/Ubuntu/Kali/Parrot.
 
+`install.sh` is the only install script: one run sets up everything the app can use. Besides building Pry it installs the external tools that some features call (nuclei and subfinder for the bounty agent's recon and template scans; sqlmap, commix, ghauri, arjun and trufflehog for the tool bridge; Docker and Chromium where the package manager has them). Each tool is optional at run time, and the summary at the end lists anything that could not be installed. Flags can be combined in any order:
+
+| Flag | Effect |
+|---|---|
+| `--install` | Build, then install system-wide with a menu entry (asks for sudo) |
+| `--no-tools` | Build Pry only; skip the external tools |
+| `--test` | Run the test suites after building |
+| `--upgrade` | `git pull`, rebuild and reinstall |
+| `--uninstall` | Remove the system-wide install |
+
 Outputs:
 - `build/pry-gui` — desktop application (primary)
 - `build/pry`     — CLI static binary (secondary)
@@ -247,6 +257,89 @@ GUI features:
 
 The CLI (`pry`) and GUI (`pry-gui`) are independent binaries — build either or both.
 
+## Working with requests and responses
+
+Every place that shows a message (Proxy history, Intercept, Repeater, Intruder results, Site map, Scanner, Logger) uses the same viewer, so a tab behaves the same wherever you meet it. Tabs that only make sense for some messages appear only for those.
+
+| Tab | Shows | Editable |
+|---|---|---|
+| Pretty | Headers plus an indented body (JSON when editable; also HTML, XML and forms when read-only) | Where the message is |
+| Raw | The message as text, with HTTP highlighting and search | Where the message is |
+| Hex | Offset / hex / text grid of the real bytes. Click a byte and type; Tab switches between the hex and text columns; Insert adds a byte, Delete removes one | Where the message is, as long as the result is valid UTF-8 |
+| Headers | Name / value table that keeps order and duplicates | Yes |
+| Params (request) | Query, cookie and form parameters | Yes |
+| Cookies (response) | `Set-Cookie` attributes, one row per cookie | No |
+| Render (response) | HTML in a sandboxed frame: no scripts, no network | No |
+| JWT | Any token in the message: decoded header and claims, expiry, re-sign with an HMAC secret or `alg: none` | Yes |
+| GraphQL (request) | Query and variables side by side | Yes |
+| Events (response) | `text/event-stream` bodies, one row per event | No |
+| Protobuf | gRPC and protobuf bodies decoded without a schema (field numbers and inferred types) | No |
+
+**Repeater** sends byte-exact by default ("Raw/exact"): header order, casing, duplicates and a hand-set `Content-Length` go out as written, and the body is not touched. Tick **HTTP/2** as well and Pry writes the HTTP/2 frames itself, with the header list in editor order; **Unmodified HTTP/2 headers** stops it tidying the list (lower-casing names, dropping `Connection` and `Transfer-Encoding`), and a line such as `:path: /x` then sets a pseudo-header directly. That is the mode for HTTP/2 downgrade tests. **Import** loads requests from a HAR file, a Postman collection or an OpenAPI / Swagger JSON document; HTTP history exports HAR and CSV.
+
+**Intercept rules** (Proxy → Options) decide which requests are held. Each rule matches on method, host, path, content type and file extension; host and path can be regular expressions. A rule either holds matching requests or is a "Never hold" rule, which always wins — "Skip static files" adds one for images, scripts, styles and fonts.
+
+**WebSockets.** Proxy → WebSockets History lists frames as they pass, and "Intercept frames" holds each text or binary frame so it can be edited, forwarded or dropped. Proxy → WebSocket Repeater opens its own connection to an endpoint (with whatever upgrade headers you give it) so frames can be written, re-sent and inspected by hand; "Send to WebSocket Repeater" on a history frame carries its URL and payload over. Pry does not negotiate `permessage-deflate` when relaying, so frames stay readable.
+
+**Authorization tester** (sidebar → Authz) replays requests chosen from history with a second session's headers, and optionally with no credentials, and compares each answer with the original: *bypass* when the other session gets the same content, *enforced* when it is refused, *public* when even the anonymous request succeeds.
+
+**User scripts** — Bambdas and Intruder payload generators — run in a separate worker thread with no access to the app, the Go backend or the network, and are stopped if they do not return (a Bambda that hangs is switched off).
+
+**History retention** (Proxy → Options, or Settings): keep only the newest N requests on disk. Highlighted and commented requests are always kept.
+
+## Bounty agent
+
+The **Bounty** tool runs an autonomous hunt against a target you define and are
+authorised to test. It is available in the GUI and as `pry bounty` on the CLI.
+
+A hunt moves through fixed phases: recon (crawl, optional subdomain and
+JavaScript endpoint discovery) → AI hypothesis and exploration → active scan
+(plus Nuclei when installed) → cross-user authorisation comparison when the
+target has two or more auth profiles → deterministic validation → attack-chain
+composition → an independent AI critique → PoC and report generation.
+
+Controls that keep it accountable:
+
+- **Scope.** Every request the agent or its models send is checked against the
+  target's scope. A target with no in-scope patterns is limited to the hosts of
+  its seed URLs and their subdomains; out-of-scope patterns always apply.
+- **Plan approval.** With *Approve plan before testing* on, the hunt stops after
+  recon, shows the endpoints it intends to test, and waits for Approve or Reject.
+- **Request budget.** *Request budget* caps discovery traffic (model tool
+  requests, cross-user comparison requests, scanned endpoints). Confirming
+  findings that were already made is not capped, so a hunt that runs out of
+  budget still reports what it found.
+- **Request ledger.** Each hunt writes what it sent to
+  `~/.pry/hunts/<target>-<time>.jsonl`; totals appear with the results.
+- **Stop and resume.** Stop cancels the request in flight and saves a
+  checkpoint; starting the same target again within 24 hours resumes the scan
+  where it stopped.
+- **Validation first.** Only findings confirmed by a deterministic validator are
+  reported unless validation is switched off, and reports below the minimum
+  severity are not written or submitted.
+
+```bash
+pry bounty target add https://app.example.com --name example
+pry bounty target list
+pry bounty hunt <target-id>
+pry bounty resume <target-id>
+pry bounty models show
+```
+
+## Keyboard shortcuts
+
+| Keys | Action | Where |
+|---|---|---|
+| `Ctrl+K` | Command palette | Everywhere |
+| `Ctrl+Shift+P` / `T` / `R` / `I` / `S` / `L` / `B` / `A` | Go to Proxy / Target / Repeater / Intruder / Scanner / Logger / Bounty / AI | Everywhere |
+| `Ctrl+Enter` | Send request | Repeater |
+| `Ctrl+Shift+F` | Forward intercepted message | Proxy → Intercept |
+| `Ctrl+Shift+D` | Drop intercepted message | Proxy → Intercept |
+| `Ctrl+R` | Send selected request to Repeater | Proxy → HTTP history |
+| `Ctrl+I` | Send selected request to Intruder | Proxy → HTTP history |
+
+`Ctrl+F` searches inside any request or response editor. On macOS, Command works in place of Ctrl.
+
 ## Command Reference
 
 ### Proxy
@@ -392,6 +485,17 @@ pry cert export                        # Print MITM CA cert in PEM format
 pry cert export > pry-ca.pem           # Save CA cert to file
 pry cert import --file upstream-ca.pem  # Import trusted upstream CA
 ```
+
+### REST API
+
+```bash
+pry serve                          # 127.0.0.1:9305; prints a bearer token
+PRY_API_TOKEN=... pry serve        # choose the token yourself
+pry serve --cors-origin http://localhost:3000   # let one web app call it from a browser
+curl -H "Authorization: Bearer $PRY_API_TOKEN" http://127.0.0.1:9305/api/status
+```
+
+Every request needs the token, and only origins given with `--cors-origin` get CORS headers, so a web page open in your browser cannot drive the API. `pry serve --help` lists the endpoints.
 
 ### MCP Server
 

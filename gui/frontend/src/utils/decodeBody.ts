@@ -23,33 +23,64 @@ function sanitize(text: string): string {
   })
 }
 
+export type BodyEncoding = 'auto' | 'base64' | 'text'
+
+function base64ToBytes(s: string): Uint8Array | null {
+  if (s.length % 4 !== 0 || !BASE64_RE.test(s)) return null
+  try {
+    const bin = atob(s)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Convert a body value from the Wails bindings into its real bytes.
+ *
+ * `encoding` says what a *string* input is:
+ *  - 'base64': a Go []byte field (Wails always base64-encodes those, whatever
+ *    their length). Use this for proxy/logger entries.
+ *  - 'text':   a Go string field (already text). Never base64-decoded.
+ *  - 'auto':   legacy sniffing for callers that don't know the source; only
+ *    strings of 16+ base64 characters are decoded.
+ * Byte arrays and Uint8Arrays are returned as-is, so the call is idempotent.
+ */
+export function bodyToBytes(body: unknown, encoding: BodyEncoding = 'auto'): Uint8Array {
+  if (!body) return new Uint8Array(0)
+  if (body instanceof Uint8Array) return body
+  if (Array.isArray(body)) return Uint8Array.from(body as number[])
+  if (typeof body === 'string') {
+    if (encoding === 'base64' || (encoding === 'auto' && isWailsBase64(body))) {
+      const bytes = base64ToBytes(body)
+      if (bytes) return bytes
+    }
+    return new TextEncoder().encode(body)
+  }
+  return new Uint8Array(0)
+}
+
 /**
  * Decode a response/request body from Wails Go bindings to text.
  * By default the result is sanitized (control bytes → \xNN) for safe display in
  * Monaco. Pass { sanitize: false } when the raw bytes must be preserved — e.g.
  * feeding a body to prettify()/JSON.parse() or rendering HTML in an iframe,
  * where sanitizing first would corrupt the content and silently defeat both.
+ * See bodyToBytes() for the meaning of `encoding`.
  */
-export function decodeBody(bodyBytes: unknown, options?: { sanitize?: boolean }): string {
+export function decodeBody(bodyBytes: unknown, options?: { sanitize?: boolean; encoding?: BodyEncoding }): string {
   if (!bodyBytes) return ''
+  const encoding = options?.encoding ?? 'auto'
   let decoded = ''
 
-  if (Array.isArray(bodyBytes)) {
-    if (bodyBytes.length === 0) return ''
-    decoded = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bodyBytes as number[]))
-  } else if (typeof bodyBytes === 'string') {
-    if (isWailsBase64(bodyBytes)) {
-      try {
-        const binaryStr = atob(bodyBytes)
-        const bytes = new Uint8Array(binaryStr.length)
-        for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i)
-        decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-      } catch {
-        decoded = bodyBytes
-      }
-    } else {
-      decoded = bodyBytes
-    }
+  if (typeof bodyBytes === 'string' && (encoding === 'text' || (encoding === 'auto' && !isWailsBase64(bodyBytes)))) {
+    decoded = bodyBytes
+  } else {
+    const bytes = bodyToBytes(bodyBytes, encoding)
+    if (bytes.length === 0) return ''
+    decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
   }
 
   return options?.sanitize === false ? decoded : sanitize(decoded)
@@ -355,17 +386,26 @@ export function showNonPrintable(body: string, showBoth: boolean = true): string
   return result
 }
 
-export function toHex(body: string, bytesPerRow: number = 16): string {
+/** Classic offset / hex / ASCII dump of real bytes. */
+export function hexDump(bytes: Uint8Array, bytesPerRow: number = 16): string {
   const lines: string[] = []
-  for (let i = 0; i < body.length; i += bytesPerRow) {
-    const chunk = body.slice(i, i + bytesPerRow)
-    const hexPart = Array.from(chunk).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ')
-    const asciiPart = Array.from(chunk).map(c => {
-      const code = c.charCodeAt(0)
-      return code >= 32 && code < 127 ? c : '.'
-    }).join('')
+  for (let i = 0; i < bytes.length; i += bytesPerRow) {
+    const chunk = bytes.subarray(i, i + bytesPerRow)
+    let hexPart = ''
+    let asciiPart = ''
+    for (let j = 0; j < chunk.length; j++) {
+      const b = chunk[j]
+      hexPart += (j ? ' ' : '') + b.toString(16).padStart(2, '0')
+      asciiPart += b >= 32 && b < 127 ? String.fromCharCode(b) : '.'
+    }
     const addr = i.toString(16).padStart(8, '0')
-    lines.push(`${addr}  ${hexPart.padEnd(bytesPerRow * 3, ' ')}  |${asciiPart}|`)
+    lines.push(`${addr}  ${hexPart.padEnd(bytesPerRow * 3 - 1, ' ')}  |${asciiPart}|`)
   }
   return lines.join('\n')
+}
+
+/** Hex dump of a string as its UTF-8 bytes (so multi-byte characters show
+ *  their real encoding instead of a truncated UTF-16 code unit). */
+export function toHex(body: string, bytesPerRow: number = 16): string {
+  return hexDump(new TextEncoder().encode(body), bytesPerRow)
 }

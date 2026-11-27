@@ -4,6 +4,8 @@ import { Play, Square, AlertCircle, Wifi } from 'lucide-react'
 import { useWSIntruderStore, WSIntruderResult } from '../../store/wsIntruderStore'
 import { useToastStore } from '../../store/toastStore'
 import { isWailsReady } from '../../store/wailsEnv'
+import { decodeBody } from '../../utils/decodeBody'
+import { payloadLines } from '../../utils/payloadGen'
 
 // ---------- Wails bridge ----------
 
@@ -156,15 +158,11 @@ export function WSIntruder() {
 
     const offResult = rt.EventsOn('ws_intruder:result', (...args: unknown[]) => {
       const r = args[0] as {
-        index: number; payload: string; response: number[];
+        index: number; payload: string; response: unknown;
         duration: number; close_code?: number; error?: string
       }
-      addResult({
-        ...r,
-        response: r.response?.length
-          ? new TextDecoder().decode(new Uint8Array(r.response))
-          : '',
-      })
+      // The backend sends the response bytes as base64.
+      addResult({ ...r, response: decodeBody(r.response, { sanitize: false, encoding: 'base64' }) })
     })
 
     const offDone = rt.EventsOn('ws_intruder:done', (...args: unknown[]) => {
@@ -191,7 +189,8 @@ export function WSIntruder() {
       addToast('WSRunIntruder not available in this environment', 'warn')
       return
     }
-    const payloadList = payloads.split('\n').map((p) => p.trim()).filter(Boolean)
+    // Payloads are sent exactly as typed, spaces included.
+    const payloadList = payloadLines(payloads)
     if (!payloadList.length) {
       addToast('Enter at least one payload', 'warn')
       return

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import { ChevronRight, Trash2, FastForward, Copy, ArrowLeftRight, Shield, ShieldOff } from 'lucide-react'
 import { useProxyStore } from '../../store/proxyStore'
@@ -6,17 +6,16 @@ import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { useComparerStore } from '../../store/comparerStore'
 import { useScopeStore } from '../../store/scopeStore'
-import { MonacoEditor } from '../Common/MonacoEditor'
-import { InspectorView } from '../Common/InspectorView'
+import { HttpMessageViewer, RequestTab, ResponseTab } from '../Common/HttpMessageViewer'
+import { useShortcut } from '../../utils/shortcuts'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { ModifyAndForward } from '../../../wailsjs/go/main/App'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { main } from '../../../wailsjs/go/models'
-import { detectRawRequestLanguage, detectBodyLanguage, extractContentTypeFromMap } from '../../utils/detectLanguage'
-import { parseRawRequest, writeClipboard, changeMethodInRaw, getHeaderLines } from '../../utils/copyAs'
+import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
 import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
-import { decodeBody, prettifyHttpMessage, showNonPrintable, toHex, isHtmlResponse } from '../../utils/decodeBody'
+import { decodeBody } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
 
@@ -63,18 +62,16 @@ export function Intercept() {
 
   // Request intercept state
   const [selectedQueueItem, setSelectedQueueItem] = useState<main.InterceptQueueItem | null>(null)
-  const [editedRequest, setEditedRequest] = useState('')
+  const [reqEdit, setReqEdit] = useState<{ id: string; text: string } | null>(null)
   const [forwarding, setForwarding] = useState(false)
   const [contextMenu, setContextMenu] = useState<InterceptContextState | null>(null)
 
   // Response intercept state
   const [selectedResponseItem, setSelectedResponseItem] = useState<main.ResponseInterceptQueueItem | null>(null)
-  const [editedResponse, setEditedResponse] = useState('')
+  const [respEdit, setRespEdit] = useState<{ id: string; text: string } | null>(null)
   const [forwardingResponse, setForwardingResponse] = useState(false)
-  const [responseViewStyle, setResponseViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'render' | 'hex' | 'inspector'>('pretty')
-  const [responseShowNonprint, setResponseShowNonprint] = useState(false)
-  const [reqViewStyle, setReqViewStyle] = useState<'pretty' | 'raw' | 'headers' | 'hex' | 'inspector'>('pretty')
-  const [reqShowNonprint, setReqShowNonprint] = useState(false)
+  const [responseViewStyle, setResponseViewStyle] = useState<ResponseTab>('pretty')
+  const [reqViewStyle, setReqViewStyle] = useState<RequestTab>('pretty')
   const [wordWrap, setWordWrap] = useState(true)
 
   const currentItem = selectedQueueItem ?? interceptQueue[0] ?? null
@@ -87,7 +84,8 @@ export function Intercept() {
     if (!entry) return ''
 
     const headers = entry.request_headers || {}
-    const body = decodeBody(entry.request_body)
+    // Not sanitized: this text is edited and sent back, so it must stay the body.
+    const body = decodeBody(entry.request_body, { sanitize: false })
     const proto = (entry.protocol || '').toLowerCase()
     const version = proto === 'h2' ? 'HTTP/2' : 'HTTP/1.1'
 
@@ -101,20 +99,30 @@ export function Intercept() {
 
   const handleSelectItem = (item: main.InterceptQueueItem) => {
     setSelectedQueueItem(item)
-    setEditedRequest(getRawRequest(item))
   }
+
+  // An edit belongs to the item it was typed for. Keeping it as bare text meant
+  // that after "Forward all", a drop, or a timeout the leftover text was shown
+  // for — and sent as — whichever request came next.
+  const originalRequest = useMemo(() => (currentItem ? getRawRequest(currentItem) : ''), [currentItem])
+  const editedRequest = reqEdit && currentItem && reqEdit.id === currentItem.id ? reqEdit.text : originalRequest
+  const setEditedRequest = (text: string) => {
+    if (currentItem) setReqEdit({ id: currentItem.id, text })
+  }
+  const requestRaw = (item: main.InterceptQueueItem) =>
+    reqEdit && reqEdit.id === item.id ? reqEdit.text : getRawRequest(item)
 
   const handleForward = async () => {
     if (!currentItem) return
     setForwarding(true)
     try {
-      if (editedRequest) {
+      if (editedRequest !== originalRequest) {
         await ModifyAndForward(currentItem.id, editedRequest)
       } else {
         await forwardRequest(currentItem.id)
       }
       setSelectedQueueItem(null)
-      setEditedRequest('')
+      setReqEdit(null)
     } finally {
       setForwarding(false)
     }
@@ -124,7 +132,7 @@ export function Intercept() {
     if (!currentItem) return
     await dropRequest(currentItem.id)
     setSelectedQueueItem(null)
-    setEditedRequest('')
+    setReqEdit(null)
   }
 
   const handleForwardAll = async () => {
@@ -141,7 +149,7 @@ export function Intercept() {
 
     const respStatus = entry.response_status || 200
     const headers = entry.response_headers || {}
-    const body = decodeResponseBody(entry.response_body)
+    const body = decodeResponseBody(entry.response_body, { sanitize: false })
     const proto = (entry.protocol || '').toLowerCase()
     const version = proto === 'h2' ? 'HTTP/2' : 'HTTP/1.1'
 
@@ -156,20 +164,27 @@ export function Intercept() {
 
   const handleSelectResponseItem = (item: main.ResponseInterceptQueueItem) => {
     setSelectedResponseItem(item)
-    setEditedResponse(getRawResponse(item))
   }
+
+  const originalResponse = useMemo(() => (currentResponseItem ? getRawResponse(currentResponseItem) : ''), [currentResponseItem])
+  const editedResponse = respEdit && currentResponseItem && respEdit.id === currentResponseItem.id ? respEdit.text : originalResponse
+  const setEditedResponse = (text: string) => {
+    if (currentResponseItem) setRespEdit({ id: currentResponseItem.id, text })
+  }
+  const responseRaw = (item: main.ResponseInterceptQueueItem) =>
+    respEdit && respEdit.id === item.id ? respEdit.text : getRawResponse(item)
 
   const handleForwardResponse = async () => {
     if (!currentResponseItem) return
     setForwardingResponse(true)
     try {
-      if (editedResponse && editedResponse !== getRawResponse(currentResponseItem)) {
+      if (editedResponse !== originalResponse) {
         await modifyAndForwardResponse(currentResponseItem.id, editedResponse)
       } else {
         await forwardResponse(currentResponseItem.id)
       }
       setSelectedResponseItem(null)
-      setEditedResponse('')
+      setRespEdit(null)
     } finally {
       setForwardingResponse(false)
     }
@@ -179,8 +194,18 @@ export function Intercept() {
     if (!currentResponseItem) return
     await dropResponse(currentResponseItem.id)
     setSelectedResponseItem(null)
-    setEditedResponse('')
+    setRespEdit(null)
   }
+
+  // Forward / drop whichever queue is on screen.
+  useShortcut('intercept-forward', () => {
+    if (activeSubTab === 'response') void handleForwardResponse()
+    else void handleForward()
+  })
+  useShortcut('intercept-drop', () => {
+    if (activeSubTab === 'response') void handleDropResponse()
+    else void handleDrop()
+  })
 
   const handleForwardAllResponses = async () => {
     for (const item of [...responseInterceptQueue]) {
@@ -205,7 +230,7 @@ export function Intercept() {
     const item = contextMenu?.type === 'queue' ? contextMenu.item : currentItem
     if (!item) return []
 
-    const raw = editedRequest || getRawRequest(item)
+    const raw = requestRaw(item)
     const proto = (item.entry?.protocol || '').toLowerCase()
     const entryScheme = proto === 'http' ? 'http' : 'https'
     const parsed = parseRawRequest(raw, item.entry ? `${entryScheme}://${item.entry.host}${item.entry.path}` : undefined)
@@ -239,8 +264,7 @@ export function Intercept() {
           children: methods.map((m) => ({
             label: m,
             action: () => {
-              const updated = changeMethodInRaw(raw, m)
-              setEditedRequest(updated)
+              setReqEdit({ id: item.id, text: changeMethodInRaw(raw, m) })
               toast(`Method changed to ${m}`, 'success')
             },
           })),
@@ -266,7 +290,7 @@ export function Intercept() {
     }
 
     return baseItems
-  }, [contextMenu, currentItem, editedRequest, dropRequest])
+  }, [contextMenu, currentItem, reqEdit, dropRequest])
 
   const handleResponseQueueContextMenu = useCallback((e: React.MouseEvent, item: main.ResponseInterceptQueueItem) => {
     e.preventDefault()
@@ -283,7 +307,7 @@ export function Intercept() {
     const item = contextMenu?.type === 'response_queue' ? contextMenu.responseItem : currentResponseItem
     if (!item) return []
 
-    const raw = editedResponse || getRawResponse(item)
+    const raw = responseRaw(item)
     const url = item.entry ? `http://${item.entry.host}${item.entry.path}` : ''
 
     return [
@@ -338,7 +362,7 @@ export function Intercept() {
         },
       ] : []),
     ]
-  }, [contextMenu, currentResponseItem, editedResponse, dropResponse])
+  }, [contextMenu, currentResponseItem, respEdit, dropResponse])
 
   return (
     <div className="flex flex-col h-full">
@@ -470,64 +494,30 @@ export function Intercept() {
               </div>
 
               {/* Request editor */}
-              <div className="flex-1 flex flex-col min-h-0" onContextMenu={handleEditorContextMenu}>
+              <div className="flex-1 flex flex-col min-h-0 min-w-0">
                 <div className="section-header flex items-center gap-2">
                   Request Editor
                   {currentItem?.entry && (
-                    <span className="text-burp-text-muted font-normal">
+                    <span className="text-burp-text-muted font-normal truncate">
                       — {currentItem.entry.method} {currentItem.entry.host}{currentItem.entry.path}
                     </span>
                   )}
-                  <div className="ml-auto flex">
-                    {(['pretty', 'raw', 'headers', 'hex', 'inspector'] as const).map((v) => (
-                      <button
-                        key={v}
-                        onClick={() => setReqViewStyle(v)}
-                        className={clsx('burp-btn text-xs py-0.5 px-2', reqViewStyle === v && 'bg-burp-accent text-white')}
-                      >
-                        {v}
-                      </button>
-                    ))}
-                    <button
-                      onClick={() => setWordWrap(!wordWrap)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', wordWrap && 'bg-burp-accent text-white')}
-                      title="Toggle Word Wrap"
-                    >
-                      Wrap
+                  {editedRequest !== originalRequest && (
+                    <button onClick={() => setReqEdit(null)} className="ml-auto burp-btn text-xs py-0.5 px-2" title="Discard your changes to this request">
+                      Revert edits
                     </button>
-                    <button
-                      onClick={() => setReqShowNonprint(!reqShowNonprint)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', reqShowNonprint && 'bg-burp-accent text-white')}
-                      title="Show non-printable"
-                    >
-                      \n
-                    </button>
-                  </div>
+                  )}
                 </div>
-                <div className="flex-1 min-h-0 relative">
-                  {(() => {
-                    const raw = editedRequest || (currentItem ? getRawRequest(currentItem) : '')
-                    if (reqViewStyle === 'raw') return <MonacoEditor value={reqShowNonprint ? showNonPrintable(raw) : raw} onChange={setEditedRequest} language="http" height="100%" wordWrap={wordWrap} />
-                    if (reqViewStyle === 'pretty') {
-                      return <MonacoEditor value={prettifyHttpMessage(raw, { showNonPrintable: reqShowNonprint }).value} language="http" onChange={setEditedRequest} height="100%" wordWrap={wordWrap} />
-                    }
-                    if (reqViewStyle === 'headers') {
-                      return <MonacoEditor value={getHeaderLines(raw)} language="http" readOnly height="100%" wordWrap={wordWrap} />
-                    }
-                    if (reqViewStyle === 'hex') {
-                      return <MonacoEditor value={toHex(raw)} language="text" readOnly height="100%" />
-                    }
-                    if (reqViewStyle === 'inspector') {
-                      const parsed = parseRawRequest(raw, currentItem?.entry ? `http://${currentItem.entry.host}${currentItem.entry.path}` : 'http://localhost')
-                      return (
-                        <div className="h-full overflow-auto bg-burp-panel">
-                          <InspectorView method={parsed.method || ''} url={parsed.url || ''} protocol="HTTP/1.1" headers={parsed.headers || {}} body={reqShowNonprint ? showNonPrintable(parsed.body || '') : (parsed.body || '')} />
-                        </div>
-                      )
-                    }
-                    return null
-                  })()}
-                </div>
+                <HttpMessageViewer
+                  kind="request"
+                  rawMessage={editedRequest}
+                  onChange={setEditedRequest}
+                  activeTab={reqViewStyle}
+                  onTabChange={(t) => setReqViewStyle(t as RequestTab)}
+                  wordWrap={wordWrap}
+                  onWordWrapChange={setWordWrap}
+                  onContextMenu={handleEditorContextMenu}
+                />
               </div>
             </div>
           )}
@@ -623,79 +613,30 @@ export function Intercept() {
                 })}
               </div>
 
-              <div className="flex-1 flex flex-col min-h-0" onContextMenu={handleResponseEditorContextMenu}>
+              <div className="flex-1 flex flex-col min-h-0 min-w-0">
                 <div className="section-header flex items-center gap-2">
                   Response Editor
                   {currentResponseItem?.entry && (
-                    <span className="text-burp-text-muted font-normal">
+                    <span className="text-burp-text-muted font-normal truncate">
                       — {currentResponseItem.entry.response_status} {currentResponseItem.entry.host}{currentResponseItem.entry.path}
                     </span>
                   )}
-                  <div className="ml-auto flex">
-                    {(['pretty', 'raw', 'headers', 'hex', 'render', 'inspector'] as const).map((v) => (
-                      <button
-                        key={v}
-                        onClick={() => setResponseViewStyle(v)}
-                        className={clsx('burp-btn text-xs py-0.5 px-2', responseViewStyle === v && 'bg-burp-accent text-white')}
-                      >
-                        {v}
-                      </button>
-                    ))}
-                    <button
-                      onClick={() => setWordWrap(!wordWrap)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', wordWrap && 'bg-burp-accent text-white')}
-                      title="Toggle Word Wrap"
-                    >
-                      Wrap
+                  {editedResponse !== originalResponse && (
+                    <button onClick={() => setRespEdit(null)} className="ml-auto burp-btn text-xs py-0.5 px-2" title="Discard your changes to this response">
+                      Revert edits
                     </button>
-                    <button
-                      onClick={() => setResponseShowNonprint(!responseShowNonprint)}
-                      className={clsx('burp-btn text-xs py-0.5 px-2', responseShowNonprint && 'bg-burp-accent text-white')}
-                      title="Show non-printable"
-                    >
-                      \n
-                    </button>
-                  </div>
+                  )}
                 </div>
-                <div className="flex-1 min-h-0 relative flex">
-                  {(() => {
-                    const rawValue = editedResponse || (currentResponseItem ? getRawResponse(currentResponseItem) : '')
-                    const entry = currentResponseItem?.entry
-                    const body = entry ? decodeResponseBody(entry.response_body) : ''
-                    const contentType = entry ? extractContentTypeFromMap(entry.response_headers as Record<string, string[]> | undefined) : ''
-                    const headerLines = entry ? Object.entries(entry.response_headers || {})
-                      .flatMap(([k, vals]) => (vals || []).map((v) => `${k}: ${v}`))
-                      .join('\n') : ''
-                    
-                    if (responseViewStyle === 'raw') {
-                      return <MonacoEditor value={responseShowNonprint ? showNonPrintable(rawValue) : rawValue} onChange={setEditedResponse} language="http" height="100%" wordWrap={wordWrap} />
-                    }
-                    if (responseViewStyle === 'pretty') {
-                      const rawHttp = `HTTP/1.1 ${entry?.response_status || ''}\n${headerLines}\n\n${body}`
-                      return <MonacoEditor value={prettifyHttpMessage(rawHttp, { showNonPrintable: responseShowNonprint }).value} language="http" onChange={setEditedResponse} height="100%" wordWrap={wordWrap} />
-                    }
-                    if (responseViewStyle === 'headers') {
-                      return <MonacoEditor value={headerLines} language="http" readOnly height="100%" wordWrap={wordWrap} />
-                    }
-                    if (responseViewStyle === 'hex') {
-                      return <MonacoEditor value={toHex(rawValue)} language="text" readOnly height="100%" />
-                    }
-                    if (responseViewStyle === 'render') {
-                      if (isHtmlResponse(body, contentType)) {
-                        return <div className="h-full overflow-auto bg-white"><iframe srcDoc={body} sandbox="allow-same-origin" className="w-full h-full border-0" /></div>
-                      }
-                      return <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">Response is not HTML</div>
-                    }
-                    if (responseViewStyle === 'inspector') {
-                      return (
-                        <div className="h-full overflow-auto bg-burp-panel">
-                          <InspectorView method="" url="" protocol={`HTTP/1.1 ${entry?.response_status || ''}`} headers={entry?.response_headers || {}} body={responseShowNonprint ? showNonPrintable(body) : body} isResponse />
-                        </div>
-                      )
-                    }
-                    return null
-                  })()}
-                </div>
+                <HttpMessageViewer
+                  kind="response"
+                  rawMessage={editedResponse}
+                  onChange={setEditedResponse}
+                  activeTab={responseViewStyle}
+                  onTabChange={(t) => setResponseViewStyle(t as ResponseTab)}
+                  wordWrap={wordWrap}
+                  onWordWrapChange={setWordWrap}
+                  onContextMenu={handleResponseEditorContextMenu}
+                />
               </div>
             </div>
           )}

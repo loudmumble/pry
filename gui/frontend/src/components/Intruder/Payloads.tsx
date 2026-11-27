@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import clsx from 'clsx'
 import { BookOpen, Plus, X, ChevronDown, ChevronRight } from 'lucide-react'
-import { useIntruderStore, type ProcessingRuleConfig, type GrepExtractConfig, type IteratorPosition } from '../../store/intruderStore'
+import { useIntruderStore, MAX_GENERATED_PAYLOADS, type ProcessingRuleConfig, type GrepExtractConfig, type IteratorPosition } from '../../store/intruderStore'
+import { cachedGeneratorResult, GENERATOR_TIMEOUT_MS } from '../../utils/sandbox'
+import { useGeneratorResult } from '../../utils/sandboxHooks'
 import { GetWordlists, GetWordlistContent, ReadPayloadFile } from '../../../wailsjs/go/main/App'
 import { isWailsReady } from '../../store/wailsEnv'
 
@@ -413,8 +415,9 @@ function computePayloadCount(activeSet: ReturnType<typeof useIntruderStore.getSt
     case 'list':
       return activeSet.payloads.split('\n').filter(Boolean).length
     case 'numbers': {
-      if (activeSet.numberStep <= 0) return 0
-      return Math.max(0, Math.floor((activeSet.numberTo - activeSet.numberFrom) / activeSet.numberStep) + 1)
+      const step = Math.abs(activeSet.numberStep)
+      if (!(step > 0)) return 0
+      return Math.min(MAX_GENERATED_PAYLOADS, Math.floor(Math.abs(activeSet.numberTo - activeSet.numberFrom) / step + 1e-9) + 1)
     }
     case 'dates': {
       const from = new Date(activeSet.dateFrom + 'T00:00:00')
@@ -470,7 +473,7 @@ function computePayloadCount(activeSet: ReturnType<typeof useIntruderStore.getSt
       return factorial
     }
     case 'extension_generated':
-      return 0
+      return cachedGeneratorResult(activeSet.extensionScript)?.payloads.length ?? 0
     case 'copy_other_payload':
       return 0
     case 'illegal_unicode': {
@@ -541,6 +544,9 @@ export function Payloads() {
 
   if (!activeSet) return null
 
+  // Runs the generator script in the sandbox; the re-render it triggers also
+  // refreshes the count below.
+  const generator = useGeneratorResult(activeSet.type === 'extension_generated' ? activeSet.extensionScript : '')
   const payloadCount = computePayloadCount(activeSet)
 
   const usernamePreview = useMemo(
@@ -914,11 +920,47 @@ export function Payloads() {
                 type="text"
                 value={activeSet.recursiveGrepPattern}
                 onChange={(e) => updateActive({ recursiveGrepPattern: e.target.value })}
-                placeholder="Regex to extract from response"
+                placeholder={'e.g. name="csrf" value="([^"]+)"'}
                 className="burp-input w-full text-xs font-mono"
+                spellCheck={false}
               />
             </div>
-            <p className="text-[10px] text-burp-text-muted mt-1">Extracts matching groups from previous response to use as next payload</p>
+            <div className="grid grid-cols-3 gap-2 mt-2">
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">First payload</label>
+                <input
+                  type="text"
+                  value={activeSet.recursiveGrepInitial ?? ''}
+                  onChange={(e) => updateActive({ recursiveGrepInitial: e.target.value })}
+                  placeholder="(empty)"
+                  className="burp-input w-full text-xs font-mono"
+                  spellCheck={false}
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Capture group</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={activeSet.recursiveGrepGroup ?? 1}
+                  onChange={(e) => updateActive({ recursiveGrepGroup: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-burp-text-muted mb-1">Max requests</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={activeSet.recursiveGrepMaxRequests ?? 100}
+                  onChange={(e) => updateActive({ recursiveGrepMaxRequests: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+                  className="burp-input w-full text-xs"
+                />
+              </div>
+            </div>
+            <p className="text-[10px] text-burp-text-muted mt-1">
+              Requests are sent one at a time. The first uses the first payload; each later one uses what the pattern captured from the previous response (group 0 is the whole match). The attack stops when the pattern no longer matches or the request limit is reached.
+            </p>
           </div>
         )}
 
@@ -1213,8 +1255,16 @@ export function Payloads() {
               />
             </div>
             <p className="text-[10px] text-burp-text-muted mt-2">
-              Payloads generated by the goja JS runtime at attack time. Define a <code className="text-burp-accent">generate()</code> function that returns a string array.
+              Define a <code className="text-burp-accent">generate()</code> function that returns an array of payloads. The script runs in an isolated worker with no access to the app or the network, and is stopped if it takes longer than {GENERATOR_TIMEOUT_MS / 1000} seconds.
             </p>
+            {(() => {
+              if (!activeSet.extensionScript.trim()) return null
+              const res = generator.result
+              if (!res) return <p className="text-xs text-burp-text-muted mt-1">Running…</p>
+              return res.error
+                ? <p className="text-xs text-burp-method-delete mt-1 font-mono break-all">{res.error}</p>
+                : <p className="text-xs text-burp-text-muted mt-1">{res.payloads.length.toLocaleString()} payloads{res.payloads.length > 0 ? ` — first: ${res.payloads[0].slice(0, 60)}` : ''}</p>
+            })()}
           </div>
         )}
 
