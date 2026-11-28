@@ -39,6 +39,9 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     sudo rm -f /usr/local/bin/pry /usr/local/bin/pry-gui /usr/local/bin/pry-gui.bin
     sudo rm -f /usr/share/applications/pry-gui.desktop
     sudo rm -f /usr/share/pixmaps/pry-gui.png
+    rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/pry-gui.desktop"
+    command -v update-desktop-database >/dev/null 2>&1 && \
+        update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" 2>/dev/null || true
     ok "pry uninstalled"
     exit 0
 fi
@@ -397,6 +400,27 @@ WRAPPER
 chmod +x "${GUI_BIN}"
 ok "Wayland-first launcher: build/pry-gui (wraps build/pry-gui.bin)"
 
+# ─── Step 10b: Application menu entry for this user ──────────────────────────
+# Without --install nothing is copied system-wide, so add a per-user menu
+# entry (no sudo) that starts the build in this checkout. --install replaces
+# it with the system-wide entry.
+USER_APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+USER_DESKTOP="${USER_APPS_DIR}/pry-gui.desktop"
+if [[ "$DO_INSTALL" != true ]]; then
+    step "Adding pry to your application menu"
+    mkdir -p "$USER_APPS_DIR"
+    ICON_PATH="${SCRIPT_DIR}/gui/build/appicon.png"
+    [[ -f "$ICON_PATH" ]] || ICON_PATH="pry-gui"
+    sed -e "s|^Exec=.*|Exec=\"${GUI_BIN}\"|" \
+        -e "s|^Icon=.*|Icon=${ICON_PATH}|" \
+        -e "s|^Categories=.*|Categories=Network;Development;|" \
+        "${SCRIPT_DIR}/pry-gui.desktop" > "$USER_DESKTOP"
+    chmod 644 "$USER_DESKTOP"
+    command -v update-desktop-database >/dev/null 2>&1 && \
+        update-desktop-database "$USER_APPS_DIR" 2>/dev/null || true
+    ok "Menu entry: ${USER_DESKTOP} (runs ${GUI_BIN})"
+fi
+
 # ─── Step 11: Print summary ───────────────────────────────────────────────────
 GUI_SIZE="$(du -sh "$GUI_BIN_REAL" | cut -f1)"
 CLI_SIZE="$(du -sh "$CLI_BIN" | cut -f1)"
@@ -474,7 +498,9 @@ SYSWRAPPER
   sudo install -m 755 "$CLI_BIN" "${INSTALL_BIN_DIR}/pry"
   ok "Installed CLI → ${INSTALL_BIN_DIR}/pry"
 
-  # Install .desktop entry
+  # Install .desktop entry. A per-user entry from an earlier plain build has
+  # the same name and would hide this one, so remove it.
+  rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/pry-gui.desktop"
   if [[ -f "${SCRIPT_DIR}/pry-gui.desktop" ]]; then
     sudo install -m 644 "${SCRIPT_DIR}/pry-gui.desktop" "${INSTALL_APPS_DIR}/pry-gui.desktop"
     ok "Installed .desktop → ${INSTALL_APPS_DIR}/pry-gui.desktop"
