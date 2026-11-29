@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react'
 import clsx from 'clsx'
-import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio, Send, Ban } from 'lucide-react'
+import { ArrowUpRight, ArrowDownLeft, Trash2, RefreshCw, Radio, Send, Ban, Copy, ArrowLeftRight } from 'lucide-react'
 import { useWebSocketStore, type WSFrame } from '../../store/websocketStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { HexEditor } from '../Common/HexEditor'
 import { useToastStore } from '../../store/toastStore'
+import { useNavigationStore } from '../../store/navigationStore'
+import { useDecoderStore } from '../../store/decoderStore'
+import { useComparerStore } from '../../store/comparerStore'
+import { sendToAiItem } from '../../utils/contextMenuItems'
+import { writeClipboard } from '../../utils/copyAs'
 
 const toast = (message: string, level: 'error' | 'success' | 'info') => useToastStore.getState().addToast(message, level)
 import { bytesToHex, formatFrameTime, framePreview, type PayloadMode } from '../../utils/wsFrames'
@@ -138,23 +143,42 @@ export function WebSocketHistory({ onSendToRepeater }: { onSendToRepeater?: (fra
     return () => clearInterval(timer)
   }, [fetchFrames, subscribe])
 
-  const contextItems = (frame: WSFrame): ContextMenuItem[] => [
-    {
-      label: 'Copy payload',
-      action: () => { void navigator.clipboard?.writeText(frame.text ?? bytesToHex(frame.payload)) },
-    },
-    {
-      label: 'Copy URL',
-      disabled: !frame.url,
-      action: () => { void navigator.clipboard?.writeText(frame.url) },
-    },
-    { label: '', action: () => {}, divider: true },
-    {
-      label: 'Send to WebSocket Repeater',
-      disabled: !onSendToRepeater,
-      action: () => onSendToRepeater?.(frame),
-    },
-  ]
+  const contextItems = (frame: WSFrame): ContextMenuItem[] => {
+    const toast = useToastStore.getState().addToast
+    const payload = frame.text ?? bytesToHex(frame.payload)
+    const highlight = useNavigationStore.getState().highlightTool
+    return [
+      {
+        label: 'Copy Payload',
+        icon: <Copy size={12} />,
+        action: () => { writeClipboard(payload); toast('Payload copied', 'success') },
+      },
+      {
+        label: 'Copy URL',
+        icon: <Copy size={12} />,
+        disabled: !frame.url,
+        action: () => { writeClipboard(frame.url); toast('URL copied', 'success') },
+      },
+      { label: '', action: () => {}, divider: true },
+      {
+        label: 'Send to WebSocket Repeater',
+        icon: <Send size={12} />,
+        disabled: !onSendToRepeater,
+        action: () => onSendToRepeater?.(frame),
+      },
+      {
+        label: 'Send Payload to Decoder',
+        icon: <RefreshCw size={12} />,
+        action: () => { useDecoderStore.getState().setText(payload); highlight('decoder'); toast('Payload sent to Decoder', 'success') },
+      },
+      {
+        label: 'Send Payload to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().send(payload); highlight('comparer'); toast('Payload sent to Comparer', 'success') },
+      },
+      sendToAiItem(`WebSocket ${frame.direction} frame on ${frame.url}`, payload),
+    ]
+  }
 
   return (
     <div className="flex flex-col h-full">

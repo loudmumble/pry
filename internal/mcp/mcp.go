@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/loudmumble/pry/internal/burp"
+	"github.com/loudmumble/pry/internal/config"
 	"github.com/loudmumble/pry/internal/crawler"
 	"github.com/loudmumble/pry/internal/historydb"
 	"github.com/loudmumble/pry/internal/proxy"
@@ -32,7 +33,6 @@ import (
 )
 
 const serverName = "pry"
-const serverVersion = "1.0.3"
 
 // toolTimeout is the maximum duration a single tool invocation may run.
 const toolTimeout = 5 * time.Minute
@@ -76,6 +76,9 @@ func (s *server) run(in io.Reader) error {
 		var request map[string]interface{}
 		if err := json.Unmarshal([]byte(line), &request); err != nil {
 			writeError(out, nil, -32700, "Parse error")
+			if s.strict {
+				return fmt.Errorf("mcp: closing connection after a line that is not JSON-RPC")
+			}
 			continue
 		}
 
@@ -92,7 +95,7 @@ func (s *server) run(in io.Reader) error {
 				},
 				"serverInfo": map[string]interface{}{
 					"name":    serverName,
-					"version": serverVersion,
+					"version": config.Version,
 				},
 			})
 		case "notifications/initialized":
@@ -146,11 +149,19 @@ func ServeTCP(ctx context.Context, addr string, historyDB *proxy.HistoryDB) (net
 			}
 			go func(c net.Conn) {
 				defer c.Close()
-				if historyDB != nil {
-					ServeWithHistoryDB(c, c, historyDB)
-				} else {
-					Serve(c, c)
+				s := &server{
+					comparer:     proxy.NewComparerStore(),
+					scope:        proxy.NewScope(),
+					matchReplace: proxy.NewMatchReplaceEngine(),
+					out:          c,
+					historyDB:    historyDB,
+					// A TCP peer that sends anything but JSON-RPC is dropped:
+					// otherwise a web page could POST a JSON line to this port
+					// from the user's browser (the HTTP header lines would be
+					// skipped as parse errors and the body executed).
+					strict: true,
 				}
+				_ = s.run(c)
 			}(conn)
 		}
 	}()
@@ -164,6 +175,7 @@ type server struct {
 	matchReplace *proxy.MatchReplaceEngine
 	out          io.Writer
 	historyDB    *proxy.HistoryDB // optional: injected proxy history DB
+	strict       bool             // end the session on the first line that is not JSON
 }
 
 // resourceList returns MCP resource descriptors exposed by pry.
@@ -380,7 +392,7 @@ func toolList() []map[string]interface{} {
 				"required": []string{"url"},
 			},
 		},
-		// ── New tools (Sprint 9) ──
+		// ── New tools ──
 		{
 			"name":        "crawler-start",
 			"description": "Start a web crawl from a seed URL, discovering links, forms, and endpoints.",
@@ -1023,7 +1035,7 @@ func (s *server) toolScan(ctx context.Context, args map[string]interface{}) map[
 	})
 }
 
-// ── New tool implementations (Sprint 9) ─────────────────────────────────────
+// ── New tool implementations ─────────────────────────────────────
 
 func (s *server) toolCrawlerStart(ctx context.Context, args map[string]interface{}) map[string]interface{} {
 	urlStr, _ := args["url"].(string)
@@ -1423,7 +1435,6 @@ func (s *server) toolHistorySearch(args map[string]interface{}) map[string]inter
 		"results": items,
 	})
 }
-
 
 // searchProxyHistory uses the shared proxy.HistoryDB to search entries.
 func (s *server) searchProxyHistory(query string, limit int) map[string]interface{} {

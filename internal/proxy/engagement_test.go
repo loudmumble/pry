@@ -8,7 +8,7 @@ func TestFindHTMLComments(t *testing.T) {
 	entries := []*RequestEntry{
 		{URL: "http://example.com", ResponseBody: []byte("<!-- TODO: remove before production -->")},
 		{URL: "http://example.com/empty", ResponseBody: []byte("no comments here")},
-		{URL: "http://example.com/short", ResponseBody: []byte("<!-- x -->")},  // too short (< 3 chars trimmed)
+		{URL: "http://example.com/short", ResponseBody: []byte("<!-- x -->")}, // too short (< 3 chars trimmed)
 		{URL: "http://example.com/multi", ResponseBody: []byte("<!-- first --> text <!-- second -->")},
 	}
 	findings := FindHTMLComments(entries)

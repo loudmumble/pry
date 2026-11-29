@@ -32,15 +32,15 @@ type LogEntry struct {
 
 // LogFilter defines criteria for filtering log entries.
 type LogFilter struct {
-	Tool            string `json:"tool,omitempty"`             // exact tool name, empty = all
-	InScopeOnly     bool   `json:"in_scope_only,omitempty"`   // reserved for scope integration
-	MinStatus       int    `json:"min_status,omitempty"`      // 0 = no minimum
-	MaxStatus       int    `json:"max_status,omitempty"`      // 0 = no maximum
-	MethodFilter    string `json:"method_filter,omitempty"`   // exact HTTP method, empty = all
-	URLPattern      string `json:"url_pattern,omitempty"`     // substring match on URL
-	MimeType        string `json:"mime_type,omitempty"`       // substring match on Content-Type (e.g. "text/html", "json")
-	FileExtension   string `json:"file_extension,omitempty"`  // URL file extension filter (e.g. "js", "css", "html")
-	ShowOnlyErrors  bool   `json:"show_only_errors,omitempty"` // show only 4xx/5xx responses
+	Tool           string `json:"tool,omitempty"`             // exact tool name, empty = all
+	InScopeOnly    bool   `json:"in_scope_only,omitempty"`    // reserved for scope integration
+	MinStatus      int    `json:"min_status,omitempty"`       // 0 = no minimum
+	MaxStatus      int    `json:"max_status,omitempty"`       // 0 = no maximum
+	MethodFilter   string `json:"method_filter,omitempty"`    // exact HTTP method, empty = all
+	URLPattern     string `json:"url_pattern,omitempty"`      // substring match on URL
+	MimeType       string `json:"mime_type,omitempty"`        // substring match on Content-Type (e.g. "text/html", "json")
+	FileExtension  string `json:"file_extension,omitempty"`   // URL file extension filter (e.g. "js", "css", "html")
+	ShowOnlyErrors bool   `json:"show_only_errors,omitempty"` // show only 4xx/5xx responses
 }
 
 // Logger is a thread-safe, ring-buffer-backed traffic logger.

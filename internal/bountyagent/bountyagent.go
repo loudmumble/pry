@@ -180,7 +180,7 @@ func (c *Config) RoleModel(role string) string {
 			return c.Roles.Critique.Model
 		}
 	}
-	return "qwen3.5:9b"
+	return ai.AutoModelFor(role)
 }
 
 type HuntStatus string
@@ -316,6 +316,8 @@ func probeProvider(baseURL string, providerType ProviderType) error {
 		endpoint = baseURL + "/api/tags"
 	case ProviderLlamaCpp:
 		endpoint = baseURL + "/v1/models"
+	case ProviderOpenAI:
+		endpoint = strings.TrimSuffix(baseURL, "/") + "/models"
 	default:
 		// Hosted and OpenAI-compatible APIs: any HTTP answer from the base URL
 		// (including 401 without a key) shows the endpoint is reachable.
@@ -617,6 +619,7 @@ func (a *BountyAgent) hunt(
 	if file := ledger.Summary().File; file != "" {
 		emit(StatusRecon, "Request ledger: "+file)
 	}
+	a.prepareRoles(ctx, emit)
 	if a.config.TieredModels {
 		providerStatus := a.CheckProviders()
 		onlineCount := 0

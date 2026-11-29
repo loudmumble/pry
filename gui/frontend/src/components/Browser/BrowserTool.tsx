@@ -1,159 +1,101 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react'
-import { Globe, ArrowLeft, ArrowRight, RefreshCw, Shield, ShieldAlert, Search, X } from 'lucide-react'
+import React, { useState, useCallback, useEffect } from 'react'
+import { Globe, Shield, ShieldAlert, Search, X, ExternalLink, Play } from 'lucide-react'
 import clsx from 'clsx'
 import { useToastStore } from '../../store/toastStore'
-import { useSettingsStore } from '../../store/settingsStore'
-import { NavigateBrowser, GetGatewayURL, DomInvaderScan } from '../../../wailsjs/go/main/App'
+import { useProxyStore } from '../../store/proxyStore'
+import { useNavigationStore } from '../../store/navigationStore'
+import { DomInvaderScan } from '../../../wailsjs/go/main/App'
+
+interface BrowserGoApp {
+  LaunchBrowser?: (url: string) => Promise<void>
+}
+
+function goApp(): BrowserGoApp | undefined {
+  return (window as unknown as { go?: { main?: { App?: BrowserGoApp } } }).go?.main?.App
+}
+
+interface DomHit { source?: string; sink?: string; evidence?: string }
 
 /**
- * BrowserTool — truly embedded proxy browser (Burp/ZAP/Caido parity).
- *
- * Renders a full browser inside Pry via an iframe that routes all traffic
- * through Pry's own MITM proxy. The proxy intercepts, logs, and can modify
- * every request/response — exactly like Burp's embedded browser.
- *
- * Features:
- * - Address bar with navigation
- * - Back/Forward/Reload controls
- * - Proxy status indicator (shows if traffic is being captured)
- * - DOM Invader integration (scan current page for DOM-XSS)
- * - MITM certificate warning handling
+ * Proxy browser (Burp's "Open browser"): opens a Chrome/Chromium window with
+ * its own profile whose traffic goes through Pry's proxy, so every request
+ * the page makes — documents, scripts, XHR, WebSockets — is captured,
+ * intercepted and logged. Pages are not rendered inside Pry: a real browser
+ * window is the only way to proxy everything a page loads.
  */
 export function BrowserTool() {
-  const [url, setUrl] = useState('')
   const [inputUrl, setInputUrl] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [proxyActive, setProxyActive] = useState(false)
-  const [gatewayUrl, setGatewayUrl] = useState('')
-  const [domHits, setDomHits] = useState<{ url: string; hits: unknown[] } | null>(null)
-  const [showDomResults, setShowDomResults] = useState(false)
+  const [recent, setRecent] = useState<string[]>([])
+  const [launching, setLaunching] = useState(false)
+  const [domHits, setDomHits] = useState<{ url: string; hits: DomHit[] } | null>(null)
   const [scanning, setScanning] = useState(false)
-  const iframeRef = useRef<HTMLIFrameElement>(null)
   const toast = useToastStore((s) => s.addToast)
-  const settings = useSettingsStore((s) => s.settings)
+  const status = useProxyStore((s) => s.status)
+  const proxyActive = !!status?.running
 
-  // Get proxy URL on mount and when settings change
+  const open = useCallback(async (target: string) => {
+    const url = target.trim()
+    if (!url) return
+    const app = goApp()
+    if (!app?.LaunchBrowser) {
+      toast('The proxy browser needs a rebuilt application (run ./install.sh)', 'warn')
+      return
+    }
+    setLaunching(true)
+    try {
+      await app.LaunchBrowser(url)
+      setRecent((r) => [url, ...r.filter((x) => x !== url)].slice(0, 10))
+      toast(`Opened ${url} in the proxy browser`, 'success')
+    } catch (e) {
+      toast(`Could not open the proxy browser: ${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setLaunching(false)
+    }
+  }, [toast])
+
+  // URLs sent from a context menu ("Open in Proxy Browser").
+  const pendingBrowserUrl = useNavigationStore((s) => s.pendingBrowserUrl)
   useEffect(() => {
-    void GetGatewayURL().then((g) => {
-      setGatewayUrl(g)
-      setProxyActive(g.length > 0)
-    })
-  }, [settings.proxy_port, settings.proxy_addr])
-
-  // Navigate to a URL through the proxy
-  const navigate = useCallback((targetUrl: string) => {
-    if (!targetUrl.trim()) return
-
-    let finalUrl = targetUrl.trim()
-    if (!finalUrl.startsWith('http://') && !finalUrl.startsWith('https://')) {
-      finalUrl = 'https://' + finalUrl
-    }
-
-    // Route through Pry's proxy so all traffic is captured
-    const gatewayBase = gatewayUrl
-    if (gatewayBase) {
-      // Use the proxy gateway endpoint that fetches through Pry's MITM proxy
-      finalUrl = `${gatewayBase}/gateway?url=${encodeURIComponent(finalUrl)}`
-    }
-
-    setUrl(finalUrl)
-    setInputUrl(targetUrl.trim())
-    setLoading(true)
-    setDomHits(null)
-    setShowDomResults(false)
-  }, [gatewayUrl])
-
-  const handleNavigate = useCallback(() => {
-    navigate(inputUrl)
-  }, [inputUrl, navigate])
+    if (!pendingBrowserUrl) return
+    useNavigationStore.getState().setPendingBrowserUrl(null)
+    setInputUrl(pendingBrowserUrl)
+    void open(pendingBrowserUrl)
+  }, [pendingBrowserUrl, open])
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      handleNavigate()
+      void open(inputUrl)
     }
-  }, [handleNavigate])
-
-  const handleBack = useCallback(() => {
-    try {
-      iframeRef.current?.contentWindow?.postMessage('{ "action": "back" }', '*')
-    } catch { /* cross-origin */ }
-  }, [])
-
-  const handleForward = useCallback(() => {
-    try {
-      iframeRef.current?.contentWindow?.postMessage('{ "action": "forward" }', '*')
-    } catch { /* cross-origin */ }
-  }, [])
-
-  const handleReload = useCallback(() => {
-    if (iframeRef.current) {
-      iframeRef.current.src = iframeRef.current.src
-      setLoading(true)
-    }
-  }, [])
+  }, [inputUrl, open])
 
   const handleDomInvader = useCallback(async () => {
-    if (!url) return
-    // Get the original URL (not the proxy-wrapped one)
-    const originalUrl = inputUrl || url
+    const target = inputUrl.trim()
+    if (!target) return
     setScanning(true)
-    toast('DOM Invader: scanning current page…', 'info')
+    toast('DOM Invader: scanning…', 'info')
     try {
-      const result = await DomInvaderScan(originalUrl)
-      setDomHits(result)
-      setShowDomResults(true)
-      const hits = result?.hits || []
+      const result = await DomInvaderScan(target)
+      const hits = (result?.hits || []) as DomHit[]
+      setDomHits({ url: result?.url || target, hits })
       toast(`DOM Invader: found ${hits.length} source→sink flow(s)`, hits.length > 0 ? 'warn' : 'success')
     } catch (e: unknown) {
       toast(`DOM Invader failed: ${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
       setScanning(false)
     }
-  }, [url, inputUrl, toast])
-
-  const handleIframeLoad = useCallback(() => {
-    setLoading(false)
-  }, [])
-
-  // Listen for navigation requests from Wails backend (NavigateBrowser)
-  useEffect(() => {
-    const handler = (event: MessageEvent) => {
-      try {
-        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
-        if (data?.type === 'pry:navigate' && data?.url) {
-          navigate(data.url)
-        }
-      } catch { /* ignore parse errors */ }
-    }
-    window.addEventListener('message', handler)
-    return () => window.removeEventListener('message', handler)
-  }, [navigate])
+  }, [inputUrl, toast])
 
   return (
     <div className="flex flex-col h-full bg-burp-bg">
-      {/* Toolbar */}
       <div className="flex items-center gap-1.5 px-2 py-1.5 bg-burp-panel border-b border-burp-border shrink-0">
-        {/* Navigation controls */}
-        <button onClick={handleBack} className="p-1.5 rounded hover:bg-burp-selected text-burp-text-muted hover:text-burp-text" title="Back">
-          <ArrowLeft size={14} />
-        </button>
-        <button onClick={handleForward} className="p-1.5 rounded hover:bg-burp-selected text-burp-text-muted hover:text-burp-text" title="Forward">
-          <ArrowRight size={14} />
-        </button>
-        <button onClick={handleReload} disabled={loading} className="p-1.5 rounded hover:bg-burp-selected text-burp-text-muted hover:text-burp-text disabled:opacity-30" title="Reload">
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-        </button>
-
-        {/* Proxy status */}
         <div className={clsx('flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono',
           proxyActive ? 'bg-green-900/30 text-green-400' : 'bg-red-900/30 text-red-400'
-        )} title={proxyActive ? 'Traffic routed through Pry proxy' : 'Proxy not running — traffic not captured'}>
+        )} title={proxyActive ? 'Browser traffic will be captured by the proxy' : 'Start the proxy first — the browser sends its traffic through it'}>
           {proxyActive ? <Shield size={10} /> : <ShieldAlert size={10} />}
-          {proxyActive ? 'PROXY' : 'NO PROXY'}
+          {proxyActive ? `PROXY ${status?.addr}:${status?.port}` : 'PROXY STOPPED'}
         </div>
 
-        {/* Address bar */}
         <div className="flex items-center flex-1 bg-burp-bg border border-burp-border rounded px-2 py-1">
           <Globe size={12} className="text-burp-text-muted shrink-0 mr-1.5" />
           <input
@@ -161,56 +103,54 @@ export function BrowserTool() {
             value={inputUrl}
             onChange={(e) => setInputUrl(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Enter URL (e.g. https://target.com)"
+            placeholder="https://target.example (Enter to open in the proxy browser)"
           />
           {inputUrl && (
-            <button onClick={() => { setInputUrl(''); setUrl(''); }} className="text-burp-text-muted hover:text-burp-text shrink-0">
+            <button onClick={() => setInputUrl('')} className="text-burp-text-muted hover:text-burp-text shrink-0">
               <X size={12} />
             </button>
           )}
         </div>
 
-        {/* Navigate button */}
         <button
-          onClick={handleNavigate}
-          disabled={!inputUrl.trim()}
-          className={clsx('px-3 py-1 rounded text-xs font-medium shrink-0',
-            inputUrl.trim() ? 'bg-burp-accent text-white hover:bg-burp-accent/80' : 'bg-burp-selected text-burp-text-muted'
+          onClick={() => void open(inputUrl || 'about:blank')}
+          disabled={launching || !proxyActive}
+          className={clsx('px-3 py-1 rounded text-xs font-medium shrink-0 flex items-center gap-1',
+            proxyActive ? 'bg-burp-accent text-white hover:bg-burp-accent/80' : 'bg-burp-selected text-burp-text-muted'
           )}
+          title={proxyActive ? 'Open a proxied Chrome/Chromium window' : 'Start the proxy first'}
         >
-          Go
+          <ExternalLink size={11} /> {launching ? 'Opening…' : 'Open Browser'}
         </button>
 
-        {/* DOM Invader button */}
         <button
-          onClick={handleDomInvader}
-          disabled={!url || scanning}
+          onClick={() => void handleDomInvader()}
+          disabled={!inputUrl.trim() || scanning}
           className={clsx('px-2 py-1 rounded text-xs font-medium shrink-0 flex items-center gap-1',
             scanning ? 'bg-yellow-600/30 text-yellow-400' : 'bg-purple-900/30 text-purple-400 hover:bg-purple-900/50'
           )}
-          title="Scan current page for DOM-XSS source→sink flows"
+          title="Scan the URL for DOM-XSS source→sink flows in a headless browser"
         >
           <Search size={11} />
           {scanning ? 'Scanning…' : 'DOM Invader'}
         </button>
       </div>
 
-      {/* DOM Invader results panel */}
-      {showDomResults && domHits && (
+      {domHits && (
         <div className="border-b border-burp-border bg-purple-900/10 px-3 py-2 shrink-0">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs text-purple-400 font-medium">
-              DOM Invader: {(domHits.hits || []).length} flow(s) found in {domHits.url}
+              DOM Invader: {domHits.hits.length} flow(s) found in {domHits.url}
             </span>
-            <button onClick={() => setShowDomResults(false)} className="text-burp-text-muted hover:text-burp-text">
+            <button onClick={() => setDomHits(null)} className="text-burp-text-muted hover:text-burp-text">
               <X size={12} />
             </button>
           </div>
-          {(domHits.hits || []).length === 0 ? (
+          {domHits.hits.length === 0 ? (
             <div className="text-[10px] text-burp-text-muted">No DOM-XSS source→sink flows detected.</div>
           ) : (
             <div className="max-h-24 overflow-auto">
-              {(domHits.hits || []).map((hit: any, i: number) => (
+              {domHits.hits.map((hit, i) => (
                 <div key={i} className="text-[10px] font-mono text-yellow-300/80 py-0.5">
                   {hit.source || 'source'} → {hit.sink || 'sink'} {hit.evidence ? `(${hit.evidence})` : ''}
                 </div>
@@ -220,32 +160,23 @@ export function BrowserTool() {
         </div>
       )}
 
-      {/* Embedded browser iframe */}
-      <div className="flex-1 min-h-0 relative">
-        {url ? (
-          <>
-            <iframe
-              ref={iframeRef}
-              src={url}
-              onLoad={handleIframeLoad}
-              className="w-full h-full border-0"
-              sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-modals"
-              title="Embedded Proxy Browser"
-            />
-            {loading && (
-              <div className="absolute inset-0 bg-burp-bg/80 flex items-center justify-center">
-                <RefreshCw size={24} className="animate-spin text-burp-accent" />
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center text-burp-text-muted">
-            <Globe size={48} className="mb-4 opacity-30" />
-            <div className="text-sm font-medium mb-1">Embedded Proxy Browser</div>
-            <div className="text-xs opacity-60 text-center max-w-md">
-              Enter a URL above to browse with all traffic routed through Pry's MITM proxy.
-              {proxyActive ? ' Proxy is active — traffic will be captured.' : ' Start the proxy first to capture traffic.'}
-            </div>
+      <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-burp-text-muted px-6">
+        <Globe size={48} className="mb-4 opacity-30" />
+        <div className="text-sm font-medium mb-1 text-burp-text">Proxy Browser</div>
+        <div className="text-xs opacity-70 text-center max-w-lg leading-relaxed">
+          Opens a Chrome/Chromium window with its own profile that sends all of its traffic through Pry's proxy,
+          so everything a page loads shows up in HTTP history and can be intercepted. The profile lives in
+          <span className="font-mono"> ~/.pry/browser-profile</span> and is kept apart from your own browser.
+          {proxyActive ? '' : ' Start the proxy first.'}
+        </div>
+        {recent.length > 0 && (
+          <div className="mt-6 w-full max-w-lg">
+            <div className="text-[10px] uppercase font-bold tracking-wider mb-1">Recent</div>
+            {recent.map((u) => (
+              <button key={u} onClick={() => void open(u)} className="w-full flex items-center gap-2 text-left text-xs font-mono px-2 py-1 rounded hover:bg-burp-selected text-burp-text truncate">
+                <Play size={10} className="shrink-0" /> {u}
+              </button>
+            ))}
           </div>
         )}
       </div>

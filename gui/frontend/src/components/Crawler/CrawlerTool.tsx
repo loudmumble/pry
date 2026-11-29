@@ -4,9 +4,7 @@ import { Bug, Play, Trash2, ExternalLink, Link, FileText, Globe, Monitor, Chevro
 import { useCrawlerStore, type CrawlResult } from '../../store/crawlerStore'
 import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem,
-} from '../../utils/contextMenuItems'
+import { requestMenu, rawRequestForUrl } from '../../utils/contextMenuItems'
 import { ScanURL } from '../../../wailsjs/go/main/App'
 import { useToastStore } from '../../store/toastStore'
 import { useSettingsStore } from '../../store/settingsStore'
@@ -197,26 +195,7 @@ export function CrawlerTool() {
   }, [subscribePageEvents])
 
   const getPageContextItems = useCallback((page: CrawlResult): ContextMenuItem[] => {
-    let pathname = '/'
-    let host = ''
-    try {
-      const parsed = new URL(page.URL)
-      pathname = parsed.pathname
-      host = parsed.host
-    } catch { /* use defaults */ }
-    const rawReq = `GET ${pathname} HTTP/1.1\r\nHost: ${host}\r\n\r\n`
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu('GET', page.URL),
-      sep(),
-      ...sendToSection(rawReq, page.URL, 'GET'),
-      sep(),
-      ...scanSection(page.URL),
-      openInBrowserItem(page.URL),
-      launchProxyBrowserItem(page.URL),
-      domInvaderItem(page.URL),
-    ]
+    return requestMenu({ rawRequest: rawRequestForUrl(page.URL), url: page.URL, method: 'GET' })
   }, [])
 
   const handleStart = async () => {

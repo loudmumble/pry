@@ -13,9 +13,9 @@ import (
 // so the AI can assess real-world severity and false-positive likelihood.
 type TriageContext struct {
 	Finding       scanner.Finding `json:"finding"`
-	TechStack     []string        `json:"tech_stack"`      // detected from headers: "Django", "Express.js", etc.
-	AuthMechanism string          `json:"auth_mechanism"`   // "Bearer", "Cookie session", "Basic", etc.
-	RelatedURLs   []string        `json:"related_urls"`     // other endpoints on same host from history
+	TechStack     []string        `json:"tech_stack"`     // detected from headers: "Django", "Express.js", etc.
+	AuthMechanism string          `json:"auth_mechanism"` // "Bearer", "Cookie session", "Basic", etc.
+	RelatedURLs   []string        `json:"related_urls"`   // other endpoints on same host from history
 }
 
 // TriageResult is the AI's assessment of a finding's true severity.

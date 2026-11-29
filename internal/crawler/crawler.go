@@ -37,12 +37,12 @@ type CrawlConfig struct {
 	Headers          map[string]string // custom headers per request
 
 	// Session management (7.4)
-	Cookies   []*http.Cookie   // initial cookies to set
-	CookieJar http.CookieJar  // cookie jar for session persistence
+	Cookies   []*http.Cookie // initial cookies to set
+	CookieJar http.CookieJar // cookie jar for session persistence
 
 	// Rate limiting (7.5)
-	RequestDelay        time.Duration // fixed delay between requests per worker
-	MaxRequestsPerSecond float64      // max requests/sec (0 = unlimited)
+	RequestDelay         time.Duration // fixed delay between requests per worker
+	MaxRequestsPerSecond float64       // max requests/sec (0 = unlimited)
 
 	// Form submission (7.1)
 	SubmitForms bool // populate and submit discovered forms
@@ -115,7 +115,7 @@ type Crawler struct {
 	robotsMu    sync.Mutex
 
 	// Rate limiting (7.5)
-	rateTicker *time.Ticker
+	rateTicker     *time.Ticker
 	currentDelay   time.Duration
 	currentDelayMu sync.Mutex
 }
@@ -1004,8 +1004,8 @@ type sitemapURL struct {
 
 // sitemapIndex is the XML structure for sitemap_index.xml.
 type sitemapIndex struct {
-	XMLName  xml.Name        `xml:"sitemapindex"`
-	Sitemaps []sitemapEntry  `xml:"sitemap"`
+	XMLName  xml.Name       `xml:"sitemapindex"`
+	Sitemaps []sitemapEntry `xml:"sitemap"`
 }
 
 type sitemapEntry struct {

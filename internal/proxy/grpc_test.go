@@ -64,8 +64,8 @@ func TestDecodeVarintOverflow(t *testing.T) {
 func TestDecodeProtobuf(t *testing.T) {
 	// field 1 (varint) = 150, field 2 (length-delimited) = "hello"
 	var buf []byte
-	buf = append(buf, 0x08, 0x96, 0x01)  // field 1: tag=0x08, varint=150
-	buf = append(buf, 0x12, 0x05)         // field 2: tag=0x12, length=5
+	buf = append(buf, 0x08, 0x96, 0x01) // field 1: tag=0x08, varint=150
+	buf = append(buf, 0x12, 0x05)       // field 2: tag=0x12, length=5
 	buf = append(buf, []byte("hello")...)
 
 	fields, err := decodeProtobuf(buf)

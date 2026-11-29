@@ -76,12 +76,20 @@ Do this milestone before building further on it.
 - AI settings: "Google Gemini" created no provider at all; it now uses Gemini's OpenAI-compatible endpoint. "Test" always reported success and tested the saved values, not the ones on screen; it now saves, then reports the real result and offers the models found. Deleted providers stayed registered.
 - Session rules are validated before saving and errors are shown.
 
+## Release-candidate hardening (v1.1.0-rc.1)
+
+- Extension marketplace: ids are validated before they become file names (path traversal), the catalog and downloads must be HTTPS (loopback HTTP allowed for local catalogs), and an entry's `sha256` is verified before anything is written. The official catalog now carries a digest for every extension, and `TestCatalogMatchesBundledExtensions` fails when one drifts.
+- Extensions: every call into a script is interrupted after 5 seconds, so a stuck modifier or listener cannot stall proxied traffic. Extension state and settings files are written `0600`, and `~/.pry` is `0700`.
+- DOM Editor: pages and every asset they load go through the proxy (static URLs rewritten to the app's `/__pry/dom/<session>/fetch` route, a run-time shim for `fetch`/XHR/setters, and a frame CSP that blocks anything else). The frame has an opaque origin, popups are blocked, and the route refuses loopback and private addresses for public pages. The proxy must be running.
+- MCP over TCP drops connections that do not start with JSON-RPC (browser cross-protocol POSTs).
+- The iframe "gateway" browser was removed (it was an unauthenticated local proxy); the Browser tool launches Chromium through the proxy.
+
 ## What is left
 
 - **Milestone 0**: run `./install.sh --test` again — the new Go tests above (hunt loop, extensions, certificates, API token, AI registry, history list) have not been run yet — and click through `GUI_SMOKE.md`.
-- `go.sum` was refreshed for `github.com/loudmumble/mtls-core v0.2.0` after a checksum mismatch. If that tag was moved, publish a new tag and depend on it.
+- Run `go mod tidy` in the root and in `gui/`: the private `mtls-core` dependency was replaced with the standard library (fleet mTLS in `internal/toolchain/fleet.go`), and its `go.sum` lines were removed by hand.
 - Files the remote tools may not write: the `Makefile` targets `build-gui-windows` / `build-gui-darwin`, and `.github/workflows/check.yml` in pry-extensions. Their contents are in the summary of this pass.
-- `internal/darkwarden` is not imported anywhere in Pry (it is an identity client from another project); consider removing it before release.
+- `internal/darkwarden` and the CLI's `--dw-*`, `--marshald-url` and `--data-dir` flags were removed; delete the directory with `git rm -r internal/darkwarden`.
 - Reviewed only through their passing tests: `automation`, `pipeline`, `wasm`, `mcp`.
 
 ## How the `[~]` items were checked

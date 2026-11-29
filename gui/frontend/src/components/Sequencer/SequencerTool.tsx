@@ -215,6 +215,18 @@ export function SequencerTool() {
   const [captureLocationName, setCaptureLocationName] = useState('session')
   const [captureCount, setCaptureCount] = useState(100)
 
+  // A request sent from a context menu ("Send to Sequencer") opens live
+  // capture against its URL, with the token location guessed from the response.
+  const pendingCapture = useSequencerStore((s) => s.pendingCapture)
+  useEffect(() => {
+    if (!pendingCapture) return
+    setMode('capture')
+    setCaptureUrl(pendingCapture.url)
+    setCaptureLocation(pendingCapture.location)
+    setCaptureLocationName(pendingCapture.name)
+    useSequencerStore.getState().setPendingCapture(null)
+  }, [pendingCapture])
+
   const handleAnalyze = async () => {
     const tokenList =
       mode === 'manual'

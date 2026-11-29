@@ -15,14 +15,14 @@ type ControlFlowGraph struct {
 
 // BasicBlock is a sequence of instructions with a single entry and single exit.
 type BasicBlock struct {
-	ID           int           `json:"id"`
-	StartOffset  uint32        `json:"start_offset"`
-	EndOffset    uint32        `json:"end_offset"`
-	Instructions []Instruction `json:"instructions"`
-	IsEntry      bool          `json:"is_entry,omitempty"`
-	IsExit       bool          `json:"is_exit,omitempty"`
-	IsLoop       bool          `json:"is_loop,omitempty"`
-	IsUnreachable bool         `json:"is_unreachable,omitempty"`
+	ID            int           `json:"id"`
+	StartOffset   uint32        `json:"start_offset"`
+	EndOffset     uint32        `json:"end_offset"`
+	Instructions  []Instruction `json:"instructions"`
+	IsEntry       bool          `json:"is_entry,omitempty"`
+	IsExit        bool          `json:"is_exit,omitempty"`
+	IsLoop        bool          `json:"is_loop,omitempty"`
+	IsUnreachable bool          `json:"is_unreachable,omitempty"`
 }
 
 // CFGEdge represents a control flow edge between two basic blocks.
@@ -95,8 +95,8 @@ func BuildControlFlow(fn FunctionBody) ControlFlowGraph {
 		}
 
 		block := BasicBlock{
-			ID:          bi,
-			IsEntry:     bi == 0,
+			ID:           bi,
+			IsEntry:      bi == 0,
 			Instructions: fn.Instructions[leaderIdx:endIdx],
 		}
 		if len(block.Instructions) > 0 {

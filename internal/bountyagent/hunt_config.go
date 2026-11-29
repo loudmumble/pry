@@ -28,26 +28,26 @@ type HuntConfig struct {
 	CritiqueModel        string `json:"critique_model,omitempty"`
 	CritiqueURL          string `json:"critique_base_url,omitempty"`
 
-	ScanProfile         string   `json:"scan_profile,omitempty"`
-	CrawlDepth          int      `json:"crawl_depth"`
-	MaxCrawlPages       int      `json:"max_crawl_pages"`
-	ScanLimit           int      `json:"scan_limit"`
-	NucleiLimit         int      `json:"nuclei_limit"`
-	AuthLimit           int      `json:"auth_limit"`
-	RateLimit           int      `json:"rate_limit"`
-	ExternalToolRateLimit int    `json:"external_tool_rate_limit"`
-	HuntTimeoutMinutes  int      `json:"hunt_timeout_minutes"`
-	MinSeverity         string   `json:"min_severity,omitempty"`
-	ExcludeChecks       []string `json:"exclude_checks,omitempty"`
-	WebhookURL          string   `json:"webhook_url,omitempty"`
-	ProviderTimeout     int      `json:"provider_timeout"`
+	ScanProfile           string   `json:"scan_profile,omitempty"`
+	CrawlDepth            int      `json:"crawl_depth"`
+	MaxCrawlPages         int      `json:"max_crawl_pages"`
+	ScanLimit             int      `json:"scan_limit"`
+	NucleiLimit           int      `json:"nuclei_limit"`
+	AuthLimit             int      `json:"auth_limit"`
+	RateLimit             int      `json:"rate_limit"`
+	ExternalToolRateLimit int      `json:"external_tool_rate_limit"`
+	HuntTimeoutMinutes    int      `json:"hunt_timeout_minutes"`
+	MinSeverity           string   `json:"min_severity,omitempty"`
+	ExcludeChecks         []string `json:"exclude_checks,omitempty"`
+	WebhookURL            string   `json:"webhook_url,omitempty"`
+	ProviderTimeout       int      `json:"provider_timeout"`
 
-	JSDicovery      bool `json:"js_discovery"`
-	ParamDiscovery  bool `json:"param_discovery"`
-	SubdomainEnum   bool `json:"subdomain_enum"`
-	Critique        bool `json:"critique"`
-	AutoSubmit      bool `json:"auto_submit"`
-	TieredModels    bool `json:"tiered_models"`
+	JSDicovery     bool `json:"js_discovery"`
+	ParamDiscovery bool `json:"param_discovery"`
+	SubdomainEnum  bool `json:"subdomain_enum"`
+	Critique       bool `json:"critique"`
+	AutoSubmit     bool `json:"auto_submit"`
+	TieredModels   bool `json:"tiered_models"`
 
 	AuthProfileName string `json:"auth_profile_name,omitempty"`
 
@@ -62,29 +62,29 @@ type HuntConfig struct {
 // DefaultHuntConfig returns a HuntConfig with sensible defaults.
 func DefaultHuntConfig(targetID string) HuntConfig {
 	return HuntConfig{
-		TargetID:             targetID,
-		ScanProfile:          "deep",
-		CrawlDepth:           5,
-		MaxCrawlPages:        500,
-		ScanLimit:            100,
-		NucleiLimit:          25,
-		AuthLimit:            50,
-		RateLimit:            1,
+		TargetID:              targetID,
+		ScanProfile:           "deep",
+		CrawlDepth:            5,
+		MaxCrawlPages:         500,
+		ScanLimit:             100,
+		NucleiLimit:           25,
+		AuthLimit:             50,
+		RateLimit:             1,
 		ExternalToolRateLimit: 3,
-		HuntTimeoutMinutes:   180,
-		JSDicovery:           true,
-		ParamDiscovery:       true,
-		SubdomainEnum:        true,
-		Critique:             true,
-		AutoSubmit:           false,
-		TieredModels:         false,
+		HuntTimeoutMinutes:    180,
+		JSDicovery:            true,
+		ParamDiscovery:        true,
+		SubdomainEnum:         true,
+		Critique:              true,
+		AutoSubmit:            false,
+		TieredModels:          false,
 	}
 }
 
 // HuntConfigStore manages persistent per-target hunt configurations.
 type HuntConfigStore struct {
-	dir  string
-	mu   sync.RWMutex
+	dir   string
+	mu    sync.RWMutex
 	cache map[string]*HuntConfig
 }
 

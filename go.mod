@@ -8,7 +8,6 @@ require (
 	github.com/go-rod/rod v0.116.2
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.18.5
-	github.com/loudmumble/mtls-core v0.2.0
 	github.com/spf13/cobra v1.8.1
 	golang.org/x/net v0.51.0
 	gopkg.in/yaml.v3 v3.0.1

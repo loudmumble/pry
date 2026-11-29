@@ -11,7 +11,7 @@ import (
 type PayloadContext struct {
 	TargetURL   string `json:"target_url"`
 	Parameter   string `json:"parameter"`
-	VulnType    string `json:"vuln_type"`   // "xss", "sqli", "cmdi", "ssrf", "ssti", "path_traversal", etc.
+	VulnType    string `json:"vuln_type"`    // "xss", "sqli", "cmdi", "ssrf", "ssti", "path_traversal", etc.
 	WAFDetected string `json:"waf_detected"` // "cloudflare", "akamai", "modsecurity", etc. (empty if none)
 	Reflection  string `json:"reflection"`   // How input is reflected: "html", "attribute", "js", "json", "header", etc.
 }

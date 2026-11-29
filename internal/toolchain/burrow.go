@@ -27,12 +27,12 @@ func BurrowStatus(apiURL string) (map[string]interface{}, error) {
 	}
 
 	return map[string]interface{}{
-		"connected":     true,
-		"sessions":      len(sessions),
-		"active":        active,
-		"tunnels":       totalTunnels,
-		"session_list":  sessions,
-		"api_url":       apiURL,
+		"connected":    true,
+		"sessions":     len(sessions),
+		"active":       active,
+		"tunnels":      totalTunnels,
+		"session_list": sessions,
+		"api_url":      apiURL,
 	}, nil
 }
 

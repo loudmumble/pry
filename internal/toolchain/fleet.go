@@ -1,20 +1,18 @@
 package toolchain
 
 import (
+	"crypto/tls"
 	"crypto/x509"
 	"net/http"
 	"os"
 	"sync"
 	"time"
-
-	"github.com/loudmumble/mtls-core/mtls"
 )
 
 // fleetHTTP returns the client used to reach the agentic fleet (Marshald/Athena/
-// Sidekick). When PRY_TLS_CERT/KEY/CA are set, pry presents its darkwarden-issued
-// SVID and verifies the fleet CA — mutual TLS, so Marshald binds pry's registration to
-// its proven identity (channel-binding). Otherwise it falls back to plain HTTP so an
-// un-provisioned dev setup still works. Non-fleet tools (burrow/wraith/tls) keep using
+// Sidekick). When PRY_TLS_CERT/KEY/CA are set, pry presents that client
+// certificate and verifies the fleet against that CA (mutual TLS). Otherwise it
+// falls back to plain HTTP so an un-provisioned setup still works. Non-fleet tools (burrow/wraith/tls) keep using
 // the plain apiGet/apiPost client and are unaffected.
 var (
 	fleetOnce   sync.Once
@@ -26,7 +24,7 @@ func fleetHTTP() *http.Client {
 		fleetClient = &http.Client{Timeout: 15 * time.Second}
 		certPath, keyPath, caPath := os.Getenv("PRY_TLS_CERT"), os.Getenv("PRY_TLS_KEY"), os.Getenv("PRY_TLS_CA")
 		if certPath == "" || keyPath == "" || caPath == "" {
-			return // plain-HTTP fallback (not yet provisioned with an SVID)
+			return // plain-HTTP fallback (no client certificate configured)
 		}
 		certPEM, err := os.ReadFile(certPath)
 		if err != nil {
@@ -44,11 +42,15 @@ func fleetHTTP() *http.Client {
 		if !pool.AppendCertsFromPEM(caPEM) {
 			return
 		}
-		tlsCfg, err := mtls.ClientConfig(certPEM, keyPEM, pool, "")
+		cert, err := tls.X509KeyPair(certPEM, keyPEM)
 		if err != nil {
 			return
 		}
-		fleetClient.Transport = &http.Transport{TLSClientConfig: tlsCfg}
+		fleetClient.Transport = &http.Transport{TLSClientConfig: &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			RootCAs:      pool,
+			MinVersion:   tls.VersionTLS12,
+		}}
 	})
 	return fleetClient
 }

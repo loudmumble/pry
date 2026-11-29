@@ -13,9 +13,9 @@ import (
 )
 
 type JSAnalyzer struct {
-	Client    *http.Client
-	Timeout   int
-	findings  []JSFinding
+	Client   *http.Client
+	Timeout  int
+	findings []JSFinding
 }
 
 type JSFinding struct {
@@ -42,11 +42,11 @@ const (
 	SourcePostMessage    DataSource = "postMessage"
 	SourceLocalStorage   DataSource = "localStorage"
 
-	SinkInnerHTML       DataSink = "innerHTML"
-	SinkEval            DataSink = "eval"
-	SinkDocumentWrite   DataSink = "document.write"
-	SinkJQueryHTML      DataSink = "$.html"
-	SinkSetAttribute    DataSink = "setAttribute"
+	SinkInnerHTML     DataSink = "innerHTML"
+	SinkEval          DataSink = "eval"
+	SinkDocumentWrite DataSink = "document.write"
+	SinkJQueryHTML    DataSink = "$.html"
+	SinkSetAttribute  DataSink = "setAttribute"
 )
 
 func NewJSAnalyzer() *JSAnalyzer {

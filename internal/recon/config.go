@@ -36,13 +36,13 @@ func LoadReconConfig() ReconAPIConfig {
 	// Environment variable overrides
 	envMap := map[string]*string{
 		"PRY_SECURITYTRAILS_KEY": &cfg.SecurityTrails,
-		"PRY_CENSYS_KEY":        &cfg.Censys,
-		"PRY_SHODAN_KEY":        &cfg.Shodan,
-		"PRY_VIRUSTOTAL_KEY":    &cfg.VirusTotal,
-		"PRY_CHAOS_KEY":         &cfg.Chaos,
-		"PRY_PASSIVETOTAL_KEY":  &cfg.PassiveTotal,
-		"PRY_GITHUB_TOKEN":      &cfg.GitHub,
-		"PRY_BINARYEDGE_KEY":    &cfg.BinaryEdge,
+		"PRY_CENSYS_KEY":         &cfg.Censys,
+		"PRY_SHODAN_KEY":         &cfg.Shodan,
+		"PRY_VIRUSTOTAL_KEY":     &cfg.VirusTotal,
+		"PRY_CHAOS_KEY":          &cfg.Chaos,
+		"PRY_PASSIVETOTAL_KEY":   &cfg.PassiveTotal,
+		"PRY_GITHUB_TOKEN":       &cfg.GitHub,
+		"PRY_BINARYEDGE_KEY":     &cfg.BinaryEdge,
 	}
 	for env, ptr := range envMap {
 		if v := os.Getenv(env); v != "" {

@@ -33,22 +33,22 @@ has deterministic proof — zero false positives.`,
 // ─── pry bounty hunt ────────────────────────────────────────────────────────
 
 var huntFlags struct {
-	critique       bool
-	autoSubmit     bool
-	provider       string
-	model          string
-	profile        string
-	jsonOutput     bool
-	scanLimit      int
-	nucleiLimit    int
-	authLimit      int
-	rateLimit      int
-	preset         string
-	timeout        int
-	minSeverity    string
-	webhook        string
-	excludeChecks  []string
-	tiered         bool
+	critique        bool
+	autoSubmit      bool
+	provider        string
+	model           string
+	profile         string
+	jsonOutput      bool
+	scanLimit       int
+	nucleiLimit     int
+	authLimit       int
+	rateLimit       int
+	preset          string
+	timeout         int
+	minSeverity     string
+	webhook         string
+	excludeChecks   []string
+	tiered          bool
 	providerTimeout int
 	externalToolsRL int
 }
@@ -231,16 +231,7 @@ var huntCmd = &cobra.Command{
 			cfg.RateLimit = huntFlags.rateLimit
 		}
 
-		// Initialize AI registry from ~/.pry/ai.json
-		aiRegistry := ai.NewRegistry()
-		aiConfigPath := home + "/.pry/ai.json"
-		if data, readErr := os.ReadFile(aiConfigPath); readErr == nil {
-			var aiCfg ai.Config
-			if json.Unmarshal(data, &aiCfg) == nil {
-				aiRegistry.SetConfig(aiCfg)
-			}
-		}
-		aiRegistry.InitProviders()
+		aiRegistry := loadCLIRegistry(home)
 
 		agent := bountyagent.New(aiRegistry, scan, vals, platforms, store, oob, ai.ToolDeps{}, cfg)
 
@@ -837,8 +828,8 @@ func init() {
 	// Hunt flags
 	huntCmd.Flags().BoolVar(&huntFlags.critique, "critique", true, "Enable multi-agent critique")
 	huntCmd.Flags().BoolVar(&huntFlags.autoSubmit, "auto-submit", false, "Auto-submit validated findings")
-	huntCmd.Flags().StringVar(&huntFlags.provider, "provider", "", "AI provider (anthropic, openai, ollama, llama.cpp)")
-	huntCmd.Flags().StringVar(&huntFlags.model, "model", "", "AI model")
+	huntCmd.Flags().StringVar(&huntFlags.provider, "provider", "", "AI provider from AI settings (anthropic, openai, google, ollama, llama.cpp, or one you added)")
+	huntCmd.Flags().StringVar(&huntFlags.model, "model", "", "Orchestrator model, or auto (default: best model the provider offers)")
 	huntCmd.Flags().StringVar(&huntFlags.profile, "profile", "deep", "Scan profile (quick, normal, deep, api)")
 	huntCmd.Flags().BoolVar(&huntFlags.jsonOutput, "json", false, "Output results as JSON")
 	huntCmd.Flags().IntVar(&huntFlags.scanLimit, "scan-limit", 0, "Max URLs to scan (0=default 100)")
@@ -985,9 +976,14 @@ var modelsShowCmd = &cobra.Command{
 var modelsSetCmd = &cobra.Command{
 	Use:   "set <role> <provider> <model> [base_url]",
 	Short: "Set the model for a role",
-	Example: `  pry bounty models set orchestrator ollama qwen3.5:35b
-  pry bounty models set critique ollama mistral-small3.2:latest
-  pry bounty models set coder llama.cpp qwen3-coder-30b http://127.0.0.1:8080`,
+	Long: `Set the provider and model for a role. The model can be a name the
+provider serves, or auto:<role> to use the best model it currently offers
+(see "pry bounty models resolve"). An empty provider ("") means the active
+provider from AI settings.`,
+	Example: `  pry bounty models set orchestrator anthropic auto:orchestrator
+  pry bounty models set critique ollama auto:critique
+  pry bounty models set coder lmstudio auto:coder
+  pry bounty models set oracle llama.cpp auto:oracle http://127.0.0.1:8081`,
 	Args: cobra.RangeArgs(3, 4),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		role, provider, model := args[0], args[1], args[2]
@@ -1074,10 +1070,10 @@ var providersShowCmd = &cobra.Command{
 }
 
 var providersSetCmd = &cobra.Command{
-	Use:   "set <provider-name> <base_url>",
-	Short: "Set a provider endpoint URL",
+	Use:     "set <provider-name> <base_url>",
+	Short:   "Set a provider endpoint URL",
 	Example: `  pry bounty providers set ollama http://192.168.1.100:11434`,
-	Args: cobra.ExactArgs(2),
+	Args:    cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name, baseURL := args[0], args[1]
 		providers := bountyagent.LoadProviderEndpoints()
@@ -1161,6 +1157,8 @@ func init() {
 	modelsCmd.AddCommand(modelsSetCmd)
 	modelsCmd.AddCommand(modelsExampleCmd)
 	modelsCmd.AddCommand(modelsUrlsCmd)
+	modelsCmd.AddCommand(modelsResolveCmd)
+	modelsCmd.AddCommand(modelsListCmd)
 
 	providersCmd.AddCommand(providersShowCmd)
 	providersCmd.AddCommand(providersSetCmd)
@@ -1168,4 +1166,69 @@ func init() {
 	providersCmd.AddCommand(providersDisableCmd)
 	providersCmd.AddCommand(providersExampleCmd)
 	bountyCmd.AddCommand(providersCmd)
+}
+
+// loadCLIRegistry loads the AI settings the GUI saves (~/.pry/ai_config.json),
+// falling back to the older ~/.pry/ai.json.
+func loadCLIRegistry(home string) *ai.Registry {
+	reg := ai.NewRegistry()
+	dir := home + "/.pry"
+	if _, err := os.Stat(dir + "/ai_config.json"); err == nil {
+		if err := reg.LoadConfig(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: AI settings: %v\n", err)
+		}
+	} else if data, readErr := os.ReadFile(dir + "/ai.json"); readErr == nil {
+		var aiCfg ai.Config
+		if json.Unmarshal(data, &aiCfg) == nil {
+			ai.MigrateLegacyModels(&aiCfg)
+			reg.SetConfig(aiCfg)
+		}
+	}
+	reg.InitProviders()
+	return reg
+}
+
+var modelsResolveCmd = &cobra.Command{
+	Use:   "resolve",
+	Short: "Show the concrete model each role would use now",
+	Long: `Asks each role's provider for its current models and shows what a hunt
+started now would use. Roles set to auto:<role> follow the provider's newest
+and best models; a named model that is no longer offered is replaced.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		home, _ := os.UserHomeDir()
+		reg := loadCLIRegistry(home)
+		cfg := bountyagent.DefaultConfig()
+		cfg.Roles = bountyagent.LoadModelRoles()
+		agent := bountyagent.New(reg, nil, nil, nil, nil, nil, ai.ToolDeps{}, cfg)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		for _, line := range agent.ResolveRoles(ctx) {
+			fmt.Fprintln(cmd.OutOrStdout(), line)
+		}
+		return nil
+	},
+}
+
+var modelsListCmd = &cobra.Command{
+	Use:   "list [provider]",
+	Short: "List a provider's chat models, best first",
+	Args:  cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		home, _ := os.UserHomeDir()
+		reg := loadCLIRegistry(home)
+		name := reg.Config().ActiveProvider
+		if len(args) == 1 {
+			name = args[0]
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		models, err := reg.ChatModels(ctx, name, ai.RoleChat, true)
+		if err != nil {
+			return err
+		}
+		for _, m := range models {
+			fmt.Fprintln(cmd.OutOrStdout(), m)
+		}
+		return nil
+	},
 }

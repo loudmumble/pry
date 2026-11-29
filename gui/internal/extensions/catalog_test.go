@@ -1,6 +1,8 @@
 package extensions
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -19,6 +21,7 @@ func TestCatalogMatchesBundledExtensions(t *testing.T) {
 	var catalog struct {
 		Extensions []struct {
 			ID, Name, Version, URL, Description string
+			SHA256                              string `json:"sha256"`
 		} `json:"extensions"`
 	}
 	if err := json.Unmarshal(raw, &catalog); err != nil {
@@ -56,6 +59,12 @@ func TestCatalogMatchesBundledExtensions(t *testing.T) {
 			continue
 		}
 		item := catalog.Extensions[i]
+		// Pry refuses a marketplace download whose digest does not match,
+		// so a stale hash would make the extension uninstallable.
+		sum := sha256.Sum256(src)
+		if got := hex.EncodeToString(sum[:]); item.SHA256 != got {
+			t.Errorf("%s: catalog sha256 %q, bundled script is %s", id, item.SHA256, got)
+		}
 		if item.Version != ext.Version {
 			t.Errorf("%s: catalog version %q, script version %q", id, item.Version, ext.Version)
 		}

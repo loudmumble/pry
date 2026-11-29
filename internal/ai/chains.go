@@ -20,7 +20,7 @@ type AttackChain struct {
 	Name         string   `json:"name"`
 	Steps        []string `json:"steps"`
 	Impact       string   `json:"impact"`
-	CombinedCVSS float64 `json:"combined_cvss"`
+	CombinedCVSS float64  `json:"combined_cvss"`
 	Findings     []string `json:"finding_ids"` // which findings are used
 }
 

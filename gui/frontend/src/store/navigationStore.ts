@@ -12,6 +12,10 @@ interface NavigationState {
   // URL to open in DOM Editor (set by context menu, consumed by DomEditorTool)
   pendingDomUrl: string | null
   setPendingDomUrl: (url: string | null) => void
+
+  // URL to open in the embedded proxy browser (consumed by BrowserTool)
+  pendingBrowserUrl: string | null
+  setPendingBrowserUrl: (url: string | null) => void
 }
 
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
@@ -19,6 +23,7 @@ let highlightTimer: ReturnType<typeof setTimeout> | null = null
 export const useNavigationStore = create<NavigationState>((set) => ({
   highlightedTool: null,
   pendingDomUrl: null,
+  pendingBrowserUrl: null,
   pendingNavigation: null,
 
   highlightTool: (toolId: string) => {
@@ -34,4 +39,5 @@ export const useNavigationStore = create<NavigationState>((set) => ({
   clearNavigation: () => set({ pendingNavigation: null }),
 
   setPendingDomUrl: (url) => set({ pendingDomUrl: url }),
+  setPendingBrowserUrl: (url) => set({ pendingBrowserUrl: url }),
 }))

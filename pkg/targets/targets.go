@@ -4,14 +4,14 @@ package targets
 import internal "github.com/loudmumble/pry/internal/targets"
 
 type (
-	TargetType     = internal.TargetType
-	Target         = internal.Target
-	ScopeConfig    = internal.ScopeConfig
-	AuthProfile    = internal.AuthProfile
-	PlatformInfo   = internal.PlatformInfo
-	TargetStore    = internal.TargetStore
-	DockerManager  = internal.DockerManager
-	RunningTarget  = internal.RunningTarget
+	TargetType    = internal.TargetType
+	Target        = internal.Target
+	ScopeConfig   = internal.ScopeConfig
+	AuthProfile   = internal.AuthProfile
+	PlatformInfo  = internal.PlatformInfo
+	TargetStore   = internal.TargetStore
+	DockerManager = internal.DockerManager
+	RunningTarget = internal.RunningTarget
 )
 
 const (
@@ -23,6 +23,6 @@ const (
 )
 
 var (
-	OpenStore          = internal.OpenStore
-	NewDockerManager   = internal.NewDockerManager
+	OpenStore        = internal.OpenStore
+	NewDockerManager = internal.NewDockerManager
 )

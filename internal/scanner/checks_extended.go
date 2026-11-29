@@ -782,17 +782,17 @@ func (s *Scanner) checkSubdomainTakeover(target string, client *http.Client) []F
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
 	bodyStr := string(body)
 	fingerprints := map[string]string{
-		"There is no app here":                               "Heroku",
-		"No such app":                                        "Heroku",
-		"The requested URL was not found on this server":     "GitHub Pages",
-		"There isn't a GitHub Pages site here":               "GitHub Pages",
-		"This page does not exist":                           "Tumblr",
-		"Sorry, We Couldn't Find That Page":                  "Shopify",
-		"The resource cannot be found":                       "Azure",
-		"NoSuchBucket":                                       "AWS S3",
-		"The specified bucket does not exist":                "AWS S3",
-		"Domain not configured":                              "Fastly",
-		"Fastly error: unknown domain":                       "Fastly",
+		"There is no app here": "Heroku",
+		"No such app":          "Heroku",
+		"The requested URL was not found on this server": "GitHub Pages",
+		"There isn't a GitHub Pages site here":           "GitHub Pages",
+		"This page does not exist":                       "Tumblr",
+		"Sorry, We Couldn't Find That Page":              "Shopify",
+		"The resource cannot be found":                   "Azure",
+		"NoSuchBucket":                                   "AWS S3",
+		"The specified bucket does not exist":            "AWS S3",
+		"Domain not configured":                          "Fastly",
+		"Fastly error: unknown domain":                   "Fastly",
 	}
 	for fp, service := range fingerprints {
 		if strings.Contains(bodyStr, fp) {
@@ -1090,7 +1090,7 @@ func (s *Scanner) checkClickjacking(target string, client *http.Client) []Findin
 				"(fund transfers, settings changes, account deletion).",
 			Remediation: "Add X-Frame-Options: DENY or SAMEORIGIN response header. " +
 				"Or use Content-Security-Policy: frame-ancestors 'none' (supersedes X-Frame-Options).",
-			PoC: fmt.Sprintf("<iframe src=\"%s\" style=\"opacity:0.1;position:absolute;top:0;left:0;width:100%%;height:100%%\"></iframe>", target),
+			PoC:        fmt.Sprintf("<iframe src=\"%s\" style=\"opacity:0.1;position:absolute;top:0;left:0;width:100%%;height:100%%\"></iframe>", target),
 			References: []string{"https://owasp.org/www-community/attacks/Clickjacking"},
 		})}
 	}
@@ -1181,12 +1181,12 @@ func (s *Scanner) checkCookieFlags(target string, client *http.Client) []Finding
 		if !strings.Contains(lower, "samesite") {
 			name := strings.Split(setCookie, "=")[0]
 			findings = append(findings, withRaw(resp, bodyStr, Finding{
-				CheckName:  "cookie-flags",
-				Severity:   SeverityLow,
-				CVSS:       3.1,
-				Confidence: ConfidenceHigh,
-				URL:        target,
-				Evidence:   fmt.Sprintf("Cookie missing SameSite attribute: %s", name),
+				CheckName:   "cookie-flags",
+				Severity:    SeverityLow,
+				CVSS:        3.1,
+				Confidence:  ConfidenceHigh,
+				URL:         target,
+				Evidence:    fmt.Sprintf("Cookie missing SameSite attribute: %s", name),
 				Description: "Cookie missing SameSite attribute: CSRF attacks may include this cookie in cross-site requests.",
 				Remediation: "Set SameSite=Strict or SameSite=Lax on all session cookies.",
 				References:  []string{"https://owasp.org/www-community/SameSite"},
@@ -1431,7 +1431,7 @@ func (s *Scanner) checkUsernameEnumTiming(target string, client *http.Client) []
 					"or response bodies for valid vs invalid usernames, allowing attacker enumeration of user accounts.",
 				Remediation: "Return a generic error message for all login failures regardless of whether the username exists. " +
 					"Example: 'Invalid username or password'",
-				PoC: fmt.Sprintf("curl -X POST -H 'Content-Type: application/json' -d '{\"username\":\"admin\",\"password\":\"wrong\"}' '%s'", u),
+				PoC:        fmt.Sprintf("curl -X POST -H 'Content-Type: application/json' -d '{\"username\":\"admin\",\"password\":\"wrong\"}' '%s'", u),
 				References: []string{"https://owasp.org/www-project-web-security-testing-guide/"},
 			})}
 		}
@@ -1504,7 +1504,7 @@ func (s *Scanner) checkXSSPolyglot(target string, client *http.Client) []Finding
 				Remediation: "Apply context-aware output encoding using a security library (e.g. OWASP Java Encoder, DOMPurify). " +
 					"Implement Content-Security-Policy with strict-dynamic. " +
 					"Never reflect raw user input in HTML without encoding.",
-				PoC: fmt.Sprintf("curl '%s'", testURL),
+				PoC:        fmt.Sprintf("curl '%s'", testURL),
 				CVEs:       cves,
 				References: []string{"https://portswigger.net/web-security/cross-site-scripting"},
 			})}
@@ -1534,7 +1534,7 @@ func (s *Scanner) checkHTMLInjection(target string, client *http.Client) []Findi
 				"enabling phishing links, defacement, or credential harvesting pages within the legitimate domain.",
 			Remediation: "Encode all user input for HTML output using htmlspecialchars() or equivalent. " +
 				"Apply Content-Security-Policy to restrict inline HTML.",
-			PoC: fmt.Sprintf("curl '%s'", testURL),
+			PoC:        fmt.Sprintf("curl '%s'", testURL),
 			References: []string{"https://owasp.org/www-community/attacks/HTML_Injection"},
 		})}
 	}
@@ -1574,7 +1574,7 @@ func (s *Scanner) checkFormulaInjection(target string, client *http.Client) []Fi
 				Remediation: "Prefix any cell value starting with =, +, -, or @ with a single quote. " +
 					"Strip or escape formula characters in CSV exports. " +
 					"Set Content-Type to text/plain for downloads to prevent Excel auto-parsing.",
-				PoC: fmt.Sprintf("curl '%s' > output.csv && open output.csv", testURL),
+				PoC:        fmt.Sprintf("curl '%s' > output.csv && open output.csv", testURL),
 				References: []string{"https://owasp.org/www-community/attacks/CSV_Injection"},
 			})}
 		}
@@ -1666,7 +1666,7 @@ func (s *Scanner) checkOpenRedirectProtocol(target string, client *http.Client) 
 					Remediation: "Validate redirect targets against an allowlist of paths (not just domain). " +
 						"Use relative paths only, never full URLs. " +
 						"If full URLs needed, validate scheme + host against strict allowlist.",
-					PoC: fmt.Sprintf("curl -v '%s'", testURL),
+					PoC:        fmt.Sprintf("curl -v '%s'", testURL),
 					References: []string{"https://portswigger.net/kb/issues/00500100_open-redirection-reflected"},
 				})}
 			}
@@ -1810,7 +1810,7 @@ func avgDuration(times []int64) int64 {
 var _ = time.Second
 
 // ============================================================
-//  HTTP/2 Desync Checks (Sprint 5)
+//  HTTP/2 Desync Checks
 // ============================================================
 
 // checkH2CLSmuggling sends an HTTP/2 request with a Content-Length header that
@@ -1922,7 +1922,7 @@ func (s *Scanner) checkH2TESmuggling(target string, client *http.Client) []Findi
 }
 
 // ============================================================
-//  BFLA (Broken Function Level Authorization) Check (Sprint 5)
+//  BFLA (Broken Function Level Authorization) Check
 // ============================================================
 
 // checkBFLA tests whether changing the HTTP method on the target URL returns a

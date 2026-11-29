@@ -205,14 +205,14 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 
 		// Check security headers
 		secHeaders := map[string]string{
-			"Strict-Transport-Security": "HSTS — prevents downgrade attacks",
-			"Content-Security-Policy":   "CSP — prevents XSS/injection",
-			"X-Frame-Options":           "Clickjacking protection",
-			"X-Content-Type-Options":    "MIME sniffing protection",
-			"X-XSS-Protection":          "Legacy XSS filter",
-			"Referrer-Policy":           "Controls referrer leakage",
-			"Permissions-Policy":        "Feature restrictions",
-			"Cross-Origin-Opener-Policy": "COOP — cross-origin isolation",
+			"Strict-Transport-Security":    "HSTS — prevents downgrade attacks",
+			"Content-Security-Policy":      "CSP — prevents XSS/injection",
+			"X-Frame-Options":              "Clickjacking protection",
+			"X-Content-Type-Options":       "MIME sniffing protection",
+			"X-XSS-Protection":             "Legacy XSS filter",
+			"Referrer-Policy":              "Controls referrer leakage",
+			"Permissions-Policy":           "Feature restrictions",
+			"Cross-Origin-Opener-Policy":   "COOP — cross-origin isolation",
 			"Cross-Origin-Resource-Policy": "CORP — resource sharing control",
 		}
 

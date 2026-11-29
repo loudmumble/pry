@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { isWailsReady } from './wailsEnv'
+import { AUTO_MODEL, fetchModelChoices, isAutoModel } from '../utils/aiModels'
 
 export interface AiMessage {
   id: string
@@ -59,6 +60,8 @@ interface AiStore {
   streamBuffer: string
   config: AiConfig | null
   models: string[]
+  /** The model automatic selection resolves to for the selected provider. */
+  autoModel: string
   selectedProvider: string
   selectedModel: string
   showConfig: boolean
@@ -104,8 +107,9 @@ export const useAiStore = create<AiStore>((set, get) => ({
   streamBuffer: '',
   config: null,
   models: [],
+  autoModel: '',
   selectedProvider: 'ollama',
-  selectedModel: '',
+  selectedModel: AUTO_MODEL,
   showConfig: false,
   contextEnabled: false,
   trafficContextEnabled: false,
@@ -149,7 +153,14 @@ export const useAiStore = create<AiStore>((set, get) => ({
   },
 
   setConfig: (config) => set({ config }),
-  setSelectedProvider: (selectedProvider) => set({ selectedProvider }),
+  // Switching provider starts from that provider's configured model (usually
+  // automatic selection) and drops the previous provider's model list.
+  setSelectedProvider: (selectedProvider) => set((s) => ({
+    selectedProvider,
+    selectedModel: s.config?.providers?.[selectedProvider]?.model || AUTO_MODEL,
+    models: [],
+    autoModel: '',
+  })),
   setSelectedModel: (selectedModel) => set({ selectedModel }),
   setShowConfig: (showConfig) => set({ showConfig }),
   setContextEnabled: (contextEnabled) => set({ contextEnabled }),
@@ -279,9 +290,7 @@ export const useAiStore = create<AiStore>((set, get) => ({
       if (cfg.active_provider) {
         set({ selectedProvider: cfg.active_provider })
         const providerCfg = cfg.providers[cfg.active_provider]
-        if (providerCfg?.model) {
-          set({ selectedModel: providerCfg.model })
-        }
+        set({ selectedModel: providerCfg?.model || AUTO_MODEL })
       }
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to load AI config' })
@@ -300,23 +309,21 @@ export const useAiStore = create<AiStore>((set, get) => ({
   },
 
   listModels: async (provider) => {
-    const app = getGoApp()
-    if (!app.AiListModels) {
-      set({ models: ['qwen3-coder'], error: null })
+    const choices = await fetchModelChoices(provider, '', true)
+    if (choices.models.length > 0) {
+      set({ models: choices.models, autoModel: choices.auto, error: null })
+      if (!get().selectedModel) set({ selectedModel: AUTO_MODEL })
       return
     }
-    try {
-      const result = await app.AiListModels(provider)
-      const models = result && result.length > 0 ? result : ['qwen3-coder']
-      set({ models, error: null })
-      const current = get().selectedModel
-      if (!current && models.length > 0) set({ selectedModel: models[0] })
-    } catch (e) {
-      const cfg = get().config
-      const fallback = cfg?.providers?.[provider]?.model || 'qwen3-coder'
-      set({ models: [fallback], error: `Could not reach ${provider} — using configured model` })
-      if (!get().selectedModel) set({ selectedModel: fallback })
-    }
+    // Nothing listed: keep a model name the user configured so chat can still
+    // be attempted, but never substitute a hard-coded one.
+    const configured = get().config?.providers?.[provider]?.model || ''
+    set({
+      models: configured && !isAutoModel(configured) ? [configured] : [],
+      autoModel: '',
+      error: choices.error || `${provider} lists no chat models`,
+    })
+    if (!get().selectedModel) set({ selectedModel: configured || AUTO_MODEL })
   },
 
   sendMessage: async (text, context) => {

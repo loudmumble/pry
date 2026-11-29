@@ -72,7 +72,7 @@ func TestMacroStepURLs(t *testing.T) {
 		{URL: "https://a.test/x"},
 		{URL: "https://a.test/x"}, // duplicate → deduped
 		{URL: "https://b.test/y"},
-		{URL: ""}, // empty → skipped
+		{URL: ""},      // empty → skipped
 		{URL: "::bad"}, // unparseable/no host → skipped
 	}}
 	urls := macroStepURLs(m)

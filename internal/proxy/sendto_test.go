@@ -11,7 +11,7 @@ func TestSendToRepeater(t *testing.T) {
 		Host:   "example.com",
 		Path:   "/api",
 		RequestHeaders: map[string][]string{
-			"Content-Type": {"application/json"},
+			"Content-Type":  {"application/json"},
 			"Authorization": {"Bearer token123"},
 		},
 		RequestBody: []byte(`{"key":"value"}`),

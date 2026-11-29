@@ -23,7 +23,7 @@ var builtinProfiles = []ScanProfile{
 			"security-misconfig", "info-disclosure", "csrf-missing", "security-headers",
 			"git-exposure", "env-file-exposure", "clickjacking", "hsts-missing",
 			"cookie-flags", "cors-null-origin",
-			// Sprint 11 additions
+			// More additions
 			"host-header-poisoning", "header-reflection",
 		},
 		Concurrency: 10,
@@ -38,7 +38,7 @@ var builtinProfiles = []ScanProfile{
 			"csrf-missing", "xxe", "host-header-injection", "http-method-override",
 			"ssrf", "jwt-weakness", "crlf-injection", "idor", "security-headers",
 			"shellshock", "log4shell", "nosql-injection",
-			// Sprint 10 additions
+			// More additions
 			"jwt-none-alg", "jwt-rs256-hs256", "oauth-csrf", "ldap-injection",
 			"prototype-pollution", "ssti-twig", "ssti-velocity", "ssti-handlebars",
 			"git-exposure", "env-file-exposure", "backup-file-exposure",
@@ -46,7 +46,7 @@ var builtinProfiles = []ScanProfile{
 			"clickjacking", "cors-null-origin", "cookie-flags", "hsts-missing",
 			"php-lfi-wrapper", "username-enum-timing", "xss-polyglot",
 			"open-redirect-protocol", "path-traversal-encoded",
-			// Sprint 11 additions
+			// More additions
 			"cmdi-subshell", "cmdi-windows",
 			"x-original-url-bypass", "xff-bypass", "host-header-poisoning",
 			"referer-injection", "via-header-injection", "header-reflection",
@@ -69,7 +69,7 @@ var builtinProfiles = []ScanProfile{
 			"cors-misconfiguration", "security-misconfig", "http-method-override",
 			"graphql-introspection", "graphql-batching", "graphql-depth-limit",
 			"graphql-field-suggestions", "nosql-injection", "log4shell", "blind-ssrf",
-			// Sprint 10 additions
+			// More additions
 			"jwt-none-alg", "jwt-rs256-hs256", "jwt-kid-injection",
 			"oauth-csrf", "oauth-redirect-uri",
 			"mass-assignment", "prototype-pollution", "nosql-mongodb",
@@ -77,7 +77,7 @@ var builtinProfiles = []ScanProfile{
 			"cors-null-origin", "xxe-parameter-entity",
 			"business-logic-negative", "username-enum-timing",
 			"java-deserialization",
-			// Sprint 11 additions
+			// More additions
 			"x-original-url-bypass", "xff-bypass", "host-header-poisoning",
 			"cmdi-subshell", "header-reflection",
 		},
@@ -91,7 +91,7 @@ var builtinProfiles = []ScanProfile{
 			"security-headers", "security-misconfig", "info-disclosure",
 			"cors-misconfiguration", "csrf-missing", "sri-check",
 			"html5-audit", "client-path-traversal",
-			// Sprint 10 additions
+			// More additions
 			"clickjacking", "cors-null-origin", "cookie-flags", "hsts-missing",
 			"subdomain-takeover", "git-exposure", "env-file-exposure",
 		},

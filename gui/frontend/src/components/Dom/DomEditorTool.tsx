@@ -49,6 +49,7 @@ import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { Modal } from '../Common/Modal'
+import { buildEditorDoc, proxyPageAssets, EDITOR_FRAME_SANDBOX } from '../../utils/domEditorDoc'
 
 interface DomRule {
   id: number
@@ -193,6 +194,8 @@ interface TreeNode {
   children: TreeNode[]
 }
 
+interface PageRequest { url: string; method: 'GET' | 'POST'; body?: string }
+
 const INSPECTOR_SCRIPT = `
 (function() {
   // Skip if already injected
@@ -323,10 +326,48 @@ const INSPECTOR_SCRIPT = `
     return path;
   }
 
+  // Links and forms go back to the editor, which loads the next page
+  // through the proxy (the frame itself may not navigate or post directly).
+  document.addEventListener('click', function(e) {
+    if (inspecting || e.defaultPrevented || e.button !== 0) return;
+    var a = e.target && e.target.closest ? e.target.closest('a[href],area[href]') : null;
+    if (!a) return;
+    var raw = a.getAttribute('href') || '';
+    if (/^\s*javascript:/i.test(raw)) return;
+    e.preventDefault();
+    if (raw.charAt(0) === '#') {
+      var id = decodeURIComponent(raw.slice(1));
+      var t = document.getElementById(id) || document.getElementsByName(id)[0];
+      if (t) t.scrollIntoView();
+      return;
+    }
+    window.parent.postMessage({ type: 'pry:navigate', url: a.href }, '*');
+  });
+  document.addEventListener('submit', function(e) {
+    var f = e.target;
+    if (!f || f.tagName !== 'FORM' || e.defaultPrevented) return;
+    e.preventDefault();
+    var fd = new FormData(f);
+    if (e.submitter && e.submitter.name) fd.append(e.submitter.name, e.submitter.value || '');
+    var params = new URLSearchParams();
+    var dropped = 0;
+    fd.forEach(function(v, k) { if (typeof v === 'string') params.append(k, v); else dropped++; });
+    var action = f.getAttribute('action');
+    window.parent.postMessage({
+      type: 'pry:submit',
+      method: (f.getAttribute('method') || 'GET').toUpperCase(),
+      url: action ? new URL(action, document.baseURI).href : document.baseURI,
+      body: params.toString(),
+      dropped: dropped
+    }, '*');
+  });
+
   window.addEventListener('message', function(e) {
+    if (e.source !== window.parent) return;
     var d = e.data;
     if (!d || d.type !== 'pry:command') return;
     var cmd = d.command;
+    if (cmd === 'get-html') { window.parent.postMessage({ type:'pry:html', html: document.documentElement.outerHTML }, '*'); }
     if (cmd === 'toggle-inspect') { inspecting = !inspecting; if (!inspecting) { overlay.style.display='none'; tooltip.style.display='none'; } }
     if (cmd === 'set-inspect') { inspecting = !!d.value; if (!inspecting) { overlay.style.display='none'; tooltip.style.display='none'; } }
     if (cmd === 'hide-element' && selectedEl) selectedEl.style.display = 'none';
@@ -350,6 +391,7 @@ const INSPECTOR_SCRIPT = `
     if (cmd === 'extract-urls') { var urls = new Set(); document.querySelectorAll('[href]').forEach(function(el) { urls.add(el.getAttribute('href')); }); document.querySelectorAll('[src]').forEach(function(el) { urls.add(el.getAttribute('src')); }); document.querySelectorAll('[action]').forEach(function(el) { urls.add(el.getAttribute('action')); }); var arr = Array.from(urls).filter(Boolean); window.parent.postMessage({ type:'pry:console', level:'info', message:'Extracted '+arr.length+' URLs:\\n'+arr.join('\\n') }, '*'); }
     if (cmd === 'exec-js') { try { var result = eval(d.code); window.parent.postMessage({ type:'pry:console', level:'result', message: String(result) }, '*'); } catch(err) { window.parent.postMessage({ type:'pry:console', level:'error', message: String(err) }, '*'); } }
   });
+  window.parent.postMessage({ type:'pry:html', html: document.documentElement.outerHTML }, '*');
 })();
 `
 
@@ -574,7 +616,6 @@ export function DomEditorTool() {
   const consoleInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
 
-  const [targetUrl, setTargetUrl] = useState('')
   const [urlInput, setUrlInput] = useState('')
   const [editorMode, setEditorMode] = useState<EditorMode>('inspect')
   const [rulesEnabled, setRulesEnabled] = useState(() => useSettingsStore.getState().settings.dom_auto_apply)
@@ -585,6 +626,21 @@ export function DomEditorTool() {
   const [bottomOpen, setBottomOpen] = useState(true)
   const [injectedScripts, setInjectedScripts] = useState<InjectedScript[]>([])
   const [iframeHtml, setIframeHtml] = useState('')
+  const [pageDoc, setPageDoc] = useState('')
+  const [pageLoading, setPageLoading] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  // The request behind the current page: a typed URL, a followed link, or a
+  // submitted form.
+  const [pageRequest, setPageRequest] = useState<PageRequest | null>(null)
+  const targetUrl = pageRequest?.url ?? ''
+  // Back/forward over the pages loaded in this editor.
+  const historyRef = useRef<{ stack: PageRequest[]; at: number }>({ stack: [], at: -1 })
+  const navigate = useCallback((req: PageRequest) => {
+    const h = historyRef.current
+    h.stack = h.stack.slice(0, h.at + 1).concat([req]).slice(-50)
+    h.at = h.stack.length - 1
+    setPageRequest(req)
+  }, [])
   const [treeFilter, setTreeFilter] = useState('')
 
   const [rules, setRules] = useState<DomRule[]>([])
@@ -610,7 +666,7 @@ export function DomEditorTool() {
   // Consume URL sent from context menu "Open in DOM Editor"
   useEffect(() => {
     if (pendingDomUrl) {
-      setTargetUrl(pendingDomUrl)
+      navigate({ url: pendingDomUrl, method: 'GET' })
       setUrlInput(pendingDomUrl)
       setPendingDomUrl(null)
     }
@@ -618,6 +674,8 @@ export function DomEditorTool() {
 
   useEffect(() => {
     const handler = (e: MessageEvent) => {
+      // Only the page in the editor's frame speaks for the inspector.
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return
       const d = e.data
       if (!d || typeof d !== 'object') return
       if (d.type === 'pry:element-selected') {
@@ -632,6 +690,29 @@ export function DomEditorTool() {
           xpath: String(d.xpath || ''),
           cssSelector: String(d.cssSelector || ''),
         })
+      }
+      if (d.type === 'pry:navigate' && typeof d.url === 'string') {
+        navigate({ url: d.url, method: 'GET' })
+        setUrlInput(d.url)
+      }
+      if (d.type === 'pry:submit' && typeof d.url === 'string') {
+        const method = String(d.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET'
+        const body = String(d.body || '')
+        if (Number(d.dropped) > 0) {
+          setConsoleOutput((prev) => [...prev, { level: 'warn', message: `Form had ${d.dropped} file field(s); files are not sent from the DOM Editor — use Repeater or the proxied browser.`, timestamp: Date.now() }])
+        }
+        if (method === 'GET') {
+          const u = new URL(d.url)
+          u.search = body
+          navigate({ url: u.href, method: 'GET' })
+          setUrlInput(u.href)
+        } else {
+          navigate({ url: d.url, method: 'POST', body })
+          setUrlInput(d.url)
+        }
+      }
+      if (d.type === 'pry:html') {
+        setIframeHtml(String(d.html || ''))
       }
       if (d.type === 'pry:console') {
         setConsoleOutput((prev) => [...prev, { level: String(d.level || 'info'), message: String(d.message || ''), timestamp: Date.now() }])
@@ -658,44 +739,86 @@ export function DomEditorTool() {
     iframeRef.current?.contentWindow?.postMessage({ type: 'pry:command', command, ...data }, '*')
   }, [])
 
-  const handleIframeLoad = useCallback(() => {
-    const iframe = iframeRef.current
-    if (!iframe) return
-    try {
-      const doc = iframe.contentDocument
-      if (!doc) return
-      const script = doc.createElement('script')
-      script.textContent = INSPECTOR_SCRIPT
-      doc.head.appendChild(script)
-      sendCommand('set-inspect', { value: editorMode === 'inspect' ? 'true' : '' })
-      setIframeHtml(doc.documentElement.outerHTML)
-      setConsoleOutput((prev) => [...prev, { level: 'info', message: `Page loaded: ${iframe.src}`, timestamp: Date.now() }])
-    } catch {
-      setConsoleOutput((prev) => [...prev, { level: 'warn', message: 'Cross-origin: inspector injection blocked. Page loaded in view-only mode.', timestamp: Date.now() }])
+  // Fetch the page through the proxy (the DOM rules optionally applied), route
+  // its assets through the proxy as well, and render it in an opaque-origin
+  // frame with the inspector inside.
+  useEffect(() => {
+    if (!pageRequest) { setPageDoc(''); return }
+    const app = (window as any).go?.main?.App
+    if (typeof app?.DomFetchPage !== 'function') {
+      setConsoleOutput((prev) => [...prev, { level: 'error', message: 'Loading pages needs a rebuilt application (run ./install.sh).', timestamp: Date.now() }])
+      return
     }
-  }, [editorMode, sendCommand])
+    let cancelled = false
+    setPageLoading(true)
+    ;(async () => {
+      try {
+        const page = await app.DomFetchPage({
+          url: pageRequest.url,
+          method: pageRequest.method,
+          body: pageRequest.body ?? '',
+          content_type: pageRequest.method === 'POST' ? 'application/x-www-form-urlencoded' : '',
+          apply_rules: rulesEnabled,
+        }) as { html: string; url: string; status: number; content_type: string; asset_base: string; modifications: number }
+        if (cancelled) return
+        if (rulesEnabled) {
+          setConsoleOutput((prev) => [...prev, { level: 'info', message: `DOM rules applied: ${page.modifications} modification(s)`, timestamp: Date.now() }])
+        }
+        const opts = { assetBase: page.asset_base, appOrigin: window.location.origin }
+        const proxied = proxyPageAssets(page.html, page.url, opts)
+        setPageDoc(buildEditorDoc(proxied.html, proxied.base, INSPECTOR_SCRIPT, opts))
+        setConsoleOutput((prev) => [...prev, {
+          level: page.status >= 400 ? 'warn' : 'info',
+          message: `${pageRequest.method} ${page.url} — ${page.status} (page and assets via proxy)`,
+          timestamp: Date.now(),
+        }])
+      } catch (e) {
+        if (!cancelled) setConsoleOutput((prev) => [...prev, { level: 'error', message: `Load failed: ${String(e)}`, timestamp: Date.now() }])
+      } finally {
+        if (!cancelled) setPageLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [pageRequest, rulesEnabled, reloadKey])
+
+  // A frame shows one srcdoc load per render. A second load means a script
+  // navigated the frame itself (location = …), which the frame does outside
+  // the proxy: put the proxied page back and say so.
+  const frameLoadsRef = useRef(0)
+  const [frameKey, setFrameKey] = useState(0)
+  useEffect(() => { frameLoadsRef.current = 0 }, [pageDoc, frameKey])
+  const handleIframeLoad = useCallback(() => {
+    frameLoadsRef.current++
+    if (frameLoadsRef.current > 1 && pageDoc) {
+      setConsoleOutput((prev) => [...prev, { level: 'warn', message: 'The page navigated itself by script, outside the proxy; restored the proxied page. Use the proxied browser (Browser tool) for flows that navigate by script.', timestamp: Date.now() }])
+      setFrameKey((k) => k + 1)
+      return
+    }
+    sendCommand('set-inspect', { value: editorMode === 'inspect' ? 'true' : '' })
+  }, [editorMode, sendCommand, pageDoc])
 
   const handleLoadUrl = () => {
     let url = urlInput.trim()
     if (!url) return
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url
-    setTargetUrl(url)
+    navigate({ url, method: 'GET' })
     setUrlInput(url)
     setSelectedElement(null)
     setConsoleOutput((prev) => [...prev, { level: 'info', message: `Navigating to: ${url}`, timestamp: Date.now() }])
   }
 
-  const handleReload = () => {
-    if (!iframeRef.current) return
-    try {
-      iframeRef.current.contentWindow?.location.reload()
-    } catch {
-      if (targetUrl) setTargetUrl(targetUrl + (targetUrl.includes('?') ? '&' : '?') + '_r=' + Date.now())
-    }
-  }
+  const handleReload = () => { if (targetUrl) setReloadKey((k) => k + 1) }
 
-  const handleBack = () => { try { iframeRef.current?.contentWindow?.history.back() } catch (_) { void _ } }
-  const handleForward = () => { try { iframeRef.current?.contentWindow?.history.forward() } catch (_) { void _ } }
+  const step = (delta: number) => {
+    const h = historyRef.current
+    const at = h.at + delta
+    if (at < 0 || at >= h.stack.length) return
+    h.at = at
+    setPageRequest(h.stack[at])
+    setUrlInput(h.stack[at].url)
+  }
+  const handleBack = () => step(-1)
+  const handleForward = () => step(1)
 
   const handleConsoleExec = () => {
     const code = consoleInput.trim()
@@ -887,13 +1010,20 @@ export function DomEditorTool() {
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <div className="flex-1 relative bg-neutral-900 overflow-hidden">
             {targetUrl ? (
-              <iframe
-                ref={iframeRef}
-                src={targetUrl}
-                sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
-                className="w-full h-full border-0 bg-white"
-                onLoad={handleIframeLoad}
-              />
+              <>
+                <iframe
+                  key={frameKey}
+                  ref={iframeRef}
+                  srcDoc={pageDoc}
+                  sandbox={EDITOR_FRAME_SANDBOX}
+                  className="w-full h-full border-0 bg-white"
+                  onLoad={handleIframeLoad}
+                  title="DOM Editor page"
+                />
+                {pageLoading && (
+                  <div className="absolute top-2 right-2 text-xs px-2 py-1 rounded bg-burp-bg-secondary text-burp-text-muted">Loading…</div>
+                )}
+              </>
             ) : (
               <div className="flex items-center justify-center h-full text-burp-text-muted">
                 <div className="text-center">

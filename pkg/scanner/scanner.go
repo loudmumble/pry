@@ -27,12 +27,12 @@ type (
 )
 
 var (
-	New                  = internal.New
-	GetProfiles          = internal.GetProfiles
-	GetProfile           = internal.GetProfile
-	GroupFindings        = internal.GroupFindings
-	DeduplicateFindings  = internal.DeduplicateFindings
-	GenerateCSRFPoC      = internal.GenerateCSRFPoC
-	NewScanQueue         = internal.NewScanQueue
-	DiffFindings         = internal.DiffFindings
+	New                 = internal.New
+	GetProfiles         = internal.GetProfiles
+	GetProfile          = internal.GetProfile
+	GroupFindings       = internal.GroupFindings
+	DeduplicateFindings = internal.DeduplicateFindings
+	GenerateCSRFPoC     = internal.GenerateCSRFPoC
+	NewScanQueue        = internal.NewScanQueue
+	DiffFindings        = internal.DiffFindings
 )

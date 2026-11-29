@@ -274,13 +274,13 @@ func (h *HistoryDB) ClearFindings() error {
 
 // HistoryFilter defines search/filter criteria for history queries.
 type HistoryFilter struct {
-	Query      string // free-text search in URL/host/path
-	Method     string // exact HTTP method (GET, POST, etc.)
-	Host       string // exact host match
-	MinStatus  int    // minimum response status code (inclusive)
-	MaxStatus  int    // maximum response status code (inclusive)
-	Body       string // search in response body content
-	Limit      int    // max results (0 = default 100)
+	Query     string // free-text search in URL/host/path
+	Method    string // exact HTTP method (GET, POST, etc.)
+	Host      string // exact host match
+	MinStatus int    // minimum response status code (inclusive)
+	MaxStatus int    // maximum response status code (inclusive)
+	Body      string // search in response body content
+	Limit     int    // max results (0 = default 100)
 }
 
 // FilterEntries retrieves entries matching multiple filter criteria.
@@ -357,6 +357,16 @@ func (h *HistoryDB) SetHighlight(id, color string) error {
 func (h *HistoryDB) SetComment(id, comment string) error {
 	_, err := h.db.Exec(`UPDATE requests SET comment = ? WHERE id = ?`, comment, id)
 	return err
+}
+
+// DeleteEntries removes history entries by ID.
+func (h *HistoryDB) DeleteEntries(ids []string) error {
+	for _, id := range ids {
+		if _, err := h.db.Exec(`DELETE FROM requests WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the database connection.

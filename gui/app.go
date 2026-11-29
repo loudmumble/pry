@@ -6,10 +6,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -44,6 +42,7 @@ import (
 	"github.com/loudmumble/pry/pkg/toolchain"
 	"github.com/loudmumble/pry/pkg/tracker"
 	"github.com/loudmumble/pry/pkg/validator"
+	"github.com/loudmumble/pry/pkg/version"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"pry-gui/internal/dominvader"
 	"pry-gui/internal/turbo"
@@ -294,14 +293,12 @@ type App struct {
 	projectFile *project.ProjectFile
 	projectMu   sync.Mutex
 
-	tracker       *tracker.Tracker
-	trackerMu     sync.Mutex
-	notebook      *notebook.Notebook
-	notebookMu    sync.Mutex
-	macroHandler  *macro.SessionHandler
-	settings      AppSettings
-	gatewayServer *http.Server
-	gatewayPort   int
+	tracker      *tracker.Tracker
+	trackerMu    sync.Mutex
+	notebook     *notebook.Notebook
+	notebookMu   sync.Mutex
+	macroHandler *macro.SessionHandler
+	settings     AppSettings
 
 	bcheckMu      sync.RWMutex
 	bcheckEnabled map[string]bool
@@ -387,7 +384,11 @@ func (a *App) startup(ctx context.Context) {
 
 	home, _ := os.UserHomeDir()
 	pryDir := filepath.Join(home, ".pry")
-	os.MkdirAll(pryDir, 0755)
+	// ~/.pry holds the CA key, captured traffic, session cookies and API
+	// keys: keep it private to this user, including on upgrade from a
+	// release that created it 0755.
+	os.MkdirAll(pryDir, 0700)
+	_ = os.Chmod(pryDir, 0700)
 
 	// Initialize CA
 	ca, err := proxy.LoadOrCreateCA(pryDir)
@@ -555,7 +556,7 @@ func (a *App) startup(ctx context.Context) {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(extConfigPath, data, 0644)
+		return os.WriteFile(extConfigPath, data, 0600)
 	}
 	extAPI.GetStorage = func(extID, key string) string {
 		extConfigMu.Lock()
@@ -705,25 +706,6 @@ func (a *App) startup(ctx context.Context) {
 		runtime.LogInfof(ctx, "Tracker auto-opened at %s", trackerPath)
 	}
 
-	// Start proxy gateway HTTP server for the embedded browser iframe.
-	// This server fetches target URLs through Pry's MITM proxy so all
-	// embedded browser traffic is captured in the proxy history.
-	gatewayMux := http.NewServeMux()
-	gatewayMux.HandleFunc("/gateway", a.ProxyGatewayHandler)
-
-	// Use a listener on port 0 to get a random available port
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		runtime.LogWarningf(ctx, "Failed to start proxy gateway: %v", err)
-	} else {
-		addr := listener.Addr().(*net.TCPAddr)
-		a.gatewayServer = &http.Server{Handler: gatewayMux}
-		a.mu.Lock()
-		a.gatewayPort = addr.Port
-		a.mu.Unlock()
-		go a.gatewayServer.Serve(listener)
-		runtime.LogInfof(ctx, "Proxy gateway started on 127.0.0.1:%d", addr.Port)
-	}
 }
 
 // shutdown is called when the app is closing.
@@ -777,10 +759,6 @@ func (a *App) shutdown(ctx context.Context) {
 	a.mu.RUnlock()
 	a.SaveSettings(settings)
 
-	// Stop proxy gateway server
-	if a.gatewayServer != nil {
-		_ = a.gatewayServer.Shutdown(ctx)
-	}
 }
 
 // ========== PROXY CONTROL ==========
@@ -1067,11 +1045,7 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	p.SetFindingsHandler(func(findings []scanner.Finding, source string) {
 		for _, f := range findings {
 			runtime.EventsEmit(a.ctx, "scanner:finding", f)
-			a.logger.Log(logger.LogEntry{
-				Tool:   "scanner",
-				Method: "PASSIVE",
-				URL:    f.URL,
-			})
+			a.logger.Log(logFromFinding(f))
 		}
 	})
 
@@ -1554,6 +1528,58 @@ func (a *App) ClearHistory() {
 	}
 }
 
+// DeleteHistoryEntries removes the given history entries (memory and database).
+func (a *App) DeleteHistoryEntries(ids []string) error {
+	a.mu.RLock()
+	p := a.proxyInst
+	a.mu.RUnlock()
+	if p != nil {
+		return p.DeleteEntries(ids)
+	}
+	if a.historyDB != nil {
+		return a.historyDB.DeleteEntries(ids)
+	}
+	return nil
+}
+
+// SetHistoryHighlight sets (or with "" clears) a history entry's highlight
+// colour. Highlighted entries are kept by history retention pruning.
+func (a *App) SetHistoryHighlight(id, color string) error {
+	switch color {
+	case "", "red", "orange", "yellow", "green", "blue", "purple":
+	default:
+		return fmt.Errorf("unknown highlight colour %q", color)
+	}
+	a.mu.RLock()
+	p := a.proxyInst
+	a.mu.RUnlock()
+	if p != nil {
+		if err := p.SetEntryHighlight(id, color); err == nil {
+			return nil
+		}
+	}
+	if a.historyDB != nil {
+		return a.historyDB.SetHighlight(id, color)
+	}
+	return nil
+}
+
+// SetHistoryComment sets (or with "" clears) a history entry's comment.
+func (a *App) SetHistoryComment(id, comment string) error {
+	a.mu.RLock()
+	p := a.proxyInst
+	a.mu.RUnlock()
+	if p != nil {
+		if err := p.SetEntryComment(id, comment); err == nil {
+			return nil
+		}
+	}
+	if a.historyDB != nil {
+		return a.historyDB.SetComment(id, comment)
+	}
+	return nil
+}
+
 // SearchHistory searches history with multiple filter criteria.
 func (a *App) SearchHistory(filter HistorySearchFilter) []*proxy.RequestEntry {
 	if a.historyDB != nil {
@@ -1607,14 +1633,7 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 		return RepeatResponse{}, err
 	}
 
-	a.logger.Log(logger.LogEntry{
-		Tool:     "repeater",
-		Method:   req.Method,
-		URL:      req.URL,
-		Status:   resp.Status,
-		Length:   resp.Size,
-		Duration: resp.DurationMs,
-	})
+	a.logger.Log(logFromRepeat(req, resp))
 
 	return RepeatResponse{
 		Status:     resp.Status,
@@ -1642,13 +1661,7 @@ func (a *App) SendRepeatRawH2(rawRequest, targetURL string, timeoutSec int, exac
 		return RepeatResponse{}, err
 	}
 
-	a.logger.Log(logger.LogEntry{
-		Tool:     "repeater",
-		URL:      targetURL,
-		Status:   resp.Status,
-		Length:   resp.Size,
-		Duration: resp.DurationMs,
-	})
+	a.logger.Log(logFromRawRequest("repeater", rawRequest, targetURL, resp.Status, resp.Headers, []byte(resp.Body), resp.DurationMs))
 
 	return RepeatResponse{
 		Status:     resp.Status,
@@ -1675,13 +1688,7 @@ func (a *App) SendRepeatRaw(rawRequest, targetURL string, timeoutSec int) (Repea
 		return RepeatResponse{}, err
 	}
 
-	a.logger.Log(logger.LogEntry{
-		Tool:     "repeater",
-		URL:      targetURL,
-		Status:   resp.Status,
-		Length:   resp.Size,
-		Duration: resp.DurationMs,
-	})
+	a.logger.Log(logFromRawRequest("repeater", rawRequest, targetURL, resp.Status, resp.Headers, []byte(resp.Body), resp.DurationMs))
 
 	return RepeatResponse{
 		Status:     resp.Status,
@@ -1899,12 +1906,7 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 			}
 			a.projectMu.Unlock()
 
-			a.logger.Log(logger.LogEntry{
-				Tool:     "intruder",
-				Status:   result.Status,
-				Length:   result.Length,
-				Duration: result.Duration,
-			})
+			a.logger.Log(logFromIntruder(cfg, result))
 		}
 	}()
 
@@ -2190,11 +2192,11 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 		}
 
 		a.logger.Log(logger.LogEntry{
-			Tool:   "scanner",
-			Method: "SCAN",
-			URL:    targetURL,
-			Status: len(findings),
-			Length: len(findings),
+			Tool:       "scanner",
+			Method:     "SCAN",
+			URL:        targetURL,
+			Length:     len(findings),
+			ReqHeaders: summaryHeaders(fmt.Sprintf("Active scan finished with %d finding(s)", len(findings))),
 		})
 
 		runtime.EventsEmit(a.ctx, "scanner:complete", map[string]interface{}{
@@ -2246,11 +2248,11 @@ func (a *App) runExternalToolBridges(targetURL string) []scanner.Finding {
 	}
 
 	a.logger.Log(logger.LogEntry{
-		Tool:   "external-tools",
-		Method: "SCAN",
-		URL:    targetURL,
-		Status: len(findings),
-		Length: len(findings),
+		Tool:       "external-tools",
+		Method:     "SCAN",
+		URL:        targetURL,
+		Length:     len(findings),
+		ReqHeaders: summaryHeaders(fmt.Sprintf("External tools finished with %d finding(s)", len(findings))),
 	})
 	return findings
 }
@@ -3570,6 +3572,14 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 	// The Hunt tab picks a provider and a model together. Unless per-role tiered
 	// models are enabled, both go to the agent — sending only the model paired
 	// it with whatever provider the role file happened to name.
+	// Provider left on "Models tab" with an automatic model keeps the role as
+	// the Models tab configured it.
+	if auto, _ := ai.ParseAutoModel(orchestratorModel); auto && huntCfg.OrchestratorProvider == "" {
+		orchestratorModel = ""
+	}
+	if auto, _ := ai.ParseAutoModel(critiqueModel); auto && huntCfg.CritiqueProvider == "" {
+		critiqueModel = ""
+	}
 	if orchestratorModel != "" {
 		cfg.Roles.Orchestrator.Model = orchestratorModel
 		if !huntCfg.TieredModels && huntCfg.OrchestratorProvider != "" {
@@ -3878,11 +3888,13 @@ func (a *App) GetBountyHuntConfig() BountyHuntConfig {
 	home, _ := os.UserHomeDir()
 	path := filepath.Join(home, ".pry", "bounty_hunt_config.json")
 
+	// Providers default to the active AI provider and models to automatic
+	// selection from that provider's live model list.
 	cfg := BountyHuntConfig{
-		OrchestratorProvider: "ollama",
-		OrchestratorModel:    "qwen3.5:35b",
-		CritiqueProvider:     "ollama",
-		CritiqueModel:        "mistral-small3.2:latest",
+		OrchestratorProvider: "",
+		OrchestratorModel:    ai.AutoModelFor(ai.RoleOrchestrator),
+		CritiqueProvider:     "",
+		CritiqueModel:        ai.AutoModelFor(ai.RoleCritique),
 		Profile:              "deep",
 		Critique:             true,
 		Discovery:            false,
@@ -3895,6 +3907,14 @@ func (a *App) GetBountyHuntConfig() BountyHuntConfig {
 	data, err := os.ReadFile(path)
 	if err == nil {
 		json.Unmarshal(data, &cfg)
+	}
+	// Model names earlier releases saved as defaults follow the provider's
+	// current models instead.
+	if cfg.OrchestratorModel == "" || bountyagent.IsLegacyRoleModel(cfg.OrchestratorModel) {
+		cfg.OrchestratorModel = ai.AutoModelFor(ai.RoleOrchestrator)
+	}
+	if cfg.CritiqueModel == "" || bountyagent.IsLegacyRoleModel(cfg.CritiqueModel) {
+		cfg.CritiqueModel = ai.AutoModelFor(ai.RoleCritique)
 	}
 	return cfg
 }
@@ -4498,19 +4518,10 @@ func (a *App) DomInvaderScan(targetURL string) (DomInvaderResult, error) {
 	return DomInvaderResult{URL: res.URL, Hits: res.Hits}, nil
 }
 
-// LaunchBrowser opens the URL in Pry's embedded browser tool (in-app WebView).
-// All traffic routes through Pry's MITM proxy — true Burp/ZAP/Caido parity.
-// No external Chromium process is launched; the browser renders inside the app.
-func (a *App) LaunchBrowser(startURL string) error {
-	if startURL == "" {
-		startURL = "about:blank"
-	}
-	// Navigate the embedded browser tool via frontend message
-	runtime.EventsEmit(a.ctx, "pry-browser-navigate", startURL)
-	return nil
-}
-
 // GetProxyURL returns the proxy's base URL (e.g. "http://127.0.0.1:8888") or "" if not running.
+// GetVersion returns the build version shown in the status bar.
+func (a *App) GetVersion() string { return version.String() }
+
 func (a *App) GetProxyURL() string {
 	a.mu.RLock()
 	addr := a.settings.ProxyAddr
@@ -4523,99 +4534,6 @@ func (a *App) GetProxyURL() string {
 		port = proxy.DefaultProxyPort
 	}
 	return fmt.Sprintf("http://%s:%d", addr, port)
-}
-
-// GetGatewayURL returns the proxy gateway URL for the embedded browser iframe.
-// The gateway fetches target URLs through Pry's MITM proxy.
-func (a *App) GetGatewayURL() string {
-	a.mu.RLock()
-	port := a.gatewayPort
-	a.mu.RUnlock()
-	if port <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("http://127.0.0.1:%d/gateway", port)
-}
-
-// NavigateBrowser sends a navigation message to the embedded browser frontend.
-// The frontend's BrowserTool listens for 'pry:navigate' messages and navigates its iframe.
-func (a *App) NavigateBrowser(url string) error {
-	if url == "" {
-		return nil
-	}
-	// Send message to Wails frontend via EventsEmit
-	runtime.EventsEmit(a.ctx, "pry-browser-navigate", url)
-	return nil
-}
-
-// ProxyGatewayHandler serves as a gateway for the embedded browser iframe.
-// It fetches the target URL through Pry's own MITM proxy, so all traffic
-// is captured in the proxy history. The response is streamed back to the iframe.
-func (a *App) ProxyGatewayHandler(w http.ResponseWriter, r *http.Request) {
-	target := r.URL.Query().Get("url")
-	if target == "" {
-		http.Error(w, "missing url parameter", http.StatusBadRequest)
-		return
-	}
-
-	a.mu.RLock()
-	addr := a.settings.ProxyAddr
-	port := a.settings.ProxyPort
-	a.mu.RUnlock()
-	if addr == "" {
-		addr = proxy.DefaultProxyAddr
-	}
-	if port <= 0 {
-		port = proxy.DefaultProxyPort
-	}
-
-	// Fetch through Pry's proxy so the request is captured in history
-	proxyURL := fmt.Sprintf("http://%s:%d%s", addr, port, target)
-
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			ForceAttemptHTTP2:   false,
-			DisableKeepAlives:   true,
-			MaxIdleConns:        1,
-			MaxIdleConnsPerHost: 1,
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			// Follow redirects through the proxy too
-			for i, v := range via {
-				if i >= 10 {
-					return errors.New("too many redirects")
-				}
-				v.URL.Scheme = "http"
-				if !strings.HasPrefix(v.URL.Host, addr) {
-					v.URL.Host = fmt.Sprintf("%s:%d", addr, port)
-				}
-			}
-			return nil
-		},
-	}
-
-	resp, err := client.Get(proxyURL)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("proxy fetch failed: %v", err), http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-
-	// Copy response headers (skip hop-by-hop)
-	for k, vv := range resp.Header {
-		switch k {
-		case "Transfer-Encoding", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Upgrade":
-			continue
-		}
-		for _, v := range vv {
-			w.Header().Add(k, v)
-		}
-	}
-	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' http://127.0.0.1:*")
-	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
 }
 
 func (a *App) CrawlerStartHeadless(seeds []string, maxDepth, maxPages int, scopePatterns []string) error {
@@ -6378,12 +6296,8 @@ func (a *App) AiChat(providerName, model, userMessage string, history []ai.Messa
 	messages = append(messages, history...)
 	messages = append(messages, ai.Message{Role: "user", Content: userMessage})
 
-	if model == "" {
-		if pc, ok := cfg.Providers[cfg.ActiveProvider]; ok {
-			model = pc.Model
-		}
-	}
-
+	// An empty or "auto" model is resolved by the registry: the provider's
+	// configured model, or the best model it currently offers.
 	return provider.Chat(a.ctx, messages, model, func(chunk ai.StreamChunk) {
 		runtime.EventsEmit(a.ctx, "ai:chunk", chunk)
 	})
@@ -6394,11 +6308,17 @@ func (a *App) AiListModels(providerName string) ([]string, error) {
 	if provider == nil {
 		return nil, fmt.Errorf("provider '%s' not configured — check AI settings", providerName)
 	}
-	models, err := provider.ListModels(a.ctx)
+	// Chat-capable models only (no embedding, speech or image models), best
+	// first, fetched fresh from the provider.
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	models, err := a.aiRegistry.ChatModels(ctx, providerName, ai.RoleChat, true)
 	if err != nil {
 		cfg := a.aiRegistry.Config()
 		if pc, ok := cfg.Providers[providerName]; ok && pc.Model != "" {
-			return []string{pc.Model}, nil
+			if auto, _ := ai.ParseAutoModel(pc.Model); !auto {
+				return []string{pc.Model}, nil
+			}
 		}
 		return nil, fmt.Errorf("cannot reach %s — is the service running? (%v)", providerName, err)
 	}

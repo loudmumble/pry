@@ -8,7 +8,6 @@ import {
   Check,
   Brain,
   Loader,
-  ChevronDown,
   X,
   ScanSearch,
   Radio,
@@ -19,12 +18,13 @@ import {
   ChevronRight,
   AlertTriangle,
 } from 'lucide-react'
+import { useToastStore } from '../../store/toastStore'
 import { useAiStore, AiConfig, AiProviderConfig } from '../../store/aiStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useProxyStore } from '../../store/proxyStore'
 import { useTrackerStore } from '../../store/trackerStore'
 import { InvestigationPanel } from './InvestigationPanel'
-import { ProviderDropdown, ModelDropdown, PROVIDERS } from '../Common/AiDropdowns'
+import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
 
 
 function buildScannerContext(limit: number = 20): string {
@@ -223,7 +223,9 @@ function ConfigPanel({
   const handleSave = () => {
     const providers: Record<string, AiProviderConfig> = {
       ...(config?.providers ?? {}),
-      [providerKey]: { type: providerKey, base_url: baseUrl, api_key: apiKey, model },
+      // Keep the provider's type: a profile named e.g. "lmstudio" is an
+      // OpenAI-compatible provider, not a type of its own.
+      [providerKey]: { type: existing?.type || providerKey, base_url: baseUrl, api_key: apiKey, model: model.trim() || 'auto' },
     }
     onSave({
       active_provider: config?.active_provider ?? providerKey,
@@ -257,7 +259,8 @@ function ConfigPanel({
           <input
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            placeholder="llama3"
+            placeholder="auto"
+            title="auto = the best model this provider currently offers; or type a model name"
             className="burp-input w-full text-xs px-2 py-1"
           />
         </div>
@@ -287,10 +290,7 @@ function ConfigPanel({
           <span className="text-[10px] font-semibold text-burp-text-bright">MCP Server</span>
           <p className="text-[9px] text-burp-text-muted">Expose pry tools to external AI agents via Model Context Protocol</p>
         </div>
-        <div className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium bg-burp-sidebar text-burp-accent border border-burp-accent/30">
-          <Radio size={10} />
-          <span>Available via CLI: <code className="text-[10px]">pry mcp</code></span>
-        </div>
+        <McpToggle />
       </div>
 
       <div className="flex justify-end">
@@ -477,6 +477,62 @@ function ConversationDropdown() {
   )
 }
 
+interface McpGoApp {
+  McpServerRunning?: () => Promise<boolean>
+  McpServerStart?: () => Promise<void>
+  McpServerStop?: () => Promise<void>
+}
+
+/**
+ * Starts or stops the MCP server on 127.0.0.1:9876 inside the GUI, sharing
+ * this session's proxy history. `pry mcp` serves the same tools over stdio.
+ */
+function McpToggle() {
+  const [running, setRunning] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const toast = useToastStore((s) => s.addToast)
+  const app = (window as unknown as { go?: { main?: { App?: McpGoApp } } }).go?.main?.App
+  useEffect(() => { void app?.McpServerRunning?.().then((r) => setRunning(!!r)).catch(() => {}) }, [app])
+  if (!app?.McpServerStart) {
+    return (
+      <div className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium bg-burp-sidebar text-burp-accent border border-burp-accent/30">
+        <Radio size={10} />
+        <span>Available via CLI: <code className="text-[10px]">pry mcp</code></span>
+      </div>
+    )
+  }
+  const toggle = async () => {
+    setBusy(true)
+    try {
+      if (running) {
+        await app.McpServerStop?.()
+        setRunning(false)
+        toast('MCP server stopped', 'info')
+      } else {
+        await app.McpServerStart?.()
+        setRunning(true)
+        toast('MCP server listening on 127.0.0.1:9876 — any local program can use it while it runs', 'success')
+      }
+    } catch (e) {
+      toast(`MCP server: ${e}`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button
+      onClick={() => void toggle()}
+      disabled={busy}
+      title={running ? 'Stop the MCP server' : 'Serve Pry tools to MCP clients on 127.0.0.1:9876 (stdio: pry mcp)'}
+      className={clsx('flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded font-medium border',
+        running ? 'bg-green-900/30 text-green-400 border-green-700/40' : 'bg-burp-sidebar text-burp-accent border-burp-accent/30')}
+    >
+      <Radio size={10} className={running ? 'animate-pulse' : ''} />
+      {running ? 'Running on :9876 — Stop' : 'Start (127.0.0.1:9876)'}
+    </button>
+  )
+}
+
 export function AiTool() {
   const {
     messages,
@@ -484,6 +540,7 @@ export function AiTool() {
     streamBuffer,
     config,
     models,
+    autoModel,
     selectedProvider,
     selectedModel,
     showConfig,
@@ -526,8 +583,8 @@ export function AiTool() {
   useEffect(() => {
     if (selectedProvider) {
       listModels(selectedProvider).then(() => {
-        const m = useAiStore.getState().models
-        if (m.length === 0 || !useAiStore.getState().selectedModel) {
+        // Nothing to chat with: open the provider settings.
+        if (useAiStore.getState().models.length === 0) {
           setShowConfig(true)
         }
       })
@@ -543,9 +600,8 @@ export function AiTool() {
   const handleProviderChange = useCallback(
     (provider: string) => {
       setSelectedProvider(provider)
-      setSelectedModel('')
     },
-    [setSelectedProvider, setSelectedModel]
+    [setSelectedProvider]
   )
 
   useEffect(() => () => { proxySubRef.current?.() }, [])
@@ -675,7 +731,7 @@ export function AiTool() {
         <Brain size={16} className="text-burp-accent shrink-0" />
         <span className="text-sm font-semibold text-burp-text-bright mr-2">AI Security Agent</span>
         <ProviderDropdown value={selectedProvider} onChange={handleProviderChange} config={config} />
-        <ModelDropdown value={selectedModel} models={models} onChange={setSelectedModel} />
+        <ModelDropdown value={selectedModel} models={models} onChange={setSelectedModel} autoResolved={autoModel} error={models.length === 0 ? error || undefined : undefined} />
         <button
           onClick={() => listModels(selectedProvider)}
           className="p-1 text-burp-text-muted hover:text-burp-accent transition-colors"

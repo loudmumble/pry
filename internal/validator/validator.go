@@ -37,13 +37,13 @@ const (
 
 // ValidationResult holds the outcome of a deterministic validation.
 type ValidationResult struct {
-	Validated   bool              `json:"validated"`
-	ValidatorID ValidatorType     `json:"validator_id"`
-	Evidence    string            `json:"evidence"`
-	Confidence  float64           `json:"confidence"`
-	RawProof    []byte            `json:"raw_proof,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
-	EvidenceChecksum string       `json:"evidence_checksum,omitempty"`
+	Validated        bool              `json:"validated"`
+	ValidatorID      ValidatorType     `json:"validator_id"`
+	Evidence         string            `json:"evidence"`
+	Confidence       float64           `json:"confidence"`
+	RawProof         []byte            `json:"raw_proof,omitempty"`
+	Metadata         map[string]string `json:"metadata,omitempty"`
+	EvidenceChecksum string            `json:"evidence_checksum,omitempty"`
 }
 
 func ComputeEvidenceChecksum(evidence string) string {
@@ -231,7 +231,7 @@ func doRequest(ctx context.Context, client *http.Client, f scanner.Finding, targ
 	}
 
 	method, headers, body := ParseRawRequest(f.RawRequest)
-	
+
 	var bodyReader io.Reader
 	if body != "" {
 		bodyReader = strings.NewReader(body)
@@ -254,7 +254,7 @@ func doRequest(ctx context.Context, client *http.Client, f scanner.Finding, targ
 		return 0, "", err
 	}
 	defer resp.Body.Close()
-	
+
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode, string(respBody), nil
 }

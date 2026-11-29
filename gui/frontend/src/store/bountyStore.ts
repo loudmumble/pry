@@ -230,6 +230,17 @@ export interface BountyEngagementPreset {
 	description: string
 	scan_profile: string
 	roles: BountyModelRoles
+	/** Whether the preset runs the independent critique pass. */
+	critique?: boolean
+}
+
+/** What one bounty role will use, as resolved by the backend. */
+export interface BountyRoleModel {
+	role: string
+	provider: string
+	configured: string
+	model: string
+	error?: string
 }
 
 function getApp(): BountyGoApp {
@@ -534,10 +545,11 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
   },
 
 	huntConfig: {
-		orch_provider: 'ollama',
-		orch_model: 'qwen3.5:35b',
-		crit_provider: 'ollama',
-		crit_model: 'mistral-small3.2:latest',
+		// '' = the active AI provider; auto:<role> = the best model it offers.
+		orch_provider: '',
+		orch_model: 'auto:orchestrator',
+		crit_provider: '',
+		crit_model: 'auto:critique',
 		profile: 'deep',
 		critique: true,
 		discovery: false,
@@ -649,6 +661,7 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
       orch_model: preset.roles.orchestrator.model,
       crit_provider: preset.roles.critique.provider,
       crit_model: preset.roles.critique.model,
+      critique: preset.critique ?? true,
     }
     await get().updateHuntConfig(updates)
   },

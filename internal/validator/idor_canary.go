@@ -160,4 +160,3 @@ func (v *IDORCanaryValidator) validatePathIDs(ctx context.Context, client *http.
 		Evidence:    "no numeric path IDs found or no IDOR detected",
 	}, nil
 }
-

@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import clsx from 'clsx'
-import { Search, Trash2, Send, ArrowUpDown, X as XIcon, ArrowLeftRight, Rows3, Columns3, ExternalLink, Download, WrapText } from 'lucide-react'
+import { Search, Trash2, Send, ArrowUpDown, X as XIcon, Rows3, Columns3, ExternalLink, Download, WrapText } from 'lucide-react'
 import { useProxyStore, loadFullEntry } from '../../store/proxyStore'
 import { useRepeaterStore } from '../../store/repeaterStore'
 import { useIntruderStore } from '../../store/intruderStore'
@@ -30,12 +30,7 @@ import { decodeBody, bodyToBytes } from '../../utils/decodeBody'
 import { compileHTTPQL } from '../../utils/httpql'
 import { changeMethodInRaw } from '../../utils/copyAs'
 import { useSettingsStore } from '../../store/settingsStore'
-import {
-  sep, clipboardSection, copyAsSubmenu, sendToSection, scanSection,
-  openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu,
-  convertSelectionSubmenu, engagementToolsSubmenu,
-  scopeSection, highlightSubmenu, commentItem,
-} from '../../utils/contextMenuItems'
+import { requestMenu } from '../../utils/contextMenuItems'
 
 function formatBytes(n: number): string {
   if (!n) return '—'
@@ -183,7 +178,7 @@ function TableVirtualized({
         ) : (
           virtualizer.getVirtualItems().map((virtualRow) => {
             const row = rows[virtualRow.index]
-            const hl = annotations[row.original.id]?.highlight
+            const hl = annotations[row.original.id]?.highlight ?? row.original.highlight
             return (
               <div
                 key={row.id}
@@ -354,7 +349,7 @@ export function HttpHistory() {
     const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
     const rows = filteredHistory.map(e => [
       e.method, e.host, e.path, e.response_status, e.duration_ms,
-      getMimeCategory(e), annotations[e.id]?.comment || ''
+      getMimeCategory(e), annotations[e.id]?.comment ?? e.comment ?? ''
     ].map(cell).join(','))
     const csv = ['Method,Host,Path,Status,Duration(ms),MIME,Comment', ...rows].join('\n')
     void saveTextFile('pry-history.csv', csv, 'text/csv')
@@ -439,8 +434,12 @@ export function HttpHistory() {
       header: 'Length',
       size: 80,
       cell: (info) => {
+        // List entries carry at most 64 KiB of the body; the real size rides along.
+        const listed = (info.row.original as unknown as { response_body_size?: number }).response_body_size
         const body = info.row.original.response_body as unknown
-        const len = body instanceof Uint8Array || Array.isArray(body) ? body.length : (typeof body === 'string' ? body.length : 0)
+        const len = typeof listed === 'number' && listed > 0
+          ? listed
+          : body instanceof Uint8Array || Array.isArray(body) ? body.length : (typeof body === 'string' ? body.length : 0)
         return (
           <span className="text-burp-text-muted text-xs font-mono">
             {formatBytes(Math.floor(len))}
@@ -457,6 +456,16 @@ export function HttpHistory() {
           {info.getValue<number>() ? `${info.getValue<number>()}ms` : '—'}
         </span>
       ),
+    },
+    {
+      id: 'comment',
+      header: 'Comment',
+      size: 140,
+      cell: (info) => {
+        const e = info.row.original
+        const c = annotations[e.id]?.comment ?? e.comment ?? ''
+        return c ? <span className="text-burp-text text-[10px] truncate" title={c}>{c}</span> : null
+      },
     },
     {
       accessorKey: 'timestamp',
@@ -519,63 +528,47 @@ export function HttpHistory() {
     return hdrs
   }
 
-  const getContextItems = (entry: proxy.RequestEntry): ContextMenuItem[] => {
+  const getContextItems = (entry: proxy.RequestEntry, inEditor: boolean): ContextMenuItem[] => {
     const url = buildUrl(entry)
     const body = decodeBody(entry.request_body)
     const raw = getEntryRawRequest(entry)
-    const headersMap = buildHeadersObj(entry)
     const toast = useToastStore.getState().addToast
     const highlight = useNavigationStore.getState().highlightTool
 
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu(entry.method, url, headersMap, body),
-      sep(),
-      ...sendToSection(raw, url, entry.method),
-      sep(),
-      ...scanSection(url),
-      sep(),
-      extensionsSubmenu(url, raw),
-      openInBrowserItem(url),
-      launchProxyBrowserItem(url),
-      domInvaderItem(url),
-      openInDomEditorItem(url),
-      sep(),
-      convertSelectionSubmenu(),
-      sep(),
-      engagementToolsSubmenu(url, entry.method, headersMap, body),
-      sep(),
-      ...scopeSection(url),
-      highlightSubmenu(entry.id),
-      commentItem(entry.id),
-      sep(),
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        children: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD'].map((m) => ({
-          label: m,
+    return requestMenu({
+      rawRequest: raw,
+      url,
+      method: entry.method,
+      headers: buildHeadersObj(entry),
+      body,
+      rawResponse: entry.response_status ? getEntryRawResponse(entry) : undefined,
+      entryId: entry.id,
+      inEditor,
+      // History is read-only: a changed method opens in Repeater.
+      onChangeMethod: (m) => {
+        addTab({ rawRequest: changeMethodInRaw(raw, m), url, method: m })
+        highlight('repeater')
+      },
+      extra: [
+        {
+          label: 'Delete Item',
+          icon: <XIcon size={12} />,
           action: () => {
-            const updated = changeMethodInRaw(raw, m)
-            addTab({ rawRequest: updated, url, method: m })
-            highlight('repeater')
-            toast(`Sent to Repeater as ${m}`, 'success')
+            const store = useProxyStore.getState()
+            store.setHistory((store.history || []).filter((h) => h.id !== entry.id))
+            if (store.selectedEntry?.id === entry.id) store.setSelectedEntry(null)
+            const app = (window as unknown as { go?: { main?: { App?: { DeleteHistoryEntries?: (ids: string[]) => Promise<void> } } } }).go?.main?.App
+            if (app?.DeleteHistoryEntries) {
+              void app.DeleteHistoryEntries([entry.id])
+                .then(() => toast('Item deleted', 'info'))
+                .catch((e: unknown) => toast(`Delete failed: ${e}`, 'error'))
+            } else {
+              toast('Item hidden — deleting from the history database needs a rebuilt application', 'warn')
+            }
           },
-        })),
-      },
-      sep(),
-      {
-        label: 'Delete item',
-        icon: <XIcon size={12} />,
-        action: () => {
-          const store = useProxyStore.getState()
-          store.setHistory((store.history || []).filter((h) => h.id !== entry.id))
-          if (store.selectedEntry?.id === entry.id) store.setSelectedEntry(null)
-          toast('Item deleted', 'info')
         },
-      },
-    ]
+      ],
+    })
   }
 
   return (
@@ -864,7 +857,7 @@ export function HttpHistory() {
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={getContextItems(contextMenu.entry)}
+          items={getContextItems(contextMenu.entry, contextMenu.source === 'editor')}
           onClose={() => setContextMenu(null)}
         />
       )}

@@ -37,6 +37,9 @@ func main() {
 		MinHeight: 700,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
+			// Serves the DOM Editor's page assets through the proxy
+			// (see domfetch.go); everything else comes from Assets.
+			Handler: app.domAssetHandler(),
 		},
 		BackgroundColour: &options.RGBA{R: 26, G: 26, B: 46, A: 1},
 		OnStartup:        app.startup,

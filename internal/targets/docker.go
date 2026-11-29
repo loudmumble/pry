@@ -14,8 +14,8 @@ import (
 // DockerManager manages Docker containers for isolated target testing.
 // Uses the docker CLI (no Docker SDK, avoids CGO dependency).
 type DockerManager struct {
-	mu       sync.Mutex
-	running  map[string]*RunningTarget
+	mu      sync.Mutex
+	running map[string]*RunningTarget
 }
 
 // RunningTarget represents a Docker container under test.
@@ -131,8 +131,8 @@ func (d *DockerManager) PlantCanary(targetID, path string) (string, error) {
 	}
 
 	canaryUUID := uuid.New().String()
-	cmd := exec.Command("docker", "exec", rt.ID, "sh", "-c",
-		fmt.Sprintf("echo '%s' > %s", canaryUUID, path))
+	// The path is passed as an argument, never spliced into the shell text.
+	cmd := exec.Command("docker", "exec", rt.ID, "sh", "-c", `printf '%s\n' "$1" > "$2"`, "sh", canaryUUID, path)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("plant canary: %w\n%s", err, string(out))
 	}

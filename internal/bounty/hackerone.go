@@ -121,10 +121,10 @@ func (c *HackerOneClient) GetScope(ctx context.Context, programID string) (*Scop
 			StructuredScopes struct {
 				Data []struct {
 					Attributes struct {
-						AssetType       string `json:"asset_type"`
-						AssetIdentifier string `json:"asset_identifier"`
-						MaxSeverity     string `json:"max_severity"`
-						EligibleForBounty bool `json:"eligible_for_bounty"`
+						AssetType         string `json:"asset_type"`
+						AssetIdentifier   string `json:"asset_identifier"`
+						MaxSeverity       string `json:"max_severity"`
+						EligibleForBounty bool   `json:"eligible_for_bounty"`
 					} `json:"attributes"`
 				} `json:"data"`
 			} `json:"structured_scopes"`
@@ -151,12 +151,12 @@ func (c *HackerOneClient) SubmitReport(ctx context.Context, report *Report) (*Su
 		"data": map[string]interface{}{
 			"type": "report",
 			"attributes": map[string]interface{}{
-				"team_handle":           report.ProgramID,
-				"title":                 report.Title,
+				"team_handle":               report.ProgramID,
+				"title":                     report.Title,
 				"vulnerability_information": report.Description,
-				"impact":                report.Impact,
-				"severity_rating":       report.Severity,
-				"weakness_id":           report.VulnType,
+				"impact":                    report.Impact,
+				"severity_rating":           report.Severity,
+				"weakness_id":               report.VulnType,
 			},
 		},
 	}
@@ -168,7 +168,7 @@ func (c *HackerOneClient) SubmitReport(ctx context.Context, report *Report) (*Su
 
 	var resp struct {
 		Data struct {
-			ID string `json:"id"`
+			ID         string `json:"id"`
 			Attributes struct {
 				Title string `json:"title"`
 				State string `json:"state"`
@@ -226,10 +226,10 @@ func (c *HackerOneClient) ListReports(ctx context.Context, filters ReportFilters
 		Data []struct {
 			ID         string `json:"id"`
 			Attributes struct {
-				Title          string    `json:"title"`
-				State          string    `json:"state"`
-				Severity       string    `json:"severity_rating"`
-				CreatedAt      time.Time `json:"created_at"`
+				Title     string    `json:"title"`
+				State     string    `json:"state"`
+				Severity  string    `json:"severity_rating"`
+				CreatedAt time.Time `json:"created_at"`
 			} `json:"attributes"`
 			Relationships struct {
 				Program struct {

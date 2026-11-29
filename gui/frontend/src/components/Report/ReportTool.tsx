@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { FileBarChart, Download, Trash2, RefreshCw, FileText, Shield, ClipboardCheck, Eye, EyeOff, Terminal } from 'lucide-react'
+import { FileBarChart, Download, Trash2, RefreshCw, FileText, Shield, ClipboardCheck, Eye, EyeOff } from 'lucide-react'
 import { useReportStore, type ReportFormat, type ReportConfig } from '../../store/reportStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { CIPanel } from './CIPanel'

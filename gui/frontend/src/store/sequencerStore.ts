@@ -79,6 +79,9 @@ interface SequencerStore {
   error: string | null
 
   setTokens: (tokens: string[]) => void
+  /** A request sent from a context menu, to capture tokens from live. */
+  pendingCapture: { url: string; location: string; name: string } | null
+  setPendingCapture: (p: { url: string; location: string; name: string } | null) => void
   setResult: (result: SequencerResult | null) => void
   setError: (error: string | null) => void
   clearTokens: () => void
@@ -95,6 +98,8 @@ export const useSequencerStore = create<SequencerStore>((set, get) => ({
   error: null,
 
   setTokens: (tokens) => set({ tokens }),
+  pendingCapture: null,
+  setPendingCapture: (pendingCapture) => set({ pendingCapture }),
   setResult: (result) => set({ result }),
   setError: (error) => set({ error }),
   clearTokens: () => set({ tokens: [], result: null, error: null }),

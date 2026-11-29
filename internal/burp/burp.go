@@ -458,7 +458,7 @@ func ExportFindingsSARIF(findings []Finding) ([]byte, error) {
 		}},
 	}
 	report.Runs[0].Tool.Driver.Name = "pry"
-	report.Runs[0].Tool.Driver.InformationURI = "https://gitlab.com/loudmumble/pry"
+	report.Runs[0].Tool.Driver.InformationURI = "https://github.com/loudmumble/pry"
 	return json.MarshalIndent(report, "", "  ")
 }
 

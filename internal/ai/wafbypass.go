@@ -11,7 +11,7 @@ import (
 type WAFBypassContext struct {
 	TargetURL      string `json:"target_url"`
 	BlockedPayload string `json:"blocked_payload"`
-	WAFProduct     string `json:"waf_product"`  // "Cloudflare", "ModSecurity", "AWS WAF", etc.
+	WAFProduct     string `json:"waf_product"`    // "Cloudflare", "ModSecurity", "AWS WAF", etc.
 	BlockResponse  string `json:"block_response"` // the WAF's block page content (first 500 chars)
 	VulnType       string `json:"vuln_type"`      // "xss", "sqli", etc.
 }

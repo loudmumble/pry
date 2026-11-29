@@ -190,9 +190,9 @@ func TestCheckCategories(t *testing.T) {
 		"cache": true, "smuggling": true, "jwt": true, "idor": true, "ratelimit": true,
 		"graphql": true, "passive": true, "rce": true, "injection": true, "nosqli": true,
 		"upload": true, "transform": true,
-		// Sprint 10 categories
+		// More categories
 		"oauth": true, "logic": true,
-		// Sprint 15 categories
+		// More categories
 		"cloud": true,
 	}
 	for _, c := range s.Checks {
@@ -1701,7 +1701,7 @@ func TestExtractOOBToken(t *testing.T) {
 	}{
 		{"http://abcd1234.corrID.oast.fun", "abcd1234"},
 		{"https://toktoken.corrID.oast.fun", "toktoken"},
-		{"abcd1234.corrID.oast.fun", "abcd1234"},       // DNS bare domain
+		{"abcd1234.corrID.oast.fun", "abcd1234"},        // DNS bare domain
 		{"ldap://abcd1234.corrID.oast.fun", "abcd1234"}, // LDAP
 		{"test@abcd1234.corrID.oast.fun", "abcd1234"},   // SMTP
 		{"", ""},
@@ -1772,8 +1772,8 @@ func TestGroupFindings(t *testing.T) {
 func TestDeduplicateFindings(t *testing.T) {
 	findings := []Finding{
 		{CheckName: "xss", URL: "http://a.com", Parameter: "q"},
-		{CheckName: "xss", URL: "http://a.com", Parameter: "q"}, // duplicate
-		{CheckName: "xss", URL: "http://a.com", Parameter: "p"}, // different param
+		{CheckName: "xss", URL: "http://a.com", Parameter: "q"},  // duplicate
+		{CheckName: "xss", URL: "http://a.com", Parameter: "p"},  // different param
 		{CheckName: "sqli", URL: "http://a.com", Parameter: "q"}, // different check
 	}
 	deduped := DeduplicateFindings(findings)

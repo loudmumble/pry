@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useScannerStore } from '../../store/scannerStore'
 import { useProxyStore } from '../../store/proxyStore'
 import { useNavigationStore } from '../../store/navigationStore'
@@ -7,6 +7,13 @@ export function StatusBar() {
   const { status } = useProxyStore()
   const { findings, passiveScanEnabled, togglePassiveScan, autoFuzzEnabled, toggleAutoFuzz } = useScannerStore()
   const navigateTo = useNavigationStore((s) => s.navigateTo)
+  const [version, setVersion] = useState('')
+
+  useEffect(() => {
+    const get = (window as any).go?.main?.App?.GetVersion
+    if (typeof get !== 'function') return
+    Promise.resolve(get()).then((v: unknown) => { if (typeof v === 'string') setVersion(v) }).catch(() => {})
+  }, [])
 
   const findingCounts = useMemo(() => {
     const c = { critical: 0, high: 0, medium: 0, low: 0, info: 0 }
@@ -82,7 +89,7 @@ export function StatusBar() {
 
       <div className="flex-1" />
 
-      <span className="text-burp-text-muted">pry v1.0.0</span>
+      <span className="text-burp-text-muted">pry{version ? ` ${version.startsWith('v') ? version : `v${version}`}` : ''}</span>
     </div>
   )
 }

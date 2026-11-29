@@ -21,11 +21,11 @@ type (
 )
 
 var (
-	NewRegistry         = internal.NewRegistry
-	LoadConfig          = internal.LoadConfig
-	SaveConfig          = internal.SaveConfig
-	DefaultConfig       = internal.DefaultConfig
-	NewHackerOneClient  = internal.NewHackerOneClient
-	NewBugcrowdClient   = internal.NewBugcrowdClient
+	NewRegistry          = internal.NewRegistry
+	LoadConfig           = internal.LoadConfig
+	SaveConfig           = internal.SaveConfig
+	DefaultConfig        = internal.DefaultConfig
+	NewHackerOneClient   = internal.NewHackerOneClient
+	NewBugcrowdClient    = internal.NewBugcrowdClient
 	NewHackenproofClient = internal.NewHackenproofClient
 )

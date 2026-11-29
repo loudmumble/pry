@@ -34,6 +34,9 @@ func NewLlamaCppProvider(baseURL, apiKey string) *LlamaCppProvider {
 	}
 }
 
+// ModelListIsComplete: the model list names every model this provider serves.
+func (p *LlamaCppProvider) ModelListIsComplete() bool { return true }
+
 func (p *LlamaCppProvider) Name() string { return "llama.cpp" }
 
 func (p *LlamaCppProvider) SupportsTools() bool { return true }
@@ -94,10 +97,10 @@ func (p *LlamaCppProvider) ChatWithTools(
 	}
 
 	payload := map[string]interface{}{
-		"model":      model,
-		"messages":   messages,
-		"stream":     false, // Non-streaming for tool calling — need structured response
-		"tools":      toolDefs,
+		"model":       model,
+		"messages":    messages,
+		"stream":      false, // Non-streaming for tool calling — need structured response
+		"tools":       toolDefs,
 		"tool_choice": "auto",
 	}
 
@@ -200,7 +203,6 @@ func (p *LlamaCppProvider) ListModels(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
 	var result struct {
 		Data []struct {
@@ -208,7 +210,7 @@ func (p *LlamaCppProvider) ListModels(ctx context.Context) ([]string, error) {
 		} `json:"data"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := decodeModelList(resp, &result); err != nil {
 		return nil, err
 	}
 

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import clsx from 'clsx'
-import { Globe, Play, Square, RefreshCw, ExternalLink, Server, Search, Wifi } from 'lucide-react'
-import { useReconStore, type ReconLiveHost } from '../../store/reconStore'
+import { Globe, Play, Square, Search } from 'lucide-react'
+import { useReconStore } from '../../store/reconStore'
 import { useToastStore } from '../../store/toastStore'
 
 function TechBadge({ tech }: { tech: string }) {

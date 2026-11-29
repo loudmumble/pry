@@ -238,7 +238,7 @@ GUI features:
 - **Proxy Dashboard**: Real-time traffic interception with modify/drop/forward, HTTP/2 MITM (ALPN negotiation), WebSocket frame editing
 - **Proxy Options & Settings**: Upstream proxy (HTTP/SOCKS5), TLS-verify, follow-redirects, connection limits/timeouts, **intercept filter rules** (scope which requests are held by method/host/path/content-type and response status/content-type), **custom DNS resolver** (`dns_mode`/`custom_dns`), a Burp-style **shared cookie jar**, and **file traffic logging** (JSON/plain, with size-capped rotation) — all driven from Settings
 - **Settings**: Every control is wired to live behavior — display (font size, timestamps, auto-scroll), per-tool defaults (crawler, intruder), sessions, logging, DOM, tracker, report, extensions; changes apply without restart
-- **Extensions Drawer**: Always-visible dropdown in the top bar — toggle extensions on/off, switch profiles, view live output logs without leaving any tool; optional startup auto-update against the marketplace
+- **Extensions Drawer**: Always-visible dropdown in the top bar — toggle extensions on/off, switch profiles, view live output logs without leaving any tool; optional startup auto-update against the marketplace (HTTPS only, SHA-256 verified — see [Extensions](#extensions))
 - **Intruder**: Visual payload configuration for Sniper, Battering-Ram, Pitchfork, and Cluster-Bomb attacks
 - **Repeater**: Tabbed interface for request manipulation and replay
 - **Decoder**: Multi-layer smart decoding (Base64, URL, Hex, HTML, JWT, etc.)
@@ -250,10 +250,10 @@ GUI features:
 - **Session Handling Rules**: Scope-matched rules that auto-run a macro to refresh authentication for matching proxy requests (with optional re-auth + retry on 401/403), configured in Settings → Sessions
 - **Issue Tracker**: SQLite-backed issue management with status workflow and false positive marking
 - **Report Generator**: HTML, JSON, and CSV report generation with executive summary
-- **DOM Editor**: DOM manipulation rule editor with "Open in DOM-Editor" available from every context menu
+- **DOM Editor**: Inspect and edit a live page, and apply DOM manipulation rules to it; the page and every asset it loads go through the proxy (see [DOM Editor](#dom-editor)). "Open in DOM-Editor" is on every context menu
 - **BChecks**: Import and run Burp-compatible YAML scan checks — auto-run passively on all proxied traffic when passive scan is enabled
 - **Bambdas**: JavaScript request/response filter scripts — auto-evaluated on every proxied request; matching entries highlighted in HTTP history
-- **Context Menus**: Full context menus on all tools (Proxy, Repeater, Intruder, Scanner) — "Extensions >" submenu, "Open in DOM-Editor", "Open in Browser", Send to Repeater/Intruder/Scanner, Engagement Tools (Discover Content, Generate PoC, Search), Copy As (cURL, fetch, Python), scope management, highlight/annotation
+- **Context Menus**: One shared request menu across Proxy history, Intercept, Repeater, Intruder, Logger, Site map, Scanner, Crawler and Tracker — Copy URL / Copy As (cURL, fetch, Python, PowerShell, sqlmap, raw), Send to Repeater / Intruder / Turbo Intruder / Comparer / Decoder / Sequencer / AI, Active and Passive scan, Extensions submenu, Open in default browser or the proxied Chromium, DOM Editor / DOM Invader, Convert Selection, Engagement Tools (Analyze Target, Search History For, Find References, Discover Content, Schedule Active Scan, CSRF PoC), scope, highlight and comments
 
 The CLI (`pry`) and GUI (`pry-gui`) are independent binaries — build either or both.
 
@@ -324,7 +324,67 @@ pry bounty target list
 pry bounty hunt <target-id>
 pry bounty resume <target-id>
 pry bounty models show
+pry bounty models resolve        # which model each role will use right now
+pry bounty models list ollama    # a provider's chat models, best first
 ```
+
+## AI models
+
+Pry does not ship a list of model names. Every provider is asked which models
+it serves — Anthropic, OpenAI and Gemini through their model-list APIs, and
+local servers (Ollama, llama.cpp, LM Studio, vLLM, Jan, text-generation-webui,
+KoboldCpp or any other OpenAI-compatible server) through theirs — and a model
+set to **auto** uses the best of them for the job: the strongest model for
+planning, a code-tuned one for payloads, a fast one for yes/no validation, and
+a different model family for the independent critique. New releases are used
+as soon as the provider lists them, and locally pulled models as soon as they
+are loaded. A model you name yourself is used while the provider still offers
+it; if it is withdrawn or not pulled, the best available model is used instead.
+
+- **Settings → AI** holds the providers. The radar button finds local servers on
+  their default ports and adds them; **+** adds any OpenAI-compatible server
+  (templates for LM Studio, vLLM, OpenRouter, Groq, Mistral, DeepSeek, xAI and
+  others fill in the base URL). **Test** shows what auto currently picks.
+- **AI tab** and **Bounty → Hunt** model pickers list the provider's live chat
+  models (embedding, speech and image models are left out) with *Auto* first.
+- **Bounty → Models** assigns a provider and model per role; *Check Models*
+  shows the concrete model each role will use, and *Provider Endpoints* adds
+  extra servers (for example a second llama.cpp box) for individual roles.
+
+## Extensions
+
+Pry runs JavaScript extensions modelled on well-known Burp Suite extensions (Autorize, Param Miner, JWT Editor, SAML Raider, Turbo Intruder and others). Forty-four ship inside the app and appear under **Extensions**, where each can be switched on or off; the sources, the catalog and the authoring guide live in [pry-extensions](https://github.com/loudmumble/pry-extensions).
+
+**Installing from the marketplace.** The marketplace reads the built-in catalog unless **Settings → Extensions → Marketplace URL** (or `PRY_EXTENSIONS_URL`) points at another one. Before anything is written to disk Pry checks each entry:
+
+- the catalog and every download must use `https://` (plain `http://` only to `localhost`/loopback, for testing a catalog locally);
+- the extension `id` becomes the file name, so it must be letters, digits, `_`, `.` or `-` — an id such as `../../.bashrc` is refused;
+- when the entry has a `sha256`, the download must match it or nothing is installed. Every entry in the official catalog has one; give your own catalogs one too.
+
+Bundled extensions are installed from the copy inside the app, with no download.
+
+**What an extension can do.** An extension has Pry's reach, so load only scripts you have read or trust. It sees every proxied request and response (cookies and tokens included) and can rewrite them in flight; it can read proxy history, the site map and scan issues; and `helpers.makeHttpRequest` sends requests directly to the target — those do not pass through the proxy and are not in HTTP history. It has no access to files, processes or sockets.
+
+**Time limit.** Request/response modifiers and proxy listeners run inline with your traffic, so every call into an extension, including loading it, is interrupted after 5 seconds. The error is shown in the extension's output and traffic carries on.
+
+Extension state (enabled extensions, profiles and per-extension settings) is kept in `~/.pry`, which Pry keeps readable only by you.
+
+## DOM Editor
+
+The DOM Editor (**DOM Editor** in the tool sidebar, or **Open in DOM-Editor** from any request) loads a page so you can inspect elements, edit HTML, text, attributes and styles, run JavaScript in the page, use the one-click helpers (reveal hidden and password fields, enable disabled inputs, strip validation and `maxlength`, extract URLs) and apply your DOM rules (**Rules** toggle).
+
+**Everything goes through the proxy.** The proxy must be running; the editor never fetches directly. The page request and every request the page makes — stylesheets, scripts, images, fonts, media, frames, and the `fetch`, `XMLHttpRequest`, `EventSource` and `sendBeacon` calls its scripts make — are sent through Pry's proxy, so they appear in HTTP history, can be intercepted, and pass through match/replace rules and the passive scanner like any other traffic. It works like this:
+
+1. The page is fetched through the proxy; the DOM rules are applied if **Rules** is on.
+2. Asset URLs in the markup (`src`, `srcset`, `poster`, `<link href>`, `<object data>`, inline `style` and `<style>` `url(...)`) are rewritten to an internal route of the app (`/__pry/dom/<session>/fetch`), which requests them through the proxy. Stylesheets fetched that way have their own `url(...)` and `@import` references rewritten too.
+3. A script installed ahead of the page's own rewrites the URLs the page builds at run time (`fetch`, `XMLHttpRequest.open`, `EventSource`, `sendBeacon`, `src`/`href` setters, `setAttribute`, and markup inserted later).
+4. The frame's Content-Security-Policy allows network loads only from that route (plus `data:` and `blob:`), so anything steps 2 and 3 miss is blocked rather than fetched around the proxy.
+
+Links and form submissions are handed back to the editor, which loads the next page the same way; **Back** and **Forward** move through the pages you loaded.
+
+The page is rendered in a sandboxed frame with an opaque origin: it cannot reach the application or its data, and the inspector talks to the editor only by `postMessage`. For the same reason the route refuses to fetch `localhost`, private and link-local addresses for a page that is not itself on one, so a hostile page cannot use the editor to read services on your machine or network.
+
+**Limits.** Cookies are not sent (the frame has none of its own) and the page's `Set-Cookie`, CSP and framing headers are dropped. WebSockets are blocked. File inputs are not sent with form submissions. Popups are blocked. A script that navigates the frame by assigning `location` loads outside the proxy; the editor notices, puts the proxied page back and says so in its console. For logged-in, WebSocket-heavy or script-navigated flows use the **Browser** tool, which opens Chromium with all of its traffic going through the proxy.
 
 ## Keyboard shortcuts
 
@@ -503,7 +563,7 @@ Every request needs the token, and only origins given with `--cors-origin` get C
 pry mcp                                # Start MCP stdio server
 ```
 
-The MCP server exposes pry tools via the Model Context Protocol (JSON-RPC over stdio) for AI agent integration. Available tools:
+The MCP server exposes pry tools via the Model Context Protocol (JSON-RPC over stdio) for AI agent integration. The desktop app can also serve MCP over TCP on `127.0.0.1:9876` (AI tab → MCP toggle); that listener drops any connection whose first line is not JSON-RPC, so a web page cannot drive it with a cross-protocol POST. Available tools:
 
 - `repeat` — Send HTTP requests with custom method, headers, body, timeout
 - `encode` / `decode` — Encode/decode data (base64, URL, hex, HTML, gzip, etc.)

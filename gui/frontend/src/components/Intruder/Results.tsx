@@ -16,10 +16,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { HttpMessageViewer } from '../Common/HttpMessageViewer'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { parseRawRequest, extractUrlFromRaw } from '../../utils/copyAs'
-import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection,
-  openInBrowserItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu,
-} from '../../utils/contextMenuItems'
+import { requestMenu } from '../../utils/contextMenuItems'
 
 const INTRUDER_ROW_HEIGHT = 28
 
@@ -115,7 +112,7 @@ export function Results() {
   const { results, isRunning, stopAttack, progress, total, selectedResult, setSelectedResult, fetchResultDetail, attackId, scheme } =
     useIntruderStore()
   const [sorting, setSorting] = useState<SortingState>([])
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; result: IntruderResult; editor?: boolean } | null>(null)
   const [showFilters, setShowFilters] = useState(false)
   const [filterPayload, setFilterPayload] = useState('')
   const [filterMinStatus, setFilterMinStatus] = useState('')
@@ -174,29 +171,22 @@ export function Results() {
   const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {
     if (!selectedResult) return
     e.preventDefault()
-    setContextMenu({ x: e.clientX, y: e.clientY, result: selectedResult })
+    setContextMenu({ x: e.clientX, y: e.clientY, result: selectedResult, editor: true })
   }, [selectedResult])
 
-  const getResultContextItems = (result: IntruderResult): ContextMenuItem[] => {
-    const parsed = result.request ? parseRawRequest(result.request, undefined, scheme) : null
-    const url = result.request ? extractUrlFromRaw(result.request, scheme) : ''
-    const method = parsed?.method || 'GET'
+  const getResultContextItems = (result: IntruderResult, inEditor = false): ContextMenuItem[] => {
     const rawReq = result.request || ''
-
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu(method, url),
-      sep(),
-      ...sendToSection(rawReq, url, method),
-      sep(),
-      ...scanSection(url),
-      extensionsSubmenu(url, rawReq),
-      openInBrowserItem(url),
-      openInDomEditorItem(url),
-      sep(),
-      convertSelectionSubmenu(),
-    ]
+    const parsed = rawReq ? parseRawRequest(rawReq, undefined, scheme) : null
+    const url = rawReq ? extractUrlFromRaw(rawReq, scheme) : ''
+    return requestMenu({
+      rawRequest: rawReq,
+      url,
+      method: parsed?.method || 'GET',
+      headers: parsed ? Object.fromEntries(Object.entries(parsed.headers || {}).filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')) as Record<string, string[]> : undefined,
+      body: parsed?.body,
+      rawResponse: result.response || undefined,
+      inEditor,
+    })
   }
 
   const grepKeys = useMemo(() => {
@@ -461,7 +451,7 @@ export function Results() {
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={getResultContextItems(contextMenu.result)}
+          items={getResultContextItems(contextMenu.result, !!contextMenu.editor)}
           onClose={() => setContextMenu(null)}
         />
       )}

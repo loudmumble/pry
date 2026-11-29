@@ -91,7 +91,7 @@ func TestScopeConfig(t *testing.T) {
 		{"https://acme.com/login", true},
 		{"https://api.acme.com/v1/users", true},
 		{"https://blog.acme.com/post/1", false}, // out of scope
-		{"https://evil.com/test", false},          // not in scope
+		{"https://evil.com/test", false},        // not in scope
 	}
 
 	for _, tt := range tests {

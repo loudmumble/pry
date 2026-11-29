@@ -31,7 +31,8 @@ export interface HttpqlEntry {
   response_headers?: Record<string, string[]>
 }
 
-type Field = 'req.method' | 'req.host' | 'req.path' | 'req.url' | 'req.ext' | 'req.len' | 'req.raw' | 'resp.status' | 'resp.len' | 'resp.mime' | 'resp.raw'
+// Field names the query language understands.
+export type Field = 'req.method' | 'req.host' | 'req.path' | 'req.url' | 'req.ext' | 'req.len' | 'req.raw' | 'resp.status' | 'resp.len' | 'resp.mime' | 'resp.raw'
 
 const STRING_FIELDS = new Set(['req.method', 'req.host', 'req.path', 'req.url', 'req.ext', 'req.raw', 'resp.mime', 'resp.raw'])
 const NUMBER_FIELDS = new Set(['req.len', 'resp.len', 'resp.status'])

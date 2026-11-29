@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
-import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2, Zap, ArrowLeftRight } from 'lucide-react'
+import { Plus, X, Send, ChevronLeft, ChevronRight, Clock, ListOrdered, Trash2, Zap } from 'lucide-react'
 import { useRepeaterStore, SequenceStep, VariableExtraction, FollowRedirectsMode } from '../../store/repeaterStore'
 import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
@@ -13,7 +13,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw, updateUrlInRaw } from '../../utils/copyAs'
 import { decodeBody, buildRawHttpResponse } from '../../utils/decodeBody'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { requestMenu } from '../../utils/contextMenuItems'
 
 interface RepeaterContextState {
   x: number
@@ -163,41 +163,18 @@ export function RepeaterTool() {
 
     const parsed = parseRawRequest(tab.rawRequest, tab.url)
     const url = parsed.url || extractUrlFromRaw(tab.rawRequest)
-
-    const methods = ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD']
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu(parsed.method, url, parsed.headers, parsed.body),
-      sep(),
-      ...sendToSection(tab.rawRequest, url, parsed.method),
-      sep(),
-      ...scanSection(url),
-      extensionsSubmenu(url, tab.rawRequest),
-      openInBrowserItem(url),
-      launchProxyBrowserItem(url),
-      domInvaderItem(url),
-      openInDomEditorItem(url),
-      sep(),
-      convertSelectionSubmenu(),
-      engagementToolsSubmenu(url),
-      sep(),
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        children: methods.map((m) => ({
-          label: m,
-          action: () => {
-            const updated = changeMethodInRaw(tab.rawRequest, m)
-            updateTab(tab.id, { rawRequest: updated, method: m })
-            addToast(`Method changed to ${m}`, 'success')
-          },
-        })),
-      },
-      sep(),
-      ...scopeSection(url),
-    ]
+    // The body is a Go string here, so it is text already — never base64.
+    const rawResponse = tab.response ? buildRawHttpResponse(tab.response, decodeBody(tab.response.body, { encoding: 'text' })) : undefined
+    return requestMenu({
+      rawRequest: tab.rawRequest,
+      url,
+      method: parsed.method,
+      headers: parsed.headers,
+      body: parsed.body,
+      rawResponse,
+      inEditor: true,
+      onChangeMethod: (m) => updateTab(tab.id, { rawRequest: changeMethodInRaw(tab.rawRequest, m), method: m }),
+    })
   }, [tabs, activeTabId])
 
   // Set default active tab

@@ -15,20 +15,20 @@ import (
 )
 
 var trackerFlags struct {
-	dbPath      string
-	scanResults string
-	id          string
-	status      string
-	severity    string
-	confidence  string
-	checkName   string
-	urlPattern  string
-	tag         string
-	note        string
-	reason      string
-	limit       int
-	offset      int
-	format      string
+	dbPath       string
+	scanResults  string
+	id           string
+	status       string
+	severity     string
+	confidence   string
+	checkName    string
+	urlPattern   string
+	tag          string
+	note         string
+	reason       string
+	limit        int
+	offset       int
+	format       string
 	parameter    string
 	description  string
 	evidence     string

@@ -95,7 +95,7 @@ Endpoints:
 }
 
 func init() {
-	// One env var owns the port (PORTS.md — purple/agents band 9305).
+	// PRY_PORT overrides the default REST API port (9305).
 	defPort := config.DefaultServePort
 	if v := os.Getenv("PRY_PORT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {

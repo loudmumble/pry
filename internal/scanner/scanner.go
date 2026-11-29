@@ -736,12 +736,12 @@ func (s *Scanner) registerChecks() {
 		{Name: "type-confusion", Category: "injection", Run: s.checkTypeConfusion},
 		{Name: "padding-oracle", Category: "injection", Run: s.checkPaddingOracle},
 
-		// Enhanced command execution (Sprint 11)
+		// Enhanced command execution
 		{Name: "cmdi-subshell", Category: "cmdi", Run: s.checkCmdSubshell},
 		{Name: "cmdi-windows", Category: "cmdi", Run: s.checkCmdWindows},
 		{Name: "cmdi-blind-timing", Category: "cmdi", Run: s.checkCmdInjectionTiming},
 
-		// Header injection (Sprint 11)
+		// Header injection
 		{Name: "x-original-url-bypass", Category: "header", Run: s.checkXOriginalURL},
 		{Name: "xff-bypass", Category: "header", Run: s.checkXForwardedForBypass},
 		{Name: "host-header-poisoning", Category: "header", Run: s.checkHostHeaderPoisoning},
@@ -749,7 +749,7 @@ func (s *Scanner) registerChecks() {
 		{Name: "via-header-injection", Category: "header", Run: s.checkViaHeaderInjection},
 		{Name: "header-reflection", Category: "header", Run: s.checkArbitraryHeaderReflection},
 
-		// Extended checks (Sprint 10)
+		// Extended checks
 		// JWT
 		{Name: "jwt-none-alg", Category: "jwt", Run: s.checkJWTNoneAlg},
 		{Name: "jwt-rs256-hs256", Category: "jwt", Run: s.checkJWTRS256HS256},
@@ -812,14 +812,14 @@ func (s *Scanner) registerChecks() {
 		{Name: "open-redirect-protocol", Category: "redirect", Run: s.checkOpenRedirectProtocol},
 		{Name: "path-traversal-encoded", Category: "traversal", Run: s.checkPathTraversalEncoded},
 
-		// HTTP/2 Desync (Sprint 5)
+		// HTTP/2 Desync
 		{Name: "h2cl-smuggling", Category: "smuggling", Run: s.checkH2CLSmuggling},
 		{Name: "h2te-smuggling", Category: "smuggling", Run: s.checkH2TESmuggling},
 
-		// BFLA (Sprint 5)
+		// BFLA
 		{Name: "bfla", Category: "authz", Run: s.checkBFLA},
 
-		// Cloud (Sprint 15)
+		// Cloud
 		{Name: "aws-imds-v1-accessible", Category: "cloud", Run: s.checkAWSIMDSv1},
 		{Name: "aws-imds-v2-fallback", Category: "cloud", Run: s.checkAWSIMDSv2Fallback},
 		{Name: "azure-metadata-endpoint", Category: "cloud", Run: s.checkAzureMetadata},
@@ -833,7 +833,7 @@ func (s *Scanner) registerChecks() {
 		{Name: "exposed-env-vars", Category: "cloud", Run: s.checkExposedEnvVars},
 		{Name: "exposed-debug-endpoints", Category: "cloud", Run: s.checkExposedDebugEndpoints},
 
-		// GraphQL Schema Fuzz (Sprint 15)
+		// GraphQL Schema Fuzz
 		{Name: "graphql-schema-fuzz", Category: "graphql", Run: s.checkGraphQLSchemaFuzz},
 	}
 }

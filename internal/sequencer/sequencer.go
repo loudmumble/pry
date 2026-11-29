@@ -17,12 +17,12 @@ import (
 
 // AnalysisResult holds the complete output of token randomness analysis.
 type AnalysisResult struct {
-	TokenCount       int            `json:"token_count"`
-	TokenLength      int            `json:"token_length"`
-	OverallScore     int            `json:"overall_score"`
-	OverallRating    string         `json:"overall_rating"`
-	CharAnalysis     []CharPosition `json:"char_analysis"`
-	BitAnalysis      []BitPosition  `json:"bit_analysis"`
+	TokenCount       int              `json:"token_count"`
+	TokenLength      int              `json:"token_length"`
+	OverallScore     int              `json:"overall_score"`
+	OverallRating    string           `json:"overall_rating"`
+	CharAnalysis     []CharPosition   `json:"char_analysis"`
+	BitAnalysis      []BitPosition    `json:"bit_analysis"`
 	FIPSResults      FIPSResult       `json:"fips_results"`
 	CompressionRatio float64          `json:"compression_ratio"`
 	Autocorrelation  float64          `json:"autocorrelation"`

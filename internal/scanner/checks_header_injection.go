@@ -217,7 +217,7 @@ func (s *Scanner) checkRefererInjection(target string, client *http.Client) []Fi
 				"that sets a crafted Referer header.",
 			Remediation: "HTML-encode the Referer header value before including it in responses. " +
 				"Never trust or render HTTP header values without validation and encoding.",
-			PoC: fmt.Sprintf("curl -H 'Referer: %s' '%s'", probe, target),
+			PoC:        fmt.Sprintf("curl -H 'Referer: %s' '%s'", probe, target),
 			References: []string{"https://owasp.org/www-community/attacks/Cross-site-Scripting-(XSS)"},
 		})}
 	}

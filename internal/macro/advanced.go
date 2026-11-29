@@ -1,6 +1,6 @@
 package macro
 
-// Sprint 7 macro improvements: JSON path extraction, conditional branching,
+// Macro extensions: JSON path extraction, conditional branching,
 // proxy recording, shared cookie jar, and supporting functions.
 
 import (

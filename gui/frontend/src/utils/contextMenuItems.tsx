@@ -7,7 +7,7 @@ import {
   Palette, MessageSquare,
   Wrench, Search, FolderOpen, Clock, AlertTriangle,
   RefreshCw, BarChart3, Brain,
-  Puzzle, Code2, ChevronRight,
+  Puzzle, Code2, ChevronRight, ClipboardList, FileText,
 } from 'lucide-react'
 import { useToastStore } from '../store/toastStore'
 import { useNavigationStore } from '../store/navigationStore'
@@ -22,9 +22,13 @@ import { useScopeStore } from '../store/scopeStore'
 import { useProxyStore } from '../store/proxyStore'
 import { useAiStore } from '../store/aiStore'
 import { useExtensionStore } from '../store/extensionStore'
+import { useTrackerStore } from '../store/trackerStore'
 import type { main } from '../../wailsjs/go/models'
 import { DomInvaderScan } from '../../wailsjs/go/main/App'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
+import { conversions, firstSetCookieName, rawRequestForUrl, shq } from './requestText'
+
+export { rawRequestForUrl }
 import {
   copyAsCurl,
   copyAsFetch,
@@ -47,6 +51,13 @@ export function sep(): ContextMenuItem {
   return { label: '', action: () => {}, divider: true }
 }
 
+// Editing commands go through execCommand so the edit lands in the focused
+// input, textarea or Monaco editor the way a keystroke would (React and Monaco
+// both see it); plain assignment to .value is invisible to React.
+function editCommand(cmd: 'cut' | 'copy'): boolean {
+  try { return document.execCommand(cmd) } catch { return false }
+}
+
 export function clipboardSection(): ContextMenuItem[] {
   return [
     {
@@ -54,7 +65,7 @@ export function clipboardSection(): ContextMenuItem[] {
       icon: <Scissors size={12} />,
       action: async () => {
         const selection = window.getSelection()?.toString() ?? ''
-        if (selection) await navigator.clipboard.writeText(selection)
+        if (!editCommand('cut') && selection) await navigator.clipboard.writeText(selection)
       },
     },
     {
@@ -63,19 +74,28 @@ export function clipboardSection(): ContextMenuItem[] {
       action: async () => {
         const selection = window.getSelection()?.toString() ?? ''
         if (selection) await navigator.clipboard.writeText(selection)
+        else editCommand('copy')
       },
     },
     {
       label: 'Paste',
       icon: <Clipboard size={12} />,
       action: async () => {
-        const text = await navigator.clipboard.readText()
-        const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
-        if (el && 'value' in el) {
-          const start = el.selectionStart ?? el.value.length
-          const end = el.selectionEnd ?? el.value.length
-          el.value = el.value.slice(0, start) + text + el.value.slice(end)
-          el.dispatchEvent(new Event('input', { bubbles: true }))
+        let text = ''
+        try { text = await navigator.clipboard.readText() } catch { /* clipboard read refused */ }
+        if (!text) return
+        let inserted = false
+        try { inserted = document.execCommand('insertText', false, text) } catch { /* unsupported */ }
+        if (!inserted) {
+          const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+          if (el && 'value' in el) {
+            const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+            const start = el.selectionStart ?? el.value.length
+            const end = el.selectionEnd ?? el.value.length
+            setter?.call(el, el.value.slice(0, start) + text + el.value.slice(end))
+            el.dispatchEvent(new Event('input', { bubbles: true }))
+          }
         }
       },
     },
@@ -85,7 +105,7 @@ export function clipboardSection(): ContextMenuItem[] {
       action: () => {
         const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
         if (el && 'select' in el) el.select()
-        else window.getSelection()?.selectAllChildren(document.body)
+        else { try { document.execCommand('selectAll') } catch { window.getSelection()?.selectAllChildren(document.body) } }
       },
     },
   ]
@@ -95,7 +115,8 @@ export function copyAsSubmenu(
   method: string,
   url: string,
   headers?: Record<string, string[]>,
-  body?: string
+  body?: string,
+  rawRequest?: string
 ): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   return {
@@ -117,11 +138,14 @@ export function copyAsSubmenu(
         label: 'sqlmap command',
         icon: <Bug size={12} />,
         action: () => {
-          let cmd = `sqlmap -u '${url}'`
-          if (body) cmd += ` --data='${body.replace(/'/g, "'\\''")}'`
+          let cmd = `sqlmap -u ${shq(url)}`
+          if (method && method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'POST') cmd += ` --method=${shq(method)}`
+          if (body) cmd += ` --data=${shq(body)}`
           const cookie = headers?.Cookie?.[0] || headers?.cookie?.[0]
-          if (cookie) cmd += ` --cookie='${cookie}'`
-          cmd += ' --batch --random-agent'
+          if (cookie) cmd += ` --cookie=${shq(cookie)}`
+          const auth = headers?.Authorization?.[0] || headers?.authorization?.[0]
+          if (auth) cmd += ` -H ${shq('Authorization: ' + auth)}`
+          cmd += ' --batch'
           writeClipboard(cmd)
           toast('Copied as sqlmap', 'success')
         },
@@ -162,28 +186,22 @@ export function copyAsSubmenu(
         action: () => { writeClipboard(copyAsFetch(method, url, headers, body)); toast('Copied as fetch', 'success') },
       },
       {
-        label: 'Plaintext',
+        label: 'Raw request',
         icon: <Copy size={12} />,
         action: () => {
-          const lines = [
-            `${method} ${url} HTTP/1.1`,
-            ...(headers ? Object.entries(headers).flatMap(([k, vals]) => (vals || []).map(v => `${k}: ${v}`)) : []),
-            '',
-            body || '',
-          ]
-          writeClipboard(lines.join('\r\n'))
-          toast('Copied as plaintext', 'success')
+          writeClipboard(rawRequest || rawRequestForUrl(url, method, headers, body))
+          toast('Copied raw request', 'success')
         },
       },
     ],
   }
 }
 
-export function sendToSection(rawRequest: string, url: string, method: string): ContextMenuItem[] {
+export function sendToSection(rawRequest: string, url: string, method: string, rawResponse?: string): ContextMenuItem[] {
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
   const scheme: 'http' | 'https' = url.startsWith('https://') ? 'https' : 'http'
-  return [
+  const items: ContextMenuItem[] = [
     {
       label: 'Send to Repeater',
       icon: <Send size={12} />,
@@ -198,35 +216,9 @@ export function sendToSection(rawRequest: string, url: string, method: string): 
       icon: <ExternalLink size={12} />,
       action: () => {
         useIntruderStore.getState().setTemplateFromRequest(rawRequest, scheme)
+        useIntruderStore.getState().setActiveTab('positions')
         highlight('intruder')
         toast('Sent to Intruder — positions auto-marked', 'success')
-      },
-    },
-    {
-      label: 'Send to Comparer',
-      icon: <ArrowLeftRight size={12} />,
-      action: () => {
-        useComparerStore.getState().setTextA(rawRequest)
-        highlight('comparer')
-        toast('Sent to Comparer', 'success')
-      },
-    },
-    {
-      label: 'Send to Decoder',
-      icon: <RefreshCw size={12} />,
-      action: () => {
-        useDecoderStore.getState().setText(rawRequest)
-        highlight('decoder')
-        toast('Sent to Decoder', 'success')
-      },
-    },
-    {
-      label: 'Send to Sequencer',
-      icon: <BarChart3 size={12} />,
-      action: () => {
-        useSequencerStore.getState().setTokens([rawRequest])
-        highlight('sequencer')
-        toast('Sent to Sequencer', 'success')
       },
     },
     {
@@ -234,11 +226,59 @@ export function sendToSection(rawRequest: string, url: string, method: string): 
       icon: <Zap size={12} />,
       action: () => {
         useTurboIntruderStore.getState().setRawRequest(rawRequest)
+        useIntruderStore.getState().setActiveTab('turbo')
         highlight('intruder')
-        toast('Sent to TurboIntruder — switch to the TurboIntruder tab', 'success')
+        toast('Sent to TurboIntruder', 'success')
+      },
+    },
+    {
+      label: 'Send to Comparer (request)',
+      icon: <ArrowLeftRight size={12} />,
+      action: () => {
+        useComparerStore.getState().send(rawRequest)
+        highlight('comparer')
+        toast('Request sent to Comparer', 'success')
       },
     },
   ]
+  if (rawResponse) {
+    items.push({
+      label: 'Send to Comparer (response)',
+      icon: <ArrowLeftRight size={12} />,
+      action: () => {
+        useComparerStore.getState().send(rawResponse)
+        highlight('comparer')
+        toast('Response sent to Comparer', 'success')
+      },
+    })
+  }
+  items.push(
+    {
+      label: 'Send to Decoder',
+      icon: <RefreshCw size={12} />,
+      action: () => {
+        const selection = window.getSelection()?.toString() || ''
+        useDecoderStore.getState().setText(selection || rawRequest)
+        highlight('decoder')
+        toast(selection ? 'Selection sent to Decoder' : 'Request sent to Decoder', 'success')
+      },
+    },
+    {
+      label: 'Send to Sequencer',
+      icon: <BarChart3 size={12} />,
+      action: () => {
+        const cookie = firstSetCookieName(rawResponse)
+        useSequencerStore.getState().setPendingCapture({ url, location: 'cookie', name: cookie || 'session' })
+        highlight('sequencer')
+        toast(cookie ? `Sent to Sequencer — capturing cookie ${cookie}` : 'Sent to Sequencer — set the token location', 'success')
+      },
+    },
+    sendToAiItem(
+      `${method} ${url}`,
+      rawResponse ? `${rawRequest}\n\n--- response ---\n${rawResponse.slice(0, 20000)}` : rawRequest,
+    ),
+  )
+  return items
 }
 
 export function scanSection(url: string): ContextMenuItem[] {
@@ -257,9 +297,19 @@ export function scanSection(url: string): ContextMenuItem[] {
     {
       label: 'Passive Scan',
       icon: <Eye size={12} />,
-      action: () => {
-        useScannerStore.getState().togglePassiveScan(true)
-        toast('Passive scan enabled', 'success')
+      action: async () => {
+        const app = getApp()
+        if (!app.ScanWithProfile) { toast('Passive scan needs a rebuilt application (run ./install.sh)', 'warn'); return }
+        toast('Passive scan running…', 'info')
+        try {
+          const findings = (await app.ScanWithProfile(url, 'passive') || []) as import('../../wailsjs/go/models').scanner.Finding[]
+          const add = useScannerStore.getState().addFinding
+          findings.forEach((f) => add(f))
+          highlight('scanner')
+          toast(findings.length ? `Passive scan: ${findings.length} finding(s)` : 'Passive scan: no issues found', findings.length ? 'warn' : 'success')
+        } catch (e) {
+          toast(`Passive scan failed: ${e}`, 'error')
+        }
       },
     },
   ]
@@ -267,36 +317,28 @@ export function scanSection(url: string): ContextMenuItem[] {
 
 export function openInBrowserItem(url: string): ContextMenuItem {
   return {
-    label: 'Open in Browser',
+    label: 'Open in Default Browser',
     icon: <ExternalLink size={12} />,
+    disabled: !/^https?:\/\//i.test(url),
     action: () => {
-      // Use Wails BrowserOpenURL if available (opens in system default browser)
-      const app = getApp()
-      if (app.BrowserOpenURL) {
-        void app.BrowserOpenURL(url)
-      } else {
-        window.open(url, '_blank')
-      }
+      // The Wails runtime opens the system browser; window.open would open
+      // another app window instead.
+      const rt = (window as unknown as { runtime?: { BrowserOpenURL?: (u: string) => void } }).runtime
+      if (rt?.BrowserOpenURL) rt.BrowserOpenURL(url)
+      else window.open(url, '_blank', 'noopener')
     },
   }
 }
 
-// launchProxyBrowserItem opens the URL in Pry's embedded browser tool (in-app).
-// All traffic routes through Pry's MITM proxy for capture — true Burp/ZAP/Caido parity.
+// launchProxyBrowserItem opens the URL in a Chrome/Chromium window whose
+// traffic goes through Pry's proxy (see BrowserTool / App.LaunchBrowser).
 export function launchProxyBrowserItem(url: string): ContextMenuItem {
-  const toast = useToastStore.getState().addToast
   return {
     label: 'Open in Proxy Browser',
     icon: <Globe size={12} />,
     action: () => {
-      toast('Opening in embedded browser…', 'info')
-      // Navigate to the browser tool tab
-      const wails = (window as any).wails
-      wails?.calls?.['navigation.SetActiveTool']?.('browser')
-      // Send navigation message to the browser tool's iframe
-      setTimeout(() => {
-        window.postMessage(JSON.stringify({ type: 'pry:navigate', url }), '*')
-      }, 150)
+      useNavigationStore.getState().setPendingBrowserUrl(url)
+      useNavigationStore.getState().highlightTool('browser')
     },
   }
 }
@@ -457,7 +499,7 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
     if (rawRequest) {
       extChildren.push(sep())
       extChildren.push({
-        label: 'Passive Check on This Request',
+        label: 'Run Passive Check on URL',
         icon: <Eye size={12} />,
         action: () => { void runSingle(ext.id, ext.name, 'passive') },
       })
@@ -484,50 +526,24 @@ export function convertSelectionSubmenu(): ContextMenuItem {
   const doConvert = (fn: (text: string) => string, label: string) => {
     const text = window.getSelection()?.toString() || ''
     if (!text) { toast('No text selected', 'warn'); return }
-    void navigator.clipboard.writeText(fn(text))
-    toast(`${label} copied`, 'success')
+    let out: string
+    try { out = fn(text) } catch (e) { toast(`${label} failed: ${e instanceof Error ? e.message : e}`, 'error'); return }
+    void navigator.clipboard.writeText(out)
+    toast(`${label} result copied`, 'success')
   }
   return {
     label: 'Convert Selection',
     icon: <RefreshCw size={12} />,
     action: () => {},
     children: [
-      { label: 'URL-encode', action: () => doConvert(encodeURIComponent, 'URL-encoded') },
-      { label: 'URL-decode', action: () => doConvert(decodeURIComponent, 'URL-decoded') },
-      {
-        label: 'HTML-encode',
-        action: () => doConvert(
-          (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
-          'HTML-encoded'
-        ),
-      },
-      {
-        label: 'HTML-decode',
-        action: () => doConvert(
-          (t) => {
-            const el = document.createElement('div')
-            el.textContent = t
-            return el.innerHTML
-          },
-          'HTML-decoded'
-        ),
-      },
-      { label: 'Base64-encode', action: () => doConvert(btoa, 'Base64-encoded') },
-      { label: 'Base64-decode', action: () => doConvert(atob, 'Base64-decoded') },
-      {
-        label: 'Hex-encode',
-        action: () => doConvert(
-          (t) => Array.from(new TextEncoder().encode(t)).map(b => b.toString(16).padStart(2, '0')).join(''),
-          'Hex-encoded'
-        ),
-      },
-      {
-        label: 'Hex-decode',
-        action: () => doConvert(
-          (t) => { const bytes = t.match(/.{1,2}/g)?.map(b => parseInt(b, 16)) || []; return new TextDecoder().decode(new Uint8Array(bytes)) },
-          'Hex-decoded'
-        ),
-      },
+      { label: 'URL-encode', action: () => doConvert(encodeURIComponent, 'URL-encode') },
+      { label: 'URL-decode', action: () => doConvert(conversions.urlDecode, 'URL-decode') },
+      { label: 'HTML-encode', action: () => doConvert(conversions.htmlEncode, 'HTML-encode') },
+      { label: 'HTML-decode', action: () => doConvert(conversions.htmlDecode, 'HTML-decode') },
+      { label: 'Base64-encode', action: () => doConvert(conversions.b64encode, 'Base64-encode') },
+      { label: 'Base64-decode', action: () => doConvert(conversions.b64decode, 'Base64-decode') },
+      { label: 'Hex-encode', action: () => doConvert(conversions.hexEncode, 'Hex-encode') },
+      { label: 'Hex-decode', action: () => doConvert(conversions.hexDecode, 'Hex-decode') },
       {
         label: 'Hash (SHA-256)',
         action: () => {
@@ -556,10 +572,49 @@ export function engagementToolsSubmenu(url: string, method?: string, _headers?: 
         label: 'Find References',
         icon: <Search size={12} />,
         action: () => {
-          void useProxyStore.getState().searchHistory()
+          // History entries that mention this URL's path (links, redirects, scripts).
+          let needle = url
+          try { const u = new URL(url); needle = u.pathname && u.pathname !== '/' ? u.pathname : u.host } catch { /* keep url */ }
+          const store = useProxyStore.getState()
+          store.setFilter({ query: '', body: needle })
+          void store.searchHistory()
           highlight('proxy')
-          toast(`Searching references for ${url}`, 'info')
+          toast(`History filtered to responses that mention ${needle}`, 'info')
         },
+      },
+      {
+        label: 'Analyze Target',
+        icon: <ScanSearch size={12} />,
+        action: () => {
+          const app = getApp()
+          if (!app.RunEngagementAnalysis) { toast('Analyze Target needs a rebuilt application (run ./install.sh)', 'warn'); return }
+          void app.RunEngagementAnalysis()
+          highlight('scanner')
+          toast('Analyzing proxy history: comments, scripts, emails, hidden and password fields, external links, server errors — results appear in Scanner as Info findings', 'info')
+        },
+      },
+      {
+        label: 'Search History For',
+        icon: <Search size={12} />,
+        action: () => {},
+        children: ([
+          ['comments', 'HTML Comments'],
+          ['scripts', 'Inline Scripts'],
+          ['emails', 'Email Addresses'],
+          ['hidden_fields', 'Hidden Form Fields'],
+          ['password_fields', 'Password Fields'],
+          ['external_links', 'External Links'],
+          ['server_errors', 'Server Errors'],
+        ] as const).map(([kind, label]) => ({
+          label,
+          action: () => {
+            const app = getApp()
+            if (!app.RunEngagementByType) { toast('Needs a rebuilt application (run ./install.sh)', 'warn'); return }
+            void app.RunEngagementByType(kind)
+            highlight('scanner')
+            toast(`Searching proxy history for ${label.toLowerCase()} — results appear in Scanner`, 'info')
+          },
+        })),
       },
       {
         label: 'Discover Content',
@@ -577,27 +632,48 @@ export function engagementToolsSubmenu(url: string, method?: string, _headers?: 
         },
       },
       {
-        label: 'Schedule Task',
+        label: 'Schedule Active Scan…',
         icon: <Clock size={12} />,
-        action: () => { toast(`Scheduled scan for ${url}`, 'info') },
+        action: () => {
+          const answer = window.prompt(`Run an active scan of ${url} in how many minutes?`, '30')
+          if (answer === null) return
+          const minutes = Number(answer)
+          if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 24 * 60) { toast('Enter a number of minutes between 1 and 1440', 'warn'); return }
+          const at = new Date(Date.now() + minutes * 60_000)
+          setTimeout(() => {
+            void useScannerStore.getState().scanURL(url)
+            useToastStore.getState().addToast(`Scheduled active scan of ${url} started`, 'info')
+          }, minutes * 60_000)
+          toast(`Active scan of ${url} scheduled for ${at.toLocaleTimeString()} (Pry must stay open)`, 'success')
+        },
       },
       {
         label: 'Generate CSRF PoC',
         icon: <AlertTriangle size={12} />,
         action: () => {
-          const m = method || 'POST'
+          // Browsers can only submit forms as GET or POST.
+          const m = (method || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST'
+          const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
           const formFields: string[] = []
-          if (body) {
-            try {
-              new URLSearchParams(body).forEach((val, key) => {
-                formFields.push(`  <input type="hidden" name="${key}" value="${val}" />`)
-              })
-            } catch { /* ignore */ }
+          let enctype = ''
+          const trimmed = (body || '').trim()
+          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            // JSON body: send it as text/plain with the body split across a
+            // field name and value (the classic JSON CSRF technique).
+            const eq = trimmed.indexOf('=')
+            enctype = ' enctype="text/plain"'
+            const name = eq > 0 ? trimmed.slice(0, eq) : trimmed.slice(0, -1) + ',"x":"'
+            const value = eq > 0 ? trimmed.slice(eq + 1) : '"}'
+            formFields.push(`  <input type="hidden" name="${esc(name)}" value="${esc(value)}" />`)
+          } else if (trimmed) {
+            new URLSearchParams(trimmed).forEach((val, key) => {
+              formFields.push(`  <input type="hidden" name="${esc(key)}" value="${esc(val)}" />`)
+            })
           }
           const pocParts = [
             '<!-- CSRF PoC generated by pry -->',
             '<html><body>',
-            `<form action="${url}" method="${m}">`,
+            `<form action="${esc(url)}" method="${m}"${enctype}>`,
             ...formFields,
             '  <input type="submit" value="Submit Request" />',
             '</form>',
@@ -655,14 +731,13 @@ export function highlightSubmenu(entryId?: string): ContextMenuItem {
     label: 'Highlight',
     icon: <Palette size={12} />,
     action: () => {},
+    disabled: !entryId,
     children: ['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'None'].map(color => ({
       label: color,
       action: () => {
-        if (entryId) {
-          const val = color === 'None' ? undefined : color.toLowerCase()
-          useProxyStore.getState().setAnnotation(entryId, val)
-        }
-        toast(`Highlighted ${color.toLowerCase()}`, 'info')
+        if (!entryId) return
+        useProxyStore.getState().setAnnotation(entryId, color === 'None' ? '' : color.toLowerCase())
+        toast(color === 'None' ? 'Highlight removed' : `Highlighted ${color.toLowerCase()}`, 'info')
       },
     })),
   }
@@ -671,14 +746,16 @@ export function highlightSubmenu(entryId?: string): ContextMenuItem {
 export function commentItem(entryId?: string): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   return {
-    label: 'Add Comment',
+    label: 'Add Comment…',
     icon: <MessageSquare size={12} />,
+    disabled: !entryId,
     action: () => {
-      const comment = window.prompt('Enter comment:')
-      if (comment !== null && entryId) {
-        useProxyStore.getState().setAnnotation(entryId, undefined, comment)
-      }
-      toast('Comment added', 'info')
+      if (!entryId) return
+      const current = useProxyStore.getState().annotations[entryId]?.comment ?? ''
+      const comment = window.prompt('Comment for this request (empty to remove):', current)
+      if (comment === null) return
+      useProxyStore.getState().setAnnotation(entryId, undefined, comment.trim())
+      toast(comment.trim() ? 'Comment saved' : 'Comment removed', 'info')
     },
   }
 }
@@ -696,6 +773,97 @@ export function sendToAiItem(description: string, context: string): ContextMenuI
       useToastStore.getState().addToast('Sent to AI for analysis', 'success')
     },
   }
+}
+
+/** Adds a scanner finding to the Issue Tracker. */
+export function addToTrackerItem(finding: import('../../wailsjs/go/models').scanner.Finding): ContextMenuItem {
+  return {
+    label: 'Add to Issue Tracker',
+    icon: <ClipboardList size={12} />,
+    action: () => {
+      void useTrackerStore.getState().addIssue(finding)
+        .then(() => useToastStore.getState().addToast('Added to Issue Tracker', 'success'))
+        .catch((e: unknown) => useToastStore.getState().addToast(`Could not add to tracker: ${e}`, 'error'))
+    },
+  }
+}
+
+export interface RequestMenuOptions {
+  /** The full raw request. */
+  rawRequest: string
+  url: string
+  method: string
+  headers?: Record<string, string[]>
+  body?: string
+  /** The full raw response, when the item has one. */
+  rawResponse?: string
+  /** Proxy history ID: enables Highlight and Add Comment. */
+  entryId?: string
+  /** Opened inside a text editor: adds the clipboard and Convert Selection items. */
+  inEditor?: boolean
+  /** Changes the method of an editable request. */
+  onChangeMethod?: (method: string) => void
+  /** Tool-specific items, shown after the shared ones and before Scope. */
+  extra?: ContextMenuItem[]
+}
+
+/**
+ * The request context menu every tool shows, so the same actions appear in
+ * the same order wherever a request can be right-clicked: Proxy history,
+ * Intercept, Repeater, Intruder, Target, Logger, Scanner, Crawler and Tracker.
+ */
+export function requestMenu(o: RequestMenuOptions): ContextMenuItem[] {
+  const toast = useToastStore.getState().addToast
+  const items: ContextMenuItem[] = []
+  if (o.inEditor) items.push(...clipboardSection(), sep())
+  items.push(
+    {
+      label: 'Copy URL',
+      icon: <Globe size={12} />,
+      action: () => { writeClipboard(o.url); toast('URL copied', 'success') },
+      disabled: !o.url,
+    },
+    copyAsSubmenu(o.method, o.url, o.headers, o.body, o.rawRequest),
+  )
+  if (o.rawResponse) {
+    items.push({
+      label: 'Copy Response',
+      icon: <FileText size={12} />,
+      action: () => { writeClipboard(o.rawResponse || ''); toast('Response copied', 'success') },
+    })
+  }
+  items.push(
+    sep(),
+    ...sendToSection(o.rawRequest, o.url, o.method, o.rawResponse),
+    sep(),
+    ...scanSection(o.url),
+    extensionsSubmenu(o.url, o.rawRequest),
+    sep(),
+    openInBrowserItem(o.url),
+    launchProxyBrowserItem(o.url),
+    openInDomEditorItem(o.url),
+    domInvaderItem(o.url),
+    sep(),
+  )
+  if (o.inEditor) items.push(convertSelectionSubmenu())
+  items.push(engagementToolsSubmenu(o.url, o.method, o.headers, o.body))
+  if (o.onChangeMethod) {
+    const change = o.onChangeMethod
+    items.push({
+      label: 'Change Request Method',
+      icon: <ArrowLeftRight size={12} />,
+      action: () => {},
+      children: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'].map((m) => ({
+        label: m,
+        disabled: m === o.method.toUpperCase(),
+        action: () => { change(m); toast(`Method changed to ${m}`, 'success') },
+      })),
+    })
+  }
+  if (o.extra && o.extra.length > 0) items.push(sep(), ...o.extra)
+  items.push(sep(), ...scopeSection(o.url))
+  if (o.entryId) items.push(highlightSubmenu(o.entryId), commentItem(o.entryId))
+  return items
 }
 
 // Re-export for components that use these from this module

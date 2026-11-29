@@ -236,7 +236,7 @@ fi
 
 # Read the version straight from the VERSION file (the single source of truth),
 # matching the Makefile. Avoids parsing the Makefile's shell expression.
-VERSION="$(cat VERSION 2>/dev/null || echo 'v1.0.3')"
+VERSION="$(cat VERSION 2>/dev/null || echo 'v1.1.0-rc.1')"
 LDFLAGS="-s -w -X github.com/loudmumble/pry/internal/config.Version=${VERSION}"
 
 # ─── Clean old build artifacts ───────────────────────────────────────────────

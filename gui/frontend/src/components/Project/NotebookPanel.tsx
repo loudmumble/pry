@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import clsx from 'clsx'
-import { FileText, Plus, Trash2, Save, Search, Tag, X, Link, Clock } from 'lucide-react'
+import { FileText, Plus, Trash2, Save, Search, Tag, Link, Clock } from 'lucide-react'
 import { useNotebookStore, type NotebookNote } from '../../store/notebookStore'
 import { useToastStore } from '../../store/toastStore'
 

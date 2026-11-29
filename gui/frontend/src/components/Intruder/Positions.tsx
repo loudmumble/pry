@@ -1,13 +1,12 @@
 import { useState, useRef, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
-import { Play, Wand2, X, Plus, ArrowLeftRight } from 'lucide-react'
+import { Play, Wand2, X, Plus } from 'lucide-react'
 import { useIntruderStore, autoMarkPositions } from '../../store/intruderStore'
-import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { InspectorView } from '../Common/InspectorView'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw } from '../../utils/copyAs'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection } from '../../utils/contextMenuItems'
+import { requestMenu } from '../../utils/contextMenuItems'
 
 type AttackType = 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb'
 
@@ -36,7 +35,6 @@ const attackTypes: { id: AttackType; name: string; description: string }[] = [
 
 export function Positions() {
   const { template, scheme, setTemplate, attackType, setAttackType, startAttack, setActiveTab, syncPayloadSetCount } = useIntruderStore()
-  const addToast = useToastStore((s) => s.addToast)
   const editorSelectionRef = useRef<{ start: number; end: number } | null>(null)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [rightTab, setRightTab] = useState<'type' | 'inspector'>('type')
@@ -50,31 +48,18 @@ export function Positions() {
   const getEditorContextItems = useCallback((): ContextMenuItem[] => {
     const parsed = parseRawRequest(template, undefined, scheme)
     const url = parsed.url || extractUrlFromRaw(template, scheme)
-
-    const methods = ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD']
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu(parsed.method, url),
-      sep(),
-      ...sendToSection(template, url, parsed.method),
-      sep(),
-      ...scanSection(url),
-      sep(),
-      {
-        label: 'Change Request Method',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => {},
-        children: methods.map((m) => ({
-          label: m,
-          action: () => {
-            const updated = changeMethodInRaw(template, m)
-            setTemplate(updated)
-            addToast(`Method changed to ${m}`, 'success')
-          },
-        })),
-      },
-    ]
+    // Payload markers (§) are stripped from what other tools receive.
+    const clean = template.replace(/§/g, '')
+    const cleanParsed = parseRawRequest(clean, undefined, scheme)
+    return requestMenu({
+      rawRequest: clean,
+      url: url.replace(/§/g, ''),
+      method: parsed.method,
+      headers: Object.fromEntries(Object.entries(cleanParsed.headers || {}).filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')) as Record<string, string[]>,
+      body: cleanParsed.body,
+      inEditor: true,
+      onChangeMethod: (m) => setTemplate(changeMethodInRaw(template, m)),
+    })
   }, [template, scheme])
 
   const handleAutoMark = () => {

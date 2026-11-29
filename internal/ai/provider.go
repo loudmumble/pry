@@ -100,11 +100,14 @@ func DefaultConfig() Config {
 	return Config{
 		ActiveProvider: "ollama",
 		Providers: map[string]ProviderConfig{
-			"ollama":    {Type: "ollama", BaseURL: "http://localhost:11434", Model: "qwen3-coder"},
-			"anthropic": {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-opus-4-8"},
-			"openai":    {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o"},
-			"google":    {Type: "openai", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", Model: "gemini-2.5-flash"},
-			"llama.cpp": {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: "local-model"},
+			// "auto" picks the best model each provider currently offers, so
+			// new releases (and whatever is pulled locally) are used without
+			// editing these defaults.
+			"ollama":    {Type: "ollama", BaseURL: "http://localhost:11434", Model: AutoModel},
+			"anthropic": {Type: "anthropic", BaseURL: "https://api.anthropic.com", Model: AutoModel},
+			"openai":    {Type: "openai", BaseURL: "https://api.openai.com/v1", Model: AutoModel},
+			"google":    {Type: "openai", BaseURL: GeminiOpenAIBaseURL, Model: AutoModel},
+			"llama.cpp": {Type: "llama.cpp", BaseURL: "http://127.0.0.1:8080", Model: AutoModel},
 		},
 		SystemPrompt: `You are pry AI — an expert web application security analyst embedded in the pry security testing platform. You have direct access to live proxy traffic, scanner findings, and tracker issues from the current testing session.
 
@@ -159,6 +162,12 @@ func NewRegistry() *Registry {
 }
 
 func (r *Registry) Register(name string, p Provider) {
+	if p == nil {
+		return
+	}
+	if _, ok := p.(*resolvingProvider); !ok {
+		p = &resolvingProvider{inner: p, registry: r, name: name}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.providers[name] = p
@@ -258,9 +267,33 @@ func (r *Registry) LoadConfig(dir string) error {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return err
 	}
+	MigrateLegacyModels(&cfg)
 	r.mu.Lock()
 	r.config = cfg
 	r.mu.Unlock()
 	r.InitProviders()
 	return nil
+}
+
+// legacyDefaultModels are model names earlier pry releases wrote into new
+// configurations. They were never the user's choice, so a saved configuration
+// that still carries one is moved to automatic selection.
+var legacyDefaultModels = map[string]bool{
+	"qwen3-coder":       true,
+	"claude-opus-4-8":   true,
+	"claude-sonnet-4-6": true,
+	"gpt-4o":            true,
+	"gemini-2.5-flash":  true,
+	"local-model":       true,
+	"llama3":            true,
+}
+
+// MigrateLegacyModels replaces shipped default model names with "auto".
+func MigrateLegacyModels(cfg *Config) {
+	for name, pc := range cfg.Providers {
+		if legacyDefaultModels[pc.Model] {
+			pc.Model = AutoModel
+			cfg.Providers[name] = pc
+		}
+	}
 }

@@ -51,10 +51,10 @@ type Client struct {
 	sessions        map[string]*Session
 	// payloadIndex maps a payload subdomain token to the session ID that generated it,
 	// enabling O(1) dispatch of polled interactions instead of iterating all sessions.
-	payloadIndex    map[string]string
-	privateKey      *rsa.PrivateKey
-	publicKeyPEM    string
-	httpClient      *http.Client
+	payloadIndex map[string]string
+	privateKey   *rsa.PrivateKey
+	publicKeyPEM string
+	httpClient   *http.Client
 }
 
 // New creates a new Interactsh client.

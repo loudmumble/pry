@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
-import { Plus, Trash2, Brain } from 'lucide-react'
+import { Plus, Trash2, Brain, Radar } from 'lucide-react'
 import {
   GetCACertPEM, GetCAFingerprint, ExportCACert, SaveSettings, LoadSettings,
   GetMatchReplaceRules, AddMatchReplaceRule, DeleteMatchReplaceRule, ToggleMatchReplaceRule,
@@ -12,6 +12,7 @@ import { useScopeStore } from '../../store/scopeStore'
 import { useToastStore } from '../../store/toastStore'
 import { Modal } from '../Common/Modal'
 import { useAiStore, type AiConfig } from '../../store/aiStore'
+import { fetchModelChoices } from '../../utils/aiModels'
 import { useSettingsStore } from '../../store/settingsStore'
 
 // saveAndSync persists settings and refreshes the in-memory settings store so
@@ -1450,11 +1451,39 @@ const BASE_URL_HINTS: Record<string, string> = {
   'llama.cpp': 'http://localhost:8080',
 }
 
+// Base URLs of common OpenAI-compatible servers, local and hosted. Any server
+// with a /v1/models endpoint works; these only save typing.
+const OPENAI_COMPATIBLE_TEMPLATES: { label: string; url: string }[] = [
+  { label: 'OpenAI', url: 'https://api.openai.com/v1' },
+  { label: 'LM Studio (local)', url: 'http://127.0.0.1:1234/v1' },
+  { label: 'vLLM (local)', url: 'http://127.0.0.1:8000/v1' },
+  { label: 'Jan (local)', url: 'http://127.0.0.1:1337/v1' },
+  { label: 'text-generation-webui (local)', url: 'http://127.0.0.1:5000/v1' },
+  { label: 'KoboldCpp (local)', url: 'http://127.0.0.1:5001/v1' },
+  { label: 'Ollama OpenAI API (local)', url: 'http://127.0.0.1:11434/v1' },
+  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
+  { label: 'Groq', url: 'https://api.groq.com/openai/v1' },
+  { label: 'Mistral', url: 'https://api.mistral.ai/v1' },
+  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
+  { label: 'xAI', url: 'https://api.x.ai/v1' },
+  { label: 'Together', url: 'https://api.together.xyz/v1' },
+]
+
+interface LocalAIServer {
+  id: string
+  label: string
+  type: string
+  base_url: string
+  models: string[]
+}
+
 function AISettings() {
-  const { config, loadConfig, saveConfig, listModels } = useAiStore()
+  const { loadConfig, saveConfig, listModels } = useAiStore()
   const [activeTab, setActiveTab] = useState<string | null>(null)
   const [localConfig, setLocalConfig] = useState<AiConfig | null>(null)
   const [testModels, setTestModels] = useState<string[]>([])
+  const [autoPick, setAutoPick] = useState('')
+  const [detecting, setDetecting] = useState(false)
 
   useEffect(() => {
     loadConfig().then(() => {
@@ -1495,7 +1524,9 @@ function AISettings() {
   }
 
   const addProvider = () => {
-    const id = `provider_${Date.now()}`
+    let n = 1
+    let id = 'openai_compatible'
+    while (localConfig?.providers?.[id]) id = `openai_compatible_${++n}`
     setLocalConfig((prev) => {
       if (!prev) return prev
       return {
@@ -1504,14 +1535,59 @@ function AISettings() {
           ...prev.providers,
           [id]: {
             type: 'openai',
-            base_url: 'http://localhost:8080/v1',
+            base_url: 'http://127.0.0.1:1234/v1',
             api_key: '',
-            model: 'gpt-4o'
+            model: 'auto'
           }
         }
       }
     })
     setActiveTab(id)
+    setTestModels([])
+    setAutoPick('')
+  }
+
+  // Finds model servers on their default local ports and adds the ones that
+  // are not configured yet, set to automatic model selection.
+  const detectLocal = async () => {
+    const toast = useToastStore.getState().addToast
+    const app = (window as unknown as { go?: { main?: { App?: { AiDetectLocalServers?: () => Promise<LocalAIServer[]> } } } }).go?.main?.App
+    if (!app?.AiDetectLocalServers) {
+      toast('Local server detection needs a rebuilt application (run ./install.sh)', 'warn')
+      return
+    }
+    setDetecting(true)
+    try {
+      const found = (await app.AiDetectLocalServers()) || []
+      if (found.length === 0) {
+        toast('No local model servers found (Ollama :11434, llama.cpp :8080, LM Studio :1234, vLLM :8000, Jan :1337)', 'info')
+        return
+      }
+      const norm = (u: string) => u.replace(/\/+$/, '').replace('localhost', '127.0.0.1').replace(/\/v1$/, '')
+      const current = localConfig?.providers || {}
+      const known = new Set(Object.values(current).map((p) => norm(p.base_url || '')))
+      const added: string[] = []
+      const providers = { ...current }
+      for (const srv of found) {
+        if (known.has(norm(srv.base_url))) continue
+        let id = srv.id
+        let n = 1
+        while (providers[id]) id = `${srv.id}_${++n}`
+        providers[id] = { type: srv.type, base_url: srv.base_url, api_key: '', model: 'auto' }
+        added.push(`${srv.label} (${srv.models.length} models)`)
+      }
+      const summary = found.map((f) => `${f.label}: ${f.models.length} models`).join(', ')
+      if (added.length === 0 || !localConfig) {
+        toast(`Already configured — ${summary}`, 'info')
+        return
+      }
+      const next = { ...localConfig, providers }
+      setLocalConfig(next)
+      await saveConfig(next)
+      toast(`Added ${added.join(', ')} (saved)`, 'success')
+    } finally {
+      setDetecting(false)
+    }
   }
 
   const removeProvider = (id: string) => {
@@ -1535,15 +1611,25 @@ function AISettings() {
         <div className="w-52 shrink-0 flex flex-col border border-burp-border rounded bg-burp-sidebar overflow-hidden shadow-inner">
           <div className="px-3 py-2 border-b border-burp-border bg-burp-panel flex items-center justify-between">
             <span className="text-[10px] font-bold text-burp-text-muted uppercase tracking-wider">AI Profiles</span>
-            <button onClick={addProvider} className="text-burp-text-muted hover:text-burp-accent transition-colors">
-              <Plus size={14} />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => void detectLocal()}
+                disabled={detecting}
+                className="text-burp-text-muted hover:text-burp-accent transition-colors disabled:opacity-40"
+                title="Detect local model servers (Ollama, llama.cpp, LM Studio, vLLM, Jan, ...)"
+              >
+                <Radar size={14} className={detecting ? 'animate-pulse' : ''} />
+              </button>
+              <button onClick={addProvider} className="text-burp-text-muted hover:text-burp-accent transition-colors" title="Add an OpenAI-compatible provider">
+                <Plus size={14} />
+              </button>
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
             {providers.map(id => (
               <div key={id} className="relative group">
                 <button
-                  onClick={() => { setActiveTab(id); setTestModels([]) }}
+                  onClick={() => { setActiveTab(id); setTestModels([]); setAutoPick('') }}
                   className={clsx(
                     "w-full text-left px-3 py-2.5 rounded text-xs transition-all flex items-center justify-between border",
                     activeTab === id 
@@ -1590,8 +1676,10 @@ function AISettings() {
                         await saveConfig(localConfig)
                         if (app?.AiTestProvider) {
                           const models = await app.AiTestProvider(activeTab)
-                          setTestModels(models || [])
-                          toast(`Connected to ${activeTab}: ${(models || []).length} model(s) available (settings saved)`, 'success')
+                          const ranked = await fetchModelChoices(activeTab, '', false)
+                          setTestModels(ranked.models.length > 0 ? ranked.models : models || [])
+                          setAutoPick(ranked.auto)
+                          toast(`Connected to ${activeTab}: ${(models || []).length} model(s) available${ranked.auto ? `, auto picks ${ranked.auto}` : ''} (settings saved)`, 'success')
                         } else {
                           await listModels(activeTab)
                           const err = useAiStore.getState().error
@@ -1600,6 +1688,7 @@ function AISettings() {
                         }
                       } catch (e) {
                         setTestModels([])
+                        setAutoPick('')
                         toast(`Could not reach ${activeTab}: ${e}`, 'error')
                       }
                     }}
@@ -1632,6 +1721,19 @@ function AISettings() {
                   </select>
                 </SettingRow>
 
+                {localConfig.providers[activeTab].type === 'openai' && (
+                  <SettingRow label="Server Template">
+                    <select
+                      value=""
+                      onChange={(e) => { if (e.target.value) updateProvider(activeTab, 'base_url', e.target.value) }}
+                      className="burp-input text-xs w-full"
+                    >
+                      <option value="">Fill Base URL from a known server…</option>
+                      {OPENAI_COMPATIBLE_TEMPLATES.map((t) => <option key={t.url} value={t.url}>{t.label} — {t.url}</option>)}
+                    </select>
+                  </SettingRow>
+                )}
+
                 <SettingRow label="Base URL">
                   <input
                     value={localConfig.providers[activeTab].base_url}
@@ -1656,16 +1758,19 @@ function AISettings() {
                     value={localConfig.providers[activeTab].model}
                     onChange={(e) => updateProvider(activeTab, 'model', e.target.value)}
                     className="burp-input text-xs w-full font-mono"
-                    placeholder="gpt-4o, qwen2.5-coder, etc."
+                    placeholder="auto"
                     list="ai-test-models"
                   />
                   <datalist id="ai-test-models">
+                    <option value="auto" />
                     {testModels.map((m) => <option key={m} value={m} />)}
                   </datalist>
                 </SettingRow>
-                {testModels.length > 0 && (
-                  <p className="text-[10px] text-burp-text-muted -mt-3">{testModels.length} models found by Test; pick one from the list.</p>
-                )}
+                <p className="text-[10px] text-burp-text-muted -mt-3 leading-relaxed">
+                  <b>auto</b> uses the best model this provider offers right now, read from its live model list — new releases and newly pulled local models are picked up without changing this setting.
+                  {autoPick ? <> Auto currently picks <span className="font-mono text-burp-text">{autoPick}</span>.</> : ' Press Test to see what auto picks.'}
+                  {testModels.length > 0 && ` ${testModels.length} chat models found; any of them can be typed or picked instead.`}
+                </p>
               </div>
             </>
           ) : (

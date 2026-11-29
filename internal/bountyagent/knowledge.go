@@ -18,18 +18,18 @@ type KnowledgeBase struct {
 }
 
 type KnownFinding struct {
-	ID            int64     `json:"id"`
-	TargetID      string    `json:"target_id"`
-	ProgramID     string    `json:"program_id"`
-	URL           string    `json:"url"`
-	URLPattern    string    `json:"url_pattern"`
-	CheckName     string    `json:"check_name"`
-	Severity      string    `json:"severity"`
-	Status        string    `json:"status"` // discovered, submitted, accepted, duplicate, informational
-	SubmittedAt   time.Time `json:"submitted_at,omitempty"`
-	AcceptedAt    time.Time `json:"accepted_at,omitempty"`
-	Feedback      string    `json:"feedback,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID          int64     `json:"id"`
+	TargetID    string    `json:"target_id"`
+	ProgramID   string    `json:"program_id"`
+	URL         string    `json:"url"`
+	URLPattern  string    `json:"url_pattern"`
+	CheckName   string    `json:"check_name"`
+	Severity    string    `json:"severity"`
+	Status      string    `json:"status"` // discovered, submitted, accepted, duplicate, informational
+	SubmittedAt time.Time `json:"submitted_at,omitempty"`
+	AcceptedAt  time.Time `json:"accepted_at,omitempty"`
+	Feedback    string    `json:"feedback,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type AttackPattern struct {

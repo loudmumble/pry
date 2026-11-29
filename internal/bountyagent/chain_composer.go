@@ -115,7 +115,7 @@ func (c *ChainComposer) chainRedirectToSSRF(redirect, ssrf scanner.Finding) *sca
 		Description: "Attack Chain: Open Redirect → SSRF. An attacker can use the redirect vulnerability to access internal resources " +
 			"that are not directly reachable, escalating an open redirect to a full SSRF attack.",
 		Remediation: "Fix both the open redirect (validate redirect targets) and SSRF (block internal IP ranges) vulnerabilities.",
-		PoC: fmt.Sprintf("1. Use redirect: %s\n2. Target internal resource via SSRF payload", redirect.URL),
+		PoC:         fmt.Sprintf("1. Use redirect: %s\n2. Target internal resource via SSRF payload", redirect.URL),
 	}
 }
 
@@ -136,7 +136,7 @@ func (c *ChainComposer) chainXSSToATO(xss, auth scanner.Finding) *scanner.Findin
 		Description: "Attack Chain: XSS → Account Takeover. Stored/reflected XSS can be used to inject malicious scripts " +
 			"that steal session cookies or OAuth tokens, enabling full account takeover.",
 		Remediation: "Implement Content Security Policy, HttpOnly cookies, and input sanitization.",
-		PoC: fmt.Sprintf("Inject payload at %s to steal auth tokens via document.cookie", xss.URL),
+		PoC:         fmt.Sprintf("Inject payload at %s to steal auth tokens via document.cookie", xss.URL),
 	}
 }
 
@@ -157,7 +157,7 @@ func (c *ChainComposer) chainIDORWithCSRF(idor, csrf scanner.Finding) *scanner.F
 		Description: "Attack Chain: IDOR + CSRF → Mass Modification. IDOR allows access to other users' resources, " +
 			"while CSRF forces authenticated users to unknowingly modify their own data.",
 		Remediation: "Implement proper authorization checks and CSRF tokens on all state-changing endpoints.",
-		PoC: fmt.Sprintf("1. Identify IDOR at %s\n2. Craft CSRF payload to modify resources", idor.URL),
+		PoC:         fmt.Sprintf("1. Identify IDOR at %s\n2. Craft CSRF payload to modify resources", idor.URL),
 	}
 }
 
@@ -178,7 +178,7 @@ func (c *ChainComposer) chainInfoToAuthBypass(info, authBypass scanner.Finding) 
 		Description: "Attack Chain: Information Disclosure → Authentication Bypass. Exposed API keys, tokens, or " +
 			"credentials found in JavaScript/config files can be used to bypass authentication entirely.",
 		Remediation: "Remove hardcoded credentials, rotate exposed keys, and implement proper secret management.",
-		PoC: fmt.Sprintf("Extract credentials from %s and use them to authenticate as admin", info.URL),
+		PoC:         fmt.Sprintf("Extract credentials from %s and use them to authenticate as admin", info.URL),
 	}
 }
 
@@ -199,7 +199,7 @@ func (c *ChainComposer) chainSSTItoRCE(ssti, rce scanner.Finding) *scanner.Findi
 		Description: "Attack Chain: SSTI → RCE. Server-Side Template Injection can be escalated to Remote Code Execution " +
 			"by exploiting template engine features like filter chaining or class loader access.",
 		Remediation: "Never pass user input to template engines. Use sandboxed templates and strict input validation.",
-		PoC: fmt.Sprintf("1. Confirm SSTI at %s\n2. Escalate to RCE using engine-specific gadgets", ssti.URL),
+		PoC:         fmt.Sprintf("1. Confirm SSTI at %s\n2. Escalate to RCE using engine-specific gadgets", ssti.URL),
 	}
 }
 

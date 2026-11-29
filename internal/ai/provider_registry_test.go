@@ -13,7 +13,7 @@ func TestInitProvidersTypesAndRemoval(t *testing.T) {
 	if r.Get("local") == nil {
 		t.Error("ollama provider not registered")
 	}
-	gem, ok := r.Get("gem").(*OpenAIProvider)
+	gem, ok := Unwrap(r.Get("gem")).(*OpenAIProvider)
 	if !ok {
 		t.Fatalf("google provider should use the OpenAI-compatible client, got %T", r.Get("gem"))
 	}

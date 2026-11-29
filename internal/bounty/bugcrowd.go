@@ -133,11 +133,11 @@ func (c *BugcrowdClient) GetScope(ctx context.Context, programID string) (*Scope
 func (c *BugcrowdClient) SubmitReport(ctx context.Context, report *Report) (*SubmissionResult, error) {
 	payload := map[string]interface{}{
 		"submission": map[string]interface{}{
-			"bounty_code":  report.ProgramID,
-			"title":        report.Title,
-			"description":  report.Description,
-			"severity":     mapSeverityBugcrowd(report.Severity),
-			"vrt_id":       report.VulnType,
+			"bounty_code": report.ProgramID,
+			"title":       report.Title,
+			"description": report.Description,
+			"severity":    mapSeverityBugcrowd(report.Severity),
+			"vrt_id":      report.VulnType,
 		},
 	}
 	data, err := c.doRequest(ctx, "POST", "/submissions", payload)
@@ -192,12 +192,12 @@ func (c *BugcrowdClient) ListReports(ctx context.Context, filters ReportFilters)
 	}
 	var resp struct {
 		Submissions []struct {
-			UUID      string    `json:"uuid"`
-			Title     string    `json:"title"`
-			State     string    `json:"state"`
-			Severity  int       `json:"severity"`
-			Created   time.Time `json:"created_at"`
-			BountyCode string  `json:"bounty_code"`
+			UUID       string    `json:"uuid"`
+			Title      string    `json:"title"`
+			State      string    `json:"state"`
+			Severity   int       `json:"severity"`
+			Created    time.Time `json:"created_at"`
+			BountyCode string    `json:"bounty_code"`
 		} `json:"submissions"`
 	}
 	json.Unmarshal(data, &resp)

@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -34,6 +38,9 @@ func NewAnthropicProvider(baseURL, apiKey string) *AnthropicProvider {
 		client:  anthropic.NewClient(opts...),
 	}
 }
+
+// ModelListIsComplete: the model list names every model this provider serves.
+func (p *AnthropicProvider) ModelListIsComplete() bool { return true }
 
 func (p *AnthropicProvider) Name() string { return "anthropic" }
 
@@ -183,13 +190,59 @@ func (p *AnthropicProvider) ChatWithTools(
 	return result, nil
 }
 
-func (p *AnthropicProvider) ListModels(_ context.Context) ([]string, error) {
-	return []string{
-		"claude-opus-4-8",
-		"claude-sonnet-4-6",
-		"claude-haiku-4-5",
-		"claude-fable-5",
-	}, nil
+// ListModels asks the Anthropic API which models the key can use, so new
+// Claude releases appear without a pry update.
+func (p *AnthropicProvider) ListModels(ctx context.Context) ([]string, error) {
+	key := p.apiKey
+	if key == "" {
+		key = os.Getenv("ANTHROPIC_API_KEY")
+	}
+	if key == "" {
+		return nil, fmt.Errorf("no Anthropic API key: set one in AI settings or ANTHROPIC_API_KEY")
+	}
+	base := strings.TrimSuffix(p.baseURL, "/")
+	if base == "" {
+		base = "https://api.anthropic.com"
+	}
+	base = strings.TrimSuffix(base, "/v1")
+
+	var names []string
+	after := ""
+	for page := 0; page < 20; page++ {
+		u := base + "/v1/models?limit=1000"
+		if after != "" {
+			u += "&after_id=" + url.QueryEscape(after)
+		}
+		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("x-api-key", key)
+		req.Header.Set("anthropic-version", "2023-06-01")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		var result struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+			HasMore bool   `json:"has_more"`
+			LastID  string `json:"last_id"`
+		}
+		err = decodeModelList(resp, &result)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range result.Data {
+			names = append(names, m.ID)
+		}
+		if !result.HasMore || result.LastID == "" {
+			break
+		}
+		after = result.LastID
+	}
+	return names, nil
 }
 
 // buildAnthropicMessages converts our Message type to Anthropic SDK format.

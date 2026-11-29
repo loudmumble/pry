@@ -94,6 +94,40 @@ Collaborator, Project, Settings. Status bar shows the proxy address/port.
   `report_output_dir` as the default save location.
 - **Extensions:** `extensions_dirs` are loaded on launch; with `extensions_auto_update` on and a
   marketplace URL set, newer versions are fetched in the background.
+  - Point the marketplace URL at a local catalog (`python3 -m http.server` in a copy of
+    pry-extensions, URL `http://127.0.0.1:8000/marketplace.json`) and install an extension
+    → it installs. Change one byte of that extension's `sha256` and install again → refused
+    with "does not match the catalog's sha256", and nothing is written to the extensions folder.
+  - Use the same catalog over a non-loopback `http://` address → refused ("must use https").
+  - An entry with `"id": "../x"` → refused ("invalid extension id").
+  - Load a script whose proxy listener loops forever (`while(true){}`) → proxied browsing
+    keeps working; the Extensions output shows the call interrupted after 5 s.
+
+## 11. DOM Editor
+
+1. With the proxy **stopped**, open DOM Editor and load `https://example.com` → the console
+   says to start the proxy; nothing is fetched.
+2. Start the proxy and load a real site with images, stylesheets, web fonts and scripts that
+   call `fetch`/XHR.
+   - **Expected:** the page renders styled with images; **Proxy → HTTP history** shows the
+     document *and* every stylesheet, script, image, font and XHR/fetch request it made.
+     Nothing reaches the site except through the proxy — confirm with intercept on: every
+     asset is held.
+3. Inspect mode: click an element → its tag, attributes, styles and XPath appear; edit
+   text/attributes/HTML → the page updates. Quick actions (reveal passwords, unhide hidden
+   fields, remove validation, extract URLs) report in the console.
+4. Turn inspect off and click a link → the editor loads the linked page (through the proxy);
+   **Back**/**Forward** move between pages. Submit a GET and a POST form → both appear in
+   history with the submitted values.
+5. Turn **Rules** on with a rule active → the console reports the modifications and the page
+   shows them.
+6. Load a page whose scripts open a WebSocket or call `window.open(...)` → neither
+   connects: no popup appears and no direct connection is made (watch with a packet
+   capture or a firewall log if in doubt).
+7. Load a page that sets `location = "https://example.org"` from a script → the console says
+   the page navigated outside the proxy and the proxied page is restored.
+8. From a public site, have the page `fetch("http://127.0.0.1:9305/")` → refused
+   (403, "local or private address"); the same fetch from a page served on `localhost` works.
 
 ---
 

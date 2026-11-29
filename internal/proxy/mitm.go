@@ -138,6 +138,9 @@ func LoadOrCreateCA(dir string) (*CA, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("create CA directory: %w", err)
 	}
+	// MkdirAll leaves an existing directory's mode alone; the CA key and
+	// everything stored beside it should not be readable by other users.
+	_ = os.Chmod(dir, 0700)
 
 	certPath := filepath.Join(dir, "ca.pem")
 	keyPath := filepath.Join(dir, "ca-key.pem")

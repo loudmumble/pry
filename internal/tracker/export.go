@@ -12,17 +12,17 @@ import (
 
 // JiraConfig holds credentials and targeting information for Jira export.
 type JiraConfig struct {
-	BaseURL  string `json:"base_url"`  // e.g. "https://mycompany.atlassian.net"
-	Project  string `json:"project"`   // Jira project key, e.g. "SEC"
-	Token    string `json:"token"`     // API token
-	Username string `json:"username"`  // email or username for basic auth
+	BaseURL  string `json:"base_url"` // e.g. "https://mycompany.atlassian.net"
+	Project  string `json:"project"`  // Jira project key, e.g. "SEC"
+	Token    string `json:"token"`    // API token
+	Username string `json:"username"` // email or username for basic auth
 }
 
 // GitLabConfig holds credentials and targeting information for GitLab export.
 type GitLabConfig struct {
-	BaseURL   string `json:"base_url"`    // e.g. "https://gitlab.com"
-	ProjectID int    `json:"project_id"`  // numeric GitLab project ID
-	Token     string `json:"token"`       // personal access token
+	BaseURL   string `json:"base_url"`   // e.g. "https://gitlab.com"
+	ProjectID int    `json:"project_id"` // numeric GitLab project ID
+	Token     string `json:"token"`      // personal access token
 }
 
 // severityToJiraPriority maps pry severity names to Jira priority names.

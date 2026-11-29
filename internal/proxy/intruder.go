@@ -75,32 +75,32 @@ type RecursiveGrepConfig struct {
 
 // IntruderConfig configures an intruder attack.
 type IntruderConfig struct {
-	Template     string              `json:"template"`
-	Payloads     []string            `json:"payloads"`
-	PayloadSets  [][]string          `json:"payload_sets,omitempty"`
-	PayloadFiles []string            `json:"payload_files,omitempty"`
+	Template     string     `json:"template"`
+	Payloads     []string   `json:"payloads"`
+	PayloadSets  [][]string `json:"payload_sets,omitempty"`
+	PayloadFiles []string   `json:"payload_files,omitempty"`
 	// PayloadFileSets[i] is the index of the payload set that PayloadFiles[i]
 	// supplies. Without it, file-backed sets are appended after the others.
-	PayloadFileSets []int `json:"payload_file_sets,omitempty"`
-	AttackType   AttackType          `json:"attack_type"`
-	Concurrency  int                 `json:"concurrency"`
-	Scheme       string              `json:"scheme,omitempty"`
-	TargetHost   string              `json:"target_host,omitempty"` // override: TCP connection target (independent of Host header)
-	Processor    *PayloadProcessor   `json:"processor,omitempty"`
-	Processors   []*PayloadProcessor `json:"processors,omitempty"`
-	Generator    PayloadGenerator    `json:"-"`
-	GrepMatches  []GrepMatch         `json:"grep_matches,omitempty"`
-	GrepExtracts []GrepExtract       `json:"grep_extracts,omitempty"`
-	RequestGroup []string            `json:"request_group,omitempty"`
+	PayloadFileSets []int               `json:"payload_file_sets,omitempty"`
+	AttackType      AttackType          `json:"attack_type"`
+	Concurrency     int                 `json:"concurrency"`
+	Scheme          string              `json:"scheme,omitempty"`
+	TargetHost      string              `json:"target_host,omitempty"` // override: TCP connection target (independent of Host header)
+	Processor       *PayloadProcessor   `json:"processor,omitempty"`
+	Processors      []*PayloadProcessor `json:"processors,omitempty"`
+	Generator       PayloadGenerator    `json:"-"`
+	GrepMatches     []GrepMatch         `json:"grep_matches,omitempty"`
+	GrepExtracts    []GrepExtract       `json:"grep_extracts,omitempty"`
+	RequestGroup    []string            `json:"request_group,omitempty"`
 
 	// Recursive grep: extract payload from previous response
 	RecursiveGrep *RecursiveGrepConfig `json:"recursive_grep,omitempty"`
 
 	// Resource pool settings
-	RequestDelay    int  `json:"request_delay"`     // milliseconds between requests
-	DelayIncrement  int  `json:"delay_increment"`   // ms to add per consecutive error/timeout
-	RandomJitter    bool `json:"random_jitter"`      // add random 0-100% jitter to delay
-	Timeout         int  `json:"timeout"`            // request timeout in ms (default 15000)
+	RequestDelay    int               `json:"request_delay"`   // milliseconds between requests
+	DelayIncrement  int               `json:"delay_increment"` // ms to add per consecutive error/timeout
+	RandomJitter    bool              `json:"random_jitter"`   // add random 0-100% jitter to delay
+	Timeout         int               `json:"timeout"`         // request timeout in ms (default 15000)
 	FollowRedirects bool              `json:"follow_redirects"`
 	MaxRedirects    int               `json:"max_redirects"`
 	CustomHeaders   map[string]string `json:"custom_headers,omitempty"`
@@ -2103,4 +2103,3 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 	close(resultCh)
 	return nil
 }
-

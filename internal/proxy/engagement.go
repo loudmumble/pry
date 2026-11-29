@@ -12,20 +12,20 @@ import (
 
 // EngagementFinding represents an interesting item found in proxy history.
 type EngagementFinding struct {
-	Type     string `json:"type"`     // "comment", "script", "email", "form", "hidden_field", "password_field", "external_link", "server_error"
+	Type     string `json:"type"` // "comment", "script", "email", "form", "hidden_field", "password_field", "external_link", "server_error"
 	URL      string `json:"url"`
 	Evidence string `json:"evidence"`
 	Context  string `json:"context,omitempty"`
 }
 
 var (
-	reHTMLComment  = regexp.MustCompile(`<!--([\s\S]*?)-->`)
-	reScript       = regexp.MustCompile(`(?is)<script[^>]*>(.*?)</script>`)
-	reEmail        = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
-	reHiddenField  = regexp.MustCompile(`(?i)<input[^>]+type\s*=\s*["']?hidden["']?[^>]*>`)
+	reHTMLComment   = regexp.MustCompile(`<!--([\s\S]*?)-->`)
+	reScript        = regexp.MustCompile(`(?is)<script[^>]*>(.*?)</script>`)
+	reEmail         = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
+	reHiddenField   = regexp.MustCompile(`(?i)<input[^>]+type\s*=\s*["']?hidden["']?[^>]*>`)
 	rePasswordField = regexp.MustCompile(`(?i)<input[^>]+type\s*=\s*["']?password["']?[^>]*>`)
-	reHref         = regexp.MustCompile(`(?i)href\s*=\s*["']?(https?://[^"'\s>]+)["']?`)
-	reServerError  = regexp.MustCompile(`(?i)(internal server error|stack trace|exception|traceback|fatal error|syntax error|undefined variable|mysql_|pg_query|ORA-\d+|SQLSTATE\[)`)
+	reHref          = regexp.MustCompile(`(?i)href\s*=\s*["']?(https?://[^"'\s>]+)["']?`)
+	reServerError   = regexp.MustCompile(`(?i)(internal server error|stack trace|exception|traceback|fatal error|syntax error|undefined variable|mysql_|pg_query|ORA-\d+|SQLSTATE\[)`)
 )
 
 // FindHTMLComments extracts HTML comments from response bodies.

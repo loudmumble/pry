@@ -18,10 +18,10 @@ type BCheck struct {
 
 // BCheckMetadata holds the metadata section of a BCheck.
 type BCheckMetadata struct {
-	Language    string `yaml:"language" json:"language"`
-	Name        string `yaml:"name" json:"name"`
-	Description string `yaml:"description" json:"description"`
-	Author      string `yaml:"author" json:"author"`
+	Language    string   `yaml:"language" json:"language"`
+	Name        string   `yaml:"name" json:"name"`
+	Description string   `yaml:"description" json:"description"`
+	Author      string   `yaml:"author" json:"author"`
 	Tags        []string `yaml:"tags" json:"tags"`
 }
 
@@ -68,13 +68,13 @@ type Issue struct {
 // uses non-standard YAML keys.
 type bcheckRaw struct {
 	Metadata struct {
-		Language    string `yaml:"language"`
-		Name        string `yaml:"name"`
-		Description string `yaml:"description"`
-		Author      string `yaml:"author"`
+		Language    string      `yaml:"language"`
+		Name        string      `yaml:"name"`
+		Description string      `yaml:"description"`
+		Author      string      `yaml:"author"`
 		Tags        interface{} `yaml:"tags"`
 	} `yaml:"metadata"`
-	Given    interface{}            `yaml:"given"`
+	Given interface{}              `yaml:"given"`
 	Then  []map[string]interface{} `yaml:"then"`
 }
 

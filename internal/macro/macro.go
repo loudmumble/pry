@@ -101,14 +101,14 @@ type ValidationResult struct {
 // SessionHandler manages a collection of macros and session rules, providing
 // automatic macro execution based on request scope and response conditions.
 type SessionHandler struct {
-	Macros      []*Macro
-	CookieJar   http.CookieJar
-	Rules       []SessionRule
-	RetryOn401  bool // when true, auto re-auth on 401/403 and retry once
-	mu          sync.Mutex
-	regexCache  map[string]*regexp.Regexp
-	recording   bool          // true while recording proxy traffic
-	recorded    []MacroStep   // steps captured during recording
+	Macros     []*Macro
+	CookieJar  http.CookieJar
+	Rules      []SessionRule
+	RetryOn401 bool // when true, auto re-auth on 401/403 and retry once
+	mu         sync.Mutex
+	regexCache map[string]*regexp.Regexp
+	recording  bool        // true while recording proxy traffic
+	recorded   []MacroStep // steps captured during recording
 }
 
 // SessionRule maps a URL scope pattern to a macro that should be executed

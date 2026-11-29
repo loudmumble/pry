@@ -117,35 +117,35 @@ type ResponseModHandler func(entry *RequestEntry) bool
 
 // Proxy is an HTTP/HTTPS intercepting proxy server.
 type Proxy struct {
-	mu               sync.RWMutex
-	addr             string
-	port             int
-	listener         net.Listener
-	running          bool
-	stopping         bool // true while Stop() is draining connections — blocks concurrent Start()
-	interceptEnabled bool
+	mu                   sync.RWMutex
+	addr                 string
+	port                 int
+	listener             net.Listener
+	running              bool
+	stopping             bool // true while Stop() is draining connections — blocks concurrent Start()
+	interceptEnabled     bool
 	interceptReqFilters  []InterceptFilter         // when non-empty, only matching requests are intercepted
 	interceptRespFilters []ResponseInterceptFilter // when non-empty, only matching responses are intercepted
-	scopeEnforced    bool
-	history          []*RequestEntry
-	historyMu        sync.RWMutex
-	requestCount     int64
-	interceptHandler InterceptHandler
-	historyHandler   HistoryHandler
-	findingsHandler  FindingsHandler
-	upstreamProxy     string
-	upstreamProxyType string // "http", "socks4", "socks5" — default "http"
-	tlsConfig         *tls.Config
-	logger            *log.Logger
-	ca                *CA
-	scope             *Scope
-	interceptor       *Interceptor
-	historyDB         *HistoryDB
-	matchReplace      *MatchReplaceEngine
-	passiveScan       bool
-	autoFuzz          bool
-	upstreamCAs       *x509.CertPool
-	http2Enabled      bool
+	scopeEnforced        bool
+	history              []*RequestEntry
+	historyMu            sync.RWMutex
+	requestCount         int64
+	interceptHandler     InterceptHandler
+	historyHandler       HistoryHandler
+	findingsHandler      FindingsHandler
+	upstreamProxy        string
+	upstreamProxyType    string // "http", "socks4", "socks5" — default "http"
+	tlsConfig            *tls.Config
+	logger               *log.Logger
+	ca                   *CA
+	scope                *Scope
+	interceptor          *Interceptor
+	historyDB            *HistoryDB
+	matchReplace         *MatchReplaceEngine
+	passiveScan          bool
+	autoFuzz             bool
+	upstreamCAs          *x509.CertPool
+	http2Enabled         bool
 
 	// TLS pass-through: hosts matching these patterns skip MITM (blind tunnel instead).
 	tlsPassthrough []*regexp.Regexp
@@ -155,7 +155,7 @@ type Proxy struct {
 	maxIdleConns        int
 	maxIdleConnsPerHost int
 	idleConnTimeout     time.Duration
-	dnsServer           string // custom DNS resolver (host[:port]); empty = system resolver
+	dnsServer           string         // custom DNS resolver (host[:port]); empty = system resolver
 	cookieJar           http.CookieJar // optional shared cookie jar (Burp-style)
 	cookieJarEnabled    bool
 	sessionHook         SessionHook // optional session-handling wrapper around upstream round trips
@@ -200,17 +200,17 @@ type Proxy struct {
 
 // ResponseModifications controls automatic HTML response transformations.
 type ResponseModifications struct {
-	UnhideHiddenFields   bool `json:"unhide_hidden_fields"`
+	UnhideHiddenFields bool `json:"unhide_hidden_fields"`
 	// HighlightUnhiddenFields outlines fields revealed by UnhideHiddenFields so
 	// they stand out on the page. It has no effect on its own.
 	HighlightUnhiddenFields bool `json:"highlight_unhidden_fields"`
-	EnableDisabledFields bool `json:"enable_disabled_fields"`
-	RemoveMaxLength      bool `json:"remove_maxlength"`
-	RemoveFormValidation bool `json:"remove_form_validation"`
-	RemoveAllJavascript  bool `json:"remove_all_javascript"`
-	RemoveObjectTags     bool `json:"remove_object_tags"`
-	ConvertHTTPSToHTTP   bool `json:"convert_https_to_http"`
-	RemoveSecureCookie   bool `json:"remove_secure_cookie_flag"`
+	EnableDisabledFields    bool `json:"enable_disabled_fields"`
+	RemoveMaxLength         bool `json:"remove_maxlength"`
+	RemoveFormValidation    bool `json:"remove_form_validation"`
+	RemoveAllJavascript     bool `json:"remove_all_javascript"`
+	RemoveObjectTags        bool `json:"remove_object_tags"`
+	ConvertHTTPSToHTTP      bool `json:"convert_https_to_http"`
+	RemoveSecureCookie      bool `json:"remove_secure_cookie_flag"`
 }
 
 // New creates a new proxy instance.
@@ -1253,6 +1253,32 @@ func (p *Proxy) ClearHistory() {
 	p.mu.Unlock()
 }
 
+// DeleteEntries removes history entries by ID from memory and, when history
+// is persisted, from the database.
+func (p *Proxy) DeleteEntries(ids []string) error {
+	drop := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		drop[id] = true
+	}
+	p.historyMu.Lock()
+	kept := p.history[:0]
+	for _, e := range p.history {
+		if !drop[e.ID] {
+			kept = append(kept, e)
+		}
+	}
+	for i := len(kept); i < len(p.history); i++ {
+		p.history[i] = nil
+	}
+	p.history = kept
+	db := p.historyDB
+	p.historyMu.Unlock()
+	if db != nil {
+		return db.DeleteEntries(ids)
+	}
+	return nil
+}
+
 // HistoryCount returns total captured requests.
 func (p *Proxy) HistoryCount() int {
 	p.historyMu.RLock()
@@ -1489,7 +1515,7 @@ func decompressBody(body []byte, encoding string) []byte {
 		}
 		return decompressed
 	case "br":
-		// Sprint 5.2: Brotli decompression — many modern servers (Cloudflare, CDNs)
+		// Brotli decompression — many modern servers (Cloudflare, CDNs)
 		// send br-encoded responses. Without this, the proxy captures opaque compressed
 		// bytes, breaking body inspection, passive scanning, and response modification.
 		r := brotli.NewReader(bytes.NewReader(body))
@@ -1499,7 +1525,7 @@ func decompressBody(body []byte, encoding string) []byte {
 		}
 		return decompressed
 	case "zstd":
-		// Sprint 5.2: Zstandard decompression — newer HTTP servers (e.g. Facebook,
+		// Zstandard decompression — newer HTTP servers (e.g. Facebook,
 		// nginx with zstd module) use this encoding. Same rationale as brotli above.
 		decoder, err := zstd.NewReader(bytes.NewReader(body))
 		if err != nil {
@@ -1765,7 +1791,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 
 			p.stripHeaders(entry)
 			p.applyResponseMods(entry)
-		p.applyExtResponseMods(entry)
+			p.applyExtResponseMods(entry)
 			p.applyDomRules(entry)
 			p.applyResponseIntercept(entry)
 			annotateSSEEntry(entry)
@@ -2304,7 +2330,7 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 
 				p.stripHeaders(entry)
 				p.applyResponseMods(entry)
-		p.applyExtResponseMods(entry)
+				p.applyExtResponseMods(entry)
 				p.applyDomRules(entry)
 				p.applyResponseIntercept(entry)
 

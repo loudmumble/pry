@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { Terminal, Play, Square, Download, Check, X, AlertTriangle, Clock, Globe, Shield } from 'lucide-react'
-import { useReportStore, type CIResult } from '../../store/reportStore'
+import { Terminal, Play, Square, Check, X, AlertTriangle } from 'lucide-react'
+import { useReportStore } from '../../store/reportStore'
 import { useToastStore } from '../../store/toastStore'
 
 const PROFILES = ['quick', 'normal', 'deep', 'api', 'passive']

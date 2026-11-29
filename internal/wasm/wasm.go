@@ -14,15 +14,15 @@ import (
 
 // WASMAnalysis holds the full analysis results for a WASM binary.
 type WASMAnalysis struct {
-	Valid       bool          `json:"valid"`
-	Version     uint32        `json:"version"`
-	Imports     []WASMImport  `json:"imports"`
-	Exports     []WASMExport  `json:"exports"`
-	Strings     []string      `json:"strings"`
-	Functions   int           `json:"functions"`
-	Memory      *MemoryInfo   `json:"memory,omitempty"`
-	Sections    []SectionInfo `json:"sections"`
-	Findings    []WASMFinding `json:"findings"`
+	Valid     bool          `json:"valid"`
+	Version   uint32        `json:"version"`
+	Imports   []WASMImport  `json:"imports"`
+	Exports   []WASMExport  `json:"exports"`
+	Strings   []string      `json:"strings"`
+	Functions int           `json:"functions"`
+	Memory    *MemoryInfo   `json:"memory,omitempty"`
+	Sections  []SectionInfo `json:"sections"`
+	Findings  []WASMFinding `json:"findings"`
 }
 
 // WASMImport represents an imported function/global/memory/table.
@@ -185,16 +185,16 @@ func (a *Analyzer) findSecurityIssues(analysis *WASMAnalysis) []WASMFinding {
 
 	// Check for dangerous imports
 	dangerousImports := map[string]string{
-		"eval":               "Arbitrary code execution via eval()",
-		"Function":           "Dynamic function creation",
-		"__wbg_new_":         "Potential object creation from WASM",
-		"__wbindgen_throw":   "Error handling that may leak info",
-		"fetch":              "HTTP requests from WASM",
-		"XMLHttpRequest":     "HTTP requests from WASM",
-		"crypto":             "Cryptographic operations",
-		"localStorage":       "Client-side storage access",
-		"document":           "DOM manipulation",
-		"innerHTML":          "Potential XSS via innerHTML",
+		"eval":             "Arbitrary code execution via eval()",
+		"Function":         "Dynamic function creation",
+		"__wbg_new_":       "Potential object creation from WASM",
+		"__wbindgen_throw": "Error handling that may leak info",
+		"fetch":            "HTTP requests from WASM",
+		"XMLHttpRequest":   "HTTP requests from WASM",
+		"crypto":           "Cryptographic operations",
+		"localStorage":     "Client-side storage access",
+		"document":         "DOM manipulation",
+		"innerHTML":        "Potential XSS via innerHTML",
 	}
 
 	for _, imp := range analysis.Imports {
@@ -294,7 +294,7 @@ func parseImports(data []byte) []WASMImport {
 			readLEB128(r) // type index
 		case 1:
 			kindStr = "table"
-			r.ReadByte() // elem type
+			r.ReadByte()  // elem type
 			readLEB128(r) // limits flag
 			readLEB128(r) // min
 		case 2:

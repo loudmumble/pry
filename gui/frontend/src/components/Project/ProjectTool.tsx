@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import clsx from 'clsx'
-import { FolderOpen, FolderPlus, FolderX, Save, RefreshCw, Info, Calendar, Database, FileText } from 'lucide-react'
+import { FolderOpen, FolderPlus, FolderX, Save, RefreshCw, Info, Calendar, Database } from 'lucide-react'
 import { useProjectStore, type ProjectInfo } from '../../store/projectStore'
 import { NotebookPanel } from './NotebookPanel'
 

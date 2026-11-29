@@ -30,23 +30,23 @@ type Platform interface {
 
 // Program represents a bug bounty program on a platform.
 type Program struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	URL         string    `json:"url"`
-	PolicyURL   string    `json:"policy_url"`
-	State       string    `json:"state"` // "open", "paused", "closed"
-	MinBounty   float64   `json:"min_bounty,omitempty"`
-	MaxBounty   float64   `json:"max_bounty,omitempty"`
-	ManagedBy   string    `json:"managed_by,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	URL       string    `json:"url"`
+	PolicyURL string    `json:"policy_url"`
+	State     string    `json:"state"` // "open", "paused", "closed"
+	MinBounty float64   `json:"min_bounty,omitempty"`
+	MaxBounty float64   `json:"max_bounty,omitempty"`
+	ManagedBy string    `json:"managed_by,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Scope defines what assets are in-scope for a program.
 type Scope struct {
-	ProgramID  string      `json:"program_id"`
-	Assets     []Asset     `json:"assets"`
-	OutOfScope []string    `json:"out_of_scope,omitempty"`
-	Rules      string      `json:"rules,omitempty"`
+	ProgramID  string   `json:"program_id"`
+	Assets     []Asset  `json:"assets"`
+	OutOfScope []string `json:"out_of_scope,omitempty"`
+	Rules      string   `json:"rules,omitempty"`
 }
 
 // Asset is a single in-scope asset (URL, domain, app, etc.).
@@ -59,16 +59,16 @@ type Asset struct {
 
 // Report is a vulnerability report ready for submission.
 type Report struct {
-	ProgramID      string                     `json:"program_id"`
-	Title          string                     `json:"title"`
-	Severity       string                     `json:"severity"` // critical, high, medium, low
-	VulnType       string                     `json:"vuln_type"` // CWE ID or platform category
-	Description    string                     `json:"description"`
-	StepsToReproduce []string                 `json:"steps_to_reproduce"`
-	Impact         string                     `json:"impact"`
-	PoC            string                     `json:"poc"`
-	Attachments    []Attachment               `json:"attachments,omitempty"`
-	ValidatorProof *validator.ValidationResult `json:"validator_proof,omitempty"`
+	ProgramID        string                      `json:"program_id"`
+	Title            string                      `json:"title"`
+	Severity         string                      `json:"severity"`  // critical, high, medium, low
+	VulnType         string                      `json:"vuln_type"` // CWE ID or platform category
+	Description      string                      `json:"description"`
+	StepsToReproduce []string                    `json:"steps_to_reproduce"`
+	Impact           string                      `json:"impact"`
+	PoC              string                      `json:"poc"`
+	Attachments      []Attachment                `json:"attachments,omitempty"`
+	ValidatorProof   *validator.ValidationResult `json:"validator_proof,omitempty"`
 }
 
 // Attachment is a file attached to a report.

@@ -77,10 +77,10 @@ type nucleiResult struct {
 		Tags        []string `json:"tags"`
 		Reference   []string `json:"reference"`
 	} `json:"info"`
-	MatchedAt   string `json:"matched-at"`
-	Type        string `json:"type"`
-	Host        string `json:"host"`
-	MatcherName string `json:"matcher-name"`
+	MatchedAt        string   `json:"matched-at"`
+	Type             string   `json:"type"`
+	Host             string   `json:"host"`
+	MatcherName      string   `json:"matcher-name"`
 	ExtractedResults []string `json:"extracted-results"`
 }
 

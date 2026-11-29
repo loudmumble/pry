@@ -8,10 +8,10 @@ import (
 
 // FuzzInput represents a set of test inputs for a WASM function.
 type FuzzInput struct {
-	FuncName string        `json:"func_name"`
-	FuncIndex int          `json:"func_index"`
-	ParamTypes []string    `json:"param_types"`
-	TestCases []FuzzCase   `json:"test_cases"`
+	FuncName   string     `json:"func_name"`
+	FuncIndex  int        `json:"func_index"`
+	ParamTypes []string   `json:"param_types"`
+	TestCases  []FuzzCase `json:"test_cases"`
 }
 
 // FuzzCase is a single test case with inputs and expected behavior.
@@ -308,17 +308,17 @@ func analyzeFuzzTargets(inputs []FuzzInput, disasm *DisassemblyResult) []WASMFin
 
 // JSBridgeAnalysis describes the JS↔WASM interaction surface.
 type JSBridgeAnalysis struct {
-	WASMExports    []string      `json:"wasm_exports"`     // Functions WASM exports to JS
-	JSCalls        []JSWASMCall  `json:"js_calls"`         // JS code that calls WASM exports
-	DataFlows      []DataFlow    `json:"data_flows"`       // User input → WASM paths
-	Findings       []WASMFinding `json:"findings"`
+	WASMExports []string      `json:"wasm_exports"` // Functions WASM exports to JS
+	JSCalls     []JSWASMCall  `json:"js_calls"`     // JS code that calls WASM exports
+	DataFlows   []DataFlow    `json:"data_flows"`   // User input → WASM paths
+	Findings    []WASMFinding `json:"findings"`
 }
 
 // JSWASMCall represents a JS call into WASM.
 type JSWASMCall struct {
-	JSFunction    string `json:"js_function"`
-	WASMExport    string `json:"wasm_export"`
-	LineContext    string `json:"line_context"`
+	JSFunction  string `json:"js_function"`
+	WASMExport  string `json:"wasm_export"`
+	LineContext string `json:"line_context"`
 }
 
 // DataFlow represents a potential user-input → WASM data path.
@@ -353,8 +353,8 @@ func (a *Analyzer) AnalyzeJSBridge(jsCode string, wasmExports []WASMExport) *JSB
 			for _, pattern := range patterns {
 				if strings.Contains(line, pattern) {
 					result.JSCalls = append(result.JSCalls, JSWASMCall{
-						JSFunction: fmt.Sprintf("line_%d", lineNum+1),
-						WASMExport: exportName,
+						JSFunction:  fmt.Sprintf("line_%d", lineNum+1),
+						WASMExport:  exportName,
 						LineContext: strings.TrimSpace(line),
 					})
 				}

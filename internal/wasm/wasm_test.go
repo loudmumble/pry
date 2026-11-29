@@ -74,11 +74,11 @@ func TestExtractStrings(t *testing.T) {
 var wasmWithMemory = []byte{
 	0x00, 0x61, 0x73, 0x6d, // magic
 	0x01, 0x00, 0x00, 0x00, // version
-	0x05,                   // memory section ID
-	0x03,                   // section size: 3 bytes
-	0x01,                   // count: 1 memory
-	0x00,                   // flags: no max
-	0x01,                   // initial: 1 page
+	0x05, // memory section ID
+	0x03, // section size: 3 bytes
+	0x01, // count: 1 memory
+	0x00, // flags: no max
+	0x01, // initial: 1 page
 }
 
 func TestAnalyzeMemorySection(t *testing.T) {
@@ -123,8 +123,8 @@ func TestDisassembleMinimal(t *testing.T) {
 		0x07, 0x0A, 0x01, 0x06, 0x61, 0x6E, 0x73, 0x77, 0x65, 0x72, 0x00, 0x00,
 		// Code section: 1 body
 		0x0A, 0x06, 0x01, // section, size, count
-		0x04, // body size
-		0x00, // 0 locals
+		0x04,       // body size
+		0x00,       // 0 locals
 		0x41, 0x2A, // i32.const 42
 		0x0B, // end
 	}

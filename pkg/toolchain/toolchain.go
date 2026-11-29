@@ -14,10 +14,10 @@ var (
 	DefaultConfig = internal.DefaultConfig
 
 	// Burrow
-	BurrowStatus              = internal.BurrowStatus
-	BurrowCreateSOCKS         = internal.BurrowCreateSOCKS
-	BurrowCreateRelay         = internal.BurrowCreateRelay
-	BurrowListSessions        = internal.BurrowListSessions
+	BurrowStatus               = internal.BurrowStatus
+	BurrowCreateSOCKS          = internal.BurrowCreateSOCKS
+	BurrowCreateRelay          = internal.BurrowCreateRelay
+	BurrowListSessions         = internal.BurrowListSessions
 	GenerateForwardProxyConfig = internal.GenerateForwardProxyConfig
 
 	// Wraith

@@ -8,9 +8,10 @@ import { useTrackerStore, type Issue, type IssueStatus } from '../../store/track
 import { SeverityBadge } from '../Common/SeverityBadge'
 import { Modal } from '../Common/Modal'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
-import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem,
-} from '../../utils/contextMenuItems'
+import { requestMenu, rawRequestForUrl } from '../../utils/contextMenuItems'
+import { TrackerExportDialog } from './TrackerExportDialog'
+import { useToastStore } from '../../store/toastStore'
+import { saveTextFile } from '../../utils/files'
 
 const STATUSES: IssueStatus[] = ['new', 'confirmed', 'false_positive', 'fixed', 'accepted', 'retest']
 const SEVERITIES = ['', 'critical', 'high', 'medium', 'low', 'info']
@@ -473,6 +474,17 @@ function AddIssueModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => vo
   )
 }
 
+// Issue fields come from scanned targets, so exports treat them as untrusted:
+// HTML is escaped (an issue URL like /<script> must not run when the report
+// is opened) and CSV cells that a spreadsheet would read as a formula are
+// prefixed with an apostrophe.
+const escHtml = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+const csvCell = (v: unknown) => {
+  let t = String(v ?? '')
+  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`
+  return `"${t.replace(/"/g, '""')}"`
+}
+
 function handleExport(issues: Issue[], format: 'csv' | 'json' | 'html') {
   let content: string
   let mimeType: string
@@ -480,10 +492,8 @@ function handleExport(issues: Issue[], format: 'csv' | 'json' | 'html') {
   if (format === 'csv') {
     const headers = ['ID', 'Severity', 'Confidence', 'Check Name', 'URL', 'Status', 'Parameter', 'Tags', 'Created']
     const rows = issues.map((i) => [
-      i.id, i.severity, i.confidence, `"${(i.check_name || '').replace(/"/g, '""')}"`,
-      `"${(i.url || '').replace(/"/g, '""')}"`, i.status, `"${(i.parameter || '').replace(/"/g, '""')}"`,
-      `"${(i.tags || []).join(', ')}"`, i.created_at || '',
-    ].join(','))
+      i.id, i.severity, i.confidence, i.check_name, i.url, i.status, i.parameter, (i.tags || []).join(', '), i.created_at,
+    ].map(csvCell).join(','))
     content = [headers.join(','), ...rows].join('\n')
     mimeType = 'text/csv'
   } else if (format === 'json') {
@@ -492,28 +502,25 @@ function handleExport(issues: Issue[], format: 'csv' | 'json' | 'html') {
   } else {
     const sevColor: Record<string, string> = { critical: '#ef4444', high: '#f97316', medium: '#eab308', low: '#3b82f6', info: '#6b7280' }
     const rows = issues.map((i) =>
-      `<tr><td style="color:${sevColor[i.severity] || '#6b7280'};font-weight:bold">${i.severity}</td>` +
-      `<td>${i.confidence || ''}</td><td>${i.check_name}</td>` +
-      `<td style="font-family:monospace;font-size:0.85em">${i.url}</td>` +
-      `<td>${statusLabel[i.status]}</td><td>${(i.tags || []).join(', ')}</td></tr>`
+      `<tr><td style="color:${sevColor[i.severity] || '#6b7280'};font-weight:bold">${escHtml(i.severity)}</td>` +
+      `<td>${escHtml(i.confidence)}</td><td>${escHtml(i.check_name)}</td>` +
+      `<td style="font-family:monospace;font-size:0.85em">${escHtml(i.url)}</td>` +
+      `<td>${escHtml(statusLabel[i.status] || i.status)}</td><td>${escHtml((i.tags || []).join(', '))}</td></tr>`
     ).join('\n')
     content = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>pry Tracker Report</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>body{font-family:system-ui;background:#1a1a2e;color:#e0e0e0;padding:2rem}
 table{width:100%;border-collapse:collapse}th,td{padding:8px 12px;border:1px solid #333;text-align:left;font-size:0.85rem}
 th{background:#16213e;color:#ccc}tr:hover{background:#16213e55}h1{color:#0abde3;margin-bottom:1rem}</style></head>
-<body><h1>pry Tracker Report</h1><p>${issues.length} issues exported on ${new Date().toLocaleString()}</p>
+<body><h1>pry Tracker Report</h1><p>${issues.length} issues exported on ${escHtml(new Date().toLocaleString())}</p>
 <table><thead><tr><th>Severity</th><th>Confidence</th><th>Title</th><th>URL</th><th>Status</th><th>Tags</th></tr></thead>
 <tbody>${rows}</tbody></table></body></html>`
     mimeType = 'text/html'
   }
 
-  const blob = new Blob([content], { type: mimeType })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `pry-tracker.${format}`
-  a.click()
-  URL.revokeObjectURL(url)
+  void saveTextFile(`pry-tracker.${format}`, content, mimeType)
+    .then((path) => { if (path) useToastStore.getState().addToast(`Exported ${issues.length} issue(s) to ${path}`, 'success') })
+    .catch((e) => useToastStore.getState().addToast(`Export failed: ${e}`, 'error'))
 }
 
 export function TrackerTool() {
@@ -528,6 +535,7 @@ export function TrackerTool() {
   const [searchQuery, setSearchQuery] = useState('')
   const [dbPathInput, setDbPathInput] = useState(dbPath)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; issue: Issue } | null>(null)
+  const [showExport, setShowExport] = useState(false)
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
   const [showAddModal, setShowAddModal] = useState(false)
   const [bulkStatus, setBulkStatus] = useState<IssueStatus>('confirmed')
@@ -555,21 +563,7 @@ export function TrackerTool() {
   }, [issues])
 
   const getIssueContextItems = useCallback((issue: Issue): ContextMenuItem[] => {
-    let pathname = '/'
-    let host = ''
-    try { const u = new URL(issue.url); pathname = u.pathname; host = u.host } catch { /* defaults */ }
-    const rawReq = `GET ${pathname} HTTP/1.1\r\nHost: ${host}\r\n\r\n`
-
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu('GET', issue.url),
-      sep(),
-      ...sendToSection(rawReq, issue.url, 'GET'),
-      sep(),
-      ...scanSection(issue.url),
-      openInBrowserItem(issue.url),
-    ]
+    return requestMenu({ rawRequest: rawRequestForUrl(issue.url), url: issue.url, method: 'GET' })
   }, [])
 
   const handleSearch = async () => {
@@ -751,8 +745,12 @@ export function TrackerTool() {
           <button onClick={() => handleExport(issues, 'html')} className="burp-btn text-xs py-0.5 flex items-center gap-1">
             <Download size={10} /> HTML
           </button>
+          <button onClick={() => setShowExport(true)} disabled={issues.length === 0} className="burp-btn text-xs py-0.5 flex items-center gap-1" title="Jira, GitLab, DefectDojo, Faraday, PlexTrac">
+            <Download size={10} /> Export to…
+          </button>
         </div>
       )}
+      <TrackerExportDialog isOpen={showExport} onClose={() => setShowExport(false)} issueCount={issues.length} />
 
       {error && (
         <div className="px-3 py-2 bg-burp-status-5xx/10 border-b border-burp-status-5xx/30 text-xs text-burp-status-5xx shrink-0">

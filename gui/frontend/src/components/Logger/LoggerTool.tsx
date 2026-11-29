@@ -14,27 +14,42 @@ import { HttpMessageViewer } from '../Common/HttpMessageViewer'
 import { SplitPane } from '../Common/SplitPane'
 import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
-import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, extensionsSubmenu,
-} from '../../utils/contextMenuItems'
+import { requestMenu } from '../../utils/contextMenuItems'
 import { bodyToBytes } from '../../utils/decodeBody'
 
 const TOOL_OPTIONS = ['all', 'proxy', 'scanner', 'intruder', 'repeater', 'sequencer']
 const METHOD_OPTIONS = ['', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD']
 
+/** Rows for scans and findings carry this header instead of an HTTP exchange. */
+const SUMMARY_HEADER = 'X-Pry-Log-Summary'
+
+function summaryNote(entry: LogEntry): string | null {
+  const v = entry.req_headers?.[SUMMARY_HEADER]
+  return v && v.length ? v[0] : null
+}
+
+/** Entries written before full logging existed have no request recorded. */
+function hasRecordedRequest(entry: LogEntry): boolean {
+  return !!(entry.req_headers && Object.keys(entry.req_headers).length) || !!entry.req_body
+}
+
 function getEntryRawRequest(entry: LogEntry): string {
   const headers = entry.req_headers || {}
   const body = decodeBody(entry.req_body, { encoding: 'base64' })
   let path = entry.url
+  let host = ''
   try {
     const u = new URL(entry.url)
     path = u.pathname + u.search
+    host = u.host
   } catch { /* use full url */ }
-  const firstLine = `${entry.method} ${path} HTTP/1.1`
-  const headerLines = Object.entries(headers)
+  const lines = Object.entries(headers)
+    .filter(([key]) => key !== SUMMARY_HEADER)
     .flatMap(([key, vals]) => (vals || []).map((v: string) => `${key}: ${v}`))
-    .join('\r\n')
-  return `${firstLine}\r\n${headerLines}\r\n\r\n${body}`
+  // Go keeps Host apart from the other headers; put it back first.
+  if (host && !Object.keys(headers).some((k) => k.toLowerCase() === 'host')) lines.unshift(`Host: ${host}`)
+  const firstLine = `${entry.method || 'GET'} ${path || '/'} HTTP/1.1`
+  return `${firstLine}\r\n${lines.join('\r\n')}\r\n\r\n${body}`
 }
 
 function getEntryRawResponse(entry: LogEntry): string {
@@ -214,7 +229,7 @@ export function LoggerTool() {
   const { entries, filter, loading, fetchEntries, applyFilter, search, exportLog, clearLog, fetchCount, count } = useLoggerStore()
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedEntry, setSelectedEntry] = useState<LogEntry | null>(null)
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: LogEntry; editor?: boolean } | null>(null)
   const [activePane, setActivePane] = useState<'request' | 'response'>('request')
 
   useEffect(() => {
@@ -227,25 +242,21 @@ export function LoggerTool() {
   const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {
     if (!selectedEntry) return
     e.preventDefault()
-    setContextMenu({ x: e.clientX, y: e.clientY, entry: selectedEntry })
+    setContextMenu({ x: e.clientX, y: e.clientY, entry: selectedEntry, editor: true })
   }, [selectedEntry])
 
-  const getLoggerContextItems = (entry: LogEntry): ContextMenuItem[] => {
-    const rawReq = getEntryRawRequest(entry)
-    const method = entry.method
-    const url = entry.url
-
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu(method, url),
-      sep(),
-      ...sendToSection(rawReq, url, method),
-      sep(),
-      ...scanSection(url),
-      sep(),
-      extensionsSubmenu(url, rawReq),
-    ]
+  const getLoggerContextItems = (entry: LogEntry, inEditor: boolean): ContextMenuItem[] => {
+    const headers = Object.fromEntries(Object.entries(entry.req_headers || {})
+      .filter(([k]) => k !== SUMMARY_HEADER && k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length'))
+    return requestMenu({
+      rawRequest: getEntryRawRequest(entry),
+      url: entry.url,
+      method: entry.method || 'GET',
+      headers,
+      body: decodeBody(entry.req_body, { encoding: 'base64' }),
+      rawResponse: getEntryRawResponse(entry) || undefined,
+      inEditor,
+    })
   }
 
   const handleSearch = async () => {
@@ -296,7 +307,16 @@ export function LoggerTool() {
           />
 
           <div className="flex-1 flex flex-col min-h-0 border-t border-burp-border">
-            {selectedEntry ? (
+            {selectedEntry && summaryNote(selectedEntry) ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-1 text-burp-text-muted text-xs px-6 text-center">
+                <span className="text-burp-text">{summaryNote(selectedEntry)}</span>
+                <span>This row records a {selectedEntry.tool} event, not a single request. See the Scanner or Issues tab for details.</span>
+              </div>
+            ) : selectedEntry && !hasRecordedRequest(selectedEntry) ? (
+              <div className="flex-1 flex items-center justify-center text-burp-text-muted text-xs px-6 text-center">
+                No request or response was recorded for this entry (it was logged before full logging was added, or by a tool that does not record traffic).
+              </div>
+            ) : selectedEntry ? (
               <>
                 <div className="flex border-b border-burp-border bg-burp-panel shrink-0">
                   {(['request', 'response'] as const).map((p) => (
@@ -312,6 +332,7 @@ export function LoggerTool() {
                 <div className="flex-1 min-h-0 relative" onContextMenu={handleEditorContextMenu}>
                   {activePane === 'request' ? (
                     <HttpMessageViewer
+                      key={`req-${selectedEntry.id}`}
                       kind="request"
                       rawMessage={getEntryRawRequest(selectedEntry)}
                       bodyBytes={bodyToBytes(selectedEntry.req_body, 'base64')}
@@ -320,6 +341,7 @@ export function LoggerTool() {
                     />
                   ) : (
                     <HttpMessageViewer
+                      key={`resp-${selectedEntry.id}`}
                       kind="response"
                       placeholder="No response was logged for this request"
                       rawMessage={getEntryRawResponse(selectedEntry)}
@@ -345,7 +367,7 @@ export function LoggerTool() {
       </div>
 
       {contextMenu && (
-        <ContextMenu x={contextMenu.x} y={contextMenu.y} items={getLoggerContextItems(contextMenu.entry)} onClose={() => setContextMenu(null)} />
+        <ContextMenu x={contextMenu.x} y={contextMenu.y} items={getLoggerContextItems(contextMenu.entry, !!contextMenu.editor)} onClose={() => setContextMenu(null)} />
       )}
     </div>
   )

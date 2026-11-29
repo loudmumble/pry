@@ -16,7 +16,7 @@ import (
 
 // MonitorConfig controls continuous monitoring behavior.
 type MonitorConfig struct {
-	Interval     time.Duration `json:"interval"`      // How often to check (default 1h)
+	Interval     time.Duration `json:"interval"`       // How often to check (default 1h)
 	ScanProfile  string        `json:"scan_profile"`   // Profile for new-endpoint scans
 	ScanOnChange bool          `json:"scan_on_change"` // Auto-scan when changes detected
 }
@@ -47,9 +47,9 @@ type Monitor struct {
 	config   MonitorConfig
 	callback MonitorCallback
 
-	mu       sync.Mutex
-	running  bool
-	cancel   context.CancelFunc
+	mu      sync.Mutex
+	running bool
+	cancel  context.CancelFunc
 
 	// Baseline state for comparison
 	knownURLs     map[string]bool

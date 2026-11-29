@@ -1,10 +1,10 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import clsx from 'clsx'
 import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed, Send, Terminal } from 'lucide-react'
 import { CompareText, CompareBytes } from '../../../wailsjs/go/main/App'
 import { main, proxy } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
-import { useComparerStore } from '../../store/comparerStore'
+import { useComparerStore, placeIncoming } from '../../store/comparerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
@@ -14,15 +14,26 @@ export function ComparerTool() {
   const [textA, setTextA] = useState('')
   const [textB, setTextB] = useState('')
 
+  // Items sent from context menus: explicit A/B, or queued for the next free
+  // pane. Refs hold the current pane text so queued items land correctly.
+  const textARef = useRef(textA)
+  const textBRef = useRef(textB)
+  textARef.current = textA
+  textBRef.current = textB
   useEffect(() => {
-    const pending = useComparerStore.getState()
-    if (pending.textA) setTextA(pending.consumeTextA())
-    if (pending.textB) setTextB(pending.consumeTextB())
-    const unsub = useComparerStore.subscribe((state) => {
-      if (state.textA) setTextA(state.consumeTextA())
-      if (state.textB) setTextB(state.consumeTextB())
-    })
-    return unsub
+    const take = (state: ReturnType<typeof useComparerStore.getState>) => {
+      if (state.textA) { textARef.current = state.consumeTextA(); setTextA(textARef.current) }
+      if (state.textB) { textBRef.current = state.consumeTextB(); setTextB(textBRef.current) }
+      if (state.incoming.length > 0) {
+        const placed = placeIncoming(textARef.current, textBRef.current, state.consumeIncoming())
+        textARef.current = placed.a
+        textBRef.current = placed.b
+        setTextA(placed.a)
+        setTextB(placed.b)
+      }
+    }
+    take(useComparerStore.getState())
+    return useComparerStore.subscribe(take)
   }, [])
   const [diffMode, setDiffMode] = useState<'words' | 'bytes'>('words')
   const [chunks, setChunks] = useState<main.DiffChunk[]>([])

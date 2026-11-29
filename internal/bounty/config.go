@@ -8,34 +8,34 @@ import (
 
 // Config holds all bounty platform configuration.
 type Config struct {
-	Platforms           map[string]PlatformConfig `json:"platforms"`
-	DefaultPlatform     string                    `json:"default_platform"`
-	AutoSubmit          bool                      `json:"auto_submit"`
-	ReviewBeforeSubmit  bool                      `json:"review_before_submit"`
-	MinConfidence       float64                   `json:"min_confidence_to_submit"`
-	MinSeverity         string                    `json:"min_severity_to_submit"`
+	Platforms          map[string]PlatformConfig `json:"platforms"`
+	DefaultPlatform    string                    `json:"default_platform"`
+	AutoSubmit         bool                      `json:"auto_submit"`
+	ReviewBeforeSubmit bool                      `json:"review_before_submit"`
+	MinConfidence      float64                   `json:"min_confidence_to_submit"`
+	MinSeverity        string                    `json:"min_severity_to_submit"`
 }
 
 // PlatformConfig holds per-platform credentials and settings.
 type PlatformConfig struct {
-	Enabled        bool              `json:"enabled"`
-	APIKey         string            `json:"api_key"`
-	Username       string            `json:"username,omitempty"`
-	Email          string            `json:"email,omitempty"`
-	DefaultProgram string            `json:"default_program,omitempty"`
+	Enabled        bool   `json:"enabled"`
+	APIKey         string `json:"api_key"`
+	Username       string `json:"username,omitempty"`
+	Email          string `json:"email,omitempty"`
+	DefaultProgram string `json:"default_program,omitempty"`
 	// CustomHeaders are injected into ALL requests when hunting targets on this platform.
 	// Most bug bounty programs require identification headers like:
 	//   "X-Bug-Bounty-Hunter": "username"
 	//   "X-HackerOne-Research": "username@email.com"
 	//   "User-Agent-Suffix": "BugBounty/username"
-	CustomHeaders  map[string]string `json:"custom_headers,omitempty"`
+	CustomHeaders map[string]string `json:"custom_headers,omitempty"`
 }
 
 // DefaultConfig returns sensible defaults.
 func DefaultConfig() Config {
 	return Config{
 		Platforms: map[string]PlatformConfig{
-			"hackerone":    {Enabled: false},
+			"hackerone":   {Enabled: false},
 			"bugcrowd":    {Enabled: false},
 			"hackenproof": {Enabled: false},
 		},
@@ -65,11 +65,11 @@ func LoadConfig() Config {
 		platform string
 		field    string
 	}{
-		"PRY_HACKERONE_API_KEY":     {"hackerone", "api_key"},
-		"PRY_HACKERONE_USERNAME":    {"hackerone", "username"},
-		"PRY_BUGCROWD_API_KEY":     {"bugcrowd", "api_key"},
-		"PRY_BUGCROWD_EMAIL":       {"bugcrowd", "email"},
-		"PRY_HACKENPROOF_API_KEY":   {"hackenproof", "api_key"},
+		"PRY_HACKERONE_API_KEY":   {"hackerone", "api_key"},
+		"PRY_HACKERONE_USERNAME":  {"hackerone", "username"},
+		"PRY_BUGCROWD_API_KEY":    {"bugcrowd", "api_key"},
+		"PRY_BUGCROWD_EMAIL":      {"bugcrowd", "email"},
+		"PRY_HACKENPROOF_API_KEY": {"hackenproof", "api_key"},
 	}
 
 	for envVar, target := range envOverrides {

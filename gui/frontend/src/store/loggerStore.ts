@@ -9,7 +9,7 @@ export interface LogEntry {
   url: string
   status: number
   length: number
-  duration_ms: number
+  duration: number // milliseconds (Go field "duration")
   // Full request/response data
   req_headers?: Record<string, string[]>
   resp_headers?: Record<string, string[]>

@@ -214,8 +214,8 @@ type GhauriBridge struct{}
 
 func NewGhauriBridge() *GhauriBridge { return &GhauriBridge{} }
 
-func (b *GhauriBridge) Name() string    { return "ghauri" }
-func (b *GhauriBridge) Binary() string  { return "ghauri" }
+func (b *GhauriBridge) Name() string      { return "ghauri" }
+func (b *GhauriBridge) Binary() string    { return "ghauri" }
 func (b *GhauriBridge) IsInstalled() bool { return isInstalled("ghauri") }
 
 func (b *GhauriBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
@@ -272,8 +272,8 @@ type CommixBridge struct{}
 
 func NewCommixBridge() *CommixBridge { return &CommixBridge{} }
 
-func (b *CommixBridge) Name() string    { return "commix" }
-func (b *CommixBridge) Binary() string  { return "commix" }
+func (b *CommixBridge) Name() string      { return "commix" }
+func (b *CommixBridge) Binary() string    { return "commix" }
 func (b *CommixBridge) IsInstalled() bool { return isInstalled("commix") }
 
 func (b *CommixBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
@@ -292,7 +292,7 @@ func (b *CommixBridge) Run(ctx context.Context, target string, client *http.Clie
 		"commix",
 		"--url="+target,
 		"--batch",
-		"--all",         // test all injection techniques
+		"--all", // test all injection techniques
 		"--output-dir="+tmpDir,
 	)
 
@@ -339,18 +339,18 @@ type TrufflehogBridge struct{}
 
 func NewTrufflehogBridge() *TrufflehogBridge { return &TrufflehogBridge{} }
 
-func (b *TrufflehogBridge) Name() string    { return "trufflehog" }
-func (b *TrufflehogBridge) Binary() string  { return "trufflehog" }
+func (b *TrufflehogBridge) Name() string      { return "trufflehog" }
+func (b *TrufflehogBridge) Binary() string    { return "trufflehog" }
 func (b *TrufflehogBridge) IsInstalled() bool { return isInstalled("trufflehog") }
 
 // trufflehogResult represents a single JSON output line from trufflehog --json
 type trufflehogResult struct {
-	DetectorName string `json:"DetectorName"`
-	DecoderName  string `json:"DecoderName"`
-	Verified     bool   `json:"Verified"`
-	Raw          string `json:"Raw"`
-	RawV2        string `json:"RawV2"`
-	Redacted     string `json:"Redacted"`
+	DetectorName   string `json:"DetectorName"`
+	DecoderName    string `json:"DecoderName"`
+	Verified       bool   `json:"Verified"`
+	Raw            string `json:"Raw"`
+	RawV2          string `json:"RawV2"`
+	Redacted       string `json:"Redacted"`
 	SourceMetadata struct {
 		Data struct {
 			Filesystem struct {
@@ -405,14 +405,18 @@ func parseTrufflehogOutput(out, target string) []scanner.Finding {
 		}
 
 		findings = append(findings, scanner.Finding{
-			CheckName:  "trufflehog-secret",
-			Severity:   severity,
-			CVSS:       func() float64 {
-				if result.Verified { return 9.8 }
+			CheckName: "trufflehog-secret",
+			Severity:  severity,
+			CVSS: func() float64 {
+				if result.Verified {
+					return 9.8
+				}
 				return 7.5
 			}(),
 			Confidence: func() scanner.Confidence {
-				if result.Verified { return scanner.ConfidenceHigh }
+				if result.Verified {
+					return scanner.ConfidenceHigh
+				}
 				return scanner.ConfidenceMedium
 			}(),
 			URL:      target,
@@ -449,8 +453,8 @@ type ArjunBridge struct{}
 
 func NewArjunBridge() *ArjunBridge { return &ArjunBridge{} }
 
-func (b *ArjunBridge) Name() string    { return "arjun" }
-func (b *ArjunBridge) Binary() string  { return "arjun" }
+func (b *ArjunBridge) Name() string      { return "arjun" }
+func (b *ArjunBridge) Binary() string    { return "arjun" }
 func (b *ArjunBridge) IsInstalled() bool { return isInstalled("arjun") }
 
 func (b *ArjunBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {

@@ -9,9 +9,9 @@ import (
 
 // ScanConfig holds configuration for a queued scan job.
 type ScanConfig struct {
-	ProfileName   string     // scan profile to use (quick, normal, deep, api, passive)
-	CheckNames    []string   // explicit check list; overrides ProfileName if non-empty
-	Concurrency   int        // per-job concurrency; 0 = use scanner default
+	ProfileName   string   // scan profile to use (quick, normal, deep, api, passive)
+	CheckNames    []string // explicit check list; overrides ProfileName if non-empty
+	Concurrency   int      // per-job concurrency; 0 = use scanner default
 	Timeout       time.Duration
 	Auth          *AuthConfig
 	ScopePatterns []string

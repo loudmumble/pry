@@ -28,19 +28,19 @@ const (
 
 // Target represents a bug bounty program target.
 type Target struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Type        TargetType   `json:"type"`
-	URLs        []string     `json:"urls"`
-	Scope       ScopeConfig  `json:"scope"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Type        TargetType    `json:"type"`
+	URLs        []string      `json:"urls"`
+	Scope       ScopeConfig   `json:"scope"`
 	Auth        []AuthProfile `json:"auth,omitempty"`
-	Platform    PlatformInfo `json:"platform"`
-	DockerImage string       `json:"docker_image,omitempty"`
-	SourcePath  string       `json:"source_path,omitempty"`
-	Notes       string       `json:"notes,omitempty"`
-	Tags        []string     `json:"tags,omitempty"`
-	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
+	Platform    PlatformInfo  `json:"platform"`
+	DockerImage string        `json:"docker_image,omitempty"`
+	SourcePath  string        `json:"source_path,omitempty"`
+	Notes       string        `json:"notes,omitempty"`
+	Tags        []string      `json:"tags,omitempty"`
+	CreatedAt   time.Time     `json:"created_at"`
+	UpdatedAt   time.Time     `json:"updated_at"`
 }
 
 // ScopeConfig defines what is in-scope and out-of-scope for testing.

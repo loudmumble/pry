@@ -12,9 +12,9 @@ import (
 
 // PredictabilityResult describes whether tokens follow a predictable pattern.
 type PredictabilityResult struct {
-	Pattern     string   `json:"pattern"`      // "sequential", "timestamp", "hex_sequential", "base64_sequential", "unknown"
-	Confidence  float64  `json:"confidence"`    // 0.0 - 1.0
-	NextTokens  []string `json:"next_tokens"`   // predicted next values
+	Pattern     string   `json:"pattern"`     // "sequential", "timestamp", "hex_sequential", "base64_sequential", "unknown"
+	Confidence  float64  `json:"confidence"`  // 0.0 - 1.0
+	NextTokens  []string `json:"next_tokens"` // predicted next values
 	Explanation string   `json:"explanation"`
 }
 
@@ -22,8 +22,8 @@ type PredictabilityResult struct {
 func AnalyzePredictability(tokens []string) *PredictabilityResult {
 	if len(tokens) < 3 {
 		return &PredictabilityResult{
-			Pattern:    "unknown",
-			Confidence: 0,
+			Pattern:     "unknown",
+			Confidence:  0,
 			Explanation: "Need at least 3 tokens for predictability analysis",
 		}
 	}
@@ -130,9 +130,9 @@ func detectHexSequential(tokens []string) *PredictabilityResult {
 	}
 
 	return &PredictabilityResult{
-		Pattern:    "hex_sequential",
-		Confidence: ratio,
-		NextTokens: next,
+		Pattern:     "hex_sequential",
+		Confidence:  ratio,
+		NextTokens:  next,
 		Explanation: fmt.Sprintf("Tokens are hex-encoded sequential values with step %s", diff.String()),
 	}
 }
@@ -149,8 +149,8 @@ func detectTimestamp(tokens []string) *PredictabilityResult {
 	}
 
 	// Check if values are in a reasonable timestamp range (2020-2030)
-	minTS := int64(1577836800)  // 2020-01-01
-	maxTS := int64(1893456000)  // 2030-01-01
+	minTS := int64(1577836800) // 2020-01-01
+	maxTS := int64(1893456000) // 2030-01-01
 
 	// Try seconds
 	allInRange := true
@@ -205,9 +205,9 @@ func detectTimestamp(tokens []string) *PredictabilityResult {
 	}
 
 	return &PredictabilityResult{
-		Pattern:    "timestamp",
-		Confidence: 0.7,
-		NextTokens: next,
+		Pattern:     "timestamp",
+		Confidence:  0.7,
+		NextTokens:  next,
 		Explanation: fmt.Sprintf("Tokens appear to be unix timestamps with ~%ds average interval", avgDiff),
 	}
 }
@@ -255,9 +255,9 @@ func detectBase64Sequential(tokens []string) *PredictabilityResult {
 	}
 
 	return &PredictabilityResult{
-		Pattern:    "base64_sequential",
-		Confidence: ratio,
-		NextTokens: next,
+		Pattern:     "base64_sequential",
+		Confidence:  ratio,
+		NextTokens:  next,
 		Explanation: fmt.Sprintf("Tokens are base64-encoded sequential values with step %s", diff.String()),
 	}
 }

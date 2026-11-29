@@ -178,6 +178,9 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
   setFilter: (filter) =>
     set((state) => ({ filter: { ...state.filter, ...filter } })),
   setError: (error) => set({ error }),
+  // highlight/comment: undefined leaves the value as it is, '' clears it.
+  // The change is saved to the history database, so it survives a restart
+  // and protects the entry from history retention pruning.
   setAnnotation: (entryId, highlight, comment) => {
     const current = get().annotations[entryId] || {}
     set({
@@ -189,6 +192,12 @@ export const useProxyStore = create<ProxyStore>((set, get) => ({
         },
       },
     })
+    const app = (window as unknown as { go?: { main?: { App?: {
+      SetHistoryHighlight?: (id: string, color: string) => Promise<void>
+      SetHistoryComment?: (id: string, comment: string) => Promise<void>
+    } } } }).go?.main?.App
+    if (highlight !== undefined) void app?.SetHistoryHighlight?.(entryId, highlight).catch((e: unknown) => set({ error: String(e) }))
+    if (comment !== undefined) void app?.SetHistoryComment?.(entryId, comment).catch((e: unknown) => set({ error: String(e) }))
   },
 
   fetchStatus: async () => {

@@ -10,17 +10,17 @@ import (
 )
 
 type POCReport struct {
-	CurlCommand       string   `json:"curl_command"`
-	Steps             []string `json:"steps"`
-	Impact            string   `json:"impact"`
-	Remediation       string   `json:"remediation"`
-	CritiqueVerified  bool     `json:"critique_verified"`
+	CurlCommand      string   `json:"curl_command"`
+	Steps            []string `json:"steps"`
+	Impact           string   `json:"impact"`
+	Remediation      string   `json:"remediation"`
+	CritiqueVerified bool     `json:"critique_verified"`
 }
 
 type POCContext struct {
-	Finding     scanner.Finding `json:"finding"`
-	Validation  string          `json:"validation"`
-	Evidence    string          `json:"evidence"`
+	Finding    scanner.Finding `json:"finding"`
+	Validation string          `json:"validation"`
+	Evidence   string          `json:"evidence"`
 }
 
 func GeneratePOC(ctx context.Context, provider Provider, pocCtx POCContext) (*POCReport, error) {

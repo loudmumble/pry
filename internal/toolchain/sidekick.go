@@ -9,7 +9,7 @@ import (
 // SidekickConfig for the knowledge base connection.
 type SidekickConfig struct {
 	Enabled      bool   `json:"enabled"`
-	BaseURL      string `json:"base_url"`       // e.g. "http://localhost:9303"
+	BaseURL      string `json:"base_url"` // e.g. "http://localhost:9303"
 	EngagementID string `json:"engagement_id"`
 }
 

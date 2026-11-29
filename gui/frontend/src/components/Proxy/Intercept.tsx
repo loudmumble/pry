@@ -14,7 +14,7 @@ import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { main } from '../../../wailsjs/go/models'
 import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, openInDomEditorItem, extensionsSubmenu, convertSelectionSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { requestMenu } from '../../utils/contextMenuItems'
 import { decodeBody } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
@@ -235,59 +235,30 @@ export function Intercept() {
     const entryScheme = proto === 'http' ? 'http' : 'https'
     const parsed = parseRawRequest(raw, item.entry ? `${entryScheme}://${item.entry.host}${item.entry.path}` : undefined)
 
-    const baseItems: ContextMenuItem[] = [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu(parsed.method, parsed.url, parsed.headers, parsed.body),
-      sep(),
-      ...sendToSection(raw, parsed.url, parsed.method),
-      sep(),
-      ...scanSection(parsed.url),
-      openInBrowserItem(parsed.url),
-      launchProxyBrowserItem(parsed.url),
-      domInvaderItem(parsed.url),
-      openInDomEditorItem(parsed.url),
-      sep(),
-      extensionsSubmenu(parsed.url, raw),
-      sep(),
-      convertSelectionSubmenu(),
-    ]
-
-    if (contextMenu?.type === 'editor') {
-      const methods = ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'HEAD']
-      baseItems.push(
-        sep(),
-        {
-          label: 'Change Request Method',
-          icon: <ArrowLeftRight size={12} />,
-          action: () => {},
-          children: methods.map((m) => ({
-            label: m,
-            action: () => {
-              setReqEdit({ id: item.id, text: changeMethodInRaw(raw, m) })
-              toast(`Method changed to ${m}`, 'success')
-            },
-          })),
-        }
-      )
-    }
-
-    baseItems.push(sep(), ...scopeSection(parsed.url))
-
+    const extra: ContextMenuItem[] = []
     if (contextMenu?.type === 'queue' && contextMenu.item) {
       const queueItem = contextMenu.item
-      baseItems.push(
-        sep(),
-        {
-          label: 'Delete',
-          icon: <Trash2 size={12} />,
-          action: () => {
-            void dropRequest(queueItem.id)
-            toast('Request dropped', 'success')
-          },
-        }
-      )
+      extra.push({
+        label: 'Drop Request',
+        icon: <Trash2 size={12} />,
+        action: () => {
+          void dropRequest(queueItem.id)
+          toast('Request dropped', 'success')
+        },
+      })
     }
+    const baseItems = requestMenu({
+      rawRequest: raw,
+      url: parsed.url,
+      method: parsed.method,
+      headers: parsed.headers,
+      body: parsed.body,
+      inEditor: contextMenu?.type === 'editor',
+      onChangeMethod: contextMenu?.type === 'editor'
+        ? (m) => setReqEdit({ id: item.id, text: changeMethodInRaw(raw, m) })
+        : undefined,
+      extra,
+    })
 
     return baseItems
   }, [contextMenu, currentItem, reqEdit, dropRequest])
@@ -308,7 +279,8 @@ export function Intercept() {
     if (!item) return []
 
     const raw = responseRaw(item)
-    const url = item.entry ? `http://${item.entry.host}${item.entry.path}` : ''
+    const respProto = (item.entry?.protocol || '').toLowerCase() === 'http' ? 'http' : 'https'
+    const url = item.entry ? `${respProto}://${item.entry.host}${item.entry.path}` : ''
 
     return [
       {
@@ -319,7 +291,7 @@ export function Intercept() {
       {
         label: 'Send to Comparer',
         icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().setTextA(raw); useNavigationStore.getState().highlightTool('comparer'); toast('Sent to Comparer', 'success') },
+        action: () => { useComparerStore.getState().send(raw); useNavigationStore.getState().highlightTool('comparer'); toast('Response sent to Comparer', 'success') },
       },
       {
         label: 'Copy URL',

@@ -247,7 +247,7 @@ func runSubfinder(ctx context.Context, domain string, onFound func(string)) ([]s
 	}
 
 	cmd := exec.CommandContext(ctx, path, "-d", domain, "-silent")
-	
+
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

@@ -112,7 +112,7 @@ func ProgressBar(current, total, width int) string {
 // TermWidth returns the actual terminal width via ioctl, falls back to
 // $COLUMNS, then defaults to 120.
 func TermWidth() int {
-		if w := os.Getenv("COLUMNS"); w != "" {
+	if w := os.Getenv("COLUMNS"); w != "" {
 		if n, err := strconv.Atoi(w); err == nil && n > 0 {
 			return n
 		}

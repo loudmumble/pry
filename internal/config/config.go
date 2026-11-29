@@ -4,14 +4,13 @@ package config
 // Version is the fallback build version when -ldflags does not override it.
 // Keep in lockstep with the VERSION file (the Makefile/install.sh inject that
 // value at build time); a stale constant here mislabels `go run` builds.
-var Version = "1.0.3"
+var Version = "v1.1.0-rc.1"
 
 // DefaultProxyPort is the default port for the intercepting proxy (where you point
 // your browser/target — a user-facing listener, not the fleet service port).
 const DefaultProxyPort = 8888
 
-// DefaultServePort is the default REST API port — pry's fleet service port, in the
-// Structured Anarchy purple/agents band (PORTS.md). Override with PRY_PORT.
+// DefaultServePort is the default REST API port for `pry serve`. Override with PRY_PORT.
 const DefaultServePort = 9305
 
 // DefaultProxyAddr is the default listen address.

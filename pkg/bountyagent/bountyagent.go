@@ -51,4 +51,7 @@ var (
 	DefaultPresets        = internal.DefaultPresets
 	GetPreset             = internal.GetPreset
 	InScope               = internal.InScope
+	IsLegacyRoleModel     = internal.IsLegacyRoleModel
 )
+
+const OpenAICompatEndpoint = internal.OpenAICompatEndpoint

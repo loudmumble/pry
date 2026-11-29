@@ -18,6 +18,9 @@ func NewOllamaProvider(baseURL, apiKey string) *OllamaProvider {
 	return &OllamaProvider{baseURL: baseURL, apiKey: apiKey}
 }
 
+// ModelListIsComplete: the model list names every model this provider serves.
+func (p *OllamaProvider) ModelListIsComplete() bool { return true }
+
 func (p *OllamaProvider) Name() string { return "ollama" }
 
 func (p *OllamaProvider) Chat(ctx context.Context, messages []Message, model string, onChunk func(StreamChunk)) error {
@@ -78,14 +81,13 @@ func (p *OllamaProvider) ListModels(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
 	var result struct {
 		Models []struct {
 			Name string `json:"name"`
 		} `json:"models"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := decodeModelList(resp, &result); err != nil {
 		return nil, err
 	}
 

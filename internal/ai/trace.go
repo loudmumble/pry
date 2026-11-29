@@ -13,38 +13,38 @@ import (
 // TraceEntry is one turn in a training conversation: the context the model saw
 // and the action it chose. These get collected into JSONL files for SFT.
 type TraceEntry struct {
-	Timestamp   int64    `json:"timestamp"`
-	Provider    string   `json:"provider"`
-	Model       string   `json:"model"`
-	StepNum     int      `json:"step_num"`
-	Messages    []Message `json:"messages"`     // Full message history up to this point
-	Response    string   `json:"response"`      // Raw model response
-	Action      string   `json:"action"`        // Parsed action name
-	ActionJSON  string   `json:"action_json"`   // Full parsed action JSON
-	ToolResult  string   `json:"tool_result"`   // What the tool returned
-	ToolError   string   `json:"tool_error,omitempty"`
-	IsSubagent  bool     `json:"is_subagent,omitempty"`
+	Timestamp  int64     `json:"timestamp"`
+	Provider   string    `json:"provider"`
+	Model      string    `json:"model"`
+	StepNum    int       `json:"step_num"`
+	Messages   []Message `json:"messages"`    // Full message history up to this point
+	Response   string    `json:"response"`    // Raw model response
+	Action     string    `json:"action"`      // Parsed action name
+	ActionJSON string    `json:"action_json"` // Full parsed action JSON
+	ToolResult string    `json:"tool_result"` // What the tool returned
+	ToolError  string    `json:"tool_error,omitempty"`
+	IsSubagent bool      `json:"is_subagent,omitempty"`
 }
 
 // TraceSession collects all entries for one investigation run.
 type TraceSession struct {
-	ID          string       `json:"id"`
-	StartTime   int64        `json:"start_time"`
-	EndTime     int64        `json:"end_time,omitempty"`
-	Provider    string       `json:"provider"`
-	Model       string       `json:"model"`
-	Finding     string       `json:"finding"`      // Input finding JSON
-	Summary     string       `json:"summary,omitempty"`
-	Status      string       `json:"status"`
-	StepCount   int          `json:"step_count"`
-	Entries     []TraceEntry `json:"entries"`
+	ID        string       `json:"id"`
+	StartTime int64        `json:"start_time"`
+	EndTime   int64        `json:"end_time,omitempty"`
+	Provider  string       `json:"provider"`
+	Model     string       `json:"model"`
+	Finding   string       `json:"finding"` // Input finding JSON
+	Summary   string       `json:"summary,omitempty"`
+	Status    string       `json:"status"`
+	StepCount int          `json:"step_count"`
+	Entries   []TraceEntry `json:"entries"`
 }
 
 // SFTExample is a single training example in the format most SFT frameworks expect.
 type SFTExample struct {
-	System   string `json:"system"`
-	Input    string `json:"input"`
-	Output   string `json:"output"`
+	System string `json:"system"`
+	Input  string `json:"input"`
+	Output string `json:"output"`
 }
 
 // TraceLogger records investigation traces for SFT training data generation.

@@ -685,18 +685,18 @@ func TestApplyAsFallbackHeuristic(t *testing.T) {
 
 func TestParseArrayIndex(t *testing.T) {
 	tests := []struct {
-		input   string
-		name    string
-		idx     int
-		hasIdx  bool
+		input  string
+		name   string
+		idx    int
+		hasIdx bool
 	}{
 		{"items", "items", 0, false},
 		{"items[0]", "items", 0, true},
 		{"items[5]", "items", 5, true},
 		{"[0]", "", 0, true},
-		{"items[abc]", "items[abc]", 0, false},   // non-numeric index
-		{"items[]", "items[]", 0, false},           // empty brackets
-		{"items[", "items[", 0, false},             // unclosed bracket
+		{"items[abc]", "items[abc]", 0, false}, // non-numeric index
+		{"items[]", "items[]", 0, false},       // empty brackets
+		{"items[", "items[", 0, false},         // unclosed bracket
 	}
 
 	for _, tt := range tests {

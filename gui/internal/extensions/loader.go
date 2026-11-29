@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/dop251/goja"
 )
@@ -384,6 +385,7 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		api.RegisterRequestModifier(ext.ID, func(entry *RequestModEntry) {
 			ext.vmMu.Lock()
 			defer ext.vmMu.Unlock()
+			defer ext.guard()()
 			fn, _ := goja.AssertFunction(jsFn)
 			// Convert headers to flat map for JS (name -> first value)
 			jsHeaders := make(map[string]string)
@@ -441,6 +443,7 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 		api.RegisterResponseModifier(ext.ID, func(entry *ResponseModEntry) {
 			ext.vmMu.Lock()
 			defer ext.vmMu.Unlock()
+			defer ext.guard()()
 			fn, _ := goja.AssertFunction(jsFn)
 			jsHeaders := make(map[string]string)
 			for k, vals := range entry.Headers {
@@ -483,7 +486,9 @@ func setupExtensionRuntime(ext *Extension, src []byte, api *ExtensionAPI) error 
 	vm.Set("callbacks", callbacks)
 
 	// Run the extension script
+	stop := ext.guard()
 	_, err := vm.RunString(string(src))
+	stop()
 	if err != nil {
 		ext.HasErrors = true
 		return fmt.Errorf("execute extension: %w", err)
@@ -499,6 +504,7 @@ func (ext *Extension) CallProxyListeners(req RequestInfo, resp ResponseInfo) []I
 
 	ext.vmMu.Lock()
 	defer ext.vmMu.Unlock()
+	defer ext.guard()()
 
 	var issues []Issue
 	vm := ext.runtime
@@ -546,6 +552,7 @@ func (ext *Extension) CallScannerChecks(req RequestInfo, resp ResponseInfo) []Is
 
 	ext.vmMu.Lock()
 	defer ext.vmMu.Unlock()
+	defer ext.guard()()
 
 	var issues []Issue
 	vm := ext.runtime
@@ -636,6 +643,7 @@ func (ext *Extension) InvokeContextMenuAction(action string, targetURL string, r
 
 	ext.vmMu.Lock()
 	defer ext.vmMu.Unlock()
+	defer ext.guard()()
 
 	handler, ok := ext.contextMenuHandlers[action]
 	if !ok {
@@ -657,5 +665,30 @@ func (ext *Extension) populateCapabilities() {
 		HasContextMenuItems: len(ext.ContextMenuItems) > 0,
 		HasRequestModifier:  len(ext.requestModifiers) > 0,
 		HasResponseModifier: len(ext.responseModifiers) > 0,
+	}
+}
+
+// callTimeout bounds a single call into extension code. Modifiers and
+// listeners run inline with proxied traffic, so a script stuck in a loop
+// would otherwise stall every request.
+var callTimeout = 5 * time.Second
+
+// guard interrupts the extension's runtime if the caller is still inside it
+// after callTimeout. Call the returned func when the JS call has returned.
+func (ext *Extension) guard() func() {
+	vm := ext.runtime
+	if vm == nil {
+		return func() {}
+	}
+	fired := make(chan struct{})
+	t := time.AfterFunc(callTimeout, func() {
+		vm.Interrupt(fmt.Sprintf("extension call exceeded %s", callTimeout))
+		close(fired)
+	})
+	return func() {
+		if !t.Stop() {
+			<-fired
+		}
+		vm.ClearInterrupt()
 	}
 }

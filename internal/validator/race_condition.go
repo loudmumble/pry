@@ -188,10 +188,10 @@ func (v *RaceConditionValidator) analyzeResults(results []raceResult, f scanner.
 				successCount, len(results)),
 			Confidence: 0.8,
 			Metadata: map[string]string{
-				"success_count":  fmt.Sprintf("%d", successCount),
-				"total_count":    fmt.Sprintf("%d", len(results)),
-				"unique_bodies":  fmt.Sprintf("%d", len(bodies)),
-				"method":         "body_divergence",
+				"success_count": fmt.Sprintf("%d", successCount),
+				"total_count":   fmt.Sprintf("%d", len(results)),
+				"unique_bodies": fmt.Sprintf("%d", len(bodies)),
+				"method":        "body_divergence",
 			},
 		}, nil
 	}

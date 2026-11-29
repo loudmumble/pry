@@ -69,19 +69,19 @@ func (s *Scanner) checkCmdSubshell(target string, client *http.Client) []Finding
 			if err == nil && strings.Contains(body, "uid=") && strings.Contains(body, "gid=") {
 				cves := LookupCVEs("cmdi-pipe", s.CVEDBPath)
 				return []Finding{withRaw(postResp, body, Finding{
-					CheckName:  "cmdi-subshell",
-					Severity:   SeverityCritical,
-					CVSS:       9.8,
-					Confidence: ConfidenceHigh,
-					URL:        target,
-					Parameter:  param + " (POST)",
-					Payload:    p.payload,
-					Evidence:   fmt.Sprintf("Command output reflected via %s in POST body", p.label),
+					CheckName:   "cmdi-subshell",
+					Severity:    SeverityCritical,
+					CVSS:        9.8,
+					Confidence:  ConfidenceHigh,
+					URL:         target,
+					Parameter:   param + " (POST)",
+					Payload:     p.payload,
+					Evidence:    fmt.Sprintf("Command output reflected via %s in POST body", p.label),
 					Description: "Command injection via POST body: " + p.label + " expression evaluated by shell.",
 					Remediation: "Sanitise all inputs before any shell invocation. Prefer exec arrays over sh -c.",
-					PoC: fmt.Sprintf("curl -X POST -d '%s=%s' '%s'", param, p.payload, target),
-					CVEs: cves,
-					References: []string{"https://portswigger.net/web-security/os-command-injection"},
+					PoC:         fmt.Sprintf("curl -X POST -d '%s=%s' '%s'", param, p.payload, target),
+					CVEs:        cves,
+					References:  []string{"https://portswigger.net/web-security/os-command-injection"},
 				})}
 			}
 		}
@@ -134,7 +134,7 @@ func (s *Scanner) checkCmdWindows(target string, client *http.Client) []Finding 
 						"3. Escalate: check if running as SYSTEM or local admin",
 						"4. Persist: & sc create, & schtasks /create, & reg add",
 					},
-					CVEs: cves,
+					CVEs:       cves,
 					References: []string{"https://portswigger.net/web-security/os-command-injection"},
 				})}
 			}

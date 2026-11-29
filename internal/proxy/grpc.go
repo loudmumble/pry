@@ -12,7 +12,7 @@ import (
 type GRPCMessage struct {
 	Compressed bool         `json:"compressed"`
 	Length     uint32       `json:"length"`
-	Data       []byte      `json:"data"`
+	Data       []byte       `json:"data"`
 	Fields     []ProtoField `json:"fields"`
 }
 

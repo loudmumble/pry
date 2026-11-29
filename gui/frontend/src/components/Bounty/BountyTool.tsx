@@ -2,8 +2,8 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import {
   Trophy, Plus, Trash2, Play, Square, Shield, Globe, CheckCircle2, XCircle,
-  AlertTriangle, Zap, RefreshCw, Search, Edit3, Save, Key, Star, User,
-  Lock, Crosshair, Box, FileCode, ChevronDown, ChevronRight, Settings2,
+  AlertTriangle, Zap, RefreshCw, Search, Edit3, Save, Key, Star, 
+  Lock, Crosshair, Box, ChevronDown, ChevronRight, Settings2,
   HelpCircle, X, DollarSign, TrendingUp, Target, Clock, ArrowRight, Download,
   Copy, FileText, ListChecks,
 } from 'lucide-react'
@@ -11,17 +11,33 @@ import { useBountyStore, BountyTab, BountyTarget, BountyAuthProfile, BountyFindi
 import { useToastStore } from '../../store/toastStore'
 import { useAiStore } from '../../store/aiStore'
 import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
-import { isWailsReady } from '../../store/wailsEnv'
-import { AiListModels } from '../../../wailsjs/go/main/App'
+import { fetchModelChoices, isAutoModel, autoFor, type ModelChoices, type ModelRole } from '../../utils/aiModels'
+import type { BountyRoleModel } from '../../store/bountyStore'
 
-/** Models offered by one AI provider; empty when it cannot be reached. */
-async function fetchProviderModels(provider: string): Promise<string[]> {
-  if (!provider || !isWailsReady()) return []
+/** Asks the backend which provider and concrete model each role would use now. */
+async function resolveBountyRoles(): Promise<BountyRoleModel[] | null> {
+  const app = (window as unknown as { go?: { main?: { App?: { BountyResolveModelRoles?: () => Promise<BountyRoleModel[]> } } } }).go?.main?.App
+  if (!app?.BountyResolveModelRoles) return null
   try {
-    return (await AiListModels(provider)) || []
+    return (await app.BountyResolveModelRoles()) || []
   } catch {
-    return []
+    return null
   }
+}
+
+/**
+ * Live model list for one role. provider "" means the role's default (the
+ * active AI provider), whose models are listed.
+ */
+function useRoleModels(provider: string, role: ModelRole, activeProvider: string) {
+  const [choices, setChoices] = useState<ModelChoices>({ models: [], auto: '' })
+  const effective = provider || activeProvider
+  const refresh = useCallback(async () => {
+    if (!effective) { setChoices({ models: [], auto: '', error: 'No AI provider configured — add one in Settings → AI' }); return }
+    setChoices(await fetchModelChoices(effective, role, true))
+  }, [effective, role])
+  useEffect(() => { void refresh() }, [refresh])
+  return { ...choices, refresh }
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -694,29 +710,86 @@ function TargetDetail({ target, onEdit, onHunt }: { target: BountyTarget; onEdit
 // MODELS PANEL — 5-role model configuration + presets + provider endpoints
 // ═══════════════════════════════════════════════════════════════════════
 
-const ROLE_META: { key: string; label: string; desc: string }[] = [
-  { key: 'orchestrator', label: 'Orchestrator', desc: 'Plans attacks, generates hypotheses, drives the hunt loop. Needs strong reasoning.' },
-  { key: 'coder', label: 'Coder', desc: 'Writes payloads, generates exploit code, crafts HTTP requests. Needs code generation.' },
-  { key: 'oracle', label: 'Oracle', desc: 'Fast yes/no validation decisions. Needs speed over depth.' },
-  { key: 'security', label: 'Security', desc: 'Vulnerability analysis, attack chain reasoning. Fine-tune candidate.' },
-  { key: 'critique', label: 'Critique', desc: 'Independent reproduction on clean session. MUST differ from orchestrator.' },
+const ROLE_META: { key: ModelRole; label: string; desc: string }[] = [
+  { key: 'orchestrator', label: 'Orchestrator', desc: 'Plans attacks, generates hypotheses, drives the hunt loop. Auto picks the strongest model the provider offers.' },
+  { key: 'coder', label: 'Coder', desc: 'Writes payloads, generates exploit code, crafts HTTP requests. Auto prefers code-tuned models.' },
+  { key: 'oracle', label: 'Oracle', desc: 'Fast yes/no validation decisions. Auto prefers fast tiers (mini, flash, haiku) and models up to ~14B.' },
+  { key: 'security', label: 'Security', desc: 'Vulnerability analysis, attack chains and PoC reports.' },
+  { key: 'critique', label: 'Critique', desc: 'Independent reproduction on a clean session. Auto picks a different model family than the orchestrator when one is available.' },
 ]
+
+const ENDPOINT_TYPES = [
+  { value: 'ollama', label: 'Ollama' },
+  { value: 'llama.cpp', label: 'llama.cpp' },
+  { value: 'openai', label: 'OpenAI-compatible (LM Studio, vLLM, Jan…)' },
+]
+
+function RoleCard({ roleKey, label, desc, provider, model, resolved, activeProvider, endpoints, onChange }: {
+  roleKey: ModelRole
+  label: string
+  desc: string
+  provider: string
+  model: string
+  resolved?: BountyRoleModel
+  activeProvider: string
+  endpoints: string[]
+  onChange: (field: 'provider' | 'model', value: string) => void
+}) {
+  const config = useAiStore((s) => s.config)
+  const { models, auto, error, refresh } = useRoleModels(provider, roleKey, activeProvider)
+  // The critique's auto pick depends on the orchestrator's, so the backend's
+  // resolution is preferred over the plain ranking.
+  const autoResolved = resolved?.model || auto
+  return (
+    <div className="border border-burp-border rounded bg-burp-panel p-4 space-y-3">
+      <div>
+        <h3 className="text-xs font-bold text-burp-text-bright">{label}</h3>
+        <p className="text-[10px] text-burp-text-muted mt-0.5">{desc}</p>
+      </div>
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-burp-text-muted w-16">Provider</span>
+          <div className="flex-1">
+            <ProviderDropdown value={provider} onChange={(v) => onChange('provider', v)} config={config} defaultLabel="Active provider" extra={endpoints} />
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-burp-text-muted w-16">Model</span>
+          <div className="flex-1 flex items-center gap-1">
+            <ModelDropdown value={model} models={models} onChange={(v) => onChange('model', v)} autoValue={autoFor(roleKey)} autoResolved={isAutoModel(model) ? autoResolved : undefined} error={error} />
+            <button onClick={() => void refresh()} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh models"><RefreshCw size={10} /></button>
+          </div>
+        </div>
+        {resolved && (
+          <p className={clsx('text-[10px] font-mono truncate', resolved.error ? 'text-burp-method-delete' : 'text-burp-text-muted')} title={resolved.error || `${resolved.provider} / ${resolved.model}`}>
+            {resolved.error ? resolved.error : <>Will use <span className="text-burp-text">{resolved.provider} / {resolved.model}</span></>}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
 
 function ModelsPanel() {
   const { modelRoles, loadModelRoles, saveModelRoles, presets, loadPresets, applyPreset, providerEndpoints, loadProviderEndpoints, saveProviderEndpoints } = useBountyStore()
-  const { config } = useAiStore()
+  const activeProvider = useAiStore((s) => s.config?.active_provider || '')
   const toast = useToastStore((s) => s.addToast)
-  const [roleModels, setRoleModels] = useState<Record<string, string[]>>({})
   const [showProviders, setShowProviders] = useState(false)
+  const [resolved, setResolved] = useState<BountyRoleModel[] | null>(null)
+  const [resolving, setResolving] = useState(false)
+  const [newEndpoint, setNewEndpoint] = useState({ name: '', type: 'openai', base_url: 'http://127.0.0.1:1234/v1' })
 
   useEffect(() => { loadModelRoles(); loadPresets(); loadProviderEndpoints() }, [loadModelRoles, loadPresets, loadProviderEndpoints])
 
-  const fetchModels = async (provider: string, roleKey: string) => {
-    // Fetched per role: the shared AI store holds one list, and five roles
-    // loading at once would all end up with whichever answer came last.
-    const m = await fetchProviderModels(provider)
-    setRoleModels(prev => ({ ...prev, [roleKey]: m }))
-  }
+  // Enabled bounty endpoints can be chosen as a role's provider too.
+  const endpointNames = Object.entries(providerEndpoints?.endpoints || {}).filter(([, ep]) => ep.enabled).map(([n]) => n)
+
+  const checkResolved = useCallback(async () => {
+    setResolving(true)
+    try { setResolved(await resolveBountyRoles()) } finally { setResolving(false) }
+  }, [])
+  // Re-check whenever the role assignments change.
+  useEffect(() => { if (modelRoles) void checkResolved() }, [modelRoles, checkResolved])
 
   const updateRole = (roleKey: string, field: 'provider' | 'model', value: string) => {
     if (!modelRoles) return
@@ -725,15 +798,43 @@ function ModelsPanel() {
   }
 
   const currentRole = (roleKey: string) => {
-    if (!modelRoles) return { provider: 'ollama', model: '' }
-    return modelRoles[roleKey as keyof typeof modelRoles] || { provider: 'ollama', model: '' }
+    const fallback = { provider: '', model: autoFor(roleKey as ModelRole) }
+    if (!modelRoles) return fallback
+    return modelRoles[roleKey as keyof typeof modelRoles] || fallback
+  }
+
+  const setAllAuto = () => {
+    if (!modelRoles) return
+    const updated = { ...modelRoles }
+    for (const { key } of ROLE_META) {
+      const k = key as keyof typeof modelRoles
+      updated[k] = { ...updated[k], model: autoFor(key) }
+    }
+    saveModelRoles(updated)
+    toast('All roles set to automatic model selection', 'success')
+  }
+
+  const addEndpoint = () => {
+    const name = newEndpoint.name.trim()
+    if (!name || !providerEndpoints) { toast('Give the endpoint a name', 'warn'); return }
+    if (providerEndpoints.endpoints[name]) { toast(`Endpoint ${name} already exists`, 'warn'); return }
+    saveProviderEndpoints({
+      ...providerEndpoints,
+      endpoints: { ...providerEndpoints.endpoints, [name]: { type: newEndpoint.type, base_url: newEndpoint.base_url, timeout: 300, enabled: true } },
+    })
+    setNewEndpoint({ name: '', type: 'openai', base_url: 'http://127.0.0.1:1234/v1' })
+    toast(`Endpoint ${name} added — pick it as a role's provider above`, 'success')
   }
 
   return (
     <div className="flex flex-col h-full overflow-y-auto p-4 space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <h2 className="text-sm font-bold text-burp-text-bright flex items-center gap-2"><Settings2 size={14} className="text-burp-accent" /> Model Configuration</h2>
-        <div className="flex gap-2">
+        <div className="flex gap-2 items-center">
+          <button onClick={setAllAuto} className="burp-btn text-[10px] py-1 px-2" title="Use the best available model for every role">All Auto</button>
+          <button onClick={() => void checkResolved()} disabled={resolving} className="burp-btn text-[10px] py-1 px-2 flex items-center gap-1" title="Ask each provider which model each role will use">
+            <RefreshCw size={10} className={resolving ? 'animate-spin' : ''} /> Check Models
+          </button>
           {presets.length > 0 && (
             <select className="burp-input text-xs w-52" value="" onChange={e => { if (e.target.value) { applyPreset(e.target.value); toast('Preset applied', 'success') } }}>
               <option value="">-- Apply Engagement Preset --</option>
@@ -742,33 +843,27 @@ function ModelsPanel() {
           )}
         </div>
       </div>
+      <p className="text-[10px] text-burp-text-muted -mt-4 leading-relaxed">
+        Models marked <b>Auto</b> are chosen when the hunt starts from each provider&apos;s live model list — cloud APIs (Anthropic, OpenAI, Gemini…) and local servers (Ollama, llama.cpp, LM Studio, vLLM…) alike — so new releases and newly pulled models are used without editing anything. A named model is used while the provider still offers it.
+        {resolved === null && ' Rebuild the app (./install.sh) to see the resolved models here.'}
+      </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {ROLE_META.map(({ key, label, desc }) => {
           const role = currentRole(key)
-          const models = roleModels[key] || []
           return (
-            <div key={key} className="border border-burp-border rounded bg-burp-panel p-4 space-y-3">
-              <div>
-                <h3 className="text-xs font-bold text-burp-text-bright">{label}</h3>
-                <p className="text-[10px] text-burp-text-muted mt-0.5">{desc}</p>
-              </div>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-burp-text-muted w-16">Provider</span>
-                  <div className="flex-1">
-                    <ProviderDropdown value={role.provider} onChange={(v) => { updateRole(key, 'provider', v); fetchModels(v, key) }} config={config} />
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-burp-text-muted w-16">Model</span>
-                  <div className="flex-1 flex items-center gap-1">
-                    <ModelDropdown value={role.model} models={models} onChange={(v) => updateRole(key, 'model', v)} />
-                    <button onClick={() => fetchModels(role.provider, key)} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh models"><RefreshCw size={10} /></button>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <RoleCard
+              key={key}
+              roleKey={key}
+              label={label}
+              desc={desc}
+              provider={role.provider}
+              model={role.model}
+              resolved={resolved?.find((r) => r.role === key)}
+              activeProvider={activeProvider}
+              endpoints={endpointNames}
+              onChange={(field, value) => updateRole(key, field, value)}
+            />
           )
         })}
       </div>
@@ -780,9 +875,18 @@ function ModelsPanel() {
         </button>
         {showProviders && providerEndpoints && (
           <div className="px-4 pb-4 space-y-3 border-t border-burp-border pt-3">
+            <p className="text-[10px] text-burp-text-muted leading-relaxed">
+              Extra model servers for bounty roles. A role uses an endpoint when its provider names one that is not in AI settings (Settings → AI covers most setups, including local servers via its detect button). Type <b>openai</b> works with any OpenAI-compatible server.
+            </p>
             {Object.entries(providerEndpoints.endpoints).map(([name, ep]) => (
               <div key={name} className="flex items-center gap-3 bg-burp-bg rounded p-3 border border-burp-border">
-                <span className="text-xs font-bold text-burp-text-bright w-20">{name}</span>
+                <span className="text-xs font-bold text-burp-text-bright w-28 truncate" title={name}>{name}</span>
+                <select value={ep.type} onChange={e => {
+                  const updated = { ...providerEndpoints, endpoints: { ...providerEndpoints.endpoints, [name]: { ...ep, type: e.target.value } } }
+                  saveProviderEndpoints(updated)
+                }} className="burp-input text-[10px] w-32" title="Server type">
+                  {ENDPOINT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </select>
                 <input value={ep.base_url} onChange={e => {
                   const updated = { ...providerEndpoints, endpoints: { ...providerEndpoints.endpoints, [name]: { ...ep, base_url: e.target.value } } }
                   saveProviderEndpoints(updated)
@@ -800,6 +904,14 @@ function ModelsPanel() {
                 </label>
               </div>
             ))}
+            <div className="flex items-center gap-3 rounded p-3 border border-dashed border-burp-border">
+              <input value={newEndpoint.name} onChange={e => setNewEndpoint({ ...newEndpoint, name: e.target.value })} className="burp-input text-[10px] w-28" placeholder="name, e.g. lmstudio" />
+              <select value={newEndpoint.type} onChange={e => setNewEndpoint({ ...newEndpoint, type: e.target.value })} className="burp-input text-[10px] w-32">
+                {ENDPOINT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </select>
+              <input value={newEndpoint.base_url} onChange={e => setNewEndpoint({ ...newEndpoint, base_url: e.target.value })} className="burp-input text-[10px] flex-1 font-mono" />
+              <button onClick={addEndpoint} className="burp-btn text-[10px] py-1 px-2 flex items-center gap-1"><Plus size={10} /> Add</button>
+            </div>
           </div>
         )}
       </div>
@@ -825,8 +937,6 @@ function HuntPanel() {
   
   const [selectedTargetId, setSelectedTargetId] = useState('')
   
-  const [orchModels, setOrchModels] = useState<string[]>([])
-  const [critModels, setCritModels] = useState<string[]>([])
   
   const {
     orch_provider: orchProvider, orch_model: orchModel,
@@ -863,25 +973,16 @@ function HuntPanel() {
 
   useEffect(() => { loadPresets() }, [loadPresets])
 
-  // Each role lists the models of its own provider. The two lists are fetched
-  // independently: going through the shared AI store made them overwrite each
-  // other, so a dropdown could offer the other provider's models.
-  const refreshOrchModels = useCallback(async () => {
-    const list = await fetchProviderModels(orchProvider)
-    setOrchModels(list)
-    const current = useBountyStore.getState().huntConfig.orch_model
-    if (list.length > 0 && !current) updateHuntConfig({ orch_model: list[0] })
-  }, [orchProvider, updateHuntConfig])
-
-  const refreshCritModels = useCallback(async () => {
-    const list = await fetchProviderModels(critProvider)
-    setCritModels(list)
-    const current = useBountyStore.getState().huntConfig.crit_model
-    if (list.length > 0 && !current) updateHuntConfig({ crit_model: list[0] })
-  }, [critProvider, updateHuntConfig])
-
-  useEffect(() => { void refreshOrchModels() }, [refreshOrchModels])
-  useEffect(() => { void refreshCritModels() }, [refreshCritModels])
+  // Each role lists the models of its own provider, fetched independently so
+  // one list cannot overwrite the other. "" is the Models tab's setting.
+  const activeProvider = config?.active_provider || ''
+  const orchChoices = useRoleModels(orchProvider, 'orchestrator', activeProvider)
+  const critChoices = useRoleModels(critProvider, 'critique', activeProvider)
+  const [resolvedRoles, setResolvedRoles] = useState<BountyRoleModel[] | null>(null)
+  useEffect(() => { void resolveBountyRoles().then(setResolvedRoles) }, [orchProvider, critProvider, orchModel, critModel])
+  // With the provider left to the Models tab, show what that setting resolves to.
+  const orchAuto = (!orchProvider && resolvedRoles?.find((r) => r.role === 'orchestrator')?.model) || orchChoices.auto
+  const critAuto = (!critProvider && resolvedRoles?.find((r) => r.role === 'critique')?.model) || critChoices.auto
 
   // Auto-export once per finished hunt. Depending on the path as well re-ran
   // the export on every keystroke in the path field.
@@ -906,7 +1007,6 @@ function HuntPanel() {
 
   const doStart = async () => {
     if (!selectedTargetId) { toast('Select a target first', 'warn'); return }
-    if (!orchModel) { toast('Select orchestrator model', 'warn'); return }
     const started = await startHunt(selectedTargetId, critique, discovery, profile, orchModel, critModel)
     if (started) toast('Hunt started', 'success')
     else toast(`Hunt not started: ${useBountyStore.getState().huntError || 'unknown error'}`, 'error')
@@ -944,16 +1044,16 @@ function HuntPanel() {
 
         <div className="flex items-center gap-1 border border-burp-border rounded bg-burp-bg p-0.5">
           <span className="text-[9px] text-burp-text-muted px-1 uppercase font-bold">Orch</span>
-          <ProviderDropdown value={orchProvider} onChange={setOrchProvider} config={config} />
-          <ModelDropdown value={orchModel} models={orchModels} onChange={setOrchModel} />
-          <button onClick={() => void refreshOrchModels()} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Orch Models"><RefreshCw size={10} /></button>
+          <ProviderDropdown value={orchProvider} onChange={setOrchProvider} config={config} defaultLabel="Models tab" />
+          <ModelDropdown value={orchModel || autoFor('orchestrator')} models={orchChoices.models} onChange={setOrchModel} autoValue={autoFor('orchestrator')} autoResolved={orchAuto} error={orchChoices.error} />
+          <button onClick={() => void orchChoices.refresh()} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Orch Models"><RefreshCw size={10} /></button>
         </div>
 
         <div className="flex items-center gap-1 border border-burp-border rounded bg-burp-bg p-0.5">
           <span className="text-[9px] text-burp-text-muted px-1 uppercase font-bold">Crit</span>
-          <ProviderDropdown value={critProvider} onChange={setCritProvider} config={config} />
-          <ModelDropdown value={critModel} models={critModels} onChange={setCritModel} />
-          <button onClick={() => void refreshCritModels()} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Crit Models"><RefreshCw size={10} /></button>
+          <ProviderDropdown value={critProvider} onChange={setCritProvider} config={config} defaultLabel="Models tab" />
+          <ModelDropdown value={critModel || autoFor('critique')} models={critChoices.models} onChange={setCritModel} autoValue={autoFor('critique')} autoResolved={critAuto} error={critChoices.error} />
+          <button onClick={() => void critChoices.refresh()} className="p-1 text-burp-text-muted hover:text-burp-accent" title="Refresh Crit Models"><RefreshCw size={10} /></button>
         </div>
 
         <div className="flex items-center gap-2 border border-burp-border rounded bg-burp-bg px-2 py-1">

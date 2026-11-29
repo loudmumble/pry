@@ -8,6 +8,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/403_bypasser.js",
+      "sha256": "2c7ca9b70191e64669db3ab097ca011ac197f81aabd8b78c6ddfddda658e3840",
       "tags": [
         "active",
         "headers",
@@ -23,6 +24,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/agartha.js",
+      "sha256": "7a6f1d5a1eb9ee30a2f9830eeaeb4b715b2065282b5e7e0bc7adf67ff50c5e8a",
       "tags": [
         "active",
         "discovery",
@@ -39,6 +41,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/api_exporter.js",
+      "sha256": "cc0d15789758d29414dcc1b089ca3650fde32a2e4b14e13c836ac517cf732ab6",
       "tags": [
         "active",
         "api",
@@ -54,6 +57,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/auth_analyzer.js",
+      "sha256": "f301560806147718e9feb39dcd9132b90364fd97c68018b8004e142ab284b025",
       "tags": [
         "active",
         "api",
@@ -73,6 +77,7 @@
       "author": "Pry",
       "version": "3.1.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/autorize.js",
+      "sha256": "01b6da3f1b67d77ed0703b12dd44e8500fa3da2a6ba265eb685bcc86b4979b5c",
       "tags": [
         "active",
         "auth",
@@ -91,6 +96,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/backup_finder.js",
+      "sha256": "147e5c8e27ec436ade3b1923887118f983a7da8e48839b95c63b87d210ec77db",
       "tags": [
         "active",
         "discovery",
@@ -106,6 +112,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/cms_scanner.js",
+      "sha256": "7288fe5dc29e78b71ca326a75d6d754baa8fa85b6c4dd083cc33400d080bcb53",
       "tags": [
         "active",
         "cms",
@@ -122,6 +129,7 @@
       "author": "Pry",
       "version": "4.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/collaborator_everywhere.js",
+      "sha256": "e67a5e0b1d58f17b02c6500b2a0b9bde2fc05d35c22a29779bc8bff92f17870c",
       "tags": [
         "active",
         "headers",
@@ -138,6 +146,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/content_type_converter.js",
+      "sha256": "372116ff261f6888461efe70c59bf733ddcb61189e183efe4f85e01869140dcf",
       "tags": [
         "active",
         "passive",
@@ -153,6 +162,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/cors_additional.js",
+      "sha256": "47afd0823f60f3291ac0e9a24baade2716ca9e86577913b80f6da770409d983f",
       "tags": [
         "active",
         "cors",
@@ -168,6 +178,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/custom_header_injector.js",
+      "sha256": "515711ece84a9cdb8ecb5f1b84ec8a86805bb4841ab991fe4ae83812a102541f",
       "tags": [
         "active",
         "headers",
@@ -183,6 +194,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/document_pentest.js",
+      "sha256": "a713e4972a159231e51ccfafab6a61cf5e4a861591a2af556b16e79d8faccadd",
       "tags": [
         "auth",
         "passive"
@@ -197,6 +209,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/dotnet_beautifier.js",
+      "sha256": "64c8a15adea9b511f445509ba4799850eca31216218e323c92b2c461bc7b639e",
       "tags": [
         "active",
         "passive",
@@ -212,6 +225,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/flow_analyzer.js",
+      "sha256": "f9f518da4aec96aeb1aa19dcee2a6ecb0d1da98e9f6d6c66ac5bf8143c0471c7",
       "tags": [
         "api",
         "auth",
@@ -227,6 +241,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/gap_param_discovery.js",
+      "sha256": "b4a04b1ccb777732be75a3881bfff33fcc5dd75ce2aaf7c4f2e1d140e05def0a",
       "tags": [
         "active",
         "discovery",
@@ -243,6 +258,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/graphql_raider.js",
+      "sha256": "23915f01f5b5b94de79e4f5cfab46be3ae81ae3d9bcfb2e3d9590fcb4123dbd1",
       "tags": [
         "active",
         "graphql",
@@ -258,6 +274,7 @@
       "author": "Pry",
       "version": "3.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/hackvertor.js",
+      "sha256": "3a9cede640df4c31648a8c80db78701702b163306aa932a9a059a5eaf5922011",
       "tags": [
         "active",
         "passive",
@@ -273,6 +290,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/highlighter_extractor.js",
+      "sha256": "33e151d07da9d33bd52408f9d9515522dfa1dcaaa22d1f54c9765898ff1e5dc1",
       "tags": [
         "auth",
         "jwt",
@@ -288,6 +306,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/ip_rotate.js",
+      "sha256": "c338fbe49d3bed2cb8a42331a357adc737f2276d0b1ec1df20cd34778ea26b92",
       "tags": [
         "active",
         "passive",
@@ -303,6 +322,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/js_miner.js",
+      "sha256": "2ec862e494b49ed1a1df0bcb22bf580824fd6d1b735dfd72aa582f8d440b8b47",
       "tags": [
         "active",
         "api",
@@ -318,6 +338,7 @@
       "author": "Pry",
       "version": "3.1.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/jwt_editor.js",
+      "sha256": "6543a36c65d0c540b61dd721327abf4b374f93163923274c3fa14b861ac1c7b0",
       "tags": [
         "active",
         "auth",
@@ -334,6 +355,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/link_finder.js",
+      "sha256": "b150a3867d684f94bb75b843e94d917092afddef5471f1dc08f37a03f832d9a1",
       "tags": [
         "active",
         "api",
@@ -349,6 +371,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/nginx_iis_traversal.js",
+      "sha256": "824bf89b66bba3a5664c27e89d49c53956ba8a0b117a9c241b46e12e191942cf",
       "tags": [
         "active",
         "discovery",
@@ -366,6 +389,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/oauth_scan.js",
+      "sha256": "a676ddd98da25f455589a8f249ac7654b6f010992190ac4e948a46044fdf5468",
       "tags": [
         "active",
         "auth",
@@ -382,6 +406,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/param_classifier.js",
+      "sha256": "8b3cf323b533d66d47f47b3fd690a2de4363f2111030880be4a518c69e1cb8dc",
       "tags": [
         "discovery",
         "params",
@@ -397,6 +422,7 @@
       "author": "Pry",
       "version": "3.1.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/param_miner.js",
+      "sha256": "dd1775fd219e33079a62bd0b22b10ae4627f02499a28a538f649b993a72bd04e",
       "tags": [
         "active",
         "discovery",
@@ -414,6 +440,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/postman_integration.js",
+      "sha256": "0087bf59aa34113d4c886df4c0d7252d5f384b343f682391c6d5b687c3cb108a",
       "tags": [
         "active",
         "passive",
@@ -429,6 +456,7 @@
       "author": "Pry",
       "version": "3.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/request_smuggler.js",
+      "sha256": "812d4b9b32fef6471f9c523f6e65a0c3c1f144bceb9f98a3387d8b826891eef7",
       "tags": [
         "active",
         "http-smuggling",
@@ -444,6 +472,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/reshaper.js",
+      "sha256": "f6101a97930399bc4e87675642ad52757f2f7293a6eead05eccb8c6e023fb5a2",
       "tags": [
         "passive",
         "utility"
@@ -458,6 +487,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/retire_extended.js",
+      "sha256": "9a80fd4d12d4fe7d9d55f325c04bb95fee9255fc0507a7aa179b750ecceef05b",
       "tags": [
         "active",
         "deps",
@@ -473,6 +503,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/retire_scanner.js",
+      "sha256": "84f34b6f8024370f0cc25f346fa531ec7f0e6c6e92c60173c74d989583267430",
       "tags": [
         "active",
         "deps",
@@ -489,6 +520,7 @@
       "author": "Pry",
       "version": "3.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/saml_raider.js",
+      "sha256": "c9c3e22337aac883f4532a5dc9204fe29ded6902eac1f1b217f87a5e86047929",
       "tags": [
         "active",
         "auth",
@@ -505,6 +537,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/scan_insertion_point.js",
+      "sha256": "3930493be32fa186252434d3d385ac85ada3ce920da2af26c0deb693dc70ecbb",
       "tags": [
         "discovery",
         "headers",
@@ -521,6 +554,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/security_headers.js",
+      "sha256": "308ce8567a5ce1aaebf2b4091e71d15f8fe66355c8ab3b0605d835b04b20ca40",
       "tags": [
         "active",
         "headers",
@@ -536,6 +570,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/sensitive_discoverer.js",
+      "sha256": "141eda1a5f969668fcab161d8363312a018c7683a9e45ce686c8abeb7e5bd02e",
       "tags": [
         "active",
         "api",
@@ -551,6 +586,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/server_version_reporter.js",
+      "sha256": "3a26e1068075a34149eb6da996129fdd340ea5fafab69b2f1d42c8fb98496a93",
       "tags": [
         "active",
         "headers",
@@ -566,6 +602,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/sspp_scanner.js",
+      "sha256": "d3ee91022547a986ac4844d4694ed4382ac0b8e4a9357f87383360e452fb53bb",
       "tags": [
         "active",
         "passive",
@@ -581,6 +618,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/tls_passthrough.js",
+      "sha256": "39f3c2a8a78a084816cc5c51d8ba46242c8d3c426c3e0d68ca7835271cef6bed",
       "tags": [
         "active",
         "passive",
@@ -596,6 +634,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/trufflehog.js",
+      "sha256": "e51b5a4be80f9ca4b8b75ec86adb21c293871af1d22d35690f1996b6b9f603cf",
       "tags": [
         "active",
         "api",
@@ -611,6 +650,7 @@
       "author": "Pry",
       "version": "1.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/tunnel_detector.js",
+      "sha256": "9f51327cbb7dc23fb3d0eb95c81ff1a654158baac4f98272edf4592bc9fe325c",
       "tags": [
         "active",
         "network",
@@ -627,6 +667,7 @@
       "author": "Pry",
       "version": "3.1.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/turbo_intruder.js",
+      "sha256": "cbbedfc2866f049b515e61327f688dbb06d9aa6c42a8d5ac313631459b37d0a5",
       "tags": [
         "active",
         "passive",
@@ -642,6 +683,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/viewstate_editor.js",
+      "sha256": "1f0f7744701f7d5ab7ff7de383627f3ba0ccb934bc9cfc9c3b68570bf2816b12",
       "tags": [
         "active",
         "passive",
@@ -657,6 +699,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/waf_detect.js",
+      "sha256": "1da8c9c4f331d85b9c2c788ba3906bac94ef9407dc73bedb92fa7df57f6ba85d",
       "tags": [
         "active",
         "headers",
@@ -673,6 +716,7 @@
       "author": "Pry",
       "version": "2.0.0",
       "url": "https://raw.githubusercontent.com/loudmumble/pry-extensions/main/extensions/wayback_machine.js",
+      "sha256": "e55270eff4594734cd016a8c5c543314e2c03db98e6674fb324a3b6566ef49fd",
       "tags": [
         "active",
         "passive",

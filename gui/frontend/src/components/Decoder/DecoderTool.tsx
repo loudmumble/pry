@@ -1,10 +1,11 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { Plus, Zap, Hash, Copy, ClipboardPaste, Trash2 } from 'lucide-react'
 import { Encode, Decode, SmartDecode, Hash as HashFn } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useToastStore } from '../../store/toastStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { writeClipboard } from '../../utils/copyAs'
+import { useDecoderStore } from '../../store/decoderStore'
 
 type OpType = 'decode' | 'encode' | 'hash'
 
@@ -49,6 +50,21 @@ export function DecoderTool() {
   const [smartLoading, setSmartLoading] = useState(false)
   const [hashLoading, setHashLoading] = useState(false)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; target: 'smart' | 'hash' | { rowId: string; field: 'input' | 'output' } } | null>(null)
+
+  // Text sent from a context menu ("Send to Decoder") becomes the input of
+  // the first row, or of a new row when the first is already in use.
+  useEffect(() => {
+    const take = (state: ReturnType<typeof useDecoderStore.getState>) => {
+      if (!state.text) return
+      const text = state.consumeText()
+      setRows((prev) => {
+        if (prev.length > 0 && !prev[0].input) return [{ ...prev[0], input: text, output: '', error: null }, ...prev.slice(1)]
+        return [createRow(text), ...prev]
+      })
+    }
+    take(useDecoderStore.getState())
+    return useDecoderStore.subscribe(take)
+  }, [])
 
   const updateRow = (id: string, updates: Partial<DecoderRow>) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...updates } : r)))

@@ -12,10 +12,10 @@ import (
 type InvestigationStatus string
 
 const (
-	InvestigationRunning  InvestigationStatus = "running"
-	InvestigationDone     InvestigationStatus = "done"
-	InvestigationStopped  InvestigationStatus = "stopped"
-	InvestigationError    InvestigationStatus = "error"
+	InvestigationRunning InvestigationStatus = "running"
+	InvestigationDone    InvestigationStatus = "done"
+	InvestigationStopped InvestigationStatus = "stopped"
+	InvestigationError   InvestigationStatus = "error"
 )
 
 // InvestigationStep records one step the agent took.
@@ -54,10 +54,10 @@ type Agent struct {
 	maxSteps int
 	tracer   *TraceLogger
 
-	mu      sync.Mutex
-	cancel  context.CancelFunc
-	status  InvestigationStatus
-	steps   []InvestigationStep
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	status InvestigationStatus
+	steps  []InvestigationStep
 }
 
 // NewAgent creates a new investigation agent.
@@ -210,11 +210,17 @@ func (a *Agent) Investigate(
 		return InvestigationResult{Status: InvestigationError, Error: "no AI provider configured"}
 	}
 
-	cfg := a.registry.Config()
-	if model == "" {
-		if pc, ok := cfg.Providers[cfg.ActiveProvider]; ok {
-			model = pc.Model
+	// Resolve "auto" (or no model) to the provider's best model now, so the
+	// trace and every step use the same concrete model.
+	if rp, ok := provider.(*resolvingProvider); ok {
+		resolved, err := rp.Resolve(ctx, model)
+		if err != nil {
+			if a.tracer != nil {
+				a.tracer.EndSession("error", err.Error())
+			}
+			return InvestigationResult{Status: InvestigationError, Error: err.Error()}
 		}
+		model = resolved
 	}
 
 	// If provider supports native tool calling, use the native path for better reliability

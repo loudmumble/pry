@@ -85,8 +85,8 @@ func (v *OpenRedirectValidator) Validate(ctx context.Context, f scanner.Finding)
 					attackerDomain, strings.Join(chain, " → "),
 				),
 				Metadata: map[string]string{
-					"final_url":     hop,
-					"chain_length":  fmt.Sprintf("%d", len(chain)),
+					"final_url":      hop,
+					"chain_length":   fmt.Sprintf("%d", len(chain)),
 					"redirect_chain": strings.Join(chain, " → "),
 				},
 			}, nil

@@ -25,12 +25,12 @@ var complianceMap = map[string]ComplianceEntry{
 	"ldap-injection":  {OWASP: "A03:2021", CWE: "CWE-90", PCIDSS: "6.5.1"},
 
 	// XSS variants
-	"xss-reflected":    {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
-	"xss-dom-sinks":    {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
+	"xss-reflected":     {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
+	"xss-dom-sinks":     {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
 	"xss-tag-injection": {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
-	"xss-polyglot":     {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
-	"stored-xss-probe": {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
-	"html-injection":   {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
+	"xss-polyglot":      {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
+	"stored-xss-probe":  {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
+	"html-injection":    {OWASP: "A03:2021", CWE: "CWE-79", PCIDSS: "6.5.7"},
 
 	// Command Injection
 	"cmdi-subshell":     {OWASP: "A03:2021", CWE: "CWE-78", PCIDSS: "6.5.1"},
@@ -86,18 +86,18 @@ var complianceMap = map[string]ComplianceEntry{
 	"oauth-redirect-uri": {OWASP: "A07:2021", CWE: "CWE-601", PCIDSS: "6.5.10"},
 
 	// Security Misconfiguration
-	"security-misconfig":      {OWASP: "A05:2021", CWE: "CWE-16", PCIDSS: "6.5.6"},
-	"security-headers":        {OWASP: "A05:2021", CWE: "CWE-693", PCIDSS: "6.5.6"},
-	"cors-misconfiguration":   {OWASP: "A05:2021", CWE: "CWE-942", PCIDSS: "6.5.6"},
-	"cors-null-origin":        {OWASP: "A05:2021", CWE: "CWE-942", PCIDSS: "6.5.6"},
-	"clickjacking":            {OWASP: "A05:2021", CWE: "CWE-1021", PCIDSS: "6.5.6"},
-	"hsts-missing":            {OWASP: "A05:2021", CWE: "CWE-319", PCIDSS: "6.5.6"},
-	"cookie-flags":            {OWASP: "A05:2021", CWE: "CWE-614", PCIDSS: "6.5.6"},
-	"host-header-injection":   {OWASP: "A05:2021", CWE: "CWE-644", PCIDSS: "6.5.6"},
-	"http-method-override":    {OWASP: "A05:2021", CWE: "CWE-16", PCIDSS: "6.5.6"},
-	"rate-limit-missing":      {OWASP: "A05:2021", CWE: "CWE-770", PCIDSS: "6.5.6"},
-	"httpoxy":                 {OWASP: "A05:2021", CWE: "CWE-16", PCIDSS: "6.5.6"},
-	"sri-check":               {OWASP: "A05:2021", CWE: "CWE-353", PCIDSS: "6.5.6"},
+	"security-misconfig":    {OWASP: "A05:2021", CWE: "CWE-16", PCIDSS: "6.5.6"},
+	"security-headers":      {OWASP: "A05:2021", CWE: "CWE-693", PCIDSS: "6.5.6"},
+	"cors-misconfiguration": {OWASP: "A05:2021", CWE: "CWE-942", PCIDSS: "6.5.6"},
+	"cors-null-origin":      {OWASP: "A05:2021", CWE: "CWE-942", PCIDSS: "6.5.6"},
+	"clickjacking":          {OWASP: "A05:2021", CWE: "CWE-1021", PCIDSS: "6.5.6"},
+	"hsts-missing":          {OWASP: "A05:2021", CWE: "CWE-319", PCIDSS: "6.5.6"},
+	"cookie-flags":          {OWASP: "A05:2021", CWE: "CWE-614", PCIDSS: "6.5.6"},
+	"host-header-injection": {OWASP: "A05:2021", CWE: "CWE-644", PCIDSS: "6.5.6"},
+	"http-method-override":  {OWASP: "A05:2021", CWE: "CWE-16", PCIDSS: "6.5.6"},
+	"rate-limit-missing":    {OWASP: "A05:2021", CWE: "CWE-770", PCIDSS: "6.5.6"},
+	"httpoxy":               {OWASP: "A05:2021", CWE: "CWE-16", PCIDSS: "6.5.6"},
+	"sri-check":             {OWASP: "A05:2021", CWE: "CWE-353", PCIDSS: "6.5.6"},
 
 	// Deserialization
 	"deserialization":      {OWASP: "A08:2021", CWE: "CWE-502", PCIDSS: "6.5.1"},
@@ -110,9 +110,9 @@ var complianceMap = map[string]ComplianceEntry{
 	"h2te-smuggling": {OWASP: "A05:2021", CWE: "CWE-444", PCIDSS: "6.5.6"},
 
 	// Information Disclosure
-	"info-disclosure":     {OWASP: "A01:2021", CWE: "CWE-200", PCIDSS: "6.5.6"},
-	"git-exposure":        {OWASP: "A01:2021", CWE: "CWE-200", PCIDSS: "6.5.6"},
-	"env-file-exposure":   {OWASP: "A01:2021", CWE: "CWE-200", PCIDSS: "6.5.6"},
+	"info-disclosure":      {OWASP: "A01:2021", CWE: "CWE-200", PCIDSS: "6.5.6"},
+	"git-exposure":         {OWASP: "A01:2021", CWE: "CWE-200", PCIDSS: "6.5.6"},
+	"env-file-exposure":    {OWASP: "A01:2021", CWE: "CWE-200", PCIDSS: "6.5.6"},
 	"backup-file-exposure": {OWASP: "A01:2021", CWE: "CWE-200", PCIDSS: "6.5.6"},
 
 	// File Upload
@@ -127,10 +127,10 @@ var complianceMap = map[string]ComplianceEntry{
 	"web-cache-deception": {OWASP: "A05:2021", CWE: "CWE-525", PCIDSS: "6.5.6"},
 
 	// Logging/Injection
-	"log4shell":             {OWASP: "A03:2021", CWE: "CWE-917", PCIDSS: "6.5.1"},
-	"esi-injection":         {OWASP: "A03:2021", CWE: "CWE-94", PCIDSS: "6.5.1"},
-	"formula-injection":     {OWASP: "A03:2021", CWE: "CWE-1236", PCIDSS: "6.5.1"},
-	"http-param-pollution":  {OWASP: "A03:2021", CWE: "CWE-235", PCIDSS: "6.5.1"},
+	"log4shell":            {OWASP: "A03:2021", CWE: "CWE-917", PCIDSS: "6.5.1"},
+	"esi-injection":        {OWASP: "A03:2021", CWE: "CWE-94", PCIDSS: "6.5.1"},
+	"formula-injection":    {OWASP: "A03:2021", CWE: "CWE-1236", PCIDSS: "6.5.1"},
+	"http-param-pollution": {OWASP: "A03:2021", CWE: "CWE-235", PCIDSS: "6.5.1"},
 
 	// Infrastructure
 	"subdomain-takeover":    {OWASP: "A05:2021", CWE: "CWE-284", PCIDSS: "6.5.6"},

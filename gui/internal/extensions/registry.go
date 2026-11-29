@@ -157,7 +157,7 @@ func (r *ExtensionRegistry) Toggle(id string, enabled bool) error {
 
 	if r.statePath != "" {
 		data, _ := json.MarshalIndent(state, "", "  ")
-		_ = os.WriteFile(r.statePath, data, 0644)
+		_ = os.WriteFile(r.statePath, data, 0600)
 	}
 	return nil
 }
@@ -261,5 +261,5 @@ func (r *ExtensionRegistry) SaveState() error {
 	}
 	r.mu.RUnlock()
 	data, _ := json.MarshalIndent(state, "", "  ")
-	return os.WriteFile(r.statePath, data, 0644)
+	return os.WriteFile(r.statePath, data, 0600)
 }

@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
-import { ChevronRight, ChevronDown, Globe, Copy, Plus, X, CheckCircle, Shield, ShieldOff, Folder, FileText, AlertTriangle } from 'lucide-react'
+import { ChevronRight, ChevronDown, Globe, Copy, Plus, X, CheckCircle, Folder, FileText, AlertTriangle } from 'lucide-react'
 import clsx from 'clsx'
 import { useProxyStore } from '../../store/proxyStore'
 import { useToastStore } from '../../store/toastStore'
@@ -15,7 +15,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
-import { clipboardSection, sep, copyAsSubmenu, sendToSection, scanSection, openInBrowserItem, launchProxyBrowserItem, domInvaderItem, convertSelectionSubmenu, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { requestMenu, sep, scanSection, launchProxyBrowserItem, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
 import { decodeBody, bodyToBytes } from '../../utils/decodeBody'
 
 function protoVersion(entry: proxy.RequestEntry): string {
@@ -112,6 +112,7 @@ function TreeNode({
   expandedPaths,
   onToggle,
   onSelect,
+  onEntryContextMenu,
   selectedPath,
 }: {
   node: SiteNode
@@ -120,6 +121,7 @@ function TreeNode({
   expandedPaths: Set<string>
   onToggle: (path: string) => void
   onSelect: (entry: proxy.RequestEntry) => void
+  onEntryContextMenu: (e: React.MouseEvent, entry: proxy.RequestEntry) => void
   selectedPath: string | null
 }) {
   const nodeKey = `${host}:${node.fullPath}`
@@ -138,6 +140,12 @@ function TreeNode({
         onClick={() => {
           if (hasChildren) onToggle(nodeKey)
           if (node.entries.length > 0) onSelect(node.entries[0])
+        }}
+        onContextMenu={(e) => {
+          if (node.entries.length === 0) return
+          e.preventDefault()
+          e.stopPropagation()
+          onEntryContextMenu(e, node.entries[0])
         }}
       >
         {hasChildren ? (
@@ -180,6 +188,7 @@ function TreeNode({
           expandedPaths={expandedPaths}
           onToggle={onToggle}
           onSelect={onSelect}
+          onEntryContextMenu={onEntryContextMenu}
           selectedPath={selectedPath}
         />
       ))}
@@ -193,6 +202,7 @@ function TreeNode({
           )}
           style={{ paddingLeft: `${(depth + 1) * 16 + 8}px` }}
           onClick={() => onSelect(entry)}
+          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onEntryContextMenu(e, entry) }}
         >
           <span className="w-[11px] shrink-0" />
           <MethodBadge method={entry.method} className="shrink-0" />
@@ -361,6 +371,7 @@ export function SiteMap() {
     y: number
     entry?: proxy.RequestEntry
     host?: string
+    editor?: boolean
   } | null>(null)
 
   useEffect(() => {
@@ -464,67 +475,49 @@ export function SiteMap() {
 
   const buildHostContextMenuItems = useCallback((host: string): ContextMenuItem[] => {
     const toast = useToastStore.getState().addToast
-    const url = `http://${host}/`
+    // Use the scheme the host was actually seen with.
+    const seen = (siteMap.get(host) || [])[0]
+    const scheme = (seen?.protocol || '').toLowerCase() === 'http' ? 'http' : 'https'
+    const url = `${scheme}://${host}/`
     return [
       {
-        label: 'Add to scope',
-        icon: <Shield size={12} />,
-        action: () => {
-          useScopeStore.getState().addToScope(url)
-          toast(`Added ${host} to scope`, 'success')
-        },
-      },
-      {
-        label: 'Exclude from scope',
-        icon: <ShieldOff size={12} />,
-        action: () => {
-          useScopeStore.getState().excludeFromScope(url)
-          toast(`Excluded ${host} from scope`, 'success')
-        },
-      },
-      { label: '', action: () => {}, divider: true },
-      {
-        label: 'Copy host',
+        label: 'Copy Host',
         icon: <Copy size={12} />,
         action: () => { void navigator.clipboard.writeText(host); toast('Host copied', 'success') },
       },
+      { label: 'Copy URL', icon: <Copy size={12} />, action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') } },
+      sep(),
+      ...scanSection(url),
+      engagementToolsSubmenu(url),
+      launchProxyBrowserItem(url),
+      sep(),
+      ...scopeSection(url),
     ]
-  }, [])
+  }, [siteMap])
 
-  const buildContextMenuItems = useCallback((entry: proxy.RequestEntry): ContextMenuItem[] => {
-    const raw = getEntryRawRequest(entry)
-    const url = entry.url
-    const method = entry.method
+  const buildContextMenuItems = useCallback((entry: proxy.RequestEntry, inEditor = false): ContextMenuItem[] => {
     const headers = Object.entries(entry.request_headers || {})
       .filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')
       .reduce<Record<string, string[]>>((acc, [k, vs]) => {
         acc[k] = vs || []
         return acc
       }, {})
-
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu(method, url, headers),
-      sep(),
-      ...sendToSection(raw, url, method),
-      sep(),
-      ...scanSection(url),
-      openInBrowserItem(url),
-      launchProxyBrowserItem(url),
-      domInvaderItem(url),
-      sep(),
-      convertSelectionSubmenu(),
-      engagementToolsSubmenu(url),
-      sep(),
-      ...scopeSection(url),
-    ]
+    return requestMenu({
+      rawRequest: getEntryRawRequest(entry),
+      url: entry.url,
+      method: entry.method,
+      headers,
+      body: decodeBody(entry.request_body),
+      rawResponse: entry.response_status ? getEntryRawResponse(entry) : undefined,
+      entryId: entry.id,
+      inEditor,
+    })
   }, [])
 
   const handleDetailPaneContextMenu = useCallback((e: React.MouseEvent) => {
     if (!selectedEntry) return
     e.preventDefault()
-    setContextMenu({ x: e.clientX, y: e.clientY, entry: selectedEntry })
+    setContextMenu({ x: e.clientX, y: e.clientY, entry: selectedEntry, editor: true })
   }, [selectedEntry])
 
   return (
@@ -661,6 +654,7 @@ export function SiteMap() {
                           expandedPaths={expandedPaths}
                           onToggle={togglePath}
                           onSelect={(entry) => setSelectedEntry(entry)}
+                          onEntryContextMenu={(e, entry) => setContextMenu({ x: e.clientX, y: e.clientY, entry })}
                           selectedPath={selectedPath}
                         />
                       ))}
@@ -803,7 +797,7 @@ export function SiteMap() {
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={contextMenu.entry ? buildContextMenuItems(contextMenu.entry) : contextMenu.host ? buildHostContextMenuItems(contextMenu.host) : []}
+          items={contextMenu.entry ? buildContextMenuItems(contextMenu.entry, !!contextMenu.editor) : contextMenu.host ? buildHostContextMenuItems(contextMenu.host) : []}
           onClose={() => setContextMenu(null)}
         />
       )}

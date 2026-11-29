@@ -21,12 +21,9 @@ import { SplitPane } from '../Common/SplitPane'
 import { HttpMessageViewer, RequestTab, ResponseTab } from '../Common/HttpMessageViewer'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
+import { requestMenu, addToTrackerItem } from '../../utils/contextMenuItems'
 import {
-  clipboardSection, sep, copyAsSubmenu, sendToSection,
-  openInBrowserItem, openInDomEditorItem, extensionsSubmenu,
-} from '../../utils/contextMenuItems'
-import {
-  writeClipboard, copyAsCurl,
+  writeClipboard, copyAsCurl, parseRawRequest,
 } from '../../utils/copyAs'
 import { scanner } from '../../../wailsjs/go/models'
 
@@ -661,10 +658,11 @@ function ScanQueueRow({ task, index, onRemove }: {
   )
 }
 
-function FindingsTree({ findings, selectedFinding, onSelect }: {
+function FindingsTree({ findings, selectedFinding, onSelect, onFindingContextMenu }: {
   findings: scanner.Finding[]
   selectedFinding: scanner.Finding | null
   onSelect: (finding: scanner.Finding) => void
+  onFindingContextMenu: (e: React.MouseEvent, finding: scanner.Finding) => void
 }) {
   const [expandedSeverities, setExpandedSeverities] = useState<Set<string>>(
     () => new Set(['critical', 'high', 'medium'])
@@ -741,6 +739,7 @@ function FindingsTree({ findings, selectedFinding, onSelect }: {
                       <button
                         key={fi}
                         onClick={() => onSelect(finding)}
+                        onContextMenu={(e) => { e.preventDefault(); onSelect(finding); onFindingContextMenu(e, finding) }}
                         className={clsx(
                           'w-full flex items-center gap-1.5 pl-8 pr-2 py-1 text-left truncate transition-colors',
                           isSelected
@@ -1170,28 +1169,28 @@ export function ScannerTool() {
   const [exportFormat, setExportFormat] = useState<'html' | 'json' | 'csv'>('html')
   const [enabledCategories, setEnabledCategories] = useState<string[]>([...allCategories])
   const [extensionsEnabled, setExtensionsEnabled] = useState(true)
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; finding: scanner.Finding; editor?: boolean } | null>(null)
   const [, setTick] = useState(0)
 
-  const getFindingContextItems = useCallback((finding: scanner.Finding): ContextMenuItem[] => {
+  const getFindingContextItems = useCallback((finding: scanner.Finding, inEditor = false): ContextMenuItem[] => {
     const rawReq = buildRawRequest(finding)
-    return [
-      ...clipboardSection(),
-      sep(),
-      copyAsSubmenu('GET', finding.url),
-      sep(),
-      ...sendToSection(rawReq, finding.url, 'GET'),
-      sep(),
-      extensionsSubmenu(finding.url, rawReq),
-      openInBrowserItem(finding.url),
-      openInDomEditorItem(finding.url),
-    ]
+    const parsed = parseRawRequest(rawReq, finding.url)
+    return requestMenu({
+      rawRequest: rawReq,
+      url: finding.url,
+      method: parsed.method || 'GET',
+      headers: Object.fromEntries(Object.entries(parsed.headers || {}).filter(([k]) => k.toLowerCase() !== 'host' && k.toLowerCase() !== 'content-length')) as Record<string, string[]>,
+      body: parsed.body,
+      rawResponse: finding.raw_response || undefined,
+      inEditor,
+      extra: [addToTrackerItem(finding)],
+    })
   }, [])
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {
     if (!selectedFinding) return
     e.preventDefault()
-    setContextMenu({ x: e.clientX, y: e.clientY, finding: selectedFinding })
+    setContextMenu({ x: e.clientX, y: e.clientY, finding: selectedFinding, editor: true })
   }, [selectedFinding])
 
   useEffect(() => { fetchProfiles() }, [fetchProfiles])
@@ -1452,6 +1451,7 @@ export function ScannerTool() {
                 findings={filteredFindings}
                 selectedFinding={selectedFinding}
                 onSelect={setSelectedFinding}
+                onFindingContextMenu={(e, finding) => setContextMenu({ x: e.clientX, y: e.clientY, finding })}
               />
             </div>
 
@@ -1525,7 +1525,7 @@ export function ScannerTool() {
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={getFindingContextItems(contextMenu.finding)}
+          items={getFindingContextItems(contextMenu.finding, !!contextMenu.editor)}
           onClose={() => setContextMenu(null)}
         />
       )}

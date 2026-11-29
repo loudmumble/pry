@@ -192,12 +192,12 @@ func TestSleepPayloads(t *testing.T) {
 
 func TestReplacePayload(t *testing.T) {
 	tests := []struct {
-		name     string
-		url      string
-		param    string
-		payload  string
-		sleep    string
-		wantNon  bool // should return non-empty
+		name    string
+		url     string
+		param   string
+		payload string
+		sleep   string
+		wantNon bool // should return non-empty
 	}{
 		{
 			name:    "replace SLEEP in URL",

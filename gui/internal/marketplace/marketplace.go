@@ -4,14 +4,20 @@
 package marketplace
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,15 +27,18 @@ var embeddedCatalog []byte
 
 // MarketplaceItem represents an extension available in the marketplace.
 type MarketplaceItem struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Author      string   `json:"author"`
-	Version     string   `json:"version"`
-	URL         string   `json:"url"`
-	Tags        []string `json:"tags"`
-	Downloads   int      `json:"downloads"`
-	Stars       int      `json:"stars"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Author      string `json:"author"`
+	Version     string `json:"version"`
+	URL         string `json:"url"`
+	// SHA256 is the hex digest of the script; when set, a download that does
+	// not match it is refused.
+	SHA256    string   `json:"sha256,omitempty"`
+	Tags      []string `json:"tags"`
+	Downloads int      `json:"downloads"`
+	Stars     int      `json:"stars"`
 }
 
 // Manifest represents the marketplace JSON manifest.
@@ -52,12 +61,8 @@ type Client struct {
 // Uses the embedded catalog by default. If PRY_EXTENSIONS_URL is set, fetches from that URL instead.
 // Pass an embed.FS to enable air-gapped installation of built-in extensions without HTTP requests.
 func NewClient(embedded *embed.FS) *Client {
-	url := os.Getenv("PRY_EXTENSIONS_URL")
-	if url == "" {
-		url = os.Getenv("PROTEUS_EXTENSIONS_URL") // legacy compat
-	}
 	return &Client{
-		remoteURL:  url,
+		remoteURL:  os.Getenv("PRY_EXTENSIONS_URL"),
 		embeddedFS: embedded,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
@@ -67,8 +72,8 @@ func NewClient(embedded *embed.FS) *Client {
 
 // SetRemoteURL overrides the remote registry URL (e.g. from the
 // extensions_marketplace_url setting). Empty restores embedded-only mode.
-func (c *Client) SetRemoteURL(url string) {
-	c.remoteURL = url
+func (c *Client) SetRemoteURL(u string) {
+	c.remoteURL = u
 }
 
 // GetItems returns the extension catalog.
@@ -103,6 +108,11 @@ func (c *Client) GetItems() ([]MarketplaceItem, error) {
 // DownloadItem downloads an extension .js file from a URL, or copies it from
 // the embedded defaults if no URL is set.
 func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, error) {
+	// The ID becomes a file name: a manifest must not be able to write
+	// outside the extensions directory ("../../.bashrc").
+	if !validItemID.MatchString(item.ID) {
+		return "", fmt.Errorf("invalid extension id %q", item.ID)
+	}
 	if item.URL == "" {
 		return "", fmt.Errorf("extension %s has no download URL", item.ID)
 	}
@@ -127,6 +137,9 @@ func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, err
 		return "", fmt.Errorf("create dest dir: %w", err)
 	}
 
+	if err := checkDownloadURL(item.URL); err != nil {
+		return "", err
+	}
 	resp, err := c.httpClient.Get(item.URL)
 	if err != nil {
 		return "", fmt.Errorf("download extension: %w", err)
@@ -140,6 +153,12 @@ func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, err
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20)) // 10MB limit
 	if err != nil {
 		return "", fmt.Errorf("read extension body: %w", err)
+	}
+	if item.SHA256 != "" {
+		sum := sha256.Sum256(data)
+		if !strings.EqualFold(hex.EncodeToString(sum[:]), strings.TrimSpace(item.SHA256)) {
+			return "", fmt.Errorf("extension %s: download does not match the catalog's sha256", item.ID)
+		}
 	}
 
 	filename := item.ID + ".js"
@@ -160,6 +179,9 @@ func (c *Client) getEmbeddedItems() ([]MarketplaceItem, error) {
 }
 
 func (c *Client) fetchRemoteManifest() ([]MarketplaceItem, error) {
+	if err := checkDownloadURL(c.remoteURL); err != nil {
+		return nil, err
+	}
 	resp, err := c.httpClient.Get(c.remoteURL)
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest: %w", err)
@@ -186,4 +208,25 @@ func (c *Client) fetchRemoteManifest() ([]MarketplaceItem, error) {
 // RegistryConfigured reports whether a custom extensions registry URL is set.
 func (c *Client) RegistryConfigured() bool {
 	return c.remoteURL != ""
+}
+
+var validItemID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+
+// checkDownloadURL allows https, and plain http only to this machine (a local
+// catalog during development). Extensions run with access to proxy history,
+// so they must not be fetched over a connection anyone on the path can alter.
+func checkDownloadURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("extension URL: %w", err)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if h := u.Hostname(); h == "localhost" || net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback() {
+			return nil
+		}
+	}
+	return fmt.Errorf("extension URL must use https: %s", raw)
 }
