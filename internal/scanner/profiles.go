@@ -86,14 +86,13 @@ var builtinProfiles = []ScanProfile{
 	},
 	{
 		Name:        "passive",
-		Description: "Response-only analysis — headers, CORS, info disclosure, CSP, SRI, cookies, HSTS (no active requests)",
+		Description: "Response-only analysis — headers, info disclosure, CSP, SRI, cookies, HSTS, clickjacking (no active probing)",
 		Checks: []string{
-			"security-headers", "security-misconfig", "info-disclosure",
-			"cors-misconfiguration", "csrf-missing", "sri-check",
+			"security-headers", "info-disclosure",
+			"csrf-missing", "sri-check",
 			"html5-audit", "client-path-traversal",
-			// More additions
-			"clickjacking", "cors-null-origin", "cookie-flags", "hsts-missing",
-			"subdomain-takeover", "git-exposure", "env-file-exposure",
+			"clickjacking", "cookie-flags", "hsts-missing",
+			"subdomain-takeover",
 		},
 		Concurrency: 1,
 		Timeout:     5 * time.Second,

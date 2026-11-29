@@ -95,7 +95,7 @@ func OpenHuntConfigStore() (*HuntConfigStore, error) {
 		return nil, fmt.Errorf("get home dir: %w", err)
 	}
 	dir := filepath.Join(home, ".pry", "hunt_configs")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("create config dir: %w", err)
 	}
 	return &HuntConfigStore{

@@ -409,13 +409,27 @@ func ExportFindingsJSON(findings []Finding) ([]byte, error) {
 	return json.MarshalIndent(findings, "", "  ")
 }
 
+func csvSafeCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
 // ExportFindingsCSV exports findings as CSV string.
 func ExportFindingsCSV(findings []Finding) string {
 	var buf strings.Builder
 	w := csv.NewWriter(&buf)
 	w.Write([]string{"id", "name", "host", "path", "severity", "confidence", "description", "source"})
 	for _, f := range findings {
-		w.Write([]string{f.ID, f.Name, f.Host, f.Path, f.Severity, f.Confidence, f.Description, f.Source})
+		w.Write([]string{
+			csvSafeCell(f.ID), csvSafeCell(f.Name), csvSafeCell(f.Host), csvSafeCell(f.Path),
+			csvSafeCell(f.Severity), csvSafeCell(f.Confidence), csvSafeCell(f.Description), csvSafeCell(f.Source),
+		})
 	}
 	w.Flush()
 	return buf.String()

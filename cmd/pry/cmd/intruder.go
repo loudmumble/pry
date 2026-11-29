@@ -88,7 +88,11 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 
 	// Build the HTTP template from flags
 	urlStr := intruderFlags.url
-	cleanURL := strings.ReplaceAll(urlStr, intruderFlags.marker, "")
+	marker := intruderFlags.marker
+	if marker == "" {
+		marker = "§"
+	}
+	cleanURL := strings.ReplaceAll(urlStr, marker, "")
 	parsedURL, _ := url.Parse(cleanURL)
 	host := ""
 	if parsedURL != nil {
@@ -108,11 +112,17 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 		tmpl.WriteString(intruderFlags.body)
 	}
 
+	templateStr := tmpl.String()
+	if marker != "§" {
+		templateStr = strings.ReplaceAll(templateStr, marker, "§")
+	}
+
 	cfg := proxy.IntruderConfig{
-		Template:    tmpl.String(),
+		Template:    templateStr,
 		Payloads:    intruderFlags.payload,
 		AttackType:  attackType,
 		Concurrency: intruderFlags.threads,
+		Timeout:     intruderFlags.timeout,
 	}
 
 	if len(intruderFlags.processors) > 0 {

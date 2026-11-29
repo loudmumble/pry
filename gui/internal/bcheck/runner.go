@@ -17,6 +17,32 @@ type RunResult struct {
 	Error     string  `json:"error,omitempty"`
 }
 
+// RunPassiveCheck evaluates only passive (non-active) BCheck rules against an
+// already-captured proxied HTTP response, never issuing outbound network requests.
+// If the check contains active "send request" steps, it returns no issues.
+func RunPassiveCheck(check *BCheck, targetURL, method, reqBody string, respStatus int, respBody string, respHeaders http.Header) RunResult {
+	result := RunResult{CheckName: check.Metadata.Name}
+	for _, step := range check.Then {
+		if step.SendRequest != nil {
+			// Active BChecks must not fire during passive proxying.
+			return result
+		}
+		if step.If != nil {
+			if evaluateCondition(step.If.Expression, respStatus, respBody, respHeaders) {
+				for _, ri := range step.If.Then {
+					result.Issues = append(result.Issues, Issue{
+						Name:       resolveTemplate(ri.Name, method, targetURL, reqBody),
+						Severity:   ri.Severity,
+						Confidence: ri.Confidence,
+						Detail:     resolveTemplate(ri.Detail, method, targetURL, reqBody),
+					})
+				}
+			}
+		}
+	}
+	return result
+}
+
 // RunCheck executes a BCheck against the given target URL and base request details.
 func RunCheck(check *BCheck, targetURL string, method string, body string, headers map[string]string) RunResult {
 	result := RunResult{CheckName: check.Metadata.Name}

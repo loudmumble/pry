@@ -83,9 +83,13 @@ func (d *DockerManager) StartTarget(ctx context.Context, image string) (*Running
 		fmt.Sscanf(parts[len(parts)-1], "%d", &port)
 	}
 
+	shortID := containerID
+	if len(shortID) > 12 {
+		shortID = shortID[:12]
+	}
 	rt := &RunningTarget{
 		ID:          id,
-		ContainerID: containerID[:12],
+		ContainerID: shortID,
 		Image:       image,
 		Port:        port,
 		BaseURL:     fmt.Sprintf("http://localhost:%d", port),

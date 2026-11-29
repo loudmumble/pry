@@ -250,7 +250,7 @@ func (c *Client) Poll() ([]Interaction, error) {
 		return nil, fmt.Errorf("poll returned status %d", resp.StatusCode)
 	}
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read poll response: %w", err)
 	}

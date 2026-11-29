@@ -37,6 +37,9 @@ func (b *NucleiBridge) Binary() string {
 func (b *NucleiBridge) IsInstalled() bool { return isInstalled(b.Binary()) }
 
 func (b *NucleiBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
+	if !validHTTPTarget(target) {
+		return nil
+	}
 	if !b.IsInstalled() {
 		return []scanner.Finding{notInstalled("nuclei", b.Binary(),
 			"go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest  OR\n"+
@@ -51,16 +54,19 @@ func (b *NucleiBridge) Run(ctx context.Context, target string, client *http.Clie
 
 	args := []string{b.Binary(), "-u", target, "-jsonl", "-silent", "-no-color"}
 
-	if b.Templates != "" {
-		// Could be -t path or -tags value
-		if strings.HasPrefix(b.Templates, "-") {
-			args = append(args, strings.Fields(b.Templates)...)
+	if tpl := strings.TrimSpace(b.Templates); tpl != "" {
+		// Allow safe "-t <path>" or "-tags <tags>" forms only (block arbitrary flags like -code/-o/-l).
+		if strings.HasPrefix(tpl, "-") {
+			fields := strings.Fields(tpl)
+			if len(fields) == 2 && (fields[0] == "-t" || fields[0] == "-tags") && !strings.HasPrefix(fields[1], "-") {
+				args = append(args, fields[0], fields[1])
+			}
 		} else {
-			args = append(args, "-t", b.Templates)
+			args = append(args, "-t", tpl)
 		}
 	}
-	if b.Severity != "" {
-		args = append(args, "-s", b.Severity)
+	if sev := strings.TrimSpace(b.Severity); sev != "" && !strings.HasPrefix(sev, "-") {
+		args = append(args, "-s", sev)
 	}
 
 	out, _ := runCommand(ctx, timeout, args...)

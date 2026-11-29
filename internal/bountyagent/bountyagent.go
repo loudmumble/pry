@@ -734,6 +734,7 @@ func (a *BountyAgent) hunt(
 					OnSubdomainFound: func(sub string) {
 						emitData(StatusRecon, fmt.Sprintf("Discovered subdomain: %s", sub), sub)
 					},
+					ScopeCheck: inScope,
 				}
 				reconResult, reconErr := recon.Run(ctx, reconCfg)
 				if reconErr != nil {
@@ -1244,7 +1245,7 @@ func (a *BountyAgent) hunt(
 			}
 
 			_ = ledger.Spend(LedgerCritique, "", vf.Finding.URL, vf.Finding.CheckName)
-			critique := a.critiqueFinding(ctx, vf.Finding)
+			critique := a.critiqueFinding(ctx, vf.Finding, inScope)
 			result.CritiquedFindings = append(result.CritiquedFindings, CritiquedFinding{
 				Finding:    vf.Finding,
 				Validation: vf.Validation,
@@ -1625,7 +1626,7 @@ func (a *BountyAgent) extractJSEndpoints(ctx context.Context, urls []string, tar
 				continue
 			}
 			scriptURL := resolveJSURL(m[1], baseURL)
-			if scriptURL == "" || seen[scriptURL] {
+			if scriptURL == "" || seen[scriptURL] || !urlInScope(target, scriptURL) {
 				continue
 			}
 			seen[scriptURL] = true
@@ -1711,9 +1712,22 @@ func (c *HuntCheckpoint) canResume() bool {
 	return false
 }
 
+func sanitizeCheckpointID(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "target"
+	}
+	return b.String()
+}
+
 func checkpointPath(targetID string) string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".pry", "checkpoints", targetID+".json")
+	return filepath.Join(home, ".pry", "checkpoints", sanitizeCheckpointID(targetID)+".json")
 }
 
 func (a *BountyAgent) saveCheckpoint(targetID string, result *HuntResult, phase HuntStatus, urls []string, findings []scanner.Finding, scanIndex int) {
@@ -1721,7 +1735,7 @@ func (a *BountyAgent) saveCheckpoint(targetID string, result *HuntResult, phase 
 		return
 	}
 	path := checkpointPath(targetID)
-	os.MkdirAll(filepath.Dir(path), 0755)
+	os.MkdirAll(filepath.Dir(path), 0700)
 
 	cp := HuntCheckpoint{
 		TargetID:    targetID,
@@ -2014,7 +2028,8 @@ func (a *BountyAgent) detectAuthzBypass(url, highBody string, highStatus int, lo
 }
 
 // authDiffPoC builds the curl command that reproduces the low-privilege
-// request, with every header of the profile in a stable order.
+// request, with every header of the profile in a stable order and sensitive
+// credential values redacted so live tokens are never leaked into reports.
 func authDiffPoC(headers map[string]string, targetURL string) string {
 	names := make([]string, 0, len(headers))
 	for k := range headers {
@@ -2024,10 +2039,21 @@ func authDiffPoC(headers map[string]string, targetURL string) string {
 	var b strings.Builder
 	b.WriteString("curl")
 	for _, k := range names {
-		fmt.Fprintf(&b, " -H '%s: %s'", k, headers[k])
+		val := headers[k]
+		if isSensitiveHeaderName(k) {
+			val = "<REDACTED>"
+		}
+		fmt.Fprintf(&b, " -H '%s: %s'", k, val)
 	}
 	fmt.Fprintf(&b, " '%s'", targetURL)
 	return b.String()
+}
+
+func isSensitiveHeaderName(name string) bool {
+	l := strings.ToLower(strings.TrimSpace(name))
+	return l == "authorization" || l == "cookie" || l == "proxy-authorization" ||
+		strings.Contains(l, "token") || strings.Contains(l, "api-key") ||
+		strings.Contains(l, "apikey") || strings.Contains(l, "secret")
 }
 
 func absInt(n int) int {

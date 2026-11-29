@@ -33,15 +33,18 @@ export type SandboxReply =
   | { id: number; kind: 'progress'; bambdaId: string }
   | { id: number; kind: 'bambdas'; matchId: string | null; errors: Record<string, string> }
 
-/** Network and storage entry points a worker would otherwise have. */
+/** Network, IPC, and storage entry points a worker would otherwise have. */
 export const BLOCKED_GLOBALS = [
   'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts',
   'indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'SharedWorker',
   'WebTransport', 'RTCPeerConnection', 'Notification',
+  'postMessage', 'close',
 ] as const
 
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(/
+
 /**
- * Removes network and storage APIs from the worker's global scope and its
+ * Removes network, IPC, and storage APIs from the worker's global scope and its
  * prototype chain. Called once, before any user script runs.
  */
 export function lockDown(scope: object): void {
@@ -63,12 +66,14 @@ export function lockDown(scope: object): void {
       // Nothing more to do for this name.
     }
   }
-  const nav = (scope as { navigator?: { sendBeacon?: unknown } }).navigator
+  const nav = (scope as { navigator?: Record<string, unknown> }).navigator
   if (nav && typeof nav === 'object') {
-    try {
-      Object.defineProperty(nav, 'sendBeacon', { value: undefined })
-    } catch {
-      // ignore
+    for (const prop of ['sendBeacon', 'storage', 'locks']) {
+      try {
+        Object.defineProperty(nav, prop, { value: undefined, writable: false, configurable: false })
+      } catch {
+        // ignore
+      }
     }
   }
 }
@@ -83,6 +88,9 @@ function message(e: unknown): string {
  */
 export function runGenerator(script: string): GeneratorResult {
   if (!script.trim()) return { payloads: [], error: null }
+  if (DYNAMIC_IMPORT_RE.test(script)) {
+    return { payloads: [], error: 'Dynamic import() is not permitted in sandboxed scripts' }
+  }
   try {
     const fn = Function(`${script}\n;return typeof generate === 'function' ? generate() : undefined;`)
     const out: unknown = fn()
@@ -110,11 +118,15 @@ const COMPILED_LIMIT = 200
 export function compileBambda(code: string): BambdaFn {
   let entry = compiled.get(code)
   if (!entry) {
-    try {
-      entry = Function('request', 'response',
-        `${code}\nreturn typeof bambda === 'function' ? bambda(request, response) : false;`) as BambdaFn
-    } catch (e) {
-      entry = e instanceof Error ? e : new Error(String(e))
+    if (DYNAMIC_IMPORT_RE.test(code)) {
+      entry = new Error('Dynamic import() is not permitted in sandboxed scripts')
+    } else {
+      try {
+        entry = Function('request', 'response',
+          `${code}\nreturn typeof bambda === 'function' ? bambda(request, response) : false;`) as BambdaFn
+      } catch (e) {
+        entry = e instanceof Error ? e : new Error(String(e))
+      }
     }
     if (compiled.size >= COMPILED_LIMIT) compiled.clear()
     compiled.set(code, entry)

@@ -154,7 +154,7 @@ func SaveModelRoles(roles ModelRoles) error {
 		return err
 	}
 	dir := filepath.Join(home, ".pry")
-	os.MkdirAll(dir, 0755)
+	os.MkdirAll(dir, 0700)
 	data, err := json.MarshalIndent(roles, "", "  ")
 	if err != nil {
 		return err
@@ -212,7 +212,7 @@ func SaveProviderEndpoints(cfg *ProviderEndpointsConfig) error {
 		return err
 	}
 	dir := filepath.Join(home, ".pry")
-	os.MkdirAll(dir, 0755)
+	os.MkdirAll(dir, 0700)
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

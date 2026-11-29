@@ -150,7 +150,7 @@ test:
 # stub-DNS servers, so no external services are required). Re-runnable any time;
 # the evidence/ output is git-ignored, this target is the versioned source of truth.
 EVIDENCE_DIR := evidence
-verify-evidence:
+verify-evidence: build-frontend
 	@mkdir -p $(EVIDENCE_DIR)
 	@echo "Generating verification evidence into ./$(EVIDENCE_DIR)/ ..."
 	-go test ./internal/macro/     -run TestSessionHandlingE2E -count=1 -v > $(EVIDENCE_DIR)/session-handling.txt 2>&1

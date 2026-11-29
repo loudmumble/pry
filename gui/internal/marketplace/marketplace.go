@@ -66,6 +66,12 @@ func NewClient(embedded *embed.FS) *Client {
 		embeddedFS: embedded,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return fmt.Errorf("too many redirects")
+				}
+				return checkDownloadURL(req.URL.String())
+			},
 		},
 	}
 }
@@ -73,18 +79,22 @@ func NewClient(embedded *embed.FS) *Client {
 // SetRemoteURL overrides the remote registry URL (e.g. from the
 // extensions_marketplace_url setting). Empty restores embedded-only mode.
 func (c *Client) SetRemoteURL(u string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.remoteURL = u
+	c.cachedItems = nil
+	c.lastFetch = time.Time{}
 }
 
 // GetItems returns the extension catalog.
 // Uses the embedded catalog unless PRY_EXTENSIONS_URL is set, in which case it fetches remotely.
 func (c *Client) GetItems() ([]MarketplaceItem, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	if c.remoteURL == "" {
 		return c.getEmbeddedItems()
 	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	// Remote URL configured — fetch with caching
 	if len(c.cachedItems) > 0 && time.Since(c.lastFetch) < 5*time.Minute {
@@ -113,27 +123,28 @@ func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, err
 	if !validItemID.MatchString(item.ID) {
 		return "", fmt.Errorf("invalid extension id %q", item.ID)
 	}
-	if item.URL == "" {
-		return "", fmt.Errorf("extension %s has no download URL", item.ID)
-	}
 
 	// Try embedded defaults first (self-contained for air-gapped use)
 	if c.embeddedFS != nil {
 		embeddedPath := "defaults/" + item.ID + ".js"
 		if data, err := fs.ReadFile(c.embeddedFS, embeddedPath); err == nil {
-			if err := os.MkdirAll(destDir, 0755); err != nil {
+			if err := os.MkdirAll(destDir, 0700); err != nil {
 				return "", fmt.Errorf("create dest dir: %w", err)
 			}
 			filename := item.ID + ".js"
 			destPath := filepath.Join(destDir, filename)
-			if err := os.WriteFile(destPath, data, 0644); err != nil {
+			if err := os.WriteFile(destPath, data, 0600); err != nil {
 				return "", fmt.Errorf("write extension file: %w", err)
 			}
 			return destPath, nil
 		}
 	}
 
-	if err := os.MkdirAll(destDir, 0755); err != nil {
+	if item.URL == "" {
+		return "", fmt.Errorf("extension %s has no download URL", item.ID)
+	}
+
+	if err := os.MkdirAll(destDir, 0700); err != nil {
 		return "", fmt.Errorf("create dest dir: %w", err)
 	}
 
@@ -163,7 +174,7 @@ func (c *Client) DownloadItem(item MarketplaceItem, destDir string) (string, err
 
 	filename := item.ID + ".js"
 	destPath := filepath.Join(destDir, filename)
-	if err := os.WriteFile(destPath, data, 0644); err != nil {
+	if err := os.WriteFile(destPath, data, 0600); err != nil {
 		return "", fmt.Errorf("write extension file: %w", err)
 	}
 
@@ -207,6 +218,8 @@ func (c *Client) fetchRemoteManifest() ([]MarketplaceItem, error) {
 
 // RegistryConfigured reports whether a custom extensions registry URL is set.
 func (c *Client) RegistryConfigured() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.remoteURL != ""
 }
 

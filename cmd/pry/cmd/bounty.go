@@ -171,8 +171,23 @@ var huntCmd = &cobra.Command{
 			}
 		}
 
-		// Layer 1: Load roles from config file + env vars
-		cfg.Roles = bountyagent.LoadModelRoles()
+		// Layer 1: Load default roles from config file + env vars, preserving any per-target overrides
+		defaultRoles := bountyagent.LoadModelRoles()
+		if cfg.Roles.Orchestrator.Provider == "" {
+			cfg.Roles.Orchestrator = defaultRoles.Orchestrator
+		}
+		if cfg.Roles.Coder.Provider == "" {
+			cfg.Roles.Coder = defaultRoles.Coder
+		}
+		if cfg.Roles.Oracle.Provider == "" {
+			cfg.Roles.Oracle = defaultRoles.Oracle
+		}
+		if cfg.Roles.Security.Provider == "" {
+			cfg.Roles.Security = defaultRoles.Security
+		}
+		if cfg.Roles.Critique.Provider == "" {
+			cfg.Roles.Critique = defaultRoles.Critique
+		}
 
 		if huntFlags.preset != "" {
 			if preset := bountyagent.GetPreset(huntFlags.preset); preset != nil {
@@ -195,9 +210,15 @@ var huntCmd = &cobra.Command{
 		if huntFlags.profile != "" {
 			cfg.ScanProfile = huntFlags.profile
 		}
-		cfg.CritiqueEnabled = huntFlags.critique
-		cfg.AutoSubmit = huntFlags.autoSubmit
-		cfg.TieredModels = huntFlags.tiered
+		if cmd.Flags().Changed("critique") {
+			cfg.CritiqueEnabled = huntFlags.critique
+		}
+		if cmd.Flags().Changed("auto-submit") {
+			cfg.AutoSubmit = huntFlags.autoSubmit
+		}
+		if cmd.Flags().Changed("tiered") {
+			cfg.TieredModels = huntFlags.tiered
+		}
 		if huntFlags.timeout > 0 {
 			cfg.HuntTimeoutMinutes = huntFlags.timeout
 		}

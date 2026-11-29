@@ -485,7 +485,7 @@ with 'pry macro run'.`,
 			if dir == "" {
 				dir = defaultMacroDir()
 			}
-			if err := os.MkdirAll(dir, 0755); err != nil {
+			if err := os.MkdirAll(dir, 0700); err != nil {
 				return fmt.Errorf("create macro store: %w", err)
 			}
 			outPath = filepath.Join(dir, sanitizeMacroFilename(name)+".json")

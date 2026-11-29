@@ -127,11 +127,11 @@ func (l *Logger) SetFileOutput(path, format string, reqBodies, respBodies bool, 
 	}
 	path = expandHome(path)
 	if dir := filepath.Dir(path); dir != "" {
-		if err := os.MkdirAll(dir, 0755); err != nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return fmt.Errorf("create log dir: %w", err)
 		}
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("open log file: %w", err)
 	}
@@ -161,7 +161,7 @@ func (l *Logger) rotateLocked() {
 	l.file.Close()
 	l.file = nil
 	_ = os.Rename(l.filePath, l.filePath+".1") // best effort; replaces any prior backup
-	f, err := os.OpenFile(l.filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := os.OpenFile(l.filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return // logging disabled until next SetFileOutput; do not crash the proxy
 	}

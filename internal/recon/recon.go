@@ -25,7 +25,8 @@ type Config struct {
 	TechDetect       bool
 	Concurrency      int
 	Timeout          time.Duration
-	OnSubdomainFound func(string) // Optional callback for real-time subdomain events
+	OnSubdomainFound func(string)      // Optional callback for real-time subdomain events
+	ScopeCheck       func(string) bool // Optional scope filter; out-of-scope URLs are not probed
 }
 
 // Result is the output of a recon run.
@@ -85,14 +86,21 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 			if len(via) >= 3 {
 				return http.ErrUseLastResponse
 			}
+			if cfg.ScopeCheck != nil && !cfg.ScopeCheck(req.URL.String()) {
+				return http.ErrUseLastResponse
+			}
 			return nil
 		},
 	}
 
 	for _, sub := range result.Subdomains {
 		for _, scheme := range []string{"https", "http"} {
+			targetURL := fmt.Sprintf("%s://%s", scheme, sub)
+			if cfg.ScopeCheck != nil && !cfg.ScopeCheck(targetURL) {
+				continue
+			}
 			wg.Add(1)
-			go func(s, sch string) {
+			go func(u string) {
 				defer wg.Done()
 				select {
 				case sem <- struct{}{}:
@@ -101,14 +109,13 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 					return
 				}
 
-				targetURL := fmt.Sprintf("%s://%s", sch, s)
-				host := probeHost(ctx, client, targetURL, cfg.TechDetect)
+				host := probeHost(ctx, client, u, cfg.TechDetect)
 				if host != nil {
 					mu.Lock()
 					result.LiveHosts = append(result.LiveHosts, *host)
 					mu.Unlock()
 				}
-			}(sub, scheme)
+			}(targetURL)
 		}
 	}
 	wg.Wait()
@@ -240,7 +247,13 @@ func detectTechnologies(headers http.Header, body string) []string {
 	return techs
 }
 
+var validDomainRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+
 func runSubfinder(ctx context.Context, domain string, onFound func(string)) ([]string, error) {
+	domain = strings.TrimSpace(domain)
+	if !validDomainRe.MatchString(domain) {
+		return nil, fmt.Errorf("invalid domain for subfinder: %q", domain)
+	}
 	path, err := exec.LookPath("subfinder")
 	if err != nil {
 		return nil, fmt.Errorf("subfinder not found on PATH")

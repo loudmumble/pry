@@ -473,10 +473,12 @@ pry compare --item1 "response1" --item2 "response2"   # Line-by-line diff
 ### Scanning
 
 ```bash
-pry scan https://example.com                      # Vulnerability scan (normal profile, 49 checks)
-pry scan https://example.com --profile deep       # Deep scan (all 111 checks)
+pry scan https://example.com                      # Full vulnerability scan (all 127 checks)
+pry scan https://example.com --profile normal     # Normal scan (49 checks)
+pry scan https://example.com --profile deep       # Deep scan (all 127 checks)
 pry scan https://example.com --profile quick      # Quick scan (16 checks)
 pry scan https://example.com --profile api        # API-focused scan (35 checks)
+pry scan https://example.com --profile passive    # Passive response-only scan
 pry scan profiles                                 # List available scan profiles
 ```
 
@@ -495,9 +497,9 @@ Output formats: `table` (default), `json`, `csv`.
 ### Crawler / Spider
 
 ```bash
-pry crawl --url https://example.com               # Crawl with default settings
-pry crawl --url https://example.com --depth 5     # Set max crawl depth
-pry crawl --url https://example.com --scope strict # Strict same-origin scope
+pry crawl --url https://example.com                          # Crawl with default settings
+pry crawl --url https://example.com --depth 5                # Set max crawl depth
+pry crawl --url https://example.com --scope "example\\.com"  # Regex scope filter
 ```
 
 ### Session Macros
@@ -521,9 +523,10 @@ pry tracker export --format sarif -o issues.sarif # Export issues (json, csv, sa
 ### Report Generation
 
 ```bash
-pry report generate --format html                 # Generate HTML report
-pry report generate --format json                 # Generate JSON report
-pry report generate --format csv                  # Generate CSV report
+pry report generate --format html -o report.html  # Generate HTML report
+pry report generate --format json -o report.json  # Generate JSON report
+pry report generate --format csv  -o report.csv   # Generate CSV report
+pry report generate --format pdf  -o report.pdf   # Generate PDF report (requires wkhtmltopdf)
 ```
 
 ### History
@@ -550,7 +553,7 @@ pry burp-export --input findings.json --format sarif -o output.sarif  # Export f
 ### DOM Manipulation
 
 ```bash
-pry dom-inject -f rules.json           # Apply DOM manipulation rules
+pry dom-inject -f page.html --payload '<script>alert(1)</script>'  # Inject payload into HTML file
 ```
 
 ### OOB Testing (Interactsh)
@@ -641,9 +644,6 @@ make verify-evidence   # Regenerate per-feature end-to-end evidence into ./evide
 (session-handling re-auth, custom-DNS resolution, cookie jar, intercept filters,
 file logging, Monte Carlo, scanner, encodings, tracker/macro) and writes their
 verbose output to `./evidence/`, failing if any suite fails.
-
-For the desktop GUI (visual rendering and live-browser wiring that automation can't
-cover), follow the manual checklist in [`GUI_SMOKE.md`](GUI_SMOKE.md).
 
 ## Security Warning
 

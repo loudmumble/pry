@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -85,6 +86,17 @@ func runCommand(ctx context.Context, timeout time.Duration, args ...string) (str
 	return buf.String(), err
 }
 
+// validHTTPTarget ensures target is a valid http:// or https:// URL and cannot
+// be interpreted as a CLI flag (e.g. starting with '-').
+func validHTTPTarget(target string) bool {
+	t := strings.TrimSpace(target)
+	if t == "" || strings.HasPrefix(t, "-") {
+		return false
+	}
+	u, err := url.Parse(t)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
 // isInstalled checks if a binary exists in PATH.
 func isInstalled(binary string) bool {
 	_, err := exec.LookPath(binary)
@@ -109,6 +121,9 @@ func (b *SQLMapBridge) Binary() string    { return "sqlmap" }
 func (b *SQLMapBridge) IsInstalled() bool { return isInstalled("sqlmap") }
 
 func (b *SQLMapBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
+	if !validHTTPTarget(target) {
+		return nil
+	}
 	if !b.IsInstalled() {
 		return []scanner.Finding{notInstalled("sqlmap", "sqlmap",
 			"pip install sqlmap  OR  sudo apt install sqlmap  OR  brew install sqlmap", target)}
@@ -219,6 +234,9 @@ func (b *GhauriBridge) Binary() string    { return "ghauri" }
 func (b *GhauriBridge) IsInstalled() bool { return isInstalled("ghauri") }
 
 func (b *GhauriBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
+	if !validHTTPTarget(target) {
+		return nil
+	}
 	if !b.IsInstalled() {
 		return []scanner.Finding{notInstalled("ghauri", "ghauri",
 			"pip install ghauri  OR  git clone https://github.com/r0oth3x49/ghauri && pip install .", target)}
@@ -277,6 +295,9 @@ func (b *CommixBridge) Binary() string    { return "commix" }
 func (b *CommixBridge) IsInstalled() bool { return isInstalled("commix") }
 
 func (b *CommixBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
+	if !validHTTPTarget(target) {
+		return nil
+	}
 	if !b.IsInstalled() {
 		return []scanner.Finding{notInstalled("commix", "commix",
 			"pip install commix  OR  sudo apt install commix  OR  git clone https://github.com/commixproject/commix", target)}
@@ -367,6 +388,9 @@ type trufflehogResult struct {
 }
 
 func (b *TrufflehogBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
+	if !validHTTPTarget(target) {
+		return nil
+	}
 	if !b.IsInstalled() {
 		return []scanner.Finding{notInstalled("trufflehog", "trufflehog",
 			"brew install trufflesecurity/trufflehog/trufflehog  OR\n"+
@@ -458,6 +482,9 @@ func (b *ArjunBridge) Binary() string    { return "arjun" }
 func (b *ArjunBridge) IsInstalled() bool { return isInstalled("arjun") }
 
 func (b *ArjunBridge) Run(ctx context.Context, target string, client *http.Client) []scanner.Finding {
+	if !validHTTPTarget(target) {
+		return nil
+	}
 	if !b.IsInstalled() {
 		return []scanner.Finding{notInstalled("arjun", "arjun",
 			"pip install arjun  OR  pip3 install arjun", target)}

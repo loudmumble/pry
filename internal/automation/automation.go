@@ -223,7 +223,7 @@ func runReport(job Job, rc *RunContext) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, out, 0644); err != nil {
+	if err := os.WriteFile(path, out, 0600); err != nil {
 		return "", fmt.Errorf("write report: %w", err)
 	}
 	return fmt.Sprintf("%s report → %s (%d findings)", format, path, len(rc.Findings)), nil

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -158,6 +159,8 @@ func (t *TraceLogger) EndSession(status string, summary string) error {
 
 	examples := t.current.toSFTExamples()
 	for _, ex := range examples {
+		ex.Input = redactSecrets(ex.Input)
+		ex.Output = redactSecrets(ex.Output)
 		line, err := json.Marshal(ex)
 		if err != nil {
 			continue
@@ -168,6 +171,15 @@ func (t *TraceLogger) EndSession(status string, summary string) error {
 
 	t.current = nil
 	return nil
+}
+
+var secretLineRe = regexp.MustCompile(`(?im)^(\s*(?:authorization|cookie|set-cookie|proxy-authorization|x-api-key|x-auth-token)\s*:\s*).*$`)
+var secretJSONRe = regexp.MustCompile(`(?i)("(?:authorization|cookie|set-cookie|x-api-key|x-auth-token|password|secret|token)"\s*:\s*)"[^"]*"`)
+
+func redactSecrets(s string) string {
+	s = secretLineRe.ReplaceAllString(s, `${1}<REDACTED>`)
+	s = secretJSONRe.ReplaceAllString(s, `${1}"<REDACTED>"`)
+	return s
 }
 
 // toSFTExamples converts a trace session into SFT training examples.

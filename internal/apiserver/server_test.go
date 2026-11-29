@@ -271,11 +271,6 @@ func TestHandleProxyStop_NotRunning(t *testing.T) {
 }
 
 func TestHandleScanFindings_Empty(t *testing.T) {
-	// Reset global state.
-	lastScanFindingsMu.Lock()
-	lastScanFindings = nil
-	lastScanFindingsMu.Unlock()
-
 	s := New(8899, "127.0.0.1")
 	req := httptest.NewRequest(http.MethodGet, "/api/scan/findings", nil)
 	w := httptest.NewRecorder()

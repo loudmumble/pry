@@ -8,6 +8,8 @@ package dominvader
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -78,9 +80,15 @@ func Scan(ctx context.Context, targetURL, chromePath string, timeout time.Durati
 	if targetURL == "" {
 		return nil, fmt.Errorf("target URL is required")
 	}
+	parsedURL, uerr := url.Parse(strings.TrimSpace(targetURL))
+	if uerr != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+		return nil, fmt.Errorf("target URL must be an http:// or https:// URL")
+	}
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	if chromePath == "" {
 		if p, ok := launcher.LookPath(); ok {
 			chromePath = p
@@ -89,7 +97,10 @@ func Scan(ctx context.Context, targetURL, chromePath string, timeout time.Durati
 		}
 	}
 
-	l := launcher.New().Bin(chromePath).Headless(true).NoSandbox(true)
+	l := launcher.New().Bin(chromePath).Headless(true)
+	if os.Getenv("PRY_CHROMIUM_NO_SANDBOX") == "1" {
+		l = l.NoSandbox(true)
+	}
 	controlURL, err := l.Launch()
 	if err != nil {
 		return nil, fmt.Errorf("launch chrome: %w", err)

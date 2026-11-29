@@ -56,9 +56,10 @@ func CrawlHeadless(ctx context.Context, config HeadlessCrawlConfig) (*CrawlGraph
 
 	c := New(config.CrawlConfig)
 
-	// Track which script URLs we've already fetched and analyzed
+	// Track which script URLs we've already fetched and analyzed, plus discovered JS routes
 	var scriptsMu sync.Mutex
 	scriptsSeen := make(map[string]bool)
+	discoveredByParent := make(map[string][]string)
 
 	// Use callback to intercept results and fetch external scripts
 	graph, err := c.StartWithCallback(ctx, func(result CrawlResult) {
@@ -83,14 +84,36 @@ func CrawlHeadless(ctx context.Context, config HeadlessCrawlConfig) (*CrawlGraph
 
 			// Fetch and analyze JS file
 			jsURLs := fetchAndExtractJS(ctx, c.client, scriptSrc, baseURL, config.BrowserTimeout)
+			var inScopeURLs []string
 			for _, discovered := range jsURLs {
 				if c.inScope(discovered) {
-					// Add to crawl results so they appear in the graph
-					result.Links = append(result.Links, discovered)
+					inScopeURLs = append(inScopeURLs, discovered)
 				}
+			}
+			if len(inScopeURLs) > 0 {
+				scriptsMu.Lock()
+				discoveredByParent[result.URL] = append(discoveredByParent[result.URL], inScopeURLs...)
+				scriptsMu.Unlock()
 			}
 		}
 	})
+
+	if graph != nil {
+		if graph.Nodes == nil {
+			graph.Nodes = make(map[string]*CrawlResult)
+		}
+		if graph.Edges == nil {
+			graph.Edges = make(map[string][]string)
+		}
+		for parent, urls := range discoveredByParent {
+			for _, u := range urls {
+				if _, exists := graph.Nodes[u]; !exists {
+					graph.Nodes[u] = &CrawlResult{URL: u}
+				}
+				graph.Edges[parent] = append(graph.Edges[parent], u)
+			}
+		}
+	}
 
 	return graph, err
 }

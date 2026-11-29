@@ -4,13 +4,27 @@ import { useBambdaStore, BAMBDA_TEMPLATE } from '../../store/bambdaStore'
 import { useToastStore } from '../../store/toastStore'
 import clsx from 'clsx'
 
+function escapeHTML(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
 function highlightJS(code: string): string {
-  return code
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/\/\/.*/g, '<span class="text-burp-text-muted">$&</span>')
-    .replace(/\b(function|return|if|else|for|while|const|let|var|true|false|null)\b/g, '<span class="text-burp-method-get">$&</span>')
-    .replace(/'[^']*'|"[^"]*"/g, '<span class="text-burp-status-2xx">$&</span>')
-    .replace(/\b(\d+)\b/g, '<span class="text-burp-accent">$&</span>')
+  const tokenRe = /(\/\/[^\n]*)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|\b(function|return|if|else|for|while|const|let|var|true|false|null)\b|\b(\d+)\b/g
+  let out = ''
+  let last = 0
+  for (const m of code.matchAll(tokenRe)) {
+    const idx = m.index ?? 0
+    if (idx > last) out += escapeHTML(code.slice(last, idx))
+    const raw = escapeHTML(m[0])
+    if (m[1]) out += `<span class="text-burp-text-muted">${raw}</span>`
+    else if (m[2]) out += `<span class="text-burp-status-2xx">${raw}</span>`
+    else if (m[3]) out += `<span class="text-burp-method-get">${raw}</span>`
+    else if (m[4]) out += `<span class="text-burp-accent">${raw}</span>`
+    else out += raw
+    last = idx + m[0].length
+  }
+  if (last < code.length) out += escapeHTML(code.slice(last))
+  return out
 }
 
 const GENERATE_TEMPLATES: { label: string; code: string }[] = [

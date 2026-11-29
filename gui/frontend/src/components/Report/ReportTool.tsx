@@ -328,10 +328,10 @@ export function ReportTool() {
               <div className="flex-1 min-h-0 overflow-hidden">
                 {previewTab === 'preview' && format === 'html' ? (
                   <iframe
-                    srcDoc={reportContent}
+                    srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">${reportContent}`}
                     className="w-full h-full bg-white"
                     title="Report Preview"
-                    sandbox="allow-same-origin"
+                    sandbox=""
                   />
                 ) : (
                   <pre className="h-full overflow-auto p-4 text-xs font-mono text-burp-text bg-burp-bg whitespace-pre-wrap break-all">

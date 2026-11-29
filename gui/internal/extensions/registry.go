@@ -106,6 +106,21 @@ func (r *ExtensionRegistry) LoadFromDir(dir string) error {
 
 // Load loads a single extension from a file path.
 func (r *ExtensionRegistry) Load(path string) error {
+	// Load into a fresh runtime; if an extension with the same ID already exists,
+	// remove its prior modifiers before registering/replacing it.
+	r.mu.Lock()
+	var prevID string
+	for id, existing := range r.extensions {
+		if existing.Path == path {
+			prevID = id
+			break
+		}
+	}
+	if prevID != "" {
+		r.api.RemoveModifiers(prevID)
+	}
+	r.mu.Unlock()
+
 	ext, err := LoadExtension(path, r.api)
 	if err != nil {
 		if ext != nil {
@@ -116,11 +131,21 @@ func (r *ExtensionRegistry) Load(path string) error {
 		return err
 	}
 	r.mu.Lock()
-	if existing, ok := r.extensions[ext.ID]; ok && existing.Builtin && !ext.Builtin {
-		ext.Builtin = false
-	} else if existing, ok := r.extensions[ext.ID]; ok && existing.Builtin == ext.Builtin {
-		r.mu.Unlock()
-		return nil
+	if existing, ok := r.extensions[ext.ID]; ok {
+		if existing.Builtin && !ext.Builtin {
+			ext.Builtin = false
+		}
+		if prevID != ext.ID {
+			// Ensure stale modifiers from prior registration are not duplicated.
+			r.api.RemoveModifiers(ext.ID)
+			r.mu.Unlock()
+			ext2, err2 := LoadExtension(path, r.api)
+			if err2 != nil {
+				return err2
+			}
+			ext = ext2
+			r.mu.Lock()
+		}
 	}
 	r.extensions[ext.ID] = ext
 	r.mu.Unlock()

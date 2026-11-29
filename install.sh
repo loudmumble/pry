@@ -33,8 +33,24 @@ die()   { echo -e "${RED}✗ ERROR: $*${RESET}" >&2; exit 1; }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# ─── Parse flags (may be given in any order) ─────────────────────────────────
+RUN_TESTS=false
+INSTALL_TOOLS=true
+DO_INSTALL=false
+DO_UPGRADE=false
+DO_UNINSTALL=false
+for arg in "$@"; do
+    case "$arg" in
+        --uninstall) DO_UNINSTALL=true ;;
+        --upgrade)   DO_UPGRADE=true; DO_INSTALL=true ;;
+        --install)   DO_INSTALL=true ;;
+        --test)      RUN_TESTS=true ;;
+        --no-tools)  INSTALL_TOOLS=false ;;
+    esac
+done
+
 # ─── --uninstall ─────────────────────────────────────────────────────────────
-if [[ "${1:-}" == "--uninstall" ]]; then
+if $DO_UNINSTALL; then
     step "Uninstalling pry"
     sudo rm -f /usr/local/bin/pry /usr/local/bin/pry-gui /usr/local/bin/pry-gui.bin
     sudo rm -f /usr/share/applications/pry-gui.desktop
@@ -47,29 +63,10 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 # ─── --upgrade (pulls, then falls through to build + install) ────────────────
-RUN_TESTS=false
-if [[ "${1:-}" == "--upgrade" ]]; then
+if $DO_UPGRADE; then
     step "Upgrading pry"
     git pull --ff-only || die "git pull failed"
-    shift
-    set -- "--install" "$@"
 fi
-
-# ─── --test flag (can combine: --install --test or standalone --test) ────────
-# Flags may be given in any order.
-INSTALL_TOOLS=true
-DO_INSTALL=false
-for arg in "$@"; do
-    if [[ "$arg" == "--install" ]]; then
-        DO_INSTALL=true
-    fi
-    if [[ "$arg" == "--test" ]]; then
-        RUN_TESTS=true
-    fi
-    if [[ "$arg" == "--no-tools" ]]; then
-        INSTALL_TOOLS=false
-    fi
-done
 
 BUILD_DIR="$SCRIPT_DIR/build"
 mkdir -p "$BUILD_DIR"
@@ -180,9 +177,13 @@ if ! $NODE_OK; then
         step "  Installing nodejs + npm via pacman"
         sudo pacman -S --needed --noconfirm nodejs npm
     else
-        step "  Installing Node.js 20.x via NodeSource"
-        curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-        sudo apt-get install -y nodejs
+        step "  Installing nodejs + npm via apt"
+        sudo apt-get install -y nodejs npm
+        NODE_VER_RAW="$(node --version | sed 's/v//')"
+        NODE_MAJOR="$(echo "$NODE_VER_RAW" | cut -d. -f1)"
+        if [[ "$NODE_MAJOR" -lt 18 ]]; then
+            die "Node.js 18+ required, but distro package installed ${NODE_VER_RAW}. Install Node.js 20+ via nvm or official packages, then re-run."
+        fi
     fi
     NODE_VER_RAW="$(node --version | sed 's/v//')"
     ok "Node.js ${NODE_VER_RAW}"
@@ -340,7 +341,8 @@ else
 fi
 
 # ─── Create config directory ─────────────────────────────────────────────────
-mkdir -p "${HOME}/.pry"
+mkdir -p -m 700 "${HOME}/.pry"
+chmod 700 "${HOME}/.pry"
 
 # ─── Run tests (--test flag) ─────────────────────────────────────────────────
 if $RUN_TESTS; then

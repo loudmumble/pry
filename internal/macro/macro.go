@@ -4,6 +4,7 @@
 package macro
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -178,8 +179,19 @@ func (m *Macro) Execute(client *http.Client) (*MacroResult, error) {
 	}
 
 	// Index-based loop to support conditional branching (StepCondition.OnFalse jump targets).
+	maxExecutions := len(m.Steps) * 10
+	if maxExecutions < 50 {
+		maxExecutions = 50
+	}
+	executed := 0
 	i := 0
 	for i < len(m.Steps) {
+		if executed >= maxExecutions {
+			result.Success = false
+			result.Error = fmt.Sprintf("macro aborted: exceeded maximum step iterations (%d)", maxExecutions)
+			break
+		}
+		executed++
 		step := m.Steps[i]
 		sr := m.executeStep(client, i, step, result.Variables, regexCache)
 		result.StepResults = append(result.StepResults, sr)
@@ -534,9 +546,28 @@ func (sh *SessionHandler) HandleRequest(req *http.Request, statusCode int) error
 			return fmt.Errorf("macro %q failed: %s", m.Name, result.Error)
 		}
 
-		// Apply cookies from the jar to the outgoing request.
-		for _, c := range sh.CookieJar.Cookies(req.URL) {
-			req.AddCookie(c)
+		// Apply cookies from the jar to the outgoing request, replacing any stale cookie with the same name.
+		jarCookies := sh.CookieJar.Cookies(req.URL)
+		if len(jarCookies) > 0 {
+			existing := req.Cookies()
+			updated := make(map[string]*http.Cookie, len(existing)+len(jarCookies))
+			order := make([]string, 0, len(existing)+len(jarCookies))
+			for _, c := range existing {
+				if _, seen := updated[c.Name]; !seen {
+					order = append(order, c.Name)
+				}
+				updated[c.Name] = c
+			}
+			for _, c := range jarCookies {
+				if _, seen := updated[c.Name]; !seen {
+					order = append(order, c.Name)
+				}
+				updated[c.Name] = c
+			}
+			req.Header.Del("Cookie")
+			for _, name := range order {
+				req.AddCookie(updated[name])
+			}
 		}
 
 		// Apply extracted variables using ApplyAs when set, fall back to heuristic.
@@ -550,6 +581,20 @@ func (sh *SessionHandler) HandleRequest(req *http.Request, statusCode int) error
 // automatically re-runs associated macros on 401/403 and retries the request once.
 // The doRequest callback performs the actual HTTP request; it is called up to 2 times.
 func (sh *SessionHandler) HandleRequestWithRetry(req *http.Request, doRequest func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	sh.mu.Lock()
+	retryEnabled := sh.RetryOn401
+	sh.mu.Unlock()
+
+	// Buffer request body so POST/PUT/PATCH retries can rewind it if needed.
+	var savedBody []byte
+	if retryEnabled && req.Body != nil && req.GetBody == nil {
+		if b, readErr := io.ReadAll(io.LimitReader(req.Body, 10<<20)); readErr == nil {
+			_ = req.Body.Close()
+			savedBody = b
+			req.Body = io.NopCloser(bytes.NewReader(savedBody))
+		}
+	}
+
 	// First pass: run "always" macros.
 	if err := sh.HandleRequest(req, 0); err != nil {
 		return nil, err
@@ -561,7 +606,7 @@ func (sh *SessionHandler) HandleRequestWithRetry(req *http.Request, doRequest fu
 	}
 
 	// If auto re-auth is disabled or response is not 401/403, return as-is.
-	if !sh.RetryOn401 || (resp.StatusCode != 401 && resp.StatusCode != 403) {
+	if !retryEnabled || (resp.StatusCode != 401 && resp.StatusCode != 403) {
 		return resp, nil
 	}
 
@@ -570,10 +615,22 @@ func (sh *SessionHandler) HandleRequestWithRetry(req *http.Request, doRequest fu
 		return resp, nil // return original response on macro failure
 	}
 
+	// Rewind request body before retrying.
+	if req.GetBody != nil {
+		if newBody, gerr := req.GetBody(); gerr == nil {
+			req.Body = newBody
+		}
+	} else if savedBody != nil {
+		req.Body = io.NopCloser(bytes.NewReader(savedBody))
+	}
+
 	// Retry the original request once with updated credentials.
 	retryResp, retryErr := doRequest(req)
 	if retryErr != nil {
 		return resp, nil // return original response on retry failure
+	}
+	if resp.Body != nil {
+		_ = resp.Body.Close()
 	}
 
 	return retryResp, nil

@@ -1693,6 +1693,18 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 					p.addHistory(entry)
 					continue
 				}
+				if decision.ModifiedReq != nil {
+					if decision.ModifiedReq.Method != "" {
+						entry.Method = decision.ModifiedReq.Method
+					}
+					if decision.ModifiedReq.URL != nil && decision.ModifiedReq.URL.String() != "" {
+						entry.URL = decision.ModifiedReq.URL.String()
+					}
+					if decision.ModifiedReq.Header != nil {
+						entry.RequestHeaders = decision.ModifiedReq.Header.Clone()
+					}
+					entry.WasModified = true
+				}
 				if decision.ModifiedBody != nil {
 					reqBody = decision.ModifiedBody
 					entry.WasModified = true
@@ -1709,6 +1721,9 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 				entry.WasModified = true
 			}
 		}
+
+		// Strip configured request headers before sending upstream
+		p.stripHeaders(entry)
 
 		// Apply extension request modifiers (wires api.go RequestModifierFunc)
 		p.mu.RLock()
@@ -1800,6 +1815,10 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			p.addHistory(entry)
 
 			// Write response back to client over TLS
+			if entry.ResponseStatus > 0 && entry.ResponseStatus != resp.StatusCode {
+				resp.StatusCode = entry.ResponseStatus
+				resp.Status = fmt.Sprintf("%d %s", entry.ResponseStatus, http.StatusText(entry.ResponseStatus))
+			}
 			resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
 			resp.ContentLength = int64(len(entry.ResponseBody))
 			resp.Header = http.Header(entry.ResponseHeaders)
@@ -1921,6 +1940,18 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 				p.addHistory(entry)
 				return
 			}
+			if decision.ModifiedReq != nil {
+				if decision.ModifiedReq.Method != "" {
+					entry.Method = decision.ModifiedReq.Method
+				}
+				if decision.ModifiedReq.URL != nil && decision.ModifiedReq.URL.String() != "" {
+					entry.URL = decision.ModifiedReq.URL.String()
+				}
+				if decision.ModifiedReq.Header != nil {
+					entry.RequestHeaders = decision.ModifiedReq.Header.Clone()
+				}
+				entry.WasModified = true
+			}
 			if decision.ModifiedBody != nil {
 				reqBody = decision.ModifiedBody
 				entry.WasModified = true
@@ -1937,6 +1968,9 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 			entry.WasModified = true
 		}
 	}
+
+	// Strip configured request headers before sending upstream
+	p.stripHeaders(entry)
 
 	// Apply extension request modifiers (wires api.go RequestModifierFunc)
 	p.mu.RLock()
@@ -2030,6 +2064,10 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		p.addHistory(entry)
 
 		// Write response back to client
+		if entry.ResponseStatus > 0 && entry.ResponseStatus != resp.StatusCode {
+			resp.StatusCode = entry.ResponseStatus
+			resp.Status = fmt.Sprintf("%d %s", entry.ResponseStatus, http.StatusText(entry.ResponseStatus))
+		}
 		resp.Body = io.NopCloser(strings.NewReader(string(entry.ResponseBody)))
 		resp.ContentLength = int64(len(entry.ResponseBody))
 		resp.Header = http.Header(entry.ResponseHeaders)

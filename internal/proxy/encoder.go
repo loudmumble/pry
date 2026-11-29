@@ -124,9 +124,9 @@ func Decode(input, encoding string) (string, error) {
 			return "", err
 		}
 		return string(b), nil
-	case "url":
+	case "url", "url_all":
 		return url.QueryUnescape(input)
-	case "html":
+	case "html", "html_decimal", "html_hex":
 		return html.UnescapeString(input), nil
 	case "hex":
 		clean := strings.ReplaceAll(input, " ", "")

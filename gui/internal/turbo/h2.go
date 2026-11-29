@@ -76,9 +76,9 @@ func (e *Engine) fireH2SinglePacket(ctx context.Context, reqs []queuedReq, tgt c
 
 	// --- Build all stream frames into a single buffer ---
 	var batch bytes.Buffer
+	var hpackBuf bytes.Buffer
 	bfr := http2.NewFramer(&batch, nil)
 	henc := hpack.NewEncoder(&hpackBuf)
-	hpackBuf.Reset()
 
 	streamPayload := make(map[uint32]string, len(reqs))
 	results := make(map[uint32]*Result, len(reqs))
@@ -214,11 +214,6 @@ func (e *Engine) fireH2SinglePacket(ctx context.Context, reqs []queuedReq, tgt c
 		}
 	}
 }
-
-// hpackBuf is a package-level scratch buffer for header encoding. The engine
-// serializes single-packet attacks (one gate fires at a time), so a shared
-// buffer avoids per-stream allocation without racing.
-var hpackBuf bytes.Buffer
 
 // h2RequestParts extracts the HTTP/2 pseudo-header values, regular headers and
 // body from a raw HTTP/1.1 request string.

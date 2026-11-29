@@ -24,7 +24,6 @@ import (
 	"github.com/loudmumble/pry/internal/burp"
 	"github.com/loudmumble/pry/internal/config"
 	"github.com/loudmumble/pry/internal/crawler"
-	"github.com/loudmumble/pry/internal/historydb"
 	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/loudmumble/pry/internal/report"
 	"github.com/loudmumble/pry/internal/scanner"
@@ -37,7 +36,12 @@ const serverName = "pry"
 // toolTimeout is the maximum duration a single tool invocation may run.
 const toolTimeout = 5 * time.Minute
 
-// Serve runs the MCP stdio server. It opens its own historydb for history-search.
+const (
+	mcpMaxTCPConns     = 32
+	mcpTCPReadDeadline = 5 * time.Minute
+)
+
+// Serve runs the MCP stdio server. It opens the shared proxy history DB on demand.
 func Serve(in io.Reader, out io.Writer) error {
 	s := &server{
 		comparer:     proxy.NewComparerStore(),
@@ -69,7 +73,15 @@ func (s *server) run(in io.Reader) error {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 
-	for sc.Scan() {
+	conn, _ := in.(net.Conn)
+
+	for {
+		if conn != nil {
+			_ = conn.SetReadDeadline(time.Now().Add(mcpTCPReadDeadline))
+		}
+		if !sc.Scan() {
+			break
+		}
 		line := sc.Text()
 		if line == "" {
 			continue
@@ -82,6 +94,12 @@ func (s *server) run(in io.Reader) error {
 				return fmt.Errorf("mcp: closing connection after a line that is not JSON-RPC")
 			}
 			continue
+		}
+		if s.strict {
+			if ver, _ := request["jsonrpc"].(string); ver != "2.0" {
+				writeError(out, request["id"], -32600, "Invalid Request: jsonrpc must be \"2.0\"")
+				return fmt.Errorf("mcp: closing connection with non-2.0 jsonrpc")
+			}
 		}
 
 		method, _ := request["method"].(string)
@@ -116,12 +134,34 @@ func (s *server) run(in io.Reader) error {
 			writeResult(out, id, map[string]interface{}{
 				"resources": resourceList(),
 			})
+		case "resources/read":
+			params, _ := request["params"].(map[string]interface{})
+			uri, _ := params["uri"].(string)
+			s.handleResourceRead(id, uri)
 		default:
 			writeError(out, id, -32601, fmt.Sprintf("Method not found: %s", method))
 		}
 	}
 
 	return sc.Err()
+}
+
+func (s *server) handleResourceRead(id interface{}, uri string) {
+	if uri != "pry://history" {
+		writeError(s.out, id, -32602, fmt.Sprintf("Unknown resource URI: %s", uri))
+		return
+	}
+	res := s.toolHistorySearch(map[string]interface{}{"limit": float64(50)})
+	raw, _ := json.Marshal(res)
+	writeResult(s.out, id, map[string]interface{}{
+		"contents": []map[string]interface{}{
+			{
+				"uri":      "pry://history",
+				"mimeType": "application/json",
+				"text":     string(raw),
+			},
+		},
+	})
 }
 
 // ServeStdio runs the MCP server on stdin/stdout.
@@ -143,14 +183,24 @@ func ServeTCP(ctx context.Context, addr string, historyDB *proxy.HistoryDB) (net
 		ln.Close()
 	}()
 
+	sem := make(chan struct{}, mcpMaxTCPConns)
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return // listener closed
 			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				_ = conn.Close()
+				continue
+			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() {
+					<-sem
+					_ = c.Close()
+				}()
 				s := &server{
 					comparer:     proxy.NewComparerStore(),
 					scope:        proxy.NewScope(),
@@ -1402,54 +1452,35 @@ func (s *server) toolHistorySearch(args map[string]interface{}) map[string]inter
 	limit := 50
 	if l, ok := args["limit"].(float64); ok && l > 0 {
 		limit = int(l)
+		if limit > 500 {
+			limit = 500
+		}
 	}
 
-	// Use the shared proxy HistoryDB when available; fall back to historydb.
+	// Use the shared proxy HistoryDB when available; otherwise open ~/.pry/history.db
+	// using the same proxy.HistoryDB schema so we never collide with proxy writes.
 	if s.historyDB != nil {
-		return s.searchProxyHistory(query, limit)
+		return s.searchProxyHistoryWith(s.historyDB, query, limit)
 	}
 
-	db, err := historydb.Open("")
+	db, err := proxy.OpenHistoryDB()
 	if err != nil {
 		return toolError(fmt.Sprintf("open history db: %s", err))
 	}
 	defer db.Close()
 
-	results, err := db.Search(query, limit)
-	if err != nil {
-		return toolError(fmt.Sprintf("search failed: %s", err))
-	}
-
-	items := make([]map[string]interface{}, len(results))
-	for i, r := range results {
-		items[i] = map[string]interface{}{
-			"id":            r.ID,
-			"method":        r.Method,
-			"host":          r.Host,
-			"path":          r.Path,
-			"status_code":   r.StatusCode,
-			"content_type":  r.ContentType,
-			"response_size": r.ResponseSize,
-			"duration_ms":   r.DurationMS,
-		}
-	}
-
-	return toolResult(map[string]interface{}{
-		"query":   query,
-		"total":   len(items),
-		"results": items,
-	})
+	return s.searchProxyHistoryWith(db, query, limit)
 }
 
-// searchProxyHistory uses the shared proxy.HistoryDB to search entries.
-func (s *server) searchProxyHistory(query string, limit int) map[string]interface{} {
+// searchProxyHistoryWith uses proxy.HistoryDB to search entries.
+func (s *server) searchProxyHistoryWith(db *proxy.HistoryDB, query string, limit int) map[string]interface{} {
 	var entries []*proxy.RequestEntry
 	var err error
 
 	if query == "" {
-		entries, err = s.historyDB.GetEntries(limit, 0)
+		entries, err = db.GetEntries(limit, 0)
 	} else {
-		entries, err = s.historyDB.SearchEntries(query, limit)
+		entries, err = db.SearchEntries(query, limit)
 	}
 	if err != nil {
 		return toolError(fmt.Sprintf("search failed: %s", err))

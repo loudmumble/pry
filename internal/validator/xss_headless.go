@@ -3,6 +3,8 @@ package validator
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -34,6 +36,10 @@ func (v *XSSHeadlessValidator) Validate(ctx context.Context, f scanner.Finding) 
 	if f.URL == "" {
 		return &ValidationResult{ValidatorID: v.Type(), Evidence: "missing URL"}, nil
 	}
+	parsedURL, uerr := url.Parse(strings.TrimSpace(f.URL))
+	if uerr != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+		return &ValidationResult{ValidatorID: v.Type(), Evidence: "invalid or non-HTTP(S) URL"}, nil
+	}
 
 	timeout := v.Timeout
 	if timeout == 0 {
@@ -46,11 +52,15 @@ func (v *XSSHeadlessValidator) Validate(ctx context.Context, f scanner.Finding) 
 		return nil, fmt.Errorf("chrome not found: %w (install chromium for headless XSS validation)", err)
 	}
 
-	l := launcher.New().Bin(path).Headless(true).NoSandbox(true)
+	l := launcher.New().Bin(path).Headless(true)
+	if os.Getenv("PRY_CHROMIUM_NO_SANDBOX") == "1" {
+		l = l.NoSandbox(true)
+	}
 	controlURL, err := l.Launch()
 	if err != nil {
 		return nil, fmt.Errorf("launch chrome: %w", err)
 	}
+	defer l.Cleanup()
 
 	browser := rod.New().ControlURL(controlURL)
 	if err := browser.Connect(); err != nil {

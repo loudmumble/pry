@@ -263,8 +263,13 @@ export function HttpMessageViewer({
             {tab === 'render' && kind === 'response' && (
               isHtmlResponse(renderBody, contentType) ? (
                 <div className="h-full overflow-auto bg-white">
-                  {/* Empty sandbox: no scripts, no forms, no same-origin access. */}
-                  <iframe srcDoc={renderBody} sandbox="" className="w-full h-full border-0" title="Response render" />
+                  {/* Empty sandbox + strict CSP: no scripts, no forms, no network, no same-origin access. */}
+                  <iframe
+                    srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">${renderBody}`}
+                    sandbox=""
+                    className="w-full h-full border-0"
+                    title="Response render"
+                  />
                 </div>
               ) : (
                 <div className="flex items-center justify-center h-full text-burp-text-muted text-sm">

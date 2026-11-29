@@ -10,8 +10,10 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -256,10 +258,12 @@ func generateCA() (*CA, error) {
 }
 
 // GenerateCert creates a TLS certificate for the given hostname,
-// signed by this CA. Results are cached per host.
+// signed by this CA. Results are cached per host and rotated before expiry.
 func (ca *CA) GenerateCert(host string) (*tls.Certificate, error) {
 	if cached, ok := ca.leafCache.Get(host); ok {
-		return cached, nil
+		if cached.Leaf == nil || time.Now().Add(time.Hour).Before(cached.Leaf.NotAfter) {
+			return cached, nil
+		}
 	}
 
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -278,7 +282,6 @@ func (ca *CA) GenerateCert(host string) (*tls.Certificate, error) {
 			Organization: []string{"pry Proxy"},
 			CommonName:   host,
 		},
-		DNSNames:  []string{host},
 		NotBefore: time.Now().Add(-1 * time.Hour),
 		NotAfter:  time.Now().Add(24 * time.Hour),
 		KeyUsage:  x509.KeyUsageDigitalSignature,
@@ -286,15 +289,22 @@ func (ca *CA) GenerateCert(host string) (*tls.Certificate, error) {
 			x509.ExtKeyUsageServerAuth,
 		},
 	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		template.IPAddresses = []net.IP{ip}
+	} else {
+		template.DNSNames = []string{host}
+	}
 
 	leafDER, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &leafKey.PublicKey, ca.key)
 	if err != nil {
 		return nil, fmt.Errorf("create leaf cert: %w", err)
 	}
+	parsedLeaf, _ := x509.ParseCertificate(leafDER)
 
 	tlsCert := &tls.Certificate{
 		Certificate: [][]byte{leafDER, ca.cert.Raw},
 		PrivateKey:  leafKey,
+		Leaf:        parsedLeaf,
 	}
 
 	ca.leafCache.Put(host, tlsCert)

@@ -28,14 +28,17 @@ import (
 
 // Server is the REST API server wrapping pry's internal packages.
 type Server struct {
-	proxy   *proxy.Proxy
-	scanner *scanner.Scanner
-	tracker *tracker.Tracker
-	mux     *http.ServeMux
-	server  *http.Server
-	port    int
-	addr    string
-	mu      sync.Mutex
+	proxy     *proxy.Proxy
+	historyDB *proxy.HistoryDB
+	tracker   *tracker.Tracker
+	mux       *http.ServeMux
+	server    *http.Server
+	port      int
+	addr      string
+	mu        sync.Mutex
+
+	lastScanFindings []scanner.Finding
+	lastScanMu       sync.Mutex
 
 	// token must accompany every request as "Authorization: Bearer <token>".
 	// Without it any web page open in the user's browser could drive the API
@@ -103,8 +106,10 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			jsonError(w, "host not allowed", http.StatusForbidden)
 			return
 		}
-		got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
+		authHeader := r.Header.Get("Authorization")
+		got, hasBearer := strings.CutPrefix(authHeader, "Bearer ")
+		got = strings.TrimSpace(got)
+		if !hasBearer || got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="pry"`)
 			jsonError(w, "missing or wrong API token (Authorization: Bearer <token>)", http.StatusUnauthorized)
 			return
@@ -144,6 +149,9 @@ func (s *Server) Start() error {
 		Addr:              listenAddr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	return s.server.ListenAndServe()
 }
@@ -160,6 +168,10 @@ func (s *Server) Stop() error {
 	s.mu.Lock()
 	if s.proxy != nil {
 		_ = s.proxy.Stop()
+	}
+	if s.historyDB != nil {
+		_ = s.historyDB.Close()
+		s.historyDB = nil
 	}
 	if s.tracker != nil {
 		s.tracker.Close()
@@ -266,16 +278,27 @@ func (s *Server) handleProxyStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Create proxy with default settings.
-	caDir := filepath.Join(os.Getenv("HOME"), ".pry")
+	// Create proxy with default settings and shared history DB.
+	homeDir, _ := os.UserHomeDir()
+	caDir := filepath.Join(homeDir, ".pry")
 	ca, err := proxy.LoadOrCreateCA(caDir)
 	if err != nil {
 		jsonError(w, fmt.Sprintf("failed to initialize CA: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	p := proxy.New(proxy.WithCA(ca))
+	opts := []proxy.Option{proxy.WithCA(ca)}
+	if db, dbErr := proxy.OpenHistoryDB(); dbErr == nil {
+		s.historyDB = db
+		opts = append(opts, proxy.WithHistoryDB(db))
+	}
+
+	p := proxy.New(opts...)
 	if err := p.Start(); err != nil {
+		if s.historyDB != nil {
+			_ = s.historyDB.Close()
+			s.historyDB = nil
+		}
 		jsonError(w, fmt.Sprintf("failed to start proxy: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -319,6 +342,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
 	var body repeatRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid JSON body", http.StatusBadRequest)
@@ -327,6 +351,9 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 	if body.URL == "" {
 		jsonError(w, "url is required", http.StatusBadRequest)
 		return
+	}
+	if body.Timeout > 60 {
+		body.Timeout = 60
 	}
 
 	rr := proxy.RepeatRequest{
@@ -351,17 +378,11 @@ type scanRequestBody struct {
 	AuthHeader string `json:"auth_header"`
 }
 
-// lastScanFindings stores findings from the most recent scan for retrieval via
-// GET /api/scan/findings.
-var (
-	lastScanFindings   []scanner.Finding
-	lastScanFindingsMu sync.Mutex
-)
-
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var body scanRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid JSON body", http.StatusBadRequest)
@@ -396,9 +417,9 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		findings = sc.Scan(body.URL)
 	}
 
-	lastScanFindingsMu.Lock()
-	lastScanFindings = findings
-	lastScanFindingsMu.Unlock()
+	s.lastScanMu.Lock()
+	s.lastScanFindings = findings
+	s.lastScanMu.Unlock()
 
 	jsonOK(w, map[string]interface{}{
 		"status":   "complete",
@@ -411,9 +432,9 @@ func (s *Server) handleScanFindings(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	lastScanFindingsMu.Lock()
-	findings := lastScanFindings
-	lastScanFindingsMu.Unlock()
+	s.lastScanMu.Lock()
+	findings := s.lastScanFindings
+	s.lastScanMu.Unlock()
 
 	if findings == nil {
 		findings = []scanner.Finding{}
@@ -432,6 +453,7 @@ func (s *Server) handleCrawl(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var body crawlRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		jsonError(w, "invalid JSON body", http.StatusBadRequest)
@@ -445,10 +467,14 @@ func (s *Server) handleCrawl(w http.ResponseWriter, r *http.Request) {
 	depth := body.Depth
 	if depth <= 0 {
 		depth = 3
+	} else if depth > 10 {
+		depth = 10
 	}
 	maxPages := body.MaxPages
 	if maxPages <= 0 {
 		maxPages = 100
+	} else if maxPages > 1000 {
+		maxPages = 1000
 	}
 
 	cfg := crawler.CrawlConfig{
@@ -461,7 +487,7 @@ func (s *Server) handleCrawl(w http.ResponseWriter, r *http.Request) {
 	c := crawler.New(cfg)
 
 	var results []crawler.CrawlResult
-	graph, err := c.StartWithCallback(context.Background(), func(cr crawler.CrawlResult) {
+	graph, err := c.StartWithCallback(r.Context(), func(cr crawler.CrawlResult) {
 		results = append(results, cr)
 	})
 	if err != nil {
@@ -484,20 +510,14 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	s.mu.Lock()
-	p := s.proxy
-	s.mu.Unlock()
-
-	if p == nil {
-		jsonOK(w, []interface{}{})
-		return
-	}
-
 	limit := 50
 	offset := 0
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			limit = n
+			if limit > 500 {
+				limit = 500
+			}
 		}
 	}
 	if v := r.URL.Query().Get("offset"); v != "" {
@@ -506,11 +526,31 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	entries := p.History(limit, offset)
-	if entries == nil {
-		entries = []*proxy.RequestEntry{}
+	s.mu.Lock()
+	p := s.proxy
+	s.mu.Unlock()
+
+	if p != nil {
+		entries := p.History(limit, offset)
+		if entries == nil {
+			entries = []*proxy.RequestEntry{}
+		}
+		jsonOK(w, entries)
+		return
 	}
-	jsonOK(w, entries)
+
+	// Fall back to persisted ~/.pry/history.db so CLI/GUI proxy history is visible.
+	if db, err := proxy.OpenHistoryDB(); err == nil {
+		defer db.Close()
+		if entries, err := db.GetEntries(limit, offset); err == nil {
+			if entries == nil {
+				entries = []*proxy.RequestEntry{}
+			}
+			jsonOK(w, entries)
+			return
+		}
+	}
+	jsonOK(w, []interface{}{})
 }
 
 func (s *Server) handleTrackerIssues(w http.ResponseWriter, r *http.Request) {
@@ -519,21 +559,19 @@ func (s *Server) handleTrackerIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	t := s.tracker
-	s.mu.Unlock()
-
 	if t == nil {
-		// Open default tracker database.
-		dbPath := filepath.Join(os.Getenv("HOME"), ".pry", "tracker.db")
+		homeDir, _ := os.UserHomeDir()
+		dbPath := filepath.Join(homeDir, ".pry", "tracker.db")
 		var err error
 		t, err = tracker.OpenTracker(dbPath)
 		if err != nil {
+			s.mu.Unlock()
 			jsonError(w, fmt.Sprintf("failed to open tracker: %v", err), http.StatusInternalServerError)
 			return
 		}
-		s.mu.Lock()
 		s.tracker = t
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 
 	issues, err := t.ListIssues(tracker.IssueFilter{}, 100, 0)
 	if err != nil {

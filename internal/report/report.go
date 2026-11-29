@@ -325,7 +325,7 @@ func GeneratePDF(data ReportData) ([]byte, error) {
 	}
 
 	cmd := exec.Command(wkPath,
-		"--enable-local-file-access",
+		"--disable-local-file-access",
 		"--print-media-type",
 		"--page-size", "A4",
 		"--margin-top", "15mm",
@@ -362,6 +362,19 @@ func GenerateJSON(data ReportData) ([]byte, error) {
 	return out, nil
 }
 
+// csvSafeCell neutralizes spreadsheet formula injection by prefixing cells
+// that start with =, +, -, @, tab, or CR with a single quote.
+func csvSafeCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
 // GenerateCSV exports issues as CSV for spreadsheet import.
 func GenerateCSV(issues []tracker.Issue) ([]byte, error) {
 	var buf bytes.Buffer
@@ -384,23 +397,23 @@ func GenerateCSV(issues []tracker.Issue) ([]byte, error) {
 			cvssStr = fmt.Sprintf("%.1f", iss.CVSS)
 		}
 		if err := w.Write([]string{
-			iss.ID,
-			iss.CheckName,
-			iss.Severity,
-			iss.Confidence,
-			string(iss.Status),
-			iss.URL,
-			iss.Parameter,
-			iss.Payload,
-			iss.Evidence,
-			iss.Description,
+			csvSafeCell(iss.ID),
+			csvSafeCell(iss.CheckName),
+			csvSafeCell(iss.Severity),
+			csvSafeCell(iss.Confidence),
+			csvSafeCell(string(iss.Status)),
+			csvSafeCell(iss.URL),
+			csvSafeCell(iss.Parameter),
+			csvSafeCell(iss.Payload),
+			csvSafeCell(iss.Evidence),
+			csvSafeCell(iss.Description),
 			cvssStr,
-			iss.Remediation,
-			iss.CVEs,
-			iss.References,
-			iss.Notes,
-			tags,
-			iss.RequestID,
+			csvSafeCell(iss.Remediation),
+			csvSafeCell(iss.CVEs),
+			csvSafeCell(iss.References),
+			csvSafeCell(iss.Notes),
+			csvSafeCell(tags),
+			csvSafeCell(iss.RequestID),
 			iss.CreatedAt.Format(time.RFC3339),
 			iss.UpdatedAt.Format(time.RFC3339),
 		}); err != nil {

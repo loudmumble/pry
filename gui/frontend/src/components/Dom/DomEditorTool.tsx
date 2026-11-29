@@ -194,7 +194,7 @@ interface TreeNode {
   children: TreeNode[]
 }
 
-interface PageRequest { url: string; method: 'GET' | 'POST'; body?: string }
+interface PageRequest { url: string; method: 'GET' | 'POST'; body?: string; fromPageUrl?: string }
 
 const INSPECTOR_SCRIPT = `
 (function() {
@@ -385,7 +385,7 @@ const INSPECTOR_SCRIPT = `
     if (cmd === 'remove-js') { var count = document.querySelectorAll('script').length; document.querySelectorAll('script').forEach(function(el) { el.remove(); }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Removed '+count+' script tags' }, '*'); }
     if (cmd === 'reveal-passwords') { document.querySelectorAll('[type=password]').forEach(function(el) { el.type = 'text'; el.style.border = '2px solid #ff6b6b'; }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Revealed password fields' }, '*'); }
     if (cmd === 'remove-maxlength') { document.querySelectorAll('[maxlength]').forEach(function(el) { el.removeAttribute('maxlength'); }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Removed maxlength limits' }, '*'); }
-    if (cmd === 'strip-csp') { var meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]'); if (meta) { meta.remove(); window.parent.postMessage({ type:'pry:console', level:'info', message:'Stripped CSP meta tag' }, '*'); } else { window.parent.postMessage({ type:'pry:console', level:'warn', message:'No CSP meta tag found' }, '*'); } }
+    if (cmd === 'strip-csp') { var meta = document.querySelector('meta[http-equiv="Content-Security-Policy"]:not([data-pry-csp])'); if (meta) { meta.remove(); window.parent.postMessage({ type:'pry:console', level:'info', message:'Stripped CSP meta tag' }, '*'); } else { window.parent.postMessage({ type:'pry:console', level:'warn', message:'No page CSP meta tag found' }, '*'); } }
     if (cmd === 'remove-validation') { document.querySelectorAll('form').forEach(function(f) { f.removeAttribute('onsubmit'); f.noValidate = true; }); document.querySelectorAll('[required]').forEach(function(el) { el.removeAttribute('required'); }); document.querySelectorAll('[pattern]').forEach(function(el) { el.removeAttribute('pattern'); }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Removed form validation' }, '*'); }
     if (cmd === 'highlight-links') { document.querySelectorAll('a').forEach(function(el) { el.style.border = '2px solid #ff6b6b'; el.style.backgroundColor = 'rgba(255,107,107,0.1)'; }); window.parent.postMessage({ type:'pry:console', level:'info', message:'Highlighted '+document.querySelectorAll('a').length+' links' }, '*'); }
     if (cmd === 'extract-urls') { var urls = new Set(); document.querySelectorAll('[href]').forEach(function(el) { urls.add(el.getAttribute('href')); }); document.querySelectorAll('[src]').forEach(function(el) { urls.add(el.getAttribute('src')); }); document.querySelectorAll('[action]').forEach(function(el) { urls.add(el.getAttribute('action')); }); var arr = Array.from(urls).filter(Boolean); window.parent.postMessage({ type:'pry:console', level:'info', message:'Extracted '+arr.length+' URLs:\\n'+arr.join('\\n') }, '*'); }
@@ -633,6 +633,7 @@ export function DomEditorTool() {
   // submitted form.
   const [pageRequest, setPageRequest] = useState<PageRequest | null>(null)
   const targetUrl = pageRequest?.url ?? ''
+  const currentPageUrlRef = useRef('')
   // Back/forward over the pages loaded in this editor.
   const historyRef = useRef<{ stack: PageRequest[]; at: number }>({ stack: [], at: -1 })
   const navigate = useCallback((req: PageRequest) => {
@@ -692,22 +693,23 @@ export function DomEditorTool() {
         })
       }
       if (d.type === 'pry:navigate' && typeof d.url === 'string') {
-        navigate({ url: d.url, method: 'GET' })
+        navigate({ url: d.url, method: 'GET', fromPageUrl: currentPageUrlRef.current || undefined })
         setUrlInput(d.url)
       }
       if (d.type === 'pry:submit' && typeof d.url === 'string') {
         const method = String(d.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET'
         const body = String(d.body || '')
+        const fromPageUrl = currentPageUrlRef.current || undefined
         if (Number(d.dropped) > 0) {
           setConsoleOutput((prev) => [...prev, { level: 'warn', message: `Form had ${d.dropped} file field(s); files are not sent from the DOM Editor — use Repeater or the proxied browser.`, timestamp: Date.now() }])
         }
         if (method === 'GET') {
           const u = new URL(d.url)
           u.search = body
-          navigate({ url: u.href, method: 'GET' })
+          navigate({ url: u.href, method: 'GET', fromPageUrl })
           setUrlInput(u.href)
         } else {
-          navigate({ url: d.url, method: 'POST', body })
+          navigate({ url: d.url, method: 'POST', body, fromPageUrl })
           setUrlInput(d.url)
         }
       }
@@ -759,8 +761,10 @@ export function DomEditorTool() {
           body: pageRequest.body ?? '',
           content_type: pageRequest.method === 'POST' ? 'application/x-www-form-urlencoded' : '',
           apply_rules: rulesEnabled,
+          from_page_url: pageRequest.fromPageUrl ?? '',
         }) as { html: string; url: string; status: number; content_type: string; asset_base: string; modifications: number }
         if (cancelled) return
+        currentPageUrlRef.current = page.url
         if (rulesEnabled) {
           setConsoleOutput((prev) => [...prev, { level: 'info', message: `DOM rules applied: ${page.modifications} modification(s)`, timestamp: Date.now() }])
         }

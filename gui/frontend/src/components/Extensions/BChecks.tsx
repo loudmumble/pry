@@ -28,13 +28,26 @@ then:
       severity: medium
       detail: "Error message found in response"`
 
+function escapeHTML(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
 function highlightYAML(code: string): string {
-  return code
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/#.*/g, '<span class="text-burp-text-muted">$&</span>')
-    .replace(/^(\s*[\w.-]+)(:)/gm, '<span class="text-burp-method-get">$1</span><span class="text-burp-text">$2</span>')
-    .replace(/"[^"]*"/g, '<span class="text-burp-status-2xx">$&</span>')
-    .replace(/\b(true|false|null|medium|high|low|info|critical|certain|firm|tentative)\b/g, '<span class="text-burp-accent">$&</span>')
+  const tokenRe = /(#[^\n]*)|("(?:\\.|[^"\\])*")|(^[\t ]*[\w.-]+)(:)|\b(true|false|null|medium|high|low|info|critical|certain|firm|tentative)\b/gm
+  let out = ''
+  let last = 0
+  for (const m of code.matchAll(tokenRe)) {
+    const idx = m.index ?? 0
+    if (idx > last) out += escapeHTML(code.slice(last, idx))
+    if (m[1]) out += `<span class="text-burp-text-muted">${escapeHTML(m[1])}</span>`
+    else if (m[2]) out += `<span class="text-burp-status-2xx">${escapeHTML(m[2])}</span>`
+    else if (m[3] && m[4]) out += `<span class="text-burp-method-get">${escapeHTML(m[3])}</span><span class="text-burp-text">${escapeHTML(m[4])}</span>`
+    else if (m[5]) out += `<span class="text-burp-accent">${escapeHTML(m[5])}</span>`
+    else out += escapeHTML(m[0])
+    last = idx + m[0].length
+  }
+  if (last < code.length) out += escapeHTML(code.slice(last))
+  return out
 }
 
 export function BChecks() {

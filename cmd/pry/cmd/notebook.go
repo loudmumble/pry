@@ -18,7 +18,7 @@ func getNotebook() (*notebook.Notebook, error) {
 		return nil, err
 	}
 	dbPath := filepath.Join(home, ".pry", "notebook.db")
-	os.MkdirAll(filepath.Dir(dbPath), 0755)
+	os.MkdirAll(filepath.Dir(dbPath), 0700)
 	return notebook.Open(dbPath)
 }
 

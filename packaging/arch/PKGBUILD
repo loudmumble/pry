@@ -63,13 +63,22 @@ check() {
   cd "$(_srcdir)"
   export GOPATH="${srcdir}/gopath" GOFLAGS='-mod=readonly -modcacherw'
   go test ./... -count=1
+  ( cd gui && go test -tags desktop,production,webkit2_41 ./... -count=1 )
   ( cd gui/frontend && npm test )
 }
 
 package() {
   cd "$(_srcdir)"
-  install -Dm755 build/pry-gui "${pkgdir}/usr/bin/pry-gui"
+  install -Dm755 build/pry-gui "${pkgdir}/usr/lib/${pkgname}/pry-gui.bin"
   install -Dm755 build/pry     "${pkgdir}/usr/bin/pry"
+
+  install -Dm755 /dev/stdin "${pkgdir}/usr/bin/pry-gui" << 'EOF'
+#!/usr/bin/env bash
+export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+export PATH="${PATH}:${HOME}/go/bin:${HOME}/.local/bin"
+exec /usr/lib/pry/pry-gui.bin "$@"
+EOF
 
   sed 's|^Exec=.*|Exec=/usr/bin/pry-gui|' pry-gui.desktop |
     install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/pry-gui.desktop"

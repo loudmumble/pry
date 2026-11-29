@@ -45,10 +45,11 @@ type DomPage struct {
 // user followed inside the editor, or a form the page submitted.
 type DomFetchRequest struct {
 	URL         string `json:"url"`
-	Method      string `json:"method"`       // default GET
-	Body        string `json:"body"`         // form submissions
-	ContentType string `json:"content_type"` // of Body
-	ApplyRules  bool   `json:"apply_rules"`  // run the DOM rules over the HTML
+	Method      string `json:"method"`                  // default GET
+	Body        string `json:"body"`                    // form submissions
+	ContentType string `json:"content_type"`            // of Body
+	ApplyRules  bool   `json:"apply_rules"`             // run the DOM rules over the HTML
+	FromPageURL string `json:"from_page_url,omitempty"` // non-empty when triggered by an untrusted page
 }
 
 const (
@@ -64,8 +65,10 @@ const (
 var errNeedProxy = fmt.Errorf("start the proxy first: the DOM Editor loads pages and their assets through it")
 
 // domHTTPClient returns a client that sends everything through the running
-// proxy, or errNeedProxy.
-func (a *App) domHTTPClient(timeout time.Duration) (*http.Client, error) {
+// proxy, or errNeedProxy. When originPage is non-nil, every redirect target is
+// validated with domTargetAllowed so an external page cannot bounce into
+// localhost or private network addresses.
+func (a *App) domHTTPClient(timeout time.Duration, originPage *url.URL) (*http.Client, error) {
 	a.mu.RLock()
 	p := a.proxyInst
 	a.mu.RUnlock()
@@ -89,6 +92,9 @@ func (a *App) domHTTPClient(timeout time.Duration) (*http.Client, error) {
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return fmt.Errorf("redirect to unsupported scheme %q", req.URL.Scheme)
 			}
+			if originPage != nil && !domTargetAllowed(originPage, req.URL, resolveHostIPs) {
+				return fmt.Errorf("redirect to %s blocked (local or private address)", req.URL.Host)
+			}
 			return nil
 		},
 	}, nil
@@ -101,6 +107,17 @@ func (a *App) DomFetchPage(r DomFetchRequest) (DomPage, error) {
 	if err != nil {
 		return DomPage{}, err
 	}
+	originPage := u
+	if strings.TrimSpace(r.FromPageURL) != "" {
+		fromURL, ferr := parseHTTPURL(r.FromPageURL)
+		if ferr != nil {
+			return DomPage{}, fmt.Errorf("invalid origin page URL: %w", ferr)
+		}
+		if !domTargetAllowed(fromURL, u, resolveHostIPs) {
+			return DomPage{}, fmt.Errorf("navigation to %s blocked (local or private address)", u.Host)
+		}
+		originPage = fromURL
+	}
 	method := strings.ToUpper(strings.TrimSpace(r.Method))
 	if method == "" {
 		method = http.MethodGet
@@ -108,7 +125,7 @@ func (a *App) DomFetchPage(r DomFetchRequest) (DomPage, error) {
 	if method != http.MethodGet && method != http.MethodPost {
 		return DomPage{}, fmt.Errorf("unsupported method %q", r.Method)
 	}
-	client, err := a.domHTTPClient(30 * time.Second)
+	client, err := a.domHTTPClient(30*time.Second, originPage)
 	if err != nil {
 		return DomPage{}, err
 	}
@@ -238,7 +255,7 @@ func (a *App) domAssetHandler() http.Handler {
 			http.Error(w, "the page may not reach "+target.Host+" (local or private address)", http.StatusForbidden)
 			return
 		}
-		client, err := a.domHTTPClient(60 * time.Second)
+		client, err := a.domHTTPClient(60*time.Second, page)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
@@ -310,10 +327,19 @@ var domForwardRequestHeaders = map[string]bool{
 	"If-None-Match": true, "If-Modified-Since": true, "Range": true,
 }
 
+var domDenyXHeaders = map[string]bool{
+	"X-Forwarded-For":   true,
+	"X-Forwarded-Host":  true,
+	"X-Forwarded-Proto": true,
+	"X-Real-Ip":         true,
+	"X-Original-Url":    true,
+	"X-Rewrite-Url":     true,
+}
+
 func copyDomRequestHeaders(dst, src http.Header) {
 	for k, vs := range src {
 		ck := http.CanonicalHeaderKey(k)
-		if domForwardRequestHeaders[ck] || (strings.HasPrefix(ck, "X-") && ck != "X-Forwarded-For") {
+		if domForwardRequestHeaders[ck] || (strings.HasPrefix(ck, "X-") && !domDenyXHeaders[ck]) {
 			for _, v := range vs {
 				dst.Add(ck, v)
 			}
@@ -344,30 +370,53 @@ func copyDomResponseHeaders(dst, src http.Header) {
 	}
 }
 
+var (
+	_, cgnatNet, _ = net.ParseCIDR("100.64.0.0/10")
+	_, nat64Net, _ = net.ParseCIDR("64:ff9b::/96")
+)
+
+func isInternalIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if cgnatNet != nil && cgnatNet.Contains(ip) {
+		return true
+	}
+	if nat64Net != nil && nat64Net.Contains(ip) {
+		return true
+	}
+	return false
+}
+
 // domTargetAllowed stops a page from using the editor to read services on
 // this machine or the local network, which its browser origin would not let
 // it read. A page that is itself on such an address may reach them.
+// Target hosts that fail to resolve are denied (fail-closed).
 func domTargetAllowed(page, target *url.URL, resolve func(string) []net.IP) bool {
-	if isInternalHost(page.Hostname(), resolve) {
+	if isInternalHost(page.Hostname(), resolve, false) {
 		return true
 	}
-	return !isInternalHost(target.Hostname(), resolve)
+	return !isInternalHost(target.Hostname(), resolve, true)
 }
 
-func isInternalHost(host string, resolve func(string) []net.IP) bool {
+func isInternalHost(host string, resolve func(string) []net.IP, failClosed bool) bool {
 	h := strings.ToLower(strings.TrimSuffix(host, "."))
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
 		return true
 	}
-	ips := []net.IP{net.ParseIP(strings.Trim(h, "[]"))}
-	if ips[0] == nil {
-		ips = resolve(h)
+	trimmed := strings.Trim(h, "[]")
+	if ip := net.ParseIP(trimmed); ip != nil {
+		return isInternalIP(ip)
+	}
+	ips := resolve(h)
+	if len(ips) == 0 {
+		return failClosed
 	}
 	for _, ip := range ips {
-		if ip == nil {
-			continue
-		}
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if isInternalIP(ip) {
 			return true
 		}
 	}

@@ -24,7 +24,7 @@ jobs:
       - run: go test ./... -count=1 -race
       - name: gofmt
         run: |
-          out=$(gofmt -l $(git ls-files '*.go' | grep -v '^node-legacy/'))
+          out=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
           if [ -n "$out" ]; then echo "not gofmt-clean:"; echo "$out"; exit 1; fi
 
   frontend:

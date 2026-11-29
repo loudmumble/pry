@@ -114,8 +114,9 @@ export function rewriteDocument(doc: Document, prefix: string, pageUrl: string):
 }
 
 /** CSP that confines every load to the asset route on the app's origin. */
-export function editorCsp(appOrigin: string): string {
-  const src = `${appOrigin} data: blob:`
+export function editorCsp(appOrigin: string, assetBase?: string): string {
+  const originRoute = assetBase ? `${appOrigin}${assetBase}` : appOrigin
+  const src = `${originRoute} data: blob:`
   return [
     `default-src ${src}`,
     `script-src ${src} 'unsafe-inline' 'unsafe-eval'`,
@@ -123,8 +124,8 @@ export function editorCsp(appOrigin: string): string {
     `img-src ${src}`,
     `font-src ${src}`,
     `media-src ${src}`,
-    `connect-src ${appOrigin}`,
-    `frame-src ${appOrigin} data: blob: about:`,
+    `connect-src ${originRoute}`,
+    `frame-src ${originRoute} data: blob: about:`,
     `worker-src ${src}`,
     `form-action 'none'`,
   ].join('; ')
@@ -177,7 +178,7 @@ export function proxyPageAssets(html: string, pageUrl: string, opts: AssetOption
 export function buildEditorDoc(html: string, baseUrl: string, inspector: string, opts?: AssetOptions): string {
   let boot = ''
   if (opts) {
-    boot += `<meta http-equiv="Content-Security-Policy" content="${escAttr(editorCsp(opts.appOrigin))}">`
+    boot += `<meta data-pry-csp="1" http-equiv="Content-Security-Policy" content="${escAttr(editorCsp(opts.appOrigin, opts.assetBase))}">`
   }
   boot += `<base href="${escAttr(baseUrl)}">`
   if (opts) {

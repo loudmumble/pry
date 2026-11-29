@@ -261,22 +261,38 @@ func (e *Engine) runScript(
 	})
 	vm.Set("engine", eng)
 
+	// Wire context cancellation to interrupt goja so infinite loops can be aborted.
+	stopInterrupt := make(chan struct{})
+	defer close(stopInterrupt)
+	go func() {
+		select {
+		case <-ctx.Done():
+			vm.Interrupt("execution aborted")
+		case <-stopInterrupt:
+		}
+	}()
+
 	// Parse the script (defines attack + optional isInteresting).
+	vmMu.Lock()
 	if _, err := vm.RunString(req.Script); err != nil {
+		vmMu.Unlock()
 		return fmt.Errorf("script compile error: %w", err)
 	}
 	attackFn, ok := goja.AssertFunction(vm.Get("attack"))
 	if !ok {
+		vmMu.Unlock()
 		return fmt.Errorf("script must define function attack(target, wordlists, engine)")
 	}
 	if fn := vm.Get("isInteresting"); fn != nil && !goja.IsUndefined(fn) && !goja.IsNull(fn) {
 		isInterestingFn, _ = goja.AssertFunction(fn)
 	}
 
-	// Run attack(): queues requests and may open gates (which fire immediately,
-	// using isInterestingFn set above).
-	if _, err := attackFn(goja.Undefined(), vm.Get("target"), vm.Get("wordlists"), vm.Get("engine")); err != nil {
-		return fmt.Errorf("script runtime error: %w", err)
+	// Run attack(): queues requests and may open gates (which fire asynchronously
+	// and wait on vmMu before invoking isInterestingFn).
+	_, runErr := attackFn(goja.Undefined(), vm.Get("target"), vm.Get("wordlists"), vm.Get("engine"))
+	vmMu.Unlock()
+	if runErr != nil {
+		return fmt.Errorf("script runtime error: %w", runErr)
 	}
 
 	// Wait for any gate goroutines launched during script execution.

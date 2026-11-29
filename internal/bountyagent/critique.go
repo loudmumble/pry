@@ -22,13 +22,17 @@ type CritiqueResult struct {
 	Notes      string `json:"notes"`
 }
 
-func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding) CritiqueResult {
+func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding, inScope ...func(string) bool) CritiqueResult {
 	if f.URL == "" {
 		return CritiqueResult{Notes: "no URL to reproduce"}
 	}
+	var scopeFn func(string) bool
+	if len(inScope) > 0 {
+		scopeFn = inScope[0]
+	}
 
 	// HTTP reproduction: rebuild the original request faithfully
-	httpReproduced, httpEvidence := a.critiqueHTTP(ctx, f)
+	httpReproduced, httpEvidence := a.critiqueHTTP(ctx, f, scopeFn)
 
 	// AI critique: independent analysis using a different model family
 	aiReproduced, aiEvidence := a.critiqueAI(ctx, f)
@@ -46,17 +50,32 @@ func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding) Cr
 	}
 }
 
-func (a *BountyAgent) critiqueHTTP(ctx context.Context, f scanner.Finding) (bool, string) {
+func (a *BountyAgent) critiqueHTTP(ctx context.Context, f scanner.Finding, inScope func(string) bool) (bool, string) {
+	if inScope != nil && !inScope(f.URL) {
+		return false, fmt.Sprintf("URL %s is out of scope", f.URL)
+	}
 	client := &http.Client{
 		Timeout: 15 * time.Second,
 		Jar:     nil,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return http.ErrUseLastResponse
+			}
+			if inScope != nil && !inScope(req.URL.String()) {
+				return fmt.Errorf("redirect to %s blocked (out of scope)", req.URL.String())
+			}
+			return nil
+		},
 	}
 
 	method := "GET"
 	var bodyReader io.Reader
 
 	if f.RawRequest != "" {
-		_, _, bodyStr := parseRawRequestFull(f.RawRequest)
+		parsedMethod, _, bodyStr := parseRawRequestFull(f.RawRequest)
+		if parsedMethod != "" {
+			method = parsedMethod
+		}
 		if bodyStr != "" {
 			bodyReader = strings.NewReader(bodyStr)
 		}

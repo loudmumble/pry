@@ -1030,13 +1030,17 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 					a.importFindingToTracker(f)
 				}
 
-				// Run BChecks against every proxied request
+				// Run enabled passive BChecks against the captured proxied response
 				a.bcheckMu.RLock()
-				bcheckSnapshot := make([]*bcheck.BCheck, len(a.bchecks))
-				copy(bcheckSnapshot, a.bchecks)
+				var bcheckSnapshot []*bcheck.BCheck
+				for _, c := range a.bchecks {
+					if enabled, ok := a.bcheckEnabled[c.Metadata.Name]; !ok || enabled {
+						bcheckSnapshot = append(bcheckSnapshot, c)
+					}
+				}
 				a.bcheckMu.RUnlock()
 				for _, check := range bcheckSnapshot {
-					res := bcheck.RunCheck(check, e.URL, e.Method, string(e.RequestBody), reqHeaders)
+					res := bcheck.RunPassiveCheck(check, e.URL, e.Method, string(e.RequestBody), e.ResponseStatus, string(e.ResponseBody), http.Header(e.ResponseHeaders))
 					for _, issue := range res.Issues {
 						f := scanner.Finding{
 							CheckName:   res.CheckName,
@@ -5803,10 +5807,10 @@ func (a *App) SaveSettings(s AppSettings) error {
 		return fmt.Errorf("marshal settings: %w", err)
 	}
 	dir := filepath.Dir(a.settingsPath())
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create settings dir: %w", err)
 	}
-	if err := os.WriteFile(a.settingsPath(), data, 0644); err != nil {
+	if err := os.WriteFile(a.settingsPath(), data, 0600); err != nil {
 		return fmt.Errorf("write settings: %w", err)
 	}
 	// Protect a.settings — other bound methods (e.g. GetSettings, proxy startup)
@@ -5814,15 +5818,22 @@ func (a *App) SaveSettings(s AppSettings) error {
 	a.mu.Lock()
 	retentionChanged := a.settings.HistoryMaxEntries != s.HistoryMaxEntries
 	a.settings = s
+	a.passiveScan = s.PassiveScan
+	a.autoFuzz = s.AutoFuzz
+	if a.marketClient != nil {
+		a.marketClient.SetRemoteURL(s.ExtensionsMarketplaceURL)
+	}
 	if retentionChanged {
 		go a.pruneHistory()
 	}
 	// Re-apply intercept filter rules live so changes take effect without a
 	// proxy restart.
 	a.applyInterceptFiltersLocked(a.proxyInst)
-	// Re-apply HTTP/2 negotiation and response modifications live.
+	// Re-apply HTTP/2 negotiation, passive scan, auto-fuzz, and response modifications live.
 	if a.proxyInst != nil {
 		a.proxyInst.SetHTTP2(!s.DisableHTTP2)
+		a.proxyInst.SetPassiveScan(s.PassiveScan)
+		a.proxyInst.SetAutoFuzz(s.AutoFuzz)
 		a.proxyInst.SetResponseModifications(s.ResponseModifications)
 	}
 	// Re-apply custom DNS live.
@@ -6221,14 +6232,24 @@ func (a *App) SaveBCheck(name string, content string) error {
 	fileName := safe + ".bcheck"
 	destPath := filepath.Join(destDir, fileName)
 
-	if err := os.WriteFile(destPath, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(destPath, []byte(content), 0600); err != nil {
 		return fmt.Errorf("write bcheck file: %w", err)
 	}
 
 	a.bcheckMu.Lock()
 	defer a.bcheckMu.Unlock()
 
-	a.bchecks = append(a.bchecks, bc)
+	replaced := false
+	for i, existing := range a.bchecks {
+		if existing.Metadata.Name == bc.Metadata.Name {
+			a.bchecks[i] = bc
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		a.bchecks = append(a.bchecks, bc)
+	}
 	a.bcheckEnabled[bc.Metadata.Name] = true
 	a.bcheckFiles[bc.Metadata.Name] = destPath
 
@@ -6540,6 +6561,9 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			return fmt.Sprintf("%d extensions:\n%s", len(lines), strings.Join(lines, "\n")), nil
 		},
 		RunExternalTools: func(targetURL string) (string, error) {
+			if !a.TestScope(targetURL) {
+				return "", fmt.Errorf("URL %s is out of scope — external tools are restricted to in-scope targets", targetURL)
+			}
 			return a.runExternalToolsForAgent(targetURL)
 		},
 		AthenaSearch: func(query string) (string, error) {
