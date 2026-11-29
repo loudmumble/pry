@@ -16,7 +16,7 @@ pkgrel=1
 pkgdesc='Web security testing proxy: intercept, repeat, scan and fuzz HTTP traffic (desktop app and CLI)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/loudmumble/pry'
-license=('AGPL-3.0-only')
+license=('AGPL-3.0-or-later')
 depends=('gtk3' 'webkit2gtk-4.1' 'glibc' 'hicolor-icon-theme')
 makedepends=('go>=2:1.25' 'nodejs' 'npm' 'pkgconf')
 optdepends=(

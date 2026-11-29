@@ -6,8 +6,13 @@
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
+  "info": {
+    "companyName": "loudmumble",
+    "productName": "Pry",
+    "copyright": "Copyright © Loudmumble. Licensed under the GNU AGPL v3.0 or later (AGPL-3.0-or-later)."
+  },
   "author": {
-    "name": "Loudmumble",
-    "email": "team@loudmumble.com"
+    "name": "loudmumble",
+    "email": "dev@loudmumble.com"
   }
 }
