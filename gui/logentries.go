@@ -100,8 +100,14 @@ func logFromRawRequest(tool, rawRequest, sentTo string, status int, respHeaders 
 // logFromRepeat records a Repeater request built from fields.
 func logFromRepeat(req RepeatRequest, resp *proxy.RepeatResponse) logger.LogEntry {
 	headers := make(map[string][]string, len(req.Headers))
-	for k, v := range req.Headers {
-		headers[k] = []string{v}
+	if len(req.HeaderList) > 0 {
+		for _, kv := range req.HeaderList {
+			headers[kv[0]] = append(headers[kv[0]], kv[1])
+		}
+	} else {
+		for k, v := range req.Headers {
+			headers[k] = []string{v}
+		}
 	}
 	method := req.Method
 	if method == "" {

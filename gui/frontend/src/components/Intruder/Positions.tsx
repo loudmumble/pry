@@ -42,7 +42,7 @@ export function Positions() {
   const parsedRequest = useMemo(() => {
     const p = parseRawRequest(template, undefined, scheme)
     const url = p.url || extractUrlFromRaw(template, scheme)
-    return { method: p.method || 'GET', url, headers: p.headers || {}, body: p.body || '' }
+    return { method: p.method || 'GET', url, headers: p.headers || {}, headerList: p.headerList, body: p.body || '' }
   }, [template, scheme])
 
   const getEditorContextItems = useCallback((): ContextMenuItem[] => {
@@ -212,6 +212,7 @@ export function Positions() {
               url={parsedRequest.url}
               protocol="HTTP/1.1"
               headers={parsedRequest.headers}
+              headerList={parsedRequest.headerList}
               body={parsedRequest.body}
             />
           </div>

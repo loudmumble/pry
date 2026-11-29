@@ -1,3 +1,4 @@
+import { splitHead } from './httpMessage'
 /**
  * Decode a response/request body from Wails Go bindings.
  * Handles: byte arrays (number[]), base64-encoded strings (Wails []byte encoding), and plain strings.
@@ -327,25 +328,10 @@ export function buildRawHttpResponse(
 export function prettifyHttpMessage(rawHttp: string, options?: { showNonPrintable?: boolean }): { value: string; language: string } {
   if (!rawHttp) return { value: '', language: 'plaintext' }
 
-  const headerEndRN = rawHttp.indexOf('\r\n\r\n')
-  const headerEndN = rawHttp.indexOf('\n\n')
-
-  let boundaryIdx = -1
-  let bodyStart = -1
-  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
-    boundaryIdx = headerEndRN
-    bodyStart = headerEndRN + 4
-  } else if (headerEndN !== -1) {
-    boundaryIdx = headerEndN
-    bodyStart = headerEndN + 2
-  }
-
-  if (boundaryIdx === -1) {
+  const { head: headerRaw, body, hasBody } = splitHead(rawHttp)
+  if (!hasBody) {
     return { value: rawHttp, language: 'http' }
   }
-
-  const headerRaw = rawHttp.substring(0, boundaryIdx)
-  const body = bodyStart !== -1 ? rawHttp.substring(bodyStart) : ''
   const headerLines = headerRaw.split(/\r?\n/)
 
   let contentType = ''

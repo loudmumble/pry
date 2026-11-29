@@ -16,7 +16,30 @@ const (
 	TargetRequestURL     MatchReplaceTarget = "request_url"
 	TargetResponseHeader MatchReplaceTarget = "response_header"
 	TargetResponseBody   MatchReplaceTarget = "response_body"
+
+	// TargetRequestFirstLine matches "METHOD URL" (change the method or the
+	// path in one rule).
+	TargetRequestFirstLine MatchReplaceTarget = "request_first_line"
+	// The *_header_add targets add the header in Replace ("Name: value");
+	// Match is not used.
+	TargetRequestHeaderAdd  MatchReplaceTarget = "request_header_add"
+	TargetResponseHeaderAdd MatchReplaceTarget = "response_header_add"
+	// The *_header_remove targets remove every header whose name matches
+	// Match (case-insensitive; a regex when IsRegex).
+	TargetRequestHeaderRemove  MatchReplaceTarget = "request_header_remove"
+	TargetResponseHeaderRemove MatchReplaceTarget = "response_header_remove"
 )
+
+// ValidTarget reports whether t is a target the engine applies.
+func ValidTarget(t MatchReplaceTarget) bool {
+	switch t {
+	case TargetRequestHeader, TargetRequestBody, TargetRequestURL, TargetResponseHeader, TargetResponseBody,
+		TargetRequestFirstLine, TargetRequestHeaderAdd, TargetResponseHeaderAdd,
+		TargetRequestHeaderRemove, TargetResponseHeaderRemove:
+		return true
+	}
+	return false
+}
 
 // MatchReplaceRule defines a single match/replace transformation rule.
 type MatchReplaceRule struct {
@@ -29,14 +52,17 @@ type MatchReplaceRule struct {
 	Enabled    bool               `json:"enabled"`
 	Comment    string             `json:"comment,omitempty"`
 	HeaderName string             `json:"header_name,omitempty"`
-	compiled   *regexp.Regexp
+	// InScopeOnly applies the rule only to requests in the target scope.
+	InScopeOnly bool `json:"in_scope_only,omitempty"`
+	compiled    *regexp.Regexp
 }
 
 // MatchReplaceEngine manages and applies match/replace rules.
 type MatchReplaceEngine struct {
-	mu     sync.RWMutex
-	rules  []*MatchReplaceRule
-	nextID int
+	mu      sync.RWMutex
+	inScope func(url string) bool
+	rules   []*MatchReplaceRule
+	nextID  int
 }
 
 // NewMatchReplaceEngine creates a new match/replace engine.
@@ -164,11 +190,30 @@ func (e *MatchReplaceEngine) ApplyRequestRules(entry *RequestEntry) bool {
 
 	modified := false
 	for _, rule := range e.rules {
-		if !rule.Enabled {
+		if !e.applies(rule, entry) {
 			continue
 		}
 
 		switch rule.Target {
+		case TargetRequestFirstLine:
+			line := entry.Method + " " + entry.URL
+			if next := e.applyReplace(rule, line); next != line {
+				if m, u, ok := strings.Cut(strings.TrimSpace(next), " "); ok && m != "" && strings.TrimSpace(u) != "" {
+					entry.Method, entry.URL = m, strings.TrimSpace(u)
+					modified = true
+				}
+			}
+
+		case TargetRequestHeaderAdd:
+			if addHeader(&entry.RequestHeaders, rule.Replace) {
+				modified = true
+			}
+
+		case TargetRequestHeaderRemove:
+			if removeHeaders(entry.RequestHeaders, rule) {
+				modified = true
+			}
+
 		case TargetRequestURL:
 			newURL := e.applyReplace(rule, entry.URL)
 			if newURL != entry.URL {
@@ -220,11 +265,21 @@ func (e *MatchReplaceEngine) ApplyResponseRules(entry *RequestEntry) bool {
 
 	modified := false
 	for _, rule := range e.rules {
-		if !rule.Enabled {
+		if !e.applies(rule, entry) {
 			continue
 		}
 
 		switch rule.Target {
+		case TargetResponseHeaderAdd:
+			if addHeader(&entry.ResponseHeaders, rule.Replace) {
+				modified = true
+			}
+
+		case TargetResponseHeaderRemove:
+			if removeHeaders(entry.ResponseHeaders, rule) {
+				modified = true
+			}
+
 		case TargetResponseBody:
 			body := string(entry.ResponseBody)
 			newBody := e.applyReplace(rule, body)
@@ -279,4 +334,122 @@ func (e *MatchReplaceEngine) TestRule(match, replace, input string, isRegex bool
 		return re.ReplaceAllString(input, replace), nil
 	}
 	return strings.ReplaceAll(input, match, replace), nil
+}
+
+// SetScope tells the engine how to decide whether a URL is in the target
+// scope, for rules marked InScopeOnly. With no scope function such rules apply
+// everywhere.
+func (e *MatchReplaceEngine) SetScope(inScope func(url string) bool) {
+	e.mu.Lock()
+	e.inScope = inScope
+	e.mu.Unlock()
+}
+
+func (e *MatchReplaceEngine) applies(rule *MatchReplaceRule, entry *RequestEntry) bool {
+	if !rule.Enabled {
+		return false
+	}
+	if rule.InScopeOnly && e.inScope != nil && !e.inScope(entry.URL) {
+		return false
+	}
+	return true
+}
+
+// AddRuleFull adds a rule with every field taken from r (name, target,
+// match, replace, regex, header name, comment, scope, enabled) and returns
+// the stored rule with its new ID.
+func (e *MatchReplaceEngine) AddRuleFull(r MatchReplaceRule) (*MatchReplaceRule, error) {
+	rule, err := prepareRule(r)
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if rule.ID == "" {
+		e.nextID++
+		rule.ID = fmt.Sprintf("mr-%d", e.nextID)
+	} else {
+		// Restored rules keep their IDs; keep new IDs past them.
+		var n int
+		if _, err := fmt.Sscanf(rule.ID, "mr-%d", &n); err == nil && n > e.nextID {
+			e.nextID = n
+		}
+	}
+	e.rules = append(e.rules, rule)
+	return rule, nil
+}
+
+// UpdateRuleFull replaces the rule with r.ID, keeping its position.
+func (e *MatchReplaceEngine) UpdateRuleFull(r MatchReplaceRule) error {
+	rule, err := prepareRule(r)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i, existing := range e.rules {
+		if existing.ID == r.ID {
+			e.rules[i] = rule
+			return nil
+		}
+	}
+	return fmt.Errorf("rule %s not found", r.ID)
+}
+
+func prepareRule(r MatchReplaceRule) (*MatchReplaceRule, error) {
+	if !ValidTarget(r.Target) {
+		return nil, fmt.Errorf("unknown match/replace target %q", r.Target)
+	}
+	switch r.Target {
+	case TargetRequestHeaderAdd, TargetResponseHeaderAdd:
+		if name, _, ok := strings.Cut(r.Replace, ":"); !ok || strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("header to add must be written as \"Name: value\"")
+		}
+	default:
+		if r.Match == "" {
+			return nil, fmt.Errorf("a rule needs something to match")
+		}
+	}
+	rule := r
+	rule.compiled = nil
+	if r.IsRegex && r.Match != "" {
+		re, err := regexp.Compile(r.Match)
+		if err != nil {
+			return nil, fmt.Errorf("invalid regex pattern %q: %w", r.Match, err)
+		}
+		rule.compiled = re
+	}
+	return &rule, nil
+}
+
+// addHeader appends "Name: value" to h.
+func addHeader(h *map[string][]string, line string) bool {
+	name, value, ok := strings.Cut(line, ":")
+	name = strings.TrimSpace(name)
+	if !ok || name == "" {
+		return false
+	}
+	if *h == nil {
+		*h = map[string][]string{}
+	}
+	(*h)[name] = append((*h)[name], strings.TrimSpace(value))
+	return true
+}
+
+// removeHeaders deletes the headers whose name matches the rule.
+func removeHeaders(h map[string][]string, rule *MatchReplaceRule) bool {
+	removed := false
+	for name := range h {
+		var hit bool
+		if rule.IsRegex && rule.compiled != nil {
+			hit = rule.compiled.MatchString(name)
+		} else {
+			hit = strings.EqualFold(name, rule.Match)
+		}
+		if hit {
+			delete(h, name)
+			removed = true
+		}
+	}
+	return removed
 }

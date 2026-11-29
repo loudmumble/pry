@@ -218,3 +218,27 @@ func TestRepeatSameHostRedirectStopsOffsite(t *testing.T) {
 		t.Errorf("expected 302 (off-site redirect not followed), got %d", resp.Status)
 	}
 }
+
+func TestRepeatHeaderListKeepsDuplicatesAndCase(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	_, err := Repeat(RepeatRequest{
+		Method: "GET",
+		URL:    srv.URL,
+		HeaderList: [][2]string{
+			{"X-Dup", "one"}, {"X-Dup", "two"}, {"Content-Length", "999"},
+		},
+		// Ignored when HeaderList is present.
+		Headers: map[string]string{"X-Dup": "one, two"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := got.Values("X-Dup"); len(v) != 2 || v[0] != "one" || v[1] != "two" {
+		t.Fatalf("X-Dup = %q, want two separate values", v)
+	}
+}

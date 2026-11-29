@@ -3,6 +3,7 @@ package project
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -514,5 +515,47 @@ func TestRoundTripFullProject(t *testing.T) {
 	val, _ := pf2.LoadMetadata("custom_setting")
 	if val != "value123" {
 		t.Errorf("metadata round-trip failed: %q", val)
+	}
+}
+
+func TestIntruderResultDetailBudgetAndFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "detail.pry")
+	pf, err := CreateProject(path, "detail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pf.Close()
+	if err := pf.SaveIntruderAttack("atk", map[string]any{"template": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Repeat("x", 1000)
+	evicted := 0
+	for i := 1; i <= 10; i++ {
+		n, err := pf.SaveIntruderResultDetail("atk", i, big, big, 5000) // 2000 bytes each, budget 5000
+		if err != nil {
+			t.Fatal(err)
+		}
+		evicted += n
+	}
+	if size, _ := pf.IntruderDetailBytes(); size > 5000 {
+		t.Fatalf("stored %d bytes, budget 5000", size)
+	}
+	if evicted == 0 {
+		t.Fatal("nothing evicted")
+	}
+	if _, _, ok, _ := pf.LoadIntruderResultDetail("atk", 10); !ok {
+		t.Fatal("newest result lost its detail")
+	}
+	if _, _, ok, _ := pf.LoadIntruderResultDetail("atk", 1); ok {
+		t.Fatal("oldest result kept its detail over budget")
+	}
+
+	// Rows written before detail was split out still answer.
+	if err := pf.SaveIntruderResult("atk", map[string]any{"id": 42, "request": "GET /old", "response": "HTTP/1.1 200 OK"}); err != nil {
+		t.Fatal(err)
+	}
+	req, resp, ok, err := pf.LoadIntruderResultDetail("atk", 42)
+	if err != nil || !ok || req != "GET /old" || resp != "HTTP/1.1 200 OK" {
+		t.Fatalf("fallback: %q %q %v %v", req, resp, ok, err)
 	}
 }

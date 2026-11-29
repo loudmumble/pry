@@ -133,6 +133,16 @@ CREATE TABLE IF NOT EXISTS intruder_results (
 	FOREIGN KEY(attack_id) REFERENCES intruder_attacks(id) ON DELETE CASCADE
 );
 
+-- Request/response of each intruder result, apart from its row so listing
+-- results stays cheap; trimmed oldest-first to the configured disk budget.
+CREATE TABLE IF NOT EXISTS intruder_result_detail (
+	attack_id TEXT NOT NULL,
+	result_id INTEGER NOT NULL,
+	request   TEXT NOT NULL,
+	response  TEXT NOT NULL,
+	PRIMARY KEY(attack_id, result_id)
+);
+
 CREATE TABLE IF NOT EXISTS repeater_tabs (
 	id           TEXT PRIMARY KEY,
 	name         TEXT NOT NULL,
@@ -151,6 +161,9 @@ type ProjectFile struct {
 	Name     string
 	Created  time.Time
 	Modified time.Time
+
+	// detailBytes caches the size of intruder_result_detail; -1 = unknown.
+	detailBytes int64
 }
 
 // ProjectInfo contains summary information about a project file.
@@ -192,11 +205,12 @@ func CreateProject(path string, name string) (*ProjectFile, error) {
 
 	now := time.Now().UTC()
 	pf := &ProjectFile{
-		db:       db,
-		Path:     path,
-		Name:     name,
-		Created:  now,
-		Modified: now,
+		db:          db,
+		Path:        path,
+		Name:        name,
+		Created:     now,
+		Modified:    now,
+		detailBytes: -1,
 	}
 
 	// Store project metadata
@@ -231,8 +245,9 @@ func OpenProject(path string) (*ProjectFile, error) {
 	}
 
 	pf := &ProjectFile{
-		db:   db,
-		Path: path,
+		db:          db,
+		Path:        path,
+		detailBytes: -1,
 	}
 
 	// Load metadata
@@ -1317,4 +1332,85 @@ func (pf *ProjectFile) LoadRepeaterTabs() ([]any, error) {
 		})
 	}
 	return results, rows.Err()
+}
+
+// ── Intruder result detail ───────────────────────────────────────────────────
+
+// SaveIntruderResultDetail stores one result's request and response. When
+// budgetBytes > 0 and the stored detail exceeds it, the oldest detail is
+// deleted until it fits; the result rows themselves are kept, so the attack
+// still lists every row. It returns how many results lost their detail.
+func (pf *ProjectFile) SaveIntruderResultDetail(attackID string, resultID int, request, response string, budgetBytes int64) (int, error) {
+	if _, err := pf.db.Exec(`INSERT OR REPLACE INTO intruder_result_detail (attack_id, result_id, request, response) VALUES (?, ?, ?, ?)`,
+		attackID, resultID, request, response); err != nil {
+		return 0, fmt.Errorf("insert intruder result detail: %w", err)
+	}
+	if pf.detailBytes < 0 {
+		if _, err := pf.IntruderDetailBytes(); err != nil {
+			return 0, err
+		}
+	} else {
+		pf.detailBytes += int64(len(request) + len(response))
+	}
+	if budgetBytes <= 0 || pf.detailBytes <= budgetBytes {
+		return 0, nil
+	}
+	// Trim in batches of the oldest rows, subtracting what each batch held so
+	// the table is not re-summed per result.
+	const batch = 256
+	evicted := 0
+	for pf.detailBytes > budgetBytes {
+		var size sql.NullInt64
+		var count int
+		if err := pf.db.QueryRow(`SELECT SUM(LENGTH(CAST(request AS BLOB)) + LENGTH(CAST(response AS BLOB))), COUNT(*)
+			FROM (SELECT request, response FROM intruder_result_detail ORDER BY rowid LIMIT ?)`, batch).Scan(&size, &count); err != nil {
+			return evicted, fmt.Errorf("size oldest intruder detail: %w", err)
+		}
+		if count == 0 {
+			pf.detailBytes = 0
+			break
+		}
+		if _, err := pf.db.Exec(`DELETE FROM intruder_result_detail WHERE rowid IN (SELECT rowid FROM intruder_result_detail ORDER BY rowid LIMIT ?)`, batch); err != nil {
+			return evicted, fmt.Errorf("trim intruder result detail: %w", err)
+		}
+		evicted += count
+		pf.detailBytes -= size.Int64
+	}
+	return evicted, nil
+}
+
+// IntruderDetailBytes returns how much request/response text is stored.
+func (pf *ProjectFile) IntruderDetailBytes() (int64, error) {
+	var n sql.NullInt64
+	if err := pf.db.QueryRow(`SELECT SUM(LENGTH(CAST(request AS BLOB)) + LENGTH(CAST(response AS BLOB))) FROM intruder_result_detail`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("size intruder result detail: %w", err)
+	}
+	pf.detailBytes = n.Int64
+	return pf.detailBytes, nil
+}
+
+// LoadIntruderResultDetail returns a stored result's request and response.
+// Projects written before detail was split out kept it inside the result
+// row, which is read as a fallback. ok is false when neither has it.
+func (pf *ProjectFile) LoadIntruderResultDetail(attackID string, resultID int) (request, response string, ok bool, err error) {
+	err = pf.db.QueryRow(`SELECT request, response FROM intruder_result_detail WHERE attack_id = ? AND result_id = ?`, attackID, resultID).Scan(&request, &response)
+	if err == nil {
+		return request, response, true, nil
+	}
+	if err != sql.ErrNoRows {
+		return "", "", false, fmt.Errorf("load intruder result detail: %w", err)
+	}
+	var req, resp sql.NullString
+	err = pf.db.QueryRow(`SELECT json_extract(result_json, '$.request'), json_extract(result_json, '$.response')
+		FROM intruder_results WHERE attack_id = ? AND json_extract(result_json, '$.id') = ? LIMIT 1`, attackID, resultID).Scan(&req, &resp)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("load intruder result: %w", err)
+	}
+	if !req.Valid && !resp.Valid {
+		return "", "", false, nil
+	}
+	return req.String, resp.String, true, nil
 }

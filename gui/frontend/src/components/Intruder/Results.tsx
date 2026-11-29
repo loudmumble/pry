@@ -165,6 +165,12 @@ export function Results() {
 
   const handleRowContextMenu = (e: React.MouseEvent, result: IntruderResult) => {
     e.preventDefault()
+    // Rows carry metadata only; select the row so its request/response is
+    // loaded, and the menu acts on the loaded detail.
+    if (selectedResult?.id !== result.id) {
+      setSelectedResult(result)
+      if (attackId) void fetchResultDetail(attackId, result.id)
+    }
     setContextMenu({ x: e.clientX, y: e.clientY, result })
   }
 
@@ -294,7 +300,9 @@ export function Results() {
     getSortedRowModel: getSortedRowModel(),
   })
 
-  const progressPercent = total > 0 ? Math.round((progress / total) * 100) : 0
+  // total < 0: the backend could not count the requests in advance
+  // (generator streaming, recursive grep) — show progress without a bar.
+  const progressPercent = total > 0 ? Math.min(100, Math.round((progress / total) * 100)) : 0
 
   return (
     <div className="flex flex-col h-full">
@@ -309,11 +317,11 @@ export function Results() {
             )}
             <div className="flex-1 bg-burp-bg border border-burp-border rounded-full h-2 overflow-hidden">
               <div
-                className="h-full bg-burp-accent transition-all"
-                style={{ width: `${progressPercent}%` }}
+                className={`h-full bg-burp-accent transition-all ${total < 0 ? 'animate-pulse' : ''}`}
+                style={{ width: total < 0 ? '100%' : `${progressPercent}%` }}
               />
             </div>
-            <span className="text-xs text-burp-text-muted">{progress}/{total}</span>
+            <span className="text-xs text-burp-text-muted">{progress}/{total < 0 ? '?' : total}</span>
             <button
               onClick={() => stopAttack()}
               className="burp-btn flex items-center gap-1.5 text-xs py-1 text-burp-method-delete border-burp-method-delete/30"
@@ -451,7 +459,7 @@ export function Results() {
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
-          items={getResultContextItems(contextMenu.result, !!contextMenu.editor)}
+          items={getResultContextItems(selectedResult?.id === contextMenu.result.id ? selectedResult : contextMenu.result, !!contextMenu.editor)}
           onClose={() => setContextMenu(null)}
         />
       )}

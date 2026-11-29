@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import { MatchReplaceRuleForm, emptyMatchReplaceRule, type MatchReplaceRuleDraft } from './MatchReplaceRuleForm'
+import { matchReplaceError, targetLabel } from '../../utils/matchReplace'
 import { Plus, Trash2, Eye, Download } from 'lucide-react'
 import { useToastStore } from '../../store/toastStore'
 import { useProxyStore } from '../../store/proxyStore'
@@ -54,14 +56,7 @@ export function ProxyOptions() {
   const [editAddr, setEditAddr] = useState('')
   const [editPort, setEditPort] = useState('')
   const [editSaving, setEditSaving] = useState(false)
-  const [newRule, setNewRule] = useState<Partial<proxy.MatchReplaceRule>>({
-    name: '',
-    target: 'request',
-    match: '',
-    replace: '',
-    is_regex: false,
-    enabled: true,
-  })
+  const [newRule, setNewRule] = useState<MatchReplaceRuleDraft>(emptyMatchReplaceRule())
 
   useEffect(() => {
     loadMatchRules()
@@ -144,21 +139,18 @@ export function ProxyOptions() {
   }
 
   const handleAddRule = async () => {
-    if (!newRule.match) {
-      showError('A rule needs something to match')
+    const problem = matchReplaceError(newRule)
+    if (problem) {
+      showError(problem)
       return
     }
-    if (newRule.is_regex) {
-      try { new RegExp(newRule.match) } catch {
-        showError(`Match is not a valid regular expression: ${newRule.match}`)
-        return
-      }
-    }
     try {
-      await AddMatchReplaceRule(new proxy.MatchReplaceRule(newRule))
+      // A plain object: the generated model class drops fields added since
+      // the bindings were generated (in_scope_only).
+      await AddMatchReplaceRule(newRule as unknown as proxy.MatchReplaceRule)
       await loadMatchRules()
       setAddRuleModal(false)
-      setNewRule({ name: '', target: 'request', match: '', replace: '', is_regex: false, enabled: true })
+      setNewRule(emptyMatchReplaceRule())
     } catch (e) {
       showError(`Failed to add rule: ${e}`)
     }
@@ -292,7 +284,7 @@ export function ProxyOptions() {
                     />
                   </td>
                   <td className="px-3 py-2 text-burp-text">{rule.name}</td>
-                  <td className="px-3 py-2 text-burp-text-muted">{rule.target}</td>
+                  <td className="px-3 py-2 text-burp-text-muted">{targetLabel(rule.target)}{(rule as { in_scope_only?: boolean }).in_scope_only ? ' · in scope' : ''}{rule.header_name ? ` · ${rule.header_name}` : ''}</td>
                   <td className="px-3 py-2 font-mono text-burp-text-muted truncate max-w-[150px]">{rule.match}</td>
                   <td className="px-3 py-2 font-mono text-burp-text-muted truncate max-w-[150px]">{rule.replace}</td>
                   <td className="px-3 py-2 text-right">
@@ -549,58 +541,7 @@ export function ProxyOptions() {
       {/* Add Rule Modal */}
       <Modal isOpen={addRuleModal} onClose={() => setAddRuleModal(false)} title="Add Match/Replace Rule">
         <div className="space-y-3">
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">Rule Name</label>
-            <input
-              value={newRule.name || ''}
-              onChange={(e) => setNewRule({ ...newRule, name: e.target.value })}
-              className="burp-input w-full text-xs"
-              placeholder="My Rule"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-burp-text-muted mb-1">Target</label>
-              <select
-                value={newRule.target || 'request'}
-                onChange={(e) => setNewRule({ ...newRule, target: e.target.value })}
-                className="burp-input w-full text-xs"
-              >
-                <option value="request">Request</option>
-                <option value="response">Response</option>
-                <option value="both">Both</option>
-              </select>
-            </div>
-            <div className="flex items-end">
-              <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={newRule.is_regex || false}
-                  onChange={(e) => setNewRule({ ...newRule, is_regex: e.target.checked })}
-                  className="accent-burp-accent"
-                />
-                Regex
-              </label>
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">Match</label>
-            <input
-              value={newRule.match || ''}
-              onChange={(e) => setNewRule({ ...newRule, match: e.target.value })}
-              className="burp-input w-full text-xs font-mono"
-              placeholder="Pattern to match"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">Replace</label>
-            <input
-              value={newRule.replace || ''}
-              onChange={(e) => setNewRule({ ...newRule, replace: e.target.value })}
-              className="burp-input w-full text-xs font-mono"
-              placeholder="Replacement text"
-            />
-          </div>
+          <MatchReplaceRuleForm rule={newRule} onChange={setNewRule} />
           <div className="flex justify-end gap-2">
             <button onClick={() => setAddRuleModal(false)} className="burp-btn text-xs py-1">Cancel</button>
             <button onClick={handleAddRule} className="burp-btn-accent text-xs py-1">Add Rule</button>

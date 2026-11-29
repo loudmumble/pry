@@ -212,12 +212,14 @@ export interface InspectorViewProps {
   url: string
   protocol: string
   headers: Record<string, string[]>
+  /** Header lines in wire order; when given, shown instead of the grouped map. */
+  headerList?: Array<[string, string]>
   body: string
   isResponse?: boolean
   statusCode?: number
 }
 
-export function InspectorView({ method, url, protocol, headers, body, isResponse, statusCode }: InspectorViewProps) {
+export function InspectorView({ method, url, protocol, headers, headerList, body, isResponse, statusCode }: InspectorViewProps) {
   const [showBody, setShowBody] = useState(false)
   const [showNonPrintable, setShowNonPrintable] = useState(false)
   const [hideHeaders, setHideHeaders] = useState(false)
@@ -234,8 +236,12 @@ export function InspectorView({ method, url, protocol, headers, body, isResponse
 
   // Headers
   const allHeaderEntries: { name: string; value: string }[] = []
-  for (const [name, values] of Object.entries(headers)) {
-    for (const v of (values || [])) allHeaderEntries.push({ name, value: v })
+  if (headerList) {
+    for (const [name, value] of headerList) allHeaderEntries.push({ name, value })
+  } else {
+    for (const [name, values] of Object.entries(headers)) {
+      for (const v of (values || [])) allHeaderEntries.push({ name, value: v })
+    }
   }
   const headerEntries = hideHeaders
     ? allHeaderEntries.filter(h => !hiddenHeaders.has(h.name.toLowerCase()))

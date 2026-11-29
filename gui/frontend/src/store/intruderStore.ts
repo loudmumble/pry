@@ -186,6 +186,10 @@ interface IntruderStore {
   setActiveTab: (tab: 'positions' | 'payloads' | 'options' | 'results' | 'turbo' | 'ws') => void
   setError: (error: string | null) => void
   setIsRunning: (running: boolean) => void
+  /** The backend's request count for the running attack; -1 = not known in advance. */
+  setPlanned: (planned: number) => void
+  /** The attack ended: sent is how many requests it made (-1 if not reported). */
+  finishAttack: (sent: number, stopped: boolean) => void
   incrementProgress: () => void
   startAttack: () => Promise<void>
   stopAttack: () => Promise<void>
@@ -559,66 +563,8 @@ export function buildPayloadList(set: PayloadSet): string[] {
  * Marks: query string params, URL-encoded POST body params, JSON values (leaf strings),
  * Cookie header values. Uses §value§ notation.
  */
-export function autoMarkPositions(raw: string): string {
-  const headerEndRN = raw.indexOf('\r\n\r\n')
-  const headerEndN = raw.indexOf('\n\n')
-  let boundaryIdx = -1
-  let bodyStart = -1
-  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
-    boundaryIdx = headerEndRN
-    bodyStart = headerEndRN + 4
-  } else if (headerEndN !== -1) {
-    boundaryIdx = headerEndN
-    bodyStart = headerEndN + 2
-  }
-
-  const headerRaw = boundaryIdx !== -1 ? raw.substring(0, boundaryIdx) : raw
-  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
-  const headerLines = headerRaw.split(/\r?\n/)
-
-  let requestLine = headerLines[0] || ''
-
-  // Mark query string parameters in the request line
-  const qIdx = requestLine.indexOf('?')
-  if (qIdx !== -1) {
-    const beforeQ = requestLine.substring(0, qIdx + 1)
-    const afterQ = requestLine.substring(qIdx + 1)
-    const spaceIdx = afterQ.indexOf(' ')
-    const queryStr = spaceIdx !== -1 ? afterQ.substring(0, spaceIdx) : afterQ
-    const rest = spaceIdx !== -1 ? afterQ.substring(spaceIdx) : ''
-    const markedQuery = queryStr.replace(/=([^&\s]+)/g, '=§$1§')
-    requestLine = beforeQ + markedQuery + rest
-  }
-
-  const processedHeaders = headerLines.slice(1).map((line) => {
-    // Mark Cookie header values
-    if (/^cookie:/i.test(line)) {
-      return line.replace(/=([^;]+)/g, '=§$1§')
-    }
-    return line
-  })
-
-  let markedBody = body
-  if (body.trim()) {
-    const ct = headerLines.find((l) => /^content-type:/i.test(l)) || ''
-    if (/application\/x-www-form-urlencoded/i.test(ct)) {
-      markedBody = body.replace(/=([^&\r\n]+)/g, '=§$1§')
-    } else if (/application\/json/i.test(ct)) {
-      // Mark JSON string values only
-      markedBody = body.replace(/"([^"]+)"\s*:\s*"([^"]+)"/g, '"$1": "§$2§"')
-    } else if (body.includes('=') && !body.includes('{')) {
-      // Heuristic: looks like form data even without Content-Type
-      markedBody = body.replace(/=([^&\r\n]+)/g, '=§$1§')
-    }
-  }
-
-  const rebuiltLines = [requestLine, ...processedHeaders]
-  const rebuiltHeaders = rebuiltLines.join('\r\n')
-  if (markedBody.trim()) {
-    return rebuiltHeaders + '\r\n\r\n' + markedBody
-  }
-  return rebuiltHeaders + '\r\n\r\n'
-}
+// Auto § lives in utils/autoMark (pure, tested); re-exported for callers.
+export { autoMarkPositions } from '../utils/autoMark'
 
 function buildProcessor(set: PayloadSet): proxy.PayloadProcessor | undefined {
   const rules: proxy.ProcessingRule[] = []
@@ -650,6 +596,18 @@ const DEFAULT_TEMPLATE = [
   '',
   '',
 ].join('\r\n')
+
+// Shown when a row's request/response is in neither memory nor the project.
+export const DETAIL_NOT_KEPT =
+  '(Request/response not kept for this row. Pry keeps the newest 20,000 results of an attack in memory; ' +
+  'with a project open every result is stored, up to Settings → Intruder → Detail storage.)'
+
+let resultQueue: IntruderResult[] = []
+let resultFlushScheduled = false
+const scheduleFlush = (fn: () => void) => {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => fn())
+  else setTimeout(fn, 16)
+}
 
 export const useIntruderStore = create<IntruderStore>((set, get) => ({
   template: DEFAULT_TEMPLATE,
@@ -761,11 +719,24 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       return { payloadSets: sets.slice(0, needed), activePayloadSetIndex: activeIdx }
     }),
 
-  addResult: (result: IntruderResult) =>
-    set((state) => ({
-      results: [...state.results, result],
-      progress: state.progress + 1,
-    })),
+  // Results arrive one event each; appending them one at a time copied the
+  // whole array per result (quadratic on a 100k-request attack). They are
+  // queued and appended in one update per animation frame instead.
+  addResult: (result: IntruderResult) => {
+    resultQueue.push(result)
+    if (resultFlushScheduled) return
+    resultFlushScheduled = true
+    scheduleFlush(() => {
+      resultFlushScheduled = false
+      const batch = resultQueue
+      resultQueue = []
+      if (batch.length === 0) return
+      set((state) => ({
+        results: state.results.concat(batch),
+        progress: state.progress + batch.length,
+      }))
+    })
+  },
   setSelectedResult: (result: IntruderResult | null) => set({ selectedResult: result }),
   fetchResultDetail: async (attackId: string, resultId: number) => {
     if (!isWailsReady()) return
@@ -774,16 +745,14 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
       // Always resolve to a defined request so the detail pane never spins
       // forever — when a row's full detail was evicted (FIFO retention cap on
       // very large attacks), show an explanatory note instead.
-      const request = full?.request ??
-        '(Request/response detail was not retained — this attack exceeded the in-memory retention limit. Re-run a smaller attack to inspect every row.)'
+      const request = full?.request ?? DETAIL_NOT_KEPT
       const response = full?.response ?? ''
+      // Detail goes on the selected row only, not into the results list, so
+      // inspecting many rows does not pile request/response text up in memory.
       set((state) => ({
         selectedResult: state.selectedResult?.id === resultId
           ? { ...state.selectedResult, request, response }
           : state.selectedResult,
-        results: state.results.map((r) =>
-          r.id === resultId ? { ...r, request, response } : r
-        ),
       }))
     } catch (e) {
       console.error('[intruder] GetIntruderResult failed:', e)
@@ -795,6 +764,14 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   // on-demand request/response detail fetch. It is replaced when a new attack
   // starts (startAttack) — nulling it here previously broke post-run detail.
   setIsRunning: (running: boolean) => set({ isRunning: running }),
+  setPlanned: (planned) => set({ total: planned }),
+  finishAttack: (sent, stopped) => set((state) => ({
+    isRunning: false,
+    // Completion is the backend saying it is done, not progress reaching an
+    // estimate. A finished attack's total is what it actually sent; a stopped
+    // one keeps the planned total so the bar shows how far it got.
+    total: stopped ? state.total : (sent >= 0 ? sent : state.progress),
+  })),
   incrementProgress: () => set((state) => ({ progress: state.progress + 1 })),
 
   startAttack: async () => {

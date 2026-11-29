@@ -13,14 +13,17 @@ import (
 
 // RepeatRequest represents a request to be sent via the repeater.
 type RepeatRequest struct {
-	Method          string            `json:"method"`
-	URL             string            `json:"url"`
-	Headers         map[string]string `json:"headers"`
-	Body            string            `json:"body"`
-	Timeout         int               `json:"timeout"`
-	FollowRedirects bool              `json:"follow_redirects"`
-	MaxRedirects    int               `json:"max_redirects"`
-	ForceHTTP2      bool              `json:"force_http2"`
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	// HeaderList, when set, replaces Headers: every line in order, duplicate
+	// names sent as separate header lines and names kept as written.
+	HeaderList      [][2]string `json:"header_list,omitempty"`
+	Body            string      `json:"body"`
+	Timeout         int         `json:"timeout"`
+	FollowRedirects bool        `json:"follow_redirects"`
+	MaxRedirects    int         `json:"max_redirects"`
+	ForceHTTP2      bool        `json:"force_http2"`
 	// SameHostRedirects restricts redirect following to the original host only
 	// (Burp's "on-site only" mode). Ignored unless FollowRedirects is true.
 	SameHostRedirects bool `json:"same_host_redirects"`
@@ -75,17 +78,7 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	for k, v := range rr.Headers {
-		lk := strings.ToLower(k)
-		if lk == "host" {
-			req.Host = v
-			continue
-		}
-		if lk == "content-length" {
-			continue
-		}
-		req.Header.Set(k, v)
-	}
+	applyRepeatHeaders(req, rr)
 
 	var redirectChain []RedirectHop
 	maxRedirects := rr.MaxRedirects
@@ -177,4 +170,35 @@ func RepeatFromHistory(entry *RequestEntry) (*RepeatResponse, error) {
 		Headers: headers,
 		Body:    string(entry.RequestBody),
 	})
+}
+
+// applyRepeatHeaders sets the request's headers from HeaderList (lossless) or,
+// for older callers, Headers. Host sets the request host; Content-Length is
+// computed from the body.
+func applyRepeatHeaders(req *http.Request, rr RepeatRequest) {
+	if len(rr.HeaderList) > 0 {
+		for _, kv := range rr.HeaderList {
+			k, v := kv[0], kv[1]
+			switch strings.ToLower(k) {
+			case "host":
+				req.Host = v
+				continue
+			case "content-length":
+				continue
+			}
+			// Assigned directly so the name is sent as written.
+			req.Header[k] = append(req.Header[k], v)
+		}
+		return
+	}
+	for k, v := range rr.Headers {
+		switch strings.ToLower(k) {
+		case "host":
+			req.Host = v
+			continue
+		case "content-length":
+			continue
+		}
+		req.Header.Set(k, v)
+	}
 }

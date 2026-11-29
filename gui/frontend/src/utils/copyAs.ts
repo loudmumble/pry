@@ -7,26 +7,17 @@ interface CopyParams {
   method: string
   url: string
   headers?: Record<string, string[]>
+  /** Header lines in the order written, duplicates and casing kept. */
+  headerList?: Array<[string, string]>
   body?: string
 }
 
-/** Parse raw HTTP request into structured CopyParams */
-export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackScheme?: string): CopyParams {
-  const headerEndRN = raw.indexOf('\r\n\r\n')
-  const headerEndN = raw.indexOf('\n\n')
-  
-  let headerEnd = -1
-  let bodyStart = -1
-  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
-    headerEnd = headerEndRN
-    bodyStart = headerEndRN + 4
-  } else if (headerEndN !== -1) {
-    headerEnd = headerEndN
-    bodyStart = headerEndN + 2
-  }
+import { splitHead } from './httpMessage'
+export { splitHead }
 
-  const headerRaw = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
-  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
+/** Parse raw HTTP request into structured CopyParams */
+export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackScheme?: string): CopyParams & { headers: Record<string, string[]>; headerList: Array<[string, string]>; body: string } {
+  const { head: headerRaw, body } = splitHead(raw)
 
   const lines = headerRaw.split(/\r?\n/)
   const firstLine = lines[0] || ''
@@ -35,6 +26,7 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
   const path = parts[1] || '/'
 
   const headers: Record<string, string[]> = {}
+  const headerList: Array<[string, string]> = []
   let host = ''
 
   for (let i = 1; i < lines.length; i++) {
@@ -44,6 +36,7 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
       const value = lines[i].substring(colonIdx + 1).trim()
       if (!headers[key]) headers[key] = []
       headers[key].push(value)
+      headerList.push([key, value])
       if (key.toLowerCase() === 'host') {
         host = value
       }
@@ -52,26 +45,12 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
 
   const url = fallbackUrl || (host ? `${fallbackScheme ?? 'http'}://${host}${path}` : path)
 
-  return { method, url, headers, body }
+  return { method, url, headers, headerList, body }
 }
 
 /** Parse raw HTTP response into structured params */
 export function parseRawResponse(raw: string) {
-  const headerEndRN = raw.indexOf('\r\n\r\n')
-  const headerEndN = raw.indexOf('\n\n')
-  
-  let headerEnd = -1
-  let bodyStart = -1
-  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
-    headerEnd = headerEndRN
-    bodyStart = headerEndRN + 4
-  } else if (headerEndN !== -1) {
-    headerEnd = headerEndN
-    bodyStart = headerEndN + 2
-  }
-
-  const headerRaw = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
-  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
+  const { head: headerRaw, body } = splitHead(raw)
 
   const lines = headerRaw.split(/\r?\n/)
   const firstLine = lines[0] || ''
@@ -94,16 +73,7 @@ export function parseRawResponse(raw: string) {
 /** Extract the header lines from a raw HTTP message (request or response).
  *  Uses indexOf-based boundary detection to avoid truncating bodies with blank lines. */
 export function getHeaderLines(raw: string): string {
-  const headerEndRN = raw.indexOf('\r\n\r\n')
-  const headerEndN = raw.indexOf('\n\n')
-  let headerEnd = -1
-  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
-    headerEnd = headerEndRN
-  } else if (headerEndN !== -1) {
-    headerEnd = headerEndN
-  }
-  const headerRaw = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
-  return headerRaw.split(/\r?\n/).join('\n')
+  return splitHead(raw).head.split(/\r?\n/).join('\n')
 }
 
 export function copyAsCurl(method: string, url: string, headers?: Record<string, string[]>, body?: string): string {
@@ -270,20 +240,7 @@ export function updateUrlInRaw(raw: string, newUrl: string): string {
   // (the old behaviour) silently rewrote \n requests to \r\n on every keystroke.
   const sep = raw.includes('\r\n') ? '\r\n' : '\n'
 
-  const headerEndRN = raw.indexOf('\r\n\r\n')
-  const headerEndN = raw.indexOf('\n\n')
-  let headerEnd = -1
-  let bodyStart = -1
-  if (headerEndRN !== -1 && (headerEndN === -1 || headerEndRN < headerEndN)) {
-    headerEnd = headerEndRN
-    bodyStart = headerEndRN + 4
-  } else if (headerEndN !== -1) {
-    headerEnd = headerEndN
-    bodyStart = headerEndN + 2
-  }
-
-  const headerSection = headerEnd !== -1 ? raw.substring(0, headerEnd) : raw
-  const body = bodyStart !== -1 ? raw.substring(bodyStart) : ''
+  const { head: headerSection, body, hasBody } = splitHead(raw)
   const lines = headerSection.split(/\r?\n/)
 
   if (lines.length > 0) {
@@ -316,7 +273,7 @@ export function updateUrlInRaw(raw: string, newUrl: string): string {
   // Preserve the original message shape: only re-emit the header/body separator
   // when the original actually had one. Appending it unconditionally injected a
   // spurious blank-line terminator into requests that had no body section.
-  if (bodyStart === -1) {
+  if (!hasBody) {
     return newHeaders
   }
   return newHeaders + sep + sep + body

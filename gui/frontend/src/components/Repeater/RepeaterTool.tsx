@@ -413,6 +413,19 @@ export function RepeaterTool() {
                 <span className="text-burp-text-muted">
                   {activeTab.response.size}B
                 </span>
+                {activeTab.lastSendMode && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded border text-[10px] ${activeTab.lastSendMode === 'exact' || activeTab.lastSendMode === 'h2-exact' ? 'border-burp-status-2xx/40 text-burp-status-2xx' : 'border-burp-border text-burp-text-muted'}`}
+                    title={{
+                      exact: 'The request went out byte for byte as shown in the editor.',
+                      'h2-exact': 'HTTP/2: the header list went out in the order and casing shown.',
+                      h2: 'HTTP/2: header names were lower-cased as the protocol requires.',
+                      normalized: 'Sent through the HTTP client: header order and casing may differ from the editor, and Content-Length was recomputed. Turn on Raw/exact to send it as shown.',
+                    }[activeTab.lastSendMode]}
+                  >
+                    {activeTab.lastSendMode === 'exact' || activeTab.lastSendMode === 'h2-exact' ? 'sent exactly as shown' : activeTab.lastSendMode === 'h2' ? 'HTTP/2' : 'normalized'}
+                  </span>
+                )}
               </div>
             )}
 

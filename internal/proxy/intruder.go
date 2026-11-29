@@ -75,6 +75,12 @@ type RecursiveGrepConfig struct {
 
 // IntruderConfig configures an intruder attack.
 type IntruderConfig struct {
+	// OnPlan, when set, is called once before the first request with the
+	// number of requests the attack will send, after payload processors have
+	// skipped what they reject; -1 when that is not known in advance
+	// (generator streaming, recursive grep).
+	OnPlan func(planned int) `json:"-"`
+
 	Template     string     `json:"template"`
 	Payloads     []string   `json:"payloads"`
 	PayloadSets  [][]string `json:"payload_sets,omitempty"`
@@ -1589,6 +1595,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 	// Recursive grep mode: sequential requests where each payload comes from
 	// the previous response. Dispatch before normal combination-based logic.
 	if cfg.RecursiveGrep != nil && cfg.RecursiveGrep.Pattern != "" {
+		cfg.plan(-1)
 		return runRecursiveGrep(ctx, cfg, resultCh)
 	}
 
@@ -1643,6 +1650,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 	// Streaming path: Sniper/Battering Ram with a generator and no payload sets.
 	// Build combinations on-the-fly from the iterator instead of pre-materializing.
 	if cfg.Generator != nil && payloads == nil {
+		cfg.plan(-1)
 		return runStreamingIntruder(ctx, cfg, positions, resultCh)
 	}
 
@@ -1713,30 +1721,17 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 	// scheduling (which previously raced on a shared counter).
 	dispatchIdx := 0
 
+	// Run the payload processors first, so the planned count is exact: a
+	// combination a processor rejects is never sent and never counted.
+	ready := make([]PayloadCombination, 0, len(combos))
 	for _, combo := range combos {
-		processedValues := make([]string, len(combo.Values))
-		skip := false
-		for i, v := range combo.Values {
-			proc := cfg.Processor
-			if i < len(cfg.Processors) && cfg.Processors[i] != nil {
-				proc = cfg.Processors[i]
-			}
-			if proc != nil {
-				processed, ok := proc.Process(v)
-				if !ok {
-					skip = true
-					break
-				}
-				processedValues[i] = processed
-			} else {
-				processedValues[i] = v
-			}
+		if c, ok := processCombination(cfg, combo); ok {
+			ready = append(ready, c)
 		}
-		if skip {
-			continue
-		}
+	}
+	cfg.plan(len(ready) * len(templates))
 
-		c := PayloadCombination{Values: processedValues, Label: combo.Label}
+	for _, c := range ready {
 		comboIdx := dispatchIdx
 		dispatchIdx++
 		select {
@@ -2102,4 +2097,32 @@ func runStreamingIntruder(ctx context.Context, cfg IntruderConfig, positions []I
 	}
 	close(resultCh)
 	return nil
+}
+
+func (cfg IntruderConfig) plan(n int) {
+	if cfg.OnPlan != nil {
+		cfg.OnPlan(n)
+	}
+}
+
+// processCombination applies each position's payload processor. ok is false
+// when a processor rejects a value, in which case the combination is skipped.
+func processCombination(cfg IntruderConfig, combo PayloadCombination) (PayloadCombination, bool) {
+	processedValues := make([]string, len(combo.Values))
+	for i, v := range combo.Values {
+		proc := cfg.Processor
+		if i < len(cfg.Processors) && cfg.Processors[i] != nil {
+			proc = cfg.Processors[i]
+		}
+		if proc == nil {
+			processedValues[i] = v
+			continue
+		}
+		processed, ok := proc.Process(v)
+		if !ok {
+			return PayloadCombination{}, false
+		}
+		processedValues[i] = processed
+	}
+	return PayloadCombination{Values: processedValues, Label: combo.Label}, true
 }

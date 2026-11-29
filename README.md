@@ -328,6 +328,17 @@ pry bounty models resolve        # which model each role will use right now
 pry bounty models list ollama    # a provider's chat models, best first
 ```
 
+## AI tool
+
+The **AI** tab is a chat with the model you pick (any configured provider, or *auto*). It can work from what Pry has captured:
+
+- **Context.** The buttons under the input attach scanner findings, recent proxy traffic or tracker issues to the next message; **Send to AI** on any request's context menu opens the chat with that request and its response.
+- **Investigate.** Investigating a scanner finding hands the model tools — send a request, run a scan against a URL, read history — and lets it work the finding through to a verdict, streaming each step into the chat. **Stop** ends it; the requests and scans it runs are limited to the target scope you set (Target → Scope); anything outside it is refused.
+- **Conversations** are kept between sessions; **Traces** (toggle in the AI configuration) records each model call so you can see what was sent and returned.
+- **MCP.** The MCP switch in the tab's header serves Pry's tools to MCP clients on `127.0.0.1:9876` (see [MCP Server](#mcp-server)); `pry mcp` does the same over stdio.
+
+Models and providers are set up under **Settings → AI**, described next.
+
 ## AI models
 
 Pry does not ship a list of model names. Every provider is asked which models
@@ -583,17 +594,18 @@ The MCP server exposes pry tools via the Model Context Protocol (JSON-RPC over s
 
 ## Match/Replace Rules
 
-Match/replace rules modify HTTP requests and responses in transit. Rules can target:
+Match/replace rules rewrite proxied requests and responses in transit (Proxy → Options or Settings → Match and Replace; `match-replace-*` over MCP). Rules are kept in `~/.pry/match_replace.json` and come back on the next start.
 
-| Target | Description |
-|--------|-------------|
-| `request_header` | Request header values (specific or all) |
-| `request_body` | Request body content |
-| `request_url` | Request URL |
-| `response_header` | Response header values (specific or all) |
-| `response_body` | Response body content |
+| Target | What it does |
+|--------|--------------|
+| `request_header` / `response_header` | Replace text in header values — every header, or one named header |
+| `request_header_add` / `response_header_add` | Add the header written in *Replace* (`Name: value`) |
+| `request_header_remove` / `response_header_remove` | Remove every header whose name matches *Match* |
+| `request_first_line` | Replace text in `METHOD URL` — change the method and path in one rule |
+| `request_url` | Replace text in the request URL |
+| `request_body` / `response_body` | Replace text in the body |
 
-Rules support both literal string matching and regex patterns. Use the `match-replace-test` MCP tool to validate patterns before creating rules.
+Matching is literal or a regular expression (`$1` in the replacement refers to a capture group). **Only in scope** limits a rule to requests in the target scope. Use the `match-replace-test` MCP tool to try a pattern before creating a rule.
 
 ## Scope Filtering
 

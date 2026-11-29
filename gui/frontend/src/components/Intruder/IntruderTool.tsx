@@ -81,7 +81,7 @@ function TargetBar() {
         {isRunning && (
           <span className="flex items-center gap-1.5 text-green-400">
             <span className="w-1.5 h-1.5 bg-green-400 rounded-full animate-pulse" />
-            <span className="font-mono font-medium">{results.length} / {total}</span>
+            <span className="font-mono font-medium">{results.length} / {total < 0 ? '?' : total}</span>
           </span>
         )}
         {!isRunning && results.length > 0 && (

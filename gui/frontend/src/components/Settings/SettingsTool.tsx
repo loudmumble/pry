@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import { MatchReplaceRuleForm, emptyMatchReplaceRule, type MatchReplaceRuleDraft } from '../Proxy/MatchReplaceRuleForm'
+import { matchReplaceError, targetLabel } from '../../utils/matchReplace'
 import clsx from 'clsx'
 import { Plus, Trash2, Brain, Radar } from 'lucide-react'
 import {
@@ -90,6 +92,7 @@ interface AppSettings {
   intruder_attack_type?: string
   intruder_throttle?: number
   intruder_concurrency?: number
+  intruder_detail_budget_mb?: number
   macro_step_timeout?: number
   macro_cookie_jar_path?: string
   report_output_dir?: string
@@ -266,14 +269,7 @@ function ProxySettings() {
   const [port, setPort] = useState(status?.port ? String(status.port) : '8888')
   const [matchRules, setMatchRules] = useState<proxy.MatchReplaceRule[]>([])
   const [addRuleModal, setAddRuleModal] = useState(false)
-  const [newRule, setNewRule] = useState<Partial<proxy.MatchReplaceRule>>({
-    name: '',
-    target: 'request',
-    match: '',
-    replace: '',
-    is_regex: false,
-    enabled: true,
-  })
+  const [newRule, setNewRule] = useState<MatchReplaceRuleDraft>(emptyMatchReplaceRule())
 
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
@@ -293,21 +289,18 @@ function ProxySettings() {
   }
 
   const handleAddRule = async () => {
-    if (!newRule.match) {
-      useToastStore.getState().addToast('A rule needs something to match', 'error')
+    const problem = matchReplaceError(newRule)
+    if (problem) {
+      useToastStore.getState().addToast(problem, 'error')
       return
     }
-    if (newRule.is_regex) {
-      try { new RegExp(newRule.match) } catch {
-        useToastStore.getState().addToast(`Match is not a valid regular expression: ${newRule.match}`, 'error')
-        return
-      }
-    }
     try {
-      await AddMatchReplaceRule(new proxy.MatchReplaceRule(newRule))
+      // A plain object: the generated model class drops fields added since
+      // the bindings were generated (in_scope_only).
+      await AddMatchReplaceRule(newRule as unknown as proxy.MatchReplaceRule)
       await loadMatchRules()
       setAddRuleModal(false)
-      setNewRule({ name: '', target: 'request', match: '', replace: '', is_regex: false, enabled: true })
+      setNewRule(emptyMatchReplaceRule())
     } catch (e) {
       useToastStore.getState().addToast(`Failed to add rule: ${e}`, 'error')
     }
@@ -412,7 +405,7 @@ function ProxySettings() {
                     />
                   </td>
                   <td className="px-3 py-2 text-burp-text">{rule.name}</td>
-                  <td className="px-3 py-2 text-burp-text-muted">{rule.target}</td>
+                  <td className="px-3 py-2 text-burp-text-muted">{targetLabel(rule.target)}{(rule as { in_scope_only?: boolean }).in_scope_only ? ' · in scope' : ''}{rule.header_name ? ` · ${rule.header_name}` : ''}</td>
                   <td className="px-3 py-2 font-mono text-burp-text-muted truncate max-w-[120px]">{rule.match}</td>
                   <td className="px-3 py-2 font-mono text-burp-text-muted truncate max-w-[120px]">{rule.replace}</td>
                   <td className="px-3 py-2 text-burp-text-muted">{rule.is_regex ? '✓' : ''}</td>
@@ -452,58 +445,7 @@ function ProxySettings() {
 
       <Modal isOpen={addRuleModal} onClose={() => setAddRuleModal(false)} title="Add Match/Replace Rule">
         <div className="space-y-3">
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">Rule Name</label>
-            <input
-              value={newRule.name || ''}
-              onChange={(e) => setNewRule({ ...newRule, name: e.target.value })}
-              className="burp-input w-full text-xs"
-              placeholder="My Rule"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-burp-text-muted mb-1">Target</label>
-              <select
-                value={newRule.target || 'request'}
-                onChange={(e) => setNewRule({ ...newRule, target: e.target.value })}
-                className="burp-input w-full text-xs"
-              >
-                <option value="request">Request</option>
-                <option value="response">Response</option>
-                <option value="both">Both</option>
-              </select>
-            </div>
-            <div className="flex items-end">
-              <label className="flex items-center gap-2 text-xs text-burp-text cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={newRule.is_regex || false}
-                  onChange={(e) => setNewRule({ ...newRule, is_regex: e.target.checked })}
-                  className="accent-burp-accent"
-                />
-                Regex
-              </label>
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">Match</label>
-            <input
-              value={newRule.match || ''}
-              onChange={(e) => setNewRule({ ...newRule, match: e.target.value })}
-              className="burp-input w-full text-xs font-mono"
-              placeholder="Pattern to match"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-burp-text-muted mb-1">Replace</label>
-            <input
-              value={newRule.replace || ''}
-              onChange={(e) => setNewRule({ ...newRule, replace: e.target.value })}
-              className="burp-input w-full text-xs font-mono"
-              placeholder="Replacement text"
-            />
-          </div>
+          <MatchReplaceRuleForm rule={newRule} onChange={setNewRule} />
           <div className="flex justify-end gap-2">
             <button onClick={() => setAddRuleModal(false)} className="burp-btn text-xs py-1">Cancel</button>
             <button onClick={handleAddRule} className="burp-btn-accent text-xs py-1">Add Rule</button>
@@ -2096,12 +2038,14 @@ function IntruderSettings() {
   const [attackType, setAttackType] = useState('sniper')
   const [throttle, setThrottle] = useState(0)
   const [concurrency, setConcurrency] = useState(10)
+  const [detailBudget, setDetailBudget] = useState(1024)
 
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
       if (s.intruder_attack_type) setAttackType(s.intruder_attack_type)
       if (s.intruder_throttle !== undefined) setThrottle(s.intruder_throttle)
       if (s.intruder_concurrency) setConcurrency(s.intruder_concurrency)
+      if (typeof s.intruder_detail_budget_mb === 'number') setDetailBudget(s.intruder_detail_budget_mb)
     }).catch(() => {})
   }, [])
 
@@ -2112,6 +2056,7 @@ function IntruderSettings() {
       intruder_attack_type: attackType,
       intruder_throttle: throttle,
       intruder_concurrency: concurrency,
+      intruder_detail_budget_mb: Math.max(0, Math.floor(detailBudget) || 0),
     }
     await saveAndSync(updated)
   }
@@ -2157,6 +2102,22 @@ function IntruderSettings() {
             />
             <span className="text-xs text-burp-text font-mono w-8 text-right">{concurrency}</span>
             <span className="text-xs text-burp-text-muted">threads</span>
+          </div>
+        </SettingRow>
+
+        <SettingRow label="Detail storage (MB)">
+          <div className="flex items-center gap-3">
+            <input
+              type="number"
+              value={detailBudget}
+              onChange={(e) => setDetailBudget(Number(e.target.value))}
+              min={0}
+              step={256}
+              className="burp-input text-xs w-24"
+            />
+            <span className="text-xs text-burp-text-muted">
+              Request/response text a project keeps for Intruder results; the oldest is dropped first, every row stays listed. 0 = no limit.
+            </span>
           </div>
         </SettingRow>
       </div>

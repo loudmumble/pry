@@ -32,6 +32,16 @@ function findHeadEnd(raw: string): { headEnd: number; bodyStart: number } {
   return { headEnd: -1, bodyStart: -1 }
 }
 
+/**
+ * Splits a raw HTTP message at the first blank line (CRLF or LF, whichever
+ * comes first). Every parser in the app uses this one boundary rule.
+ */
+export function splitHead(raw: string): { head: string; body: string; hasBody: boolean } {
+  const { headEnd, bodyStart } = findHeadEnd(raw)
+  if (headEnd === -1) return { head: raw, body: '', hasBody: false }
+  return { head: raw.substring(0, headEnd), body: raw.substring(bodyStart), hasBody: true }
+}
+
 export function parseMessage(raw: string): ParsedMessage {
   const { headEnd, bodyStart } = findHeadEnd(raw)
   const head = headEnd === -1 ? raw : raw.slice(0, headEnd)

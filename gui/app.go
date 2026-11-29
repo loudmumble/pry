@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -97,14 +98,17 @@ type ResponseInterceptQueueItem struct {
 
 // RepeatRequest holds the parameters for a repeater request.
 type RepeatRequest struct {
-	Method            string            `json:"method"`
-	URL               string            `json:"url"`
-	Headers           map[string]string `json:"headers"`
-	Body              string            `json:"body"`
-	Timeout           int               `json:"timeout"`
-	FollowRedirects   bool              `json:"follow_redirects"`
-	SameHostRedirects bool              `json:"same_host_redirects"`
-	ForceHTTP2        bool              `json:"force_http2"`
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	// HeaderList is every header line in editor order, duplicates and casing
+	// intact. When present it is used instead of Headers.
+	HeaderList        [][2]string `json:"header_list"`
+	Body              string      `json:"body"`
+	Timeout           int         `json:"timeout"`
+	FollowRedirects   bool        `json:"follow_redirects"`
+	SameHostRedirects bool        `json:"same_host_redirects"`
+	ForceHTTP2        bool        `json:"force_http2"`
 }
 
 // RepeatResponse holds the repeater response data.
@@ -185,6 +189,10 @@ type AppSettings struct {
 	// newest N requests are kept and older ones are deleted (highlighted and
 	// commented entries are always kept). 0 keeps everything.
 	HistoryMaxEntries int `json:"history_max_entries"`
+	// IntruderDetailBudgetMB caps the request/response text an open project
+	// keeps for Intruder results; the oldest detail is dropped first, while
+	// every result row stays listed. 0 keeps everything. Default 1024.
+	IntruderDetailBudgetMB int `json:"intruder_detail_budget_mb"`
 	// ResponseModifications are the automatic HTML rewrites applied to proxied
 	// responses (unhide fields, strip scripts, drop the Secure cookie flag…).
 	ResponseModifications proxy.ResponseModifications `json:"response_modifications"`
@@ -407,8 +415,11 @@ func (a *App) startup(ctx context.Context) {
 		go a.historyRetentionLoop(ctx)
 	}
 
-	// Initialize MatchReplace engine
+	// Initialize MatchReplace engine; rules marked "in scope only" use the
+	// current target scope, and saved rules come back from the last session.
 	a.matchReplace = proxy.NewMatchReplaceEngine()
+	a.matchReplace.SetScope(a.TestScope)
+	a.loadMatchReplaceRules()
 
 	// Initialize Scope
 	a.scope = proxy.NewScope()
@@ -1620,6 +1631,7 @@ func (a *App) SendRepeat(req RepeatRequest) (RepeatResponse, error) {
 		Method:            req.Method,
 		URL:               req.URL,
 		Headers:           req.Headers,
+		HeaderList:        req.HeaderList,
 		Body:              req.Body,
 		Timeout:           req.Timeout,
 		FollowRedirects:   req.FollowRedirects,
@@ -1891,6 +1903,17 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 
 	resultCh := make(chan proxy.IntruderResult, 1024)
 
+	// Events go to one "intruder:event" channel tagged with the attack id, so
+	// the frontend can subscribe before it knows the id and keep what arrives
+	// before StartIntruderAttack returns (a fast attack used to lose its
+	// first results, and the planned count, that way).
+	emit := func(fields map[string]interface{}) {
+		fields["attack_id"] = attackID
+		runtime.EventsEmit(a.ctx, "intruder:event", fields)
+	}
+	cfg.OnPlan = func(planned int) { emit(map[string]interface{}{"planned": planned}) }
+	sent := 0
+
 	// persistCh carries results to a dedicated writer goroutine so per-result disk
 	// I/O (project SQLite insert + traffic log) never runs on the hot path that
 	// drains resultCh. Previously persistence ran inline in the drain loop, so a
@@ -1900,9 +1923,18 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 	persistCh := make(chan proxy.IntruderResult, 4096)
 	go func() {
 		for result := range persistCh {
+			a.mu.RLock()
+			budget := int64(a.settings.IntruderDetailBudgetMB) << 20
+			a.mu.RUnlock()
+			// The row carries metadata only; request/response go to the detail
+			// table, which is loaded when a row is opened and trimmed to the
+			// budget, so a large attack does not grow the project without bound.
+			meta := result
+			meta.Request, meta.Response = "", ""
 			a.projectMu.Lock()
 			if a.projectFile != nil {
-				a.projectFile.SaveIntruderResult(attackID, result)
+				a.projectFile.SaveIntruderResult(attackID, meta)
+				a.projectFile.SaveIntruderResultDetail(attackID, result.ID, result.Request, result.Response, budget)
 			}
 			a.projectMu.Unlock()
 
@@ -1930,17 +1962,14 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 		for {
 			select {
 			case <-ctx.Done():
-				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
-					"done": true,
-				})
+				emit(map[string]interface{}{"done": true, "sent": sent, "stopped": true})
 				return
 			case result, ok := <-resultCh:
 				if !ok {
-					runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
-						"done": true,
-					})
+					emit(map[string]interface{}{"done": true, "sent": sent})
 					return
 				}
+				sent++
 
 				a.intruderResultsMu.Lock()
 				if a.intruderResults[attackID] == nil {
@@ -1962,7 +1991,7 @@ func (a *App) StartIntruderAttack(cfg proxy.IntruderConfig) (string, error) {
 				}
 				a.intruderResultsMu.Unlock()
 
-				runtime.EventsEmit(a.ctx, "intruder:result:"+attackID, map[string]interface{}{
+				emit(map[string]interface{}{
 					"id":           result.ID,
 					"payload":      result.Payload,
 					"status":       result.Status,
@@ -2004,16 +2033,24 @@ func (a *App) StopIntruderAttack(attackID string) {
 // to avoid OOM on large attacks; the frontend fetches them on demand.
 func (a *App) GetIntruderResult(attackID string, resultID int) *proxy.IntruderResult {
 	a.intruderResultsMu.RLock()
-	defer a.intruderResultsMu.RUnlock()
-	attackResults, ok := a.intruderResults[attackID]
-	if !ok {
+	if result, ok := a.intruderResults[attackID][resultID]; ok {
+		a.intruderResultsMu.RUnlock()
+		return &result
+	}
+	a.intruderResultsMu.RUnlock()
+
+	// Not in memory (evicted from a large attack, or an attack loaded from
+	// the project): read the detail from the open project.
+	a.projectMu.Lock()
+	defer a.projectMu.Unlock()
+	if a.projectFile == nil {
 		return nil
 	}
-	result, ok := attackResults[resultID]
-	if !ok {
+	req, resp, ok, err := a.projectFile.LoadIntruderResultDetail(attackID, resultID)
+	if err != nil || !ok {
 		return nil
 	}
-	return &result
+	return &proxy.IntruderResult{ID: resultID, Request: req, Response: resp}
 }
 
 // CleanupIntruderResults frees server-side storage for a completed attack.
@@ -2742,8 +2779,11 @@ func (a *App) AddMatchReplaceRule(rule proxy.MatchReplaceRule) error {
 	if a.matchReplace == nil {
 		return fmt.Errorf("match/replace engine not initialized")
 	}
-	_, err := a.matchReplace.AddRule(rule.Name, rule.Target, rule.Match, rule.Replace, rule.IsRegex)
-	return err
+	rule.ID = ""
+	if _, err := a.matchReplace.AddRuleFull(rule); err != nil {
+		return err
+	}
+	return a.saveMatchReplaceRules()
 }
 
 // UpdateMatchReplaceRule updates an existing match/replace rule in-place, preserving its ID.
@@ -2751,7 +2791,10 @@ func (a *App) UpdateMatchReplaceRule(rule proxy.MatchReplaceRule) error {
 	if a.matchReplace == nil {
 		return fmt.Errorf("match/replace engine not initialized")
 	}
-	return a.matchReplace.UpdateRule(rule.ID, rule.Name, rule.Target, rule.Match, rule.Replace, rule.IsRegex)
+	if err := a.matchReplace.UpdateRuleFull(rule); err != nil {
+		return err
+	}
+	return a.saveMatchReplaceRules()
 }
 
 // DeleteMatchReplaceRule removes a match/replace rule by ID.
@@ -2759,7 +2802,10 @@ func (a *App) DeleteMatchReplaceRule(id string) error {
 	if a.matchReplace == nil {
 		return fmt.Errorf("match/replace engine not initialized")
 	}
-	return a.matchReplace.RemoveRule(id)
+	if err := a.matchReplace.RemoveRule(id); err != nil {
+		return err
+	}
+	return a.saveMatchReplaceRules()
 }
 
 // ToggleMatchReplaceRule enables or disables a match/replace rule.
@@ -2767,7 +2813,44 @@ func (a *App) ToggleMatchReplaceRule(id string, enabled bool) error {
 	if a.matchReplace == nil {
 		return fmt.Errorf("match/replace engine not initialized")
 	}
-	return a.matchReplace.ToggleRule(id, enabled)
+	if err := a.matchReplace.ToggleRule(id, enabled); err != nil {
+		return err
+	}
+	return a.saveMatchReplaceRules()
+}
+
+func (a *App) matchReplacePath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".pry", "match_replace.json")
+}
+
+// saveMatchReplaceRules keeps the rules across restarts.
+func (a *App) saveMatchReplaceRules() error {
+	data, err := json.MarshalIndent(a.matchReplace.ListRules(), "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(a.matchReplacePath(), data, 0600)
+}
+
+// loadMatchReplaceRules restores saved rules. A rule the engine no longer
+// accepts (for example one saved with the old "request"/"response" targets,
+// which never applied) is skipped and reported in the log.
+func (a *App) loadMatchReplaceRules() {
+	data, err := os.ReadFile(a.matchReplacePath())
+	if err != nil {
+		return
+	}
+	var rules []proxy.MatchReplaceRule
+	if err := json.Unmarshal(data, &rules); err != nil {
+		log.Printf("match/replace rules not loaded: %v", err)
+		return
+	}
+	for _, r := range rules {
+		if _, err := a.matchReplace.AddRuleFull(r); err != nil {
+			log.Printf("match/replace rule %q skipped: %v", r.Name, err)
+		}
+	}
 }
 
 // ========== SCOPE ==========
@@ -5881,6 +5964,8 @@ func (a *App) LoadSettings() AppSettings {
 		FontSize:        13,
 		ShowTimestamps:  true,
 		AutoScroll:      true,
+
+		IntruderDetailBudgetMB: 1024,
 	}
 
 	data, err := os.ReadFile(a.settingsPath())
@@ -6361,7 +6446,12 @@ func (a *App) AiSaveConfig(cfg ai.Config) error {
 func (a *App) AiInvestigate(findingJSON string, providerName string, model string) error {
 	// Build tool deps from existing app methods
 	deps := ai.ToolDeps{
+		// The model chooses these URLs; keep it inside the target scope the
+		// user configured (excludes always apply).
 		SendRequest: func(method, url string, headers map[string]string, body string) (int, map[string][]string, string, int64, error) {
+			if !a.TestScope(url) {
+				return 0, nil, "", 0, fmt.Errorf("%s is out of scope; not sent", url)
+			}
 			rr := proxy.RepeatRequest{
 				Method:  method,
 				URL:     url,
@@ -6376,6 +6466,9 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			return resp.Status, resp.Headers, resp.Body, resp.DurationMs, nil
 		},
 		ScanURL: func(url string) (string, error) {
+			if !a.TestScope(url) {
+				return "", fmt.Errorf("%s is out of scope; not scanned", url)
+			}
 			sc := scanner.New(4, 10*time.Second)
 			findings := sc.Scan(url)
 			if len(findings) == 0 {
@@ -6412,6 +6505,9 @@ func (a *App) AiInvestigate(findingJSON string, providerName string, model strin
 			return fmt.Sprintf("Found %d matching requests:\n%s", len(matches), strings.Join(matches, "\n")), nil
 		},
 		RunExtension: func(extID, targetURL string) (string, error) {
+			if !a.TestScope(targetURL) {
+				return "", fmt.Errorf("%s is out of scope; not scanned", targetURL)
+			}
 			if extID == "" {
 				// Run all enabled extensions
 				results := a.RunExtensionScansOnURL(targetURL)

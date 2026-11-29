@@ -4,7 +4,23 @@ import { SendRepeat, SendRepeatRaw } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
 import { parseRawRequest } from '../utils/copyAs'
 import { syncContentLength } from '../utils/httpMessage'
+import { debounce } from '../utils/debounce'
 import type { RequestTab, ResponseTab } from '../components/Common/HttpMessageViewer'
+
+// Older backends only read a single value per header name; joined with ", "
+// as before. Current ones use header_list and ignore this.
+function legacyHeaderMap(headers: Record<string, string[]>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(headers ?? {})) out[k] = Array.isArray(v) ? v.join(', ') : String(v)
+  return out
+}
+
+// Builds the RepeatRequest the backend binding takes. A plain object rather
+// than the generated model class, so fields added since the bindings were
+// last generated (header_list) are not dropped.
+function repeatRequest(fields: Record<string, unknown>): main.RepeatRequest {
+  return fields as unknown as main.RepeatRequest
+}
 
 // RepeatResponse — local type since SendRepeat now returns opID string,
 // with the actual response delivered via repeater:complete Wails event.
@@ -73,6 +89,9 @@ export interface RepeaterTab {
   // With raw mode and HTTP/2: send the header list untouched (upper-case
   // names, connection headers and all) instead of tidying it first.
   h2Exact?: boolean
+  /** How the last response's request went out: byte-exact, HTTP/2 frames
+   *  in editor order, or normalized by the HTTP client. */
+  lastSendMode?: 'exact' | 'h2-exact' | 'h2' | 'normalized'
 }
 
 interface RepeaterStore {
@@ -214,6 +233,13 @@ function extractVariables(body: string, extractions: VariableExtraction[]): Reco
 
 
 
+// Editing a request updates the tab on every keystroke; persisting each one
+// would write the whole tab set to the project per character. Edits are saved
+// 300 ms after typing stops; structural changes (add/close/rename/send) save
+// at once and absorb any pending edit save.
+const SAVE_DEBOUNCE_MS = 300
+let pendingSave: ReturnType<typeof debounce> | null = null
+
 export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
   tabs: [createTab()],
   activeTabId: null,
@@ -246,7 +272,8 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, ...updates } : t)),
     }))
-    get().saveToProject()
+    if (!pendingSave) pendingSave = debounce(() => { void get().saveToProject() }, SAVE_DEBOUNCE_MS)
+    pendingSave.call()
   },
 
   renameTab: (tabId, name) => {
@@ -344,7 +371,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     updateTab(id, { loading: true, error: null })
 
     try {
-      const { method, url, headers: rawHeaders, body } = parseRawRequest(tab.rawRequest, tab.url)
+      const { method, url, headers: rawHeaders, headerList, body } = parseRawRequest(tab.rawRequest, tab.url)
 
       // Connection target: an explicit per-tab override (vhost testing) wins;
       // otherwise connect to the request URL (unchanged default behavior).
@@ -372,16 +399,13 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
           result = await SendRepeatRaw(sentRequest, connectTarget, tab.timeout)
         }
       } else {
-        // Flatten string[] values to single string for the Go backend (map[string]string)
-        const flatHeaders: Record<string, string> = {}
-        for (const [k, v] of Object.entries(rawHeaders ?? {})) {
-          flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
-        }
-
-        const req = new main.RepeatRequest({
+        // header_list carries every header line in order, duplicates and
+        // casing intact; headers is kept for older builds of the backend.
+        const req = repeatRequest({
           method,
           url: connectTarget,
-          headers: flatHeaders,
+          headers: legacyHeaderMap(rawHeaders),
+          header_list: headerList,
           body,
           timeout: tab.timeout,
           // Plumb the per-tab redirect/HTTP2 controls through to the backend —
@@ -403,6 +427,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
         loading: false,
         history: [...history, historyEntry],
         historyIndex: history.length,
+        lastSendMode: tab.rawMode ? (tab.forceHttp2 ? (tab.h2Exact === true ? 'h2-exact' : 'h2') : 'exact') : 'normalized',
       })
       get().saveToProject()
     } catch (e) {
@@ -428,20 +453,15 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       }
 
       const interpolated = applyVariables(step.rawRequest, variables)
-      const { method, url, headers: rawHeaders, body } = parseRawRequest(interpolated, step.url)
-
-      // Flatten string[] values to single string for the Go backend (map[string]string)
-      const flatHeaders: Record<string, string> = {}
-      for (const [k, v] of Object.entries(rawHeaders ?? {})) {
-        flatHeaders[k] = Array.isArray(v) ? v.join(', ') : v as string
-      }
+      const { method, url, headers: rawHeaders, headerList, body } = parseRawRequest(interpolated, step.url)
 
       try {
         const currentTab = get().tabs.find((t) => t.id === tabId)
-        const req = new main.RepeatRequest({
+        const req = repeatRequest({
           method,
           url: applyVariables(url, variables),
-          headers: flatHeaders,
+          headers: legacyHeaderMap(rawHeaders),
+          header_list: headerList,
           body,
           timeout: currentTab?.timeout ?? 30,
         })
@@ -469,6 +489,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
   },
 
   saveToProject: async () => {
+    pendingSave?.cancel()
     if (!isWailsReady()) return
     const app = getRepeaterGoApp()
     if (!app.SaveRepeaterTabs) return
@@ -522,3 +543,8 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
     }
   },
 }))
+
+// Don't lose an edit made in the last 300 ms before the window closes.
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', () => pendingSave?.flush())
+}

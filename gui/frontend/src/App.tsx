@@ -4,6 +4,7 @@ import { useProxyStore, normalizeEntry } from './store/proxyStore'
 import { decodeBody } from './utils/decodeBody'
 import { useScannerStore } from './store/scannerStore'
 import { useExtensionStore } from './store/extensionStore'
+import { createIntruderEventRouter } from './utils/intruderEvents'
 import { useIntruderStore } from './store/intruderStore'
 import type { IntruderResult } from './store/intruderStore'
 import { useBambdaStore } from './store/bambdaStore'
@@ -226,56 +227,20 @@ export function App() {
         addToast(msg, 'warn')
       }))
 
-      // intruder:result — Go emits to dynamic event "intruder:result:{attackId}"
-      // We need to subscribe when an attack starts. Subscribe to a generic
-      // event and also set up a watcher for attack ID changes.
-      let intruderUnsub: (() => void) | null = null
-      const subscribeIntruderResults = () => {
-        const state = useIntruderStore.getState()
-        if (state.attackId) {
-          const eventName = `intruder:result:${state.attackId}`
-          const unsub = EventsOn(eventName, (data: unknown) => {
-            const d = data as (IntruderResult & { done?: boolean }) | null
-            if (d) {
-              if (d.done) {
-                useIntruderStore.getState().setIsRunning(false)
-                // A completed attack emits no further events — release this
-                // listener now instead of waiting for the next attack/unmount.
-                // (attackId is intentionally kept so result detail stays fetchable.)
-                unsub()
-                if (intruderUnsub === unsub) intruderUnsub = null
-              } else {
-                addResult(d)
-              }
-            }
-          })
-          return unsub
-        }
-        return null
-      }
-
-      // Subscribe to intruder store changes to catch new attacks
+      // intruder:event — every Intruder attack event, tagged with its id.
+      // The router holds events that arrive before StartIntruderAttack has
+      // returned the id, so a fast attack loses nothing.
+      const intruderRouter = createIntruderEventRouter({
+        onResult: (_id, result) => addResult(result as unknown as IntruderResult),
+        onPlanned: (_id, planned) => useIntruderStore.getState().setPlanned(planned),
+        onDone: (_id, sent, stopped) => useIntruderStore.getState().finishAttack(sent, stopped),
+      })
+      unsubs.push(EventsOn('intruder:event', (data: unknown) => intruderRouter.handle(data)))
+      intruderRouter.activate(useIntruderStore.getState().attackId)
       const storeUnsub = useIntruderStore.subscribe((state, prevState) => {
-        if (state.attackId && state.attackId !== prevState.attackId) {
-          // Clean up previous subscription
-          if (intruderUnsub) intruderUnsub()
-          intruderUnsub = subscribeIntruderResults()
-        }
-        if (!state.attackId && prevState.attackId) {
-          if (intruderUnsub) {
-            intruderUnsub()
-            intruderUnsub = null
-          }
-        }
+        if (state.attackId !== prevState.attackId) intruderRouter.activate(state.attackId)
       })
-
-      // Initial subscribe if attack already running
-      intruderUnsub = subscribeIntruderResults()
-
-      unsubs.push(() => {
-        storeUnsub()
-        if (intruderUnsub) intruderUnsub()
-      })
+      unsubs.push(storeUnsub)
     }
 
     return () => {

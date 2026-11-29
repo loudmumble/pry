@@ -45,6 +45,7 @@ func Serve(in io.Reader, out io.Writer) error {
 		matchReplace: proxy.NewMatchReplaceEngine(),
 		out:          out,
 	}
+	s.matchReplace.SetScope(s.scope.InScope)
 	return s.run(in)
 }
 
@@ -59,6 +60,7 @@ func ServeWithHistoryDB(in io.Reader, out io.Writer, db *proxy.HistoryDB) error 
 		out:          out,
 		historyDB:    db,
 	}
+	s.matchReplace.SetScope(s.scope.InScope)
 	return s.run(in)
 }
 
@@ -161,6 +163,7 @@ func ServeTCP(ctx context.Context, addr string, historyDB *proxy.HistoryDB) (net
 					// skipped as parse errors and the body executed).
 					strict: true,
 				}
+				s.matchReplace.SetScope(s.scope.InScope)
 				_ = s.run(c)
 			}(conn)
 		}
@@ -307,14 +310,15 @@ func toolList() []map[string]interface{} {
 			"inputSchema": map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
-					"name":        map[string]interface{}{"type": "string", "description": "Rule name."},
-					"target":      map[string]interface{}{"type": "string", "enum": []string{"request_header", "request_body", "request_url", "response_header", "response_body"}, "description": "What to match against."},
-					"match":       map[string]interface{}{"type": "string", "description": "String or regex pattern to match."},
-					"replace":     map[string]interface{}{"type": "string", "description": "Replacement string."},
-					"is_regex":    map[string]interface{}{"type": "boolean", "description": "Treat match as regex (default: false)."},
-					"header_name": map[string]interface{}{"type": "string", "description": "Specific header name (for header targets)."},
+					"name":          map[string]interface{}{"type": "string", "description": "Rule name."},
+					"target":        map[string]interface{}{"type": "string", "enum": []string{"request_header", "request_body", "request_url", "response_header", "response_body", "request_first_line", "request_header_add", "response_header_add", "request_header_remove", "response_header_remove"}, "description": "What to match against. *_header_add adds the header in replace (\"Name: value\"); *_header_remove removes headers whose name matches match."},
+					"match":         map[string]interface{}{"type": "string", "description": "String or regex pattern to match."},
+					"replace":       map[string]interface{}{"type": "string", "description": "Replacement string."},
+					"is_regex":      map[string]interface{}{"type": "boolean", "description": "Treat match as regex (default: false)."},
+					"header_name":   map[string]interface{}{"type": "string", "description": "Specific header name (for header targets)."},
+					"in_scope_only": map[string]interface{}{"type": "boolean", "description": "Apply only to in-scope requests."},
 				},
-				"required": []string{"name", "target", "match", "replace"},
+				"required": []string{"name", "target"},
 			},
 		},
 		{
@@ -786,17 +790,18 @@ func (s *server) toolMatchReplaceAdd(args map[string]interface{}) map[string]int
 	replace, _ := args["replace"].(string)
 	isRegex, _ := args["is_regex"].(bool)
 
-	if name == "" || target == "" || match == "" {
-		return toolError("name, target, and match are required")
+	if name == "" || target == "" {
+		return toolError("name and target are required")
 	}
+	headerName, _ := args["header_name"].(string)
+	inScopeOnly, _ := args["in_scope_only"].(bool)
 
-	rule, err := s.matchReplace.AddRule(name, proxy.MatchReplaceTarget(target), match, replace, isRegex)
+	rule, err := s.matchReplace.AddRuleFull(proxy.MatchReplaceRule{
+		Name: name, Target: proxy.MatchReplaceTarget(target), Match: match, Replace: replace,
+		IsRegex: isRegex, HeaderName: headerName, InScopeOnly: inScopeOnly, Enabled: true,
+	})
 	if err != nil {
 		return toolError(fmt.Sprintf("add rule failed: %s", err))
-	}
-
-	if headerName, ok := args["header_name"].(string); ok {
-		rule.HeaderName = headerName
 	}
 
 	return toolResult(map[string]interface{}{

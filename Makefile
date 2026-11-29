@@ -1,5 +1,5 @@
 .PHONY: build build-local build-linux build-darwin build-win build-android build-all \
-        build-gui build-gui-linux build-frontend install-wails \
+        build-gui build-gui-linux build-gui-windows build-gui-darwin build-frontend install-wails \
         install-gui-deps install-gui-deps-arch install-gui-deps-apt \
         install install-gui upgrade test verify-evidence clean all
 
@@ -76,6 +76,14 @@ build-gui-linux: build-frontend
 	cd gui && GOOS=linux GOARCH=amd64 go build -tags $(GUI_TAGS) -ldflags="$(GUI_LDFLAGS)" \
 		-o ../$(BUILD_DIR)/$(GUI_NAME)-linux-amd64 .
 	@echo "Built: $(BUILD_DIR)/$(GUI_NAME)-linux-amd64"
+
+# Packaged desktop builds (app + CLI in dist/), the same ones the release
+# workflow publishes. Windows can be cross-compiled from Linux; macOS needs a Mac.
+build-gui-windows:
+	bash scripts/build-gui.sh windows/amd64 $(VERSION)
+
+build-gui-darwin:
+	bash scripts/build-gui.sh darwin/universal $(VERSION)
 
 # Install wails CLI (alternative build method)
 install-wails:
