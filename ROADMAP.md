@@ -39,7 +39,8 @@ before the tag is pushed.
 4. Walk `GUI_SMOKE.md` end to end, including §10 (marketplace) and §11 (DOM Editor).
 5. Push to GitHub and confirm `.github/workflows/ci.yml` is green.
 6. Add screenshots to the README (Proxy history, Repeater, Intruder, Bounty, DOM Editor).
-7. Tag `v1.1.0-rc.1`; `.github/workflows/release.yml` builds Linux, Windows and
+7. On Arch, `cd packaging/arch && makepkg -si -p PKGBUILD.local` and launch Pry from the app menu.
+8. Tag `v1.1.0-rc.1`; `.github/workflows/release.yml` builds Linux, Windows and
    macOS packages and publishes a pre-release with checksums.
 
 Repository clean-up to do with the first commit (files the remote tools could
@@ -116,6 +117,7 @@ git mv internal/macro/sprint7_test.go internal/macro/advanced_test.go
 |---|---|
 | ✅ | GitLab CI (`.gitlab-ci.yml`) and GitHub Actions (`.github/workflows/ci.yml`): `go build`, `go vet`, `go test` for both modules, `npm test`, `npm run build`, and a gofmt check. |
 | ✅ | Packaged releases for Linux, Windows and macOS from a tag (`.github/workflows/release.yml`, and the GitLab `package-*` jobs), built by `scripts/build-gui.sh`; `make build-gui-windows` / `make build-gui-darwin` run the same script locally. |
+| ✅ | Arch Linux package: `packaging/arch/PKGBUILD` (tagged release) and `PKGBUILD.local` (the current checkout) install both binaries, the desktop entry and the icon. |
 | ✅ | pry-extensions CI (`.github/workflows/check.yml`): every extension exercised in an emulated runtime, and the catalog checked for names, versions, HTTPS URLs and SHA-256 digests. |
 | ✅ | Component tests (vitest) and the `make verify-evidence` end-to-end target. |
 | ✅ | `GUI_SMOKE.md`: the manual pass for what automated tests cannot reach (rendering, the system browser, the desktop shell). |

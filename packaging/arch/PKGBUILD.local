@@ -1,0 +1,26 @@
+# Builds Pry from the checkout this file lives in (including uncommitted
+# changes), using the same build and package steps as PKGBUILD:
+#
+#   cd packaging/arch
+#   makepkg -si -p PKGBUILD.local
+#
+# shellcheck disable=SC1091,SC2034
+source ./PKGBUILD
+
+_root="$(cd "${startdir}/../.." && pwd)"
+_tag="$(tr -d '[:space:]' < "${_root}/VERSION")"
+pkgver="$(printf '%s' "${_tag#v}" | sed 's/-rc\./rc/; s/-//g')"
+source=()
+sha256sums=()
+
+_srcdir() { echo "${srcdir}/${pkgname}-local"; }
+
+eval "_upstream_$(declare -f prepare)"
+prepare() {
+  # Copy tracked and untracked-but-not-ignored files, so node_modules, build
+  # output and other ignored files in the checkout are left out.
+  rm -rf "$(_srcdir)" && mkdir -p "$(_srcdir)"
+  ( cd "${_root}" && git ls-files -z --cached --others --exclude-standard |
+      tar --null -T - -cf - ) | tar -xf - -C "$(_srcdir)"
+  _upstream_prepare
+}

@@ -40,6 +40,18 @@ That's it — pulls, builds, and reinstalls the binaries. No dependency reinstal
 
 ---
 
+### Arch Linux package (PKGBUILD)
+
+`packaging/arch/PKGBUILD` builds a pacman package with `pry-gui` and `pry` in `/usr/bin`, the desktop entry and the icon, so the app shows up in your menu and is removed cleanly with `pacman -R pry`.
+
+```bash
+cd packaging/arch
+makepkg -si                     # the tagged GitHub release
+makepkg -si -p PKGBUILD.local   # or: this checkout, including uncommitted changes
+```
+
+It needs `base-devel`; `makepkg -s` installs the rest (`go`, `nodejs`, `npm`, `gtk3`, `webkit2gtk-4.1`). Optional tools are listed as optional dependencies (`chromium` for the proxied browser and headless crawler, `nuclei`, `subfinder`, `sqlmap`, `docker`). Add `--nocheck` to skip the test suite. After a new tag, run `updpkgsums` (from `pacman-contrib`) to refresh the checksum.
+
 ### Manual build — Arch / Manjaro / EndeavourOS
 
 > **Note**: The GUI is a separate Go module in `gui/`. Do **not** run `go build ./gui/...` from the repo root — it will fail because `gui/` is its own module (`pry-gui`). Use the commands below or `install.sh`.

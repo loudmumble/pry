@@ -1,0 +1,81 @@
+# Maintainer: loudmumble <mumble@loudmumble.com>
+#
+# Builds Pry (desktop app + CLI) from a tagged GitHub release.
+#
+#   cd packaging/arch
+#   updpkgsums          # after a new tag: refresh sha256sums (pacman-contrib)
+#   makepkg -si
+#
+# To build the checkout you are in instead of a download, see
+# PKGBUILD.local next to this file.
+
+pkgname=pry
+_tag=v1.1.0-rc.1
+pkgver=1.1.0rc1          # pacman versions may not contain "-"
+pkgrel=1
+pkgdesc='Web security testing proxy: intercept, repeat, scan and fuzz HTTP traffic (desktop app and CLI)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/loudmumble/pry'
+license=('AGPL-3.0-only')
+depends=('gtk3' 'webkit2gtk-4.1' 'glibc' 'hicolor-icon-theme')
+makedepends=('go>=2:1.25' 'nodejs' 'npm' 'pkgconf')
+optdepends=(
+  'chromium: proxied browser (Browser tool), headless crawler and DOM Invader'
+  'nuclei: Nuclei templates in the bounty agent'
+  'subfinder: subdomain discovery in recon'
+  'sqlmap: SQL injection tool bridge'
+  'docker: containerised bounty targets'
+  # Also used when installed (AUR or pipx): commix, ghauri, arjun, trufflehog
+)
+options=('!lto')
+source=("${pkgname}-${_tag}.tar.gz::${url}/archive/refs/tags/${_tag}.tar.gz")
+sha256sums=('SKIP')     # replace with `updpkgsums` once the tag is published
+
+_srcdir() { echo "${srcdir}/${pkgname}-${_tag#v}"; }
+
+prepare() {
+  cd "$(_srcdir)"
+  export GOPATH="${srcdir}/gopath" GOFLAGS='-modcacherw'
+  go mod download
+  ( cd gui && go mod download )
+  ( cd gui/frontend && npm ci --no-audit --no-fund )
+}
+
+build() {
+  cd "$(_srcdir)"
+  export GOPATH="${srcdir}/gopath"
+  export CGO_CPPFLAGS="${CPPFLAGS}" CGO_CFLAGS="${CFLAGS}" CGO_CXXFLAGS="${CXXFLAGS}" CGO_LDFLAGS="${LDFLAGS}"
+  export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
+  local _ver="-X github.com/loudmumble/pry/internal/config.Version=${_tag}"
+
+  # The desktop app embeds gui/frontend/dist, so the frontend is built first.
+  ( cd gui/frontend && npm run build )
+
+  ( cd gui && go build \
+      -tags desktop,production,webkit2_41 \
+      -ldflags "-linkmode=external ${_ver}" \
+      -o "$(_srcdir)/build/pry-gui" . )
+
+  go build -ldflags "-linkmode=external ${_ver}" -o build/pry .
+}
+
+check() {
+  cd "$(_srcdir)"
+  export GOPATH="${srcdir}/gopath" GOFLAGS='-mod=readonly -modcacherw'
+  go test ./... -count=1
+  ( cd gui/frontend && npm test )
+}
+
+package() {
+  cd "$(_srcdir)"
+  install -Dm755 build/pry-gui "${pkgdir}/usr/bin/pry-gui"
+  install -Dm755 build/pry     "${pkgdir}/usr/bin/pry"
+
+  sed 's|^Exec=.*|Exec=/usr/bin/pry-gui|' pry-gui.desktop |
+    install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/pry-gui.desktop"
+  install -Dm644 gui/build/appicon.png "${pkgdir}/usr/share/icons/hicolor/1024x1024/apps/pry-gui.png"
+  install -Dm644 gui/build/appicon.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/pry-gui.svg"
+
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 LICENSE   "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
