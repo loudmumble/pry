@@ -87,10 +87,14 @@ func ParseFile(path string) (*BCheck, error) {
 	return Parse(data)
 }
 
-// Parse parses BCheck YAML content.
+// Parse parses BCheck YAML or native Burp Suite BCheck v2 DSL content.
 func Parse(data []byte) (*BCheck, error) {
-	// Pre-process non-standard 'given host' to 'given: host' if necessary
 	str := string(data)
+	if isNativeBurpDSL(str) {
+		return parseBurpDSL(str)
+	}
+
+	// Pre-process non-standard 'given host' to 'given: host' if necessary
 	lines := strings.Split(str, "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -102,6 +106,9 @@ func Parse(data []byte) (*BCheck, error) {
 
 	var raw bcheckRaw
 	if err := yaml.Unmarshal(data, &raw); err != nil {
+		if dsl, derr := parseBurpDSL(str); derr == nil {
+			return dsl, nil
+		}
 		return nil, fmt.Errorf("parse bcheck: %w", err)
 	}
 

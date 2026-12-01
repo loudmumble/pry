@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -175,101 +176,165 @@ func evaluateCondition(expr string, status int, body string, headers http.Header
 func evaluateSingleCondition(part string, status int, body string, headers http.Header) bool {
 	part = strings.TrimSpace(part)
 
-	// response.status comparators: ==, !=, >=, <=, <, >
+	// Normalize Burp BCheck v2 variable syntax ({latest.response.status_code}, {base.response.body}, etc.)
+	part = normalizeBCheckExpr(part)
+
+	// Burp "needle" in response.body / response.headers
+	if idx := strings.Index(part, " in response.body"); idx > 0 {
+		needle := strings.Trim(strings.TrimSpace(part[:idx]), "\"'")
+		return strings.Contains(body, needle)
+	}
+	if idx := strings.Index(part, " in response.headers"); idx > 0 {
+		needle := strings.ToLower(strings.Trim(strings.TrimSpace(part[:idx]), "\"'"))
+		return headersContain(headers, needle)
+	}
+
+	// response.status comparators: ==, !=, >=, <=, <, >, is, is not
 	if strings.HasPrefix(part, "response.status") {
 		rest := strings.TrimPrefix(part, "response.status")
 		rest = strings.TrimSpace(rest)
+		if strings.HasPrefix(rest, "is not ") {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, "is not ")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
+				return status != num
+			}
+		}
+		if strings.HasPrefix(rest, "is ") {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, "is ")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
+				return status == num
+			}
+		}
 		// Check two-character operators first to avoid prefix conflicts.
 		if strings.HasPrefix(rest, "==") {
-			numStr := strings.TrimSpace(strings.TrimPrefix(rest, "=="))
-			num, err := strconv.Atoi(numStr)
-			if err == nil {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, "==")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
 				return status == num
 			}
 		}
 		if strings.HasPrefix(rest, "!=") {
-			numStr := strings.TrimSpace(strings.TrimPrefix(rest, "!="))
-			num, err := strconv.Atoi(numStr)
-			if err == nil {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, "!=")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
 				return status != num
 			}
 		}
 		if strings.HasPrefix(rest, ">=") {
-			numStr := strings.TrimSpace(strings.TrimPrefix(rest, ">="))
-			num, err := strconv.Atoi(numStr)
-			if err == nil {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, ">=")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
 				return status >= num
 			}
 		}
 		if strings.HasPrefix(rest, "<=") {
-			numStr := strings.TrimSpace(strings.TrimPrefix(rest, "<="))
-			num, err := strconv.Atoi(numStr)
-			if err == nil {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, "<=")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
 				return status <= num
 			}
 		}
 		if strings.HasPrefix(rest, ">") {
-			numStr := strings.TrimSpace(strings.TrimPrefix(rest, ">"))
-			num, err := strconv.Atoi(numStr)
-			if err == nil {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, ">")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
 				return status > num
 			}
 		}
 		if strings.HasPrefix(rest, "<") {
-			numStr := strings.TrimSpace(strings.TrimPrefix(rest, "<"))
-			num, err := strconv.Atoi(numStr)
-			if err == nil {
+			numStr := strings.Trim(strings.TrimSpace(strings.TrimPrefix(rest, "<")), "\"'")
+			if num, err := strconv.Atoi(numStr); err == nil {
 				return status < num
 			}
 		}
 	}
 
+	// response.body matches "<regex>"
+	if strings.Contains(part, "response.body") && strings.Contains(part, " matches ") {
+		idx := strings.Index(part, " matches ")
+		pat := strings.Trim(strings.TrimSpace(part[idx+9:]), "\"'")
+		if re, err := regexp.Compile(pat); err == nil {
+			return re.MatchString(body)
+		}
+		return false
+	}
+
 	// response.body "not contains" must be checked before "contains".
 	if strings.Contains(part, "response.body") && strings.Contains(part, "not contains") {
 		idx := strings.Index(part, "not contains")
-		searchStr := strings.TrimSpace(part[idx+12:])
-		searchStr = strings.Trim(searchStr, "\"'")
+		searchStr := strings.Trim(strings.TrimSpace(part[idx+12:]), "\"'")
 		return !strings.Contains(body, searchStr)
 	}
 
 	// response.body contains "..."
 	if strings.Contains(part, "response.body") && strings.Contains(part, "contains") {
 		idx := strings.Index(part, "contains")
-		searchStr := strings.TrimSpace(part[idx+8:])
-		searchStr = strings.Trim(searchStr, "\"'")
+		searchStr := strings.Trim(strings.TrimSpace(part[idx+8:]), "\"'")
 		return strings.Contains(body, searchStr)
 	}
 
-	// response.headers "not contains"
-	if strings.Contains(part, "response.headers") && strings.Contains(part, "not contains") {
-		idx := strings.Index(part, "not contains")
-		searchStr := strings.TrimSpace(part[idx+12:])
-		searchStr = strings.Trim(searchStr, "\"'")
-		for _, vals := range headers {
-			for _, v := range vals {
-				if strings.Contains(v, searchStr) {
-					return false
-				}
-			}
-		}
-		return true
-	}
-
-	// response.headers contains "..."
-	if strings.Contains(part, "response.headers") && strings.Contains(part, "contains") {
-		idx := strings.Index(part, "contains")
-		searchStr := strings.TrimSpace(part[idx+8:])
-		searchStr = strings.Trim(searchStr, "\"'")
-		for _, vals := range headers {
-			for _, v := range vals {
-				if strings.Contains(v, searchStr) {
-					return true
-				}
-			}
+	// response.headers matches "<regex>"
+	if strings.Contains(part, "response.headers") && strings.Contains(part, " matches ") {
+		idx := strings.Index(part, " matches ")
+		pat := strings.Trim(strings.TrimSpace(part[idx+9:]), "\"'")
+		if re, err := regexp.Compile(pat); err == nil {
+			return re.MatchString(formatHeadersString(headers))
 		}
 		return false
 	}
 
+	// response.headers "not contains" (checks both header names and values)
+	if strings.Contains(part, "response.headers") && strings.Contains(part, "not contains") {
+		idx := strings.Index(part, "not contains")
+		searchStr := strings.ToLower(strings.Trim(strings.TrimSpace(part[idx+12:]), "\"'"))
+		return !headersContain(headers, searchStr)
+	}
+
+	// response.headers contains "..." (checks both header names and values)
+	if strings.Contains(part, "response.headers") && strings.Contains(part, "contains") {
+		idx := strings.Index(part, "contains")
+		searchStr := strings.ToLower(strings.Trim(strings.TrimSpace(part[idx+8:]), "\"'"))
+		return headersContain(headers, searchStr)
+	}
+
+	return false
+}
+
+var (
+	bcheckStatusVarRe  = regexp.MustCompile(`\{[A-Za-z0-9_]+\.response\.status_code\}`)
+	bcheckBodyVarRe    = regexp.MustCompile(`\{[A-Za-z0-9_]+\.response\.body\}`)
+	bcheckHeadersVarRe = regexp.MustCompile(`\{[A-Za-z0-9_]+\.response\.headers\}`)
+)
+
+func normalizeBCheckExpr(expr string) string {
+	expr = bcheckStatusVarRe.ReplaceAllString(expr, "response.status")
+	expr = bcheckBodyVarRe.ReplaceAllString(expr, "response.body")
+	expr = bcheckHeadersVarRe.ReplaceAllString(expr, "response.headers")
+	return strings.TrimSpace(expr)
+}
+
+func formatHeadersString(headers http.Header) string {
+	var b strings.Builder
+	for k, vals := range headers {
+		for _, v := range vals {
+			b.WriteString(k)
+			b.WriteString(": ")
+			b.WriteString(v)
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+func headersContain(headers http.Header, lowerNeedle string) bool {
+	if lowerNeedle == "" {
+		return false
+	}
+	for k, vals := range headers {
+		if strings.Contains(strings.ToLower(k), lowerNeedle) {
+			return true
+		}
+		for _, v := range vals {
+			if strings.Contains(strings.ToLower(k+": "+v), lowerNeedle) {
+				return true
+			}
+		}
+	}
 	return false
 }
 

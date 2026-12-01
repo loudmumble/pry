@@ -173,6 +173,13 @@ func ServeStdio() error {
 // Each accepted connection gets its own MCP server instance. The context controls
 // the listener lifetime; cancel it to stop accepting new connections.
 func ServeTCP(ctx context.Context, addr string, historyDB *proxy.HistoryDB) (net.Listener, error) {
+	return ServeTCPWithProxy(ctx, addr, nil, historyDB)
+}
+
+// ServeTCPWithProxy starts a TCP-based MCP server attached to a live running
+// Proxy instance so scope rules and match/replace rules are shared across MCP
+// clients and the proxy in real time.
+func ServeTCPWithProxy(ctx context.Context, addr string, liveProxy *proxy.Proxy, historyDB *proxy.HistoryDB) (net.Listener, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen %s: %w", addr, err)
@@ -201,11 +208,22 @@ func ServeTCP(ctx context.Context, addr string, historyDB *proxy.HistoryDB) (net
 					<-sem
 					_ = c.Close()
 				}()
+				var scope *proxy.Scope
+				var mr *proxy.MatchReplaceEngine
+				if liveProxy != nil {
+					scope = liveProxy.Scope()
+					mr = liveProxy.MatchReplace()
+				} else {
+					scope = proxy.NewScope()
+					mr = proxy.NewMatchReplaceEngine()
+				}
+				mr.SetScope(scope.InScope)
 				s := &server{
 					comparer:     proxy.NewComparerStore(),
-					scope:        proxy.NewScope(),
-					matchReplace: proxy.NewMatchReplaceEngine(),
+					scope:        scope,
+					matchReplace: mr,
 					out:          c,
+					proxyInst:    liveProxy,
 					historyDB:    historyDB,
 					// A TCP peer that sends anything but JSON-RPC is dropped:
 					// otherwise a web page could POST a JSON line to this port
@@ -213,7 +231,6 @@ func ServeTCP(ctx context.Context, addr string, historyDB *proxy.HistoryDB) (net
 					// skipped as parse errors and the body executed).
 					strict: true,
 				}
-				s.matchReplace.SetScope(s.scope.InScope)
 				_ = s.run(c)
 			}(conn)
 		}
@@ -227,6 +244,7 @@ type server struct {
 	scope        *proxy.Scope
 	matchReplace *proxy.MatchReplaceEngine
 	out          io.Writer
+	proxyInst    *proxy.Proxy     // optional: live proxy for shared state
 	historyDB    *proxy.HistoryDB // optional: injected proxy history DB
 	strict       bool             // end the session on the first line that is not JSON
 }

@@ -7,7 +7,7 @@ import (
 	"pry-gui/internal/marketplace"
 )
 
-func TestExtensionsToUpdate(t *testing.T) {
+func TestExtensionsToUpdateCatalog(t *testing.T) {
 	market := []marketplace.MarketplaceItem{
 		{ID: "jwt_editor", Version: "3.1.0"},
 		{ID: "waf_detect", Version: "2.0.0"},

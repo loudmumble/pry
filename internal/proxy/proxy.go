@@ -1206,6 +1206,26 @@ func (p *Proxy) ScopePatterns() []string {
 	return scope.Patterns()
 }
 
+// Scope returns the proxy's live Scope filter, initializing one if unset.
+func (p *Proxy) Scope() *Scope {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.scope == nil {
+		p.scope = NewScope()
+	}
+	return p.scope
+}
+
+// MatchReplace returns the proxy's live MatchReplaceEngine, initializing one if unset.
+func (p *Proxy) MatchReplace() *MatchReplaceEngine {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.matchReplace == nil {
+		p.matchReplace = NewMatchReplaceEngine()
+	}
+	return p.matchReplace
+}
+
 // History returns captured request history.
 func (p *Proxy) History(limit, offset int) []*RequestEntry {
 	p.historyMu.RLock()

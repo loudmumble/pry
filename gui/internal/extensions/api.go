@@ -3,6 +3,7 @@
 package extensions
 
 import (
+	"crypto/tls"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -128,10 +129,36 @@ type OutputEntry struct {
 	Level   string `json:"level"`
 }
 
-// NewExtensionAPI creates a new API helper instance.
+const maxExtensionOutputs = 500
+
+// NewExtensionAPI creates a new API helper instance with a 5-second HTTP
+// timeout matching the extension execution guard.
 func NewExtensionAPI() *ExtensionAPI {
 	return &ExtensionAPI{
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		httpClient: &http.Client{Timeout: 5 * time.Second},
+	}
+}
+
+// SetProxyURL routes extension-initiated helpers.makeHttpRequest calls through
+// Pry's running MITM proxy so they appear in HTTP history and Logger. Pass ""
+// to restore direct requests.
+func (api *ExtensionAPI) SetProxyURL(rawProxyURL string) {
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if strings.TrimSpace(rawProxyURL) == "" {
+		api.httpClient = &http.Client{Timeout: 5 * time.Second}
+		return
+	}
+	u, err := url.Parse(rawProxyURL)
+	if err != nil {
+		return
+	}
+	api.httpClient = &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			Proxy:           http.ProxyURL(u),
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // local MITM proxy
+		},
 	}
 }
 
@@ -150,7 +177,10 @@ func (api *ExtensionAPI) MakeHTTPRequest(method, reqURL string, headers map[stri
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := api.httpClient.Do(req)
+	api.mu.Lock()
+	client := api.httpClient
+	api.mu.Unlock()
+	resp, err := client.Do(req)
 	if err != nil {
 		api.AddOutput("makeHttpRequest error: "+err.Error(), "error")
 		return HTTPResponse{}
@@ -344,10 +374,15 @@ func (api *ExtensionAPI) AnalyzeResponse(raw string) ResponseInfo {
 	return info
 }
 
-// AddOutput records a log message from an extension.
+// AddOutput records a log message from an extension (bounded ring buffer).
 func (api *ExtensionAPI) AddOutput(message, level string) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
+	if len(api.outputs) >= maxExtensionOutputs {
+		copy(api.outputs, api.outputs[1:])
+		api.outputs[len(api.outputs)-1] = OutputEntry{Message: message, Level: level}
+		return
+	}
 	api.outputs = append(api.outputs, OutputEntry{Message: message, Level: level})
 }
 

@@ -16,13 +16,26 @@ import { Modal } from '../Common/Modal'
 import { useAiStore, type AiConfig } from '../../store/aiStore'
 import { fetchModelChoices } from '../../utils/aiModels'
 import { useSettingsStore } from '../../store/settingsStore'
+import { useIntruderStore } from '../../store/intruderStore'
+import { useCrawlerStore } from '../../store/crawlerStore'
+import { useTrackerStore } from '../../store/trackerStore'
 
-// saveAndSync persists settings and refreshes the in-memory settings store so
-// changes (font size, per-tool defaults, etc.) take effect immediately without
+// saveAndSync persists settings and refreshes both the settings store and
+// per-tool defaults stores so every change takes effect immediately without
 // an app restart.
 async function saveAndSync(s: Parameters<typeof SaveSettings>[0]): Promise<void> {
   await SaveSettings(s)
   await useSettingsStore.getState().load()
+  const cur = useSettingsStore.getState().settings
+  const intr = useIntruderStore.getState()
+  intr.setAttackType(cur.intruder_attack_type as 'sniper' | 'battering_ram' | 'pitchfork' | 'cluster_bomb')
+  intr.setConcurrency(cur.intruder_concurrency)
+  intr.setThrottleMs(cur.intruder_throttle)
+  useCrawlerStore.getState().setRespectRobots(cur.crawler_respect_robots)
+  useTrackerStore.setState({ dbPath: cur.tracker_db_path })
+  useTrackerStore.getState().setFilter({
+    severity: cur.tracker_severity_filter === 'all' ? '' : cur.tracker_severity_filter,
+  })
 }
 
 interface RequestFilterRule {

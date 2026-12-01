@@ -13,3 +13,6 @@ var ServeStdio = internal.ServeStdio
 
 // ServeTCP starts a TCP-based MCP server on the given address.
 var ServeTCP = internal.ServeTCP
+
+// ServeTCPWithProxy starts a TCP-based MCP server attached to a live Proxy.
+var ServeTCPWithProxy = internal.ServeTCPWithProxy

@@ -358,6 +358,9 @@ type App struct {
 	bountyAgent   *bountyagent.BountyAgent
 	bountyMu      sync.Mutex
 	bountyResult  *bountyagent.HuntResult
+
+	// Passive triage observer
+	triageEngine *passiveTriageEngine
 }
 
 // NewApp creates a new App application struct.
@@ -377,6 +380,7 @@ func NewApp() *App {
 		activeScanCancels:       make(map[string]context.CancelFunc),
 		autoInvestigateSeverity: "disabled",
 		aiInvestigateSem:        make(chan struct{}, 2),
+		triageEngine:            newPassiveTriageEngine(200),
 	}
 }
 
@@ -1054,6 +1058,11 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 				}
 			}(entry)
 		}
+		if a.triageEngine != nil {
+			for _, sug := range a.triageEngine.Analyze(entry) {
+				runtime.EventsEmit(a.ctx, "triage:suggestion", sug)
+			}
+		}
 	})
 
 	// Wire findings handler for passive scan persistence and UI events
@@ -1069,6 +1078,9 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	}
 
 	a.proxyInst = p
+	if a.extRegistry != nil {
+		a.extRegistry.API().SetProxyURL("http://" + proxyDialAddr(addr, port))
+	}
 	runtime.EventsEmit(a.ctx, "proxy:status", map[string]interface{}{
 		"running": true,
 		"port":    port,
@@ -1087,6 +1099,9 @@ func (a *App) StopProxy() error {
 	}
 
 	err := a.proxyInst.Stop()
+	if a.extRegistry != nil {
+		a.extRegistry.API().SetProxyURL("")
+	}
 	runtime.EventsEmit(a.ctx, "proxy:status", map[string]interface{}{
 		"running": false,
 	})
@@ -6891,11 +6906,14 @@ func (a *App) McpServerStart() error {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	a.mu.RLock()
+	liveProxy := a.proxyInst
+	a.mu.RUnlock()
 	var histDB *proxy.HistoryDB
 	if a.historyDB != nil {
 		histDB = a.historyDB
 	}
-	ln, err := mcp.ServeTCP(ctx, "127.0.0.1:9876", histDB)
+	ln, err := mcp.ServeTCPWithProxy(ctx, "127.0.0.1:9876", liveProxy, histDB)
 	if err != nil {
 		cancel()
 		return err
