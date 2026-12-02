@@ -13,7 +13,11 @@ import { SplitPane } from '../Common/SplitPane'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { parseRawRequest, extractUrlFromRaw, changeMethodInRaw, updateUrlInRaw } from '../../utils/copyAs'
 import { decodeBody, buildRawHttpResponse } from '../../utils/decodeBody'
-import { requestMenu } from '../../utils/contextMenuItems'
+import { requestMenu, clipboardSection, convertSelectionSubmenu, sep } from '../../utils/contextMenuItems'
+import { useDecoderStore } from '../../store/decoderStore'
+import { useComparerStore } from '../../store/comparerStore'
+import { useNavigationStore } from '../../store/navigationStore'
+import { getActiveSelection } from '../../utils/editorBridge'
 
 interface RepeaterContextState {
   x: number
@@ -35,6 +39,7 @@ function SequenceStepEditor({
   variables: Record<string, string>
 }) {
   const [showExtractions, setShowExtractions] = useState(false)
+  const [stepMenu, setStepMenu] = useState<{ x: number; y: number } | null>(null)
 
   const addExtraction = () => {
     onUpdate({
@@ -83,7 +88,13 @@ function SequenceStepEditor({
         {step.error && <span className="text-xs text-burp-method-delete">{step.error}</span>}
       </div>
 
-      <div className="h-32">
+      <div
+        className="h-32"
+        onContextMenu={(e) => {
+          e.preventDefault()
+          setStepMenu({ x: e.clientX, y: e.clientY })
+        }}
+      >
         <MonacoEditor
           value={step.rawRequest}
           onChange={(v) => onUpdate({ rawRequest: v })}
@@ -91,6 +102,36 @@ function SequenceStepEditor({
           height="100%"
         />
       </div>
+      {stepMenu && (
+        <ContextMenu
+          x={stepMenu.x}
+          y={stepMenu.y}
+          onClose={() => setStepMenu(null)}
+          items={[
+            ...clipboardSection(),
+            sep(),
+            convertSelectionSubmenu(),
+            sep(),
+            {
+              label: 'Send to Decoder',
+              action: () => {
+                const sel = getActiveSelection()
+                useDecoderStore.getState().setText(sel || step.rawRequest)
+                useNavigationStore.getState().highlightTool('decoder')
+                useToastStore.getState().addToast(sel ? 'Selection sent to Decoder' : 'Request sent to Decoder', 'success')
+              },
+            },
+            {
+              label: 'Send to Comparer',
+              action: () => {
+                useComparerStore.getState().send(step.rawRequest)
+                useNavigationStore.getState().highlightTool('comparer')
+                useToastStore.getState().addToast('Request sent to Comparer', 'success')
+              },
+            },
+          ]}
+        />
+      )}
 
       {showExtractions && (
         <div className="p-2 border-t border-burp-border space-y-2">

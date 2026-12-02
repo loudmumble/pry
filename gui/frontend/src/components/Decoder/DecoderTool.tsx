@@ -1,13 +1,12 @@
-import { useState, useCallback, useEffect } from 'react'
-import { Plus, Zap, Hash, Copy, ClipboardPaste, Trash2 } from 'lucide-react'
+import { useState, useCallback } from 'react'
+import { Plus, Zap, Hash, Copy, Trash2 } from 'lucide-react'
 import { Encode, Decode, SmartDecode, Hash as HashFn } from '../../../wailsjs/go/main/App'
 import { main } from '../../../wailsjs/go/models'
 import { useToastStore } from '../../store/toastStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { writeClipboard } from '../../utils/copyAs'
-import { useDecoderStore } from '../../store/decoderStore'
-
-type OpType = 'decode' | 'encode' | 'hash'
+import { clipboardSection, sep } from '../../utils/contextMenuItems'
+import { useDecoderStore, type DecoderOpType as OpType, type DecoderRow } from '../../store/decoderStore'
 
 const decodeSchemes = [
   'base64', 'base64url', 'url', 'url_all', 'html', 'html_decimal', 'html_hex',
@@ -21,54 +20,22 @@ const encodeSchemes = [
 
 const hashAlgos = ['md5', 'sha1', 'sha256', 'sha384', 'sha512']
 
-interface DecoderRow {
-  id: string
-  input: string
-  op: OpType
-  scheme: string
-  output: string
-  error: string | null
-  loading: boolean
-}
-
-const createRow = (input = ''): DecoderRow => ({
-  id: `${Date.now()}-${Math.random()}`,
-  input,
-  op: 'decode',
-  scheme: 'base64',
-  output: '',
-  error: null,
-  loading: false,
-})
-
 export function DecoderTool() {
-  const [rows, setRows] = useState<DecoderRow[]>([createRow()])
+  const rows = useDecoderStore((s) => s.rows)
+  const setRows = useDecoderStore((s) => s.setRows)
+  const updateRow = useDecoderStore((s) => s.updateRow)
+  const addRow = useDecoderStore((s) => s.addRow)
+  const removeRow = useDecoderStore((s) => s.removeRow)
+  const smartInput = useDecoderStore((s) => s.smartInput)
+  const setSmartInput = useDecoderStore((s) => s.setSmartInput)
+  const hashInput = useDecoderStore((s) => s.hashInput)
+  const setHashInput = useDecoderStore((s) => s.setHashInput)
+
   const [smartResult, setSmartResult] = useState<main.SmartDecodeResult | null>(null)
-  const [smartInput, setSmartInput] = useState('')
   const [hashResults, setHashResults] = useState<Record<string, string>>({})
-  const [hashInput, setHashInput] = useState('')
   const [smartLoading, setSmartLoading] = useState(false)
   const [hashLoading, setHashLoading] = useState(false)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; target: 'smart' | 'hash' | { rowId: string; field: 'input' | 'output' } } | null>(null)
-
-  // Text sent from a context menu ("Send to Decoder") becomes the input of
-  // the first row, or of a new row when the first is already in use.
-  useEffect(() => {
-    const take = (state: ReturnType<typeof useDecoderStore.getState>) => {
-      if (!state.text) return
-      const text = state.consumeText()
-      setRows((prev) => {
-        if (prev.length > 0 && !prev[0].input) return [{ ...prev[0], input: text, output: '', error: null }, ...prev.slice(1)]
-        return [createRow(text), ...prev]
-      })
-    }
-    take(useDecoderStore.getState())
-    return useDecoderStore.subscribe(take)
-  }, [])
-
-  const updateRow = (id: string, updates: Partial<DecoderRow>) => {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...updates } : r)))
-  }
 
   const getDecoderContextItems = useCallback((): ContextMenuItem[] => {
     const toast = useToastStore.getState().addToast
@@ -77,46 +44,45 @@ export function DecoderTool() {
 
     let text = ''
     let clearFn: (() => void) | null = null
-    let pasteFn: ((t: string) => void) | null = null
+    let isEditable = true
 
     if (target === 'smart') {
       text = smartInput
       clearFn = () => { setSmartInput(''); setSmartResult(null) }
-      pasteFn = (t) => setSmartInput(t)
     } else if (target === 'hash') {
       text = hashInput
       clearFn = () => { setHashInput(''); setHashResults({}) }
-      pasteFn = (t) => setHashInput(t)
     } else {
       const row = rows.find((r) => r.id === target.rowId)
       if (row) {
         text = target.field === 'input' ? row.input : row.output
         if (target.field === 'input') {
           clearFn = () => updateRow(target.rowId, { input: '' })
-          pasteFn = (t) => updateRow(target.rowId, { input: t })
+        } else {
+          isEditable = false
         }
       }
     }
 
-    const items: ContextMenuItem[] = [
-      {
-        label: 'Copy',
-        icon: <Copy size={12} />,
-        action: () => { writeClipboard(text); toast('Copied', 'success') },
-        disabled: !text,
-      },
-    ]
-
-    if (pasteFn) {
-      const paste = pasteFn
-      items.push({
-        label: 'Paste',
-        icon: <ClipboardPaste size={12} />,
-        action: () => {
-          void navigator.clipboard.readText().then((t) => paste(t)).catch(() => toast('Paste failed', 'warn'))
-        },
-      })
-    }
+    const items: ContextMenuItem[] = isEditable
+      ? [
+          ...clipboardSection(),
+          sep(),
+          {
+            label: 'Copy All Text',
+            icon: <Copy size={12} />,
+            action: () => { writeClipboard(text); toast('Copied', 'success') },
+            disabled: !text,
+          },
+        ]
+      : [
+          {
+            label: 'Copy Output',
+            icon: <Copy size={12} />,
+            action: () => { writeClipboard(text); toast('Copied', 'success') },
+            disabled: !text,
+          },
+        ]
 
     if (clearFn) {
       const clear = clearFn
@@ -124,11 +90,12 @@ export function DecoderTool() {
         label: 'Clear',
         icon: <Trash2 size={12} />,
         action: () => { clear(); toast('Cleared', 'info') },
+        disabled: !text,
       })
     }
 
     return items
-  }, [contextMenu, smartInput, hashInput, rows, updateRow])
+  }, [contextMenu, smartInput, hashInput, rows, updateRow, setSmartInput, setHashInput])
 
   const processRow = async (row: DecoderRow) => {
     updateRow(row.id, { loading: true, error: null, output: '' })
@@ -144,8 +111,9 @@ export function DecoderTool() {
       updateRow(row.id, { output: result, loading: false })
 
       // Chain: next row takes this output as input
-      const idx = rows.findIndex((r) => r.id === row.id)
-      if (idx < rows.length - 1) {
+      const currentRows = useDecoderStore.getState().rows
+      const idx = currentRows.findIndex((r) => r.id === row.id)
+      if (idx >= 0 && idx < currentRows.length - 1) {
         setRows((prev) =>
           prev.map((r, i) => (i === idx + 1 ? { ...r, input: result } : r))
         )
@@ -153,14 +121,6 @@ export function DecoderTool() {
     } catch (e) {
       updateRow(row.id, { error: String(e), loading: false })
     }
-  }
-
-  const addRow = (fromOutput?: string) => {
-    setRows((prev) => [...prev, createRow(fromOutput)])
-  }
-
-  const removeRow = (id: string) => {
-    setRows((prev) => prev.filter((r) => r.id !== id))
   }
 
   const handleSmartDecode = async () => {
@@ -384,7 +344,10 @@ export function DecoderTool() {
                     <td className="px-2 py-1.5 text-burp-text-muted">{algo.toUpperCase()}</td>
                     <td
                       className="px-2 py-1.5 font-mono text-burp-status-2xx break-all cursor-pointer hover:bg-burp-selected"
-                      onClick={() => navigator.clipboard.writeText(hashResults[algo])}
+                      onClick={() => {
+                        writeClipboard(hashResults[algo])
+                        useToastStore.getState().addToast(`${algo.toUpperCase()} hash copied`, 'success')
+                      }}
                     >
                       {hashResults[algo]}
                     </td>

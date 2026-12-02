@@ -16,6 +16,7 @@ import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { proxy } from '../../../wailsjs/go/models'
 import { requestMenu, sep, scanSection, launchProxyBrowserItem, engagementToolsSubmenu, scopeSection } from '../../utils/contextMenuItems'
+import { writeClipboard } from '../../utils/copyAs'
 import { decodeBody, bodyToBytes } from '../../utils/decodeBody'
 
 function protoVersion(entry: proxy.RequestEntry): string {
@@ -483,9 +484,9 @@ export function SiteMap() {
       {
         label: 'Copy Host',
         icon: <Copy size={12} />,
-        action: () => { void navigator.clipboard.writeText(host); toast('Host copied', 'success') },
+        action: () => { writeClipboard(host); toast('Host copied', 'success') },
       },
-      { label: 'Copy URL', icon: <Copy size={12} />, action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') } },
+      { label: 'Copy URL', icon: <Copy size={12} />, action: () => { writeClipboard(url); toast('URL copied', 'success') } },
       sep(),
       ...scanSection(url),
       engagementToolsSubmenu(url),
@@ -521,7 +522,7 @@ export function SiteMap() {
   }, [selectedEntry])
 
   return (
-    <div className="flex flex-col h-full" onContextMenu={(e) => e.preventDefault()}>
+    <div className="flex flex-col h-full">
       <div className="section-header flex items-center justify-between">
         <span>Site Map — {siteMap.size} hosts</span>
         <div className="flex gap-1">

@@ -203,27 +203,35 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
 }
 
 export function SequencerTool() {
-  const { tokens, result, loading, error, analyzeTokens, captureTokens, clearTokens, subscribeCaptureEvents } =
-    useSequencerStore()
+  const {
+    tokens,
+    result,
+    loading,
+    error,
+    mode,
+    manualInput,
+    captureUrl,
+    captureLocation,
+    captureLocationName,
+    captureCount,
+    setMode,
+    setManualInput,
+    setCaptureUrl,
+    setCaptureLocation,
+    setCaptureLocationName,
+    setCaptureCount,
+    analyzeTokens,
+    captureTokens,
+    clearTokens,
+    subscribeCaptureEvents,
+  } = useSequencerStore()
 
   useEffect(() => subscribeCaptureEvents(), [subscribeCaptureEvents])
 
-  const [mode, setMode] = useState<Mode>('manual')
-  const [manualInput, setManualInput] = useState('')
-  const [captureUrl, setCaptureUrl] = useState('')
-  const [captureLocation, setCaptureLocation] = useState('cookie')
-  const [captureLocationName, setCaptureLocationName] = useState('session')
-  const [captureCount, setCaptureCount] = useState(100)
-
-  // A request sent from a context menu ("Send to Sequencer") opens live
-  // capture against its URL, with the token location guessed from the response.
+  // Clear pendingCapture marker once SequencerTool mounts (fields are already populated in store)
   const pendingCapture = useSequencerStore((s) => s.pendingCapture)
   useEffect(() => {
     if (!pendingCapture) return
-    setMode('capture')
-    setCaptureUrl(pendingCapture.url)
-    setCaptureLocation(pendingCapture.location)
-    setCaptureLocationName(pendingCapture.name)
     useSequencerStore.getState().setPendingCapture(null)
   }, [pendingCapture])
 

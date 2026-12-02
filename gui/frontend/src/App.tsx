@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 import { AppShell } from './components/Layout/AppShell'
+import { PromptModal } from './components/Common/PromptModal'
+import { GlobalInputContextMenu } from './components/Common/GlobalInputContextMenu'
 import { useProxyStore, normalizeEntry } from './store/proxyStore'
 import { decodeBody } from './utils/decodeBody'
 import { useScannerStore } from './store/scannerStore'
@@ -249,7 +251,13 @@ export function App() {
     }
   }, [])
 
-  return <AppShell />
+  return (
+    <>
+      <AppShell />
+      <PromptModal />
+      <GlobalInputContextMenu />
+    </>
+  )
 }
 
 export default App

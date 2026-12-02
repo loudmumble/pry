@@ -1,9 +1,10 @@
 import Editor, { OnMount, loader } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useInspectorStore } from '../../store/inspectorStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { registerHttpLanguage } from '../../utils/httpLanguage'
+import { captureActiveContextTarget, registerMonacoEditor, updateMonacoReadOnly } from '../../utils/editorBridge'
 
 loader.config({ monaco })
 
@@ -34,6 +35,7 @@ export function MonacoEditor({
 }: Props) {
   const fontSize = useSettingsStore((s) => s.settings.font_size)
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
+  const unregisterRef = useRef<(() => void) | null>(null)
   // Handlers are read through refs: Monaco's listeners are attached once at
   // mount, and would otherwise keep calling the props from the first render.
   const onSelectionChangeRef = useRef(onSelectionChange)
@@ -42,6 +44,21 @@ export function MonacoEditor({
   onContextMenuRef.current = onContextMenu
   const languageRef = useRef(language)
   languageRef.current = language
+  const readOnlyRef = useRef(readOnly)
+  readOnlyRef.current = readOnly
+
+  useEffect(() => {
+    if (editorRef.current) {
+      updateMonacoReadOnly(editorRef.current, readOnly)
+    }
+  }, [readOnly])
+
+  useEffect(() => {
+    return () => {
+      unregisterRef.current?.()
+      unregisterRef.current = null
+    }
+  }, [])
 
   // Monaco stores one line ending per document and rewrites mixed input (an
   // HTTP head with CRLF and a body with LF, which is most responses). The
@@ -55,9 +72,12 @@ export function MonacoEditor({
   const handleMount: OnMount = (editor, monacoInstance) => {
     editor.updateOptions({ contextmenu: false })
     editor.getModel()?.setEOL(monacoInstance.editor.EndOfLineSequence.LF)
+    unregisterRef.current?.()
+    unregisterRef.current = registerMonacoEditor(editor, readOnlyRef.current)
     const domNode = editor.getDomNode()
     if (domNode) {
       domNode.addEventListener('contextmenu', (e: MouseEvent) => {
+        captureActiveContextTarget(domNode)
         const onContextMenu = onContextMenuRef.current
         if (onContextMenu) {
           e.preventDefault()
@@ -83,9 +103,7 @@ export function MonacoEditor({
       const model = editor.getModel()
       if (!model) return
       const selection = model.getValueInRange(e.selection)
-      if (selection && selection.length > 0) {
-        setSelectedText(selection, languageRef.current)
-      }
+      setSelectedText(selection || '', languageRef.current)
       if (onSelectionChangeRef.current) {
         const startOffset = model.getOffsetAt(e.selection.getStartPosition())
         const endOffset = model.getOffsetAt(e.selection.getEndPosition())

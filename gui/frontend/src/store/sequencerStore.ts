@@ -78,6 +78,21 @@ interface SequencerStore {
   loading: boolean
   error: string | null
 
+  // Persistent UI state so switching tabs never loses Send-to-Sequencer targets
+  mode: 'manual' | 'capture'
+  manualInput: string
+  captureUrl: string
+  captureLocation: string
+  captureLocationName: string
+  captureCount: number
+
+  setMode: (mode: 'manual' | 'capture') => void
+  setManualInput: (manualInput: string) => void
+  setCaptureUrl: (captureUrl: string) => void
+  setCaptureLocation: (captureLocation: string) => void
+  setCaptureLocationName: (captureLocationName: string) => void
+  setCaptureCount: (captureCount: number) => void
+
   setTokens: (tokens: string[]) => void
   /** A request sent from a context menu, to capture tokens from live. */
   pendingCapture: { url: string; location: string; name: string } | null
@@ -97,9 +112,34 @@ export const useSequencerStore = create<SequencerStore>((set, get) => ({
   loading: false,
   error: null,
 
+  mode: 'manual',
+  manualInput: '',
+  captureUrl: '',
+  captureLocation: 'cookie',
+  captureLocationName: 'session',
+  captureCount: 100,
+
+  setMode: (mode) => set({ mode }),
+  setManualInput: (manualInput) => set({ manualInput }),
+  setCaptureUrl: (captureUrl) => set({ captureUrl }),
+  setCaptureLocation: (captureLocation) => set({ captureLocation }),
+  setCaptureLocationName: (captureLocationName) => set({ captureLocationName }),
+  setCaptureCount: (captureCount) => set({ captureCount }),
+
   setTokens: (tokens) => set({ tokens }),
   pendingCapture: null,
-  setPendingCapture: (pendingCapture) => set({ pendingCapture }),
+  setPendingCapture: (pendingCapture) =>
+    set((s) =>
+      pendingCapture
+        ? {
+            pendingCapture,
+            mode: 'capture',
+            captureUrl: pendingCapture.url,
+            captureLocation: pendingCapture.location,
+            captureLocationName: pendingCapture.name,
+          }
+        : { pendingCapture: null, mode: s.mode },
+    ),
   setResult: (result) => set({ result }),
   setError: (error) => set({ error }),
   clearTokens: () => set({ tokens: [], result: null, error: null }),

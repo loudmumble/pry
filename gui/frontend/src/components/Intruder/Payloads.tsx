@@ -6,6 +6,7 @@ import { cachedGeneratorResult, GENERATOR_TIMEOUT_MS } from '../../utils/sandbox
 import { useGeneratorResult } from '../../utils/sandboxHooks'
 import { GetWordlists, GetWordlistContent, ReadPayloadFile } from '../../../wailsjs/go/main/App'
 import { isWailsReady } from '../../store/wailsEnv'
+import { readClipboard } from '../../utils/clipboard'
 
 interface WordlistInfo {
   name: string
@@ -247,13 +248,11 @@ function PayloadListSection({
             } catch (err) { console.error('[pry] Load file failed:', err) }
           }} className="burp-btn text-[10px] py-0.5">Load File</button>
           <button onClick={async () => {
-            try {
-              const text = await navigator.clipboard.readText()
-              if (text.trim()) {
-                const existing = activeSet.payloads.trim()
-                updateActive({ payloads: existing ? existing + '\n' + text.trim() : text.trim() })
-              }
-            } catch { /* noop */ }
+            const text = await readClipboard()
+            if (text.trim()) {
+              const existing = activeSet.payloads.trim()
+              updateActive({ payloads: existing ? existing + '\n' + text.trim() : text.trim() })
+            }
           }} className="burp-btn text-[10px] py-0.5">Paste</button>
           <button onClick={() => updateActive({ payloads: [...new Set(allLines)].join('\n') })} className="burp-btn text-[10px] py-0.5">Dedupe ({dupeCount})</button>
           <button onClick={() => updateActive({ payloads: [...allLines].sort().join('\n') })} className="burp-btn text-[10px] py-0.5">Sort A-Z</button>

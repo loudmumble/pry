@@ -1,40 +1,22 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback } from 'react'
 import clsx from 'clsx'
-import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, ClipboardPaste, MousePointerSquareDashed, Send, Terminal } from 'lucide-react'
+import { Columns, Clipboard, RotateCcw, History, Trash2, Copy, Send, Terminal } from 'lucide-react'
 import { CompareText, CompareBytes } from '../../../wailsjs/go/main/App'
 import { main, proxy } from '../../../wailsjs/go/models'
 import { useRepeaterStore } from '../../store/repeaterStore'
-import { useComparerStore, placeIncoming } from '../../store/comparerStore'
+import { useComparerStore } from '../../store/comparerStore'
 import { useToastStore } from '../../store/toastStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { parseRawRequest, writeClipboard, extractUrlFromRaw, copyAsCurl } from '../../utils/copyAs'
+import { readClipboard } from '../../utils/clipboard'
+import { clipboardSection, sep } from '../../utils/contextMenuItems'
 
 export function ComparerTool() {
-  const [textA, setTextA] = useState('')
-  const [textB, setTextB] = useState('')
-
-  // Items sent from context menus: explicit A/B, or queued for the next free
-  // pane. Refs hold the current pane text so queued items land correctly.
-  const textARef = useRef(textA)
-  const textBRef = useRef(textB)
-  textARef.current = textA
-  textBRef.current = textB
-  useEffect(() => {
-    const take = (state: ReturnType<typeof useComparerStore.getState>) => {
-      if (state.textA) { textARef.current = state.consumeTextA(); setTextA(textARef.current) }
-      if (state.textB) { textBRef.current = state.consumeTextB(); setTextB(textBRef.current) }
-      if (state.incoming.length > 0) {
-        const placed = placeIncoming(textARef.current, textBRef.current, state.consumeIncoming())
-        textARef.current = placed.a
-        textBRef.current = placed.b
-        setTextA(placed.a)
-        setTextB(placed.b)
-      }
-    }
-    take(useComparerStore.getState())
-    return useComparerStore.subscribe(take)
-  }, [])
+  const textA = useComparerStore((s) => s.textA)
+  const textB = useComparerStore((s) => s.textB)
+  const setTextA = useComparerStore((s) => s.setTextA)
+  const setTextB = useComparerStore((s) => s.setTextB)
   const [diffMode, setDiffMode] = useState<'words' | 'bytes'>('words')
   const [chunks, setChunks] = useState<main.DiffChunk[]>([])
   const [loading, setLoading] = useState(false)
@@ -57,28 +39,14 @@ export function ComparerTool() {
     const url = parsed?.url || (isHttpRequest ? extractUrlFromRaw(text) : '')
 
     return [
+      ...clipboardSection(),
+      sep(),
       {
-        label: 'Copy',
+        label: 'Copy Entire Pane',
         icon: <Copy size={12} />,
         action: () => { writeClipboard(text); toast('Copied', 'success') },
         disabled: !text,
       },
-      {
-        label: 'Paste',
-        icon: <ClipboardPaste size={12} />,
-        action: () => {
-          void navigator.clipboard.readText().then((t) => setText(t)).catch(() => toast('Paste failed', 'warn'))
-        },
-      },
-      {
-        label: 'Select All',
-        icon: <MousePointerSquareDashed size={12} />,
-        action: () => {
-          const el = document.querySelector<HTMLTextAreaElement>(`textarea[data-pane="${pane}"]`)
-          if (el) { el.focus(); el.select() }
-        },
-      },
-      { label: '', action: () => {}, divider: true },
       {
         label: 'Clear',
         icon: <Trash2 size={12} />,
@@ -86,7 +54,7 @@ export function ComparerTool() {
         disabled: !text,
       },
       ...(isHttpRequest && parsed ? [
-        { label: '', action: () => {}, divider: true },
+        sep(),
         {
           label: 'Send to Repeater',
           icon: <Send size={12} />,
@@ -100,20 +68,20 @@ export function ComparerTool() {
         {
           label: 'Copy URL',
           icon: <Copy size={12} />,
-          action: () => { void navigator.clipboard.writeText(url); toast('URL copied', 'success') },
+          action: () => { writeClipboard(url); toast('URL copied', 'success') },
         },
         {
           label: 'Copy as curl',
           icon: <Terminal size={12} />,
           action: () => {
             const cmd = copyAsCurl(parsed.method, url, parsed.headers, parsed.body)
-            void navigator.clipboard.writeText(cmd)
+            writeClipboard(cmd)
             toast('Copied as curl', 'success')
           },
         },
       ] : []),
     ]
-  }, [textA, textB])
+  }, [textA, textB, setTextA, setTextB])
   const [sideBySideChunksA, setSideBySideChunksA] = useState<main.DiffChunk[]>([])
   const [sideBySideChunksB, setSideBySideChunksB] = useState<main.DiffChunk[]>([])
 
@@ -215,21 +183,15 @@ export function ComparerTool() {
   }
 
   const handlePasteA = async () => {
-    try {
-      const text = await navigator.clipboard.readText()
-      setTextA(text)
-    } catch {
-      useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn')
-    }
+    const text = await readClipboard()
+    if (text) setTextA(text)
+    else useToastStore.getState().addToast('Clipboard is empty or unavailable', 'warn')
   }
 
   const handlePasteB = async () => {
-    try {
-      const text = await navigator.clipboard.readText()
-      setTextB(text)
-    } catch {
-      useToastStore.getState().addToast(`Paste failed — clipboard access denied`, 'warn')
-    }
+    const text = await readClipboard()
+    if (text) setTextB(text)
+    else useToastStore.getState().addToast('Clipboard is empty or unavailable', 'warn')
   }
 
   const renderDiffChunks = (diffChunks: main.DiffChunk[]) => (

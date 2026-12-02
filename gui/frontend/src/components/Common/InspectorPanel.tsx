@@ -2,6 +2,7 @@ import { Eye, Copy, X, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
 import { useInspectorStore, DecodeResult } from '../../store/inspectorStore'
 import { useToastStore } from '../../store/toastStore'
+import { writeClipboard } from '../../utils/clipboard'
 
 const typeColors: Record<DecodeResult['type'], string> = {
   'jwt-header': 'text-amber-400 bg-amber-950/30 border-amber-800/40',
@@ -26,7 +27,7 @@ const typeLabels: Record<DecodeResult['type'], string> = {
 }
 
 function copyToClipboard(text: string) {
-  void navigator.clipboard.writeText(text)
+  void writeClipboard(text)
   useToastStore.getState().addToast('Copied to clipboard', 'success')
 }
 

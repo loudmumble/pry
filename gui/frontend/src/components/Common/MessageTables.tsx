@@ -11,9 +11,10 @@ import {
   getQueryPairs, setQueryPairs, getCookiePairs, setCookiePairs,
   getFormPairs, setFormPairs, isFormBody, getHeader, getSetCookies,
 } from '../../utils/httpMessage'
+import { writeClipboard } from '../../utils/clipboard'
 
 function copy(text: string) {
-  void navigator.clipboard.writeText(text)
+  void writeClipboard(text)
   useToastStore.getState().addToast('Copied to clipboard', 'success')
 }
 

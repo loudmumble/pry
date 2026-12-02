@@ -14,7 +14,9 @@ import { MethodBadge } from '../Common/MethodBadge'
 import { StatusBadge } from '../Common/StatusBadge'
 import { main } from '../../../wailsjs/go/models'
 import { parseRawRequest, writeClipboard, changeMethodInRaw } from '../../utils/copyAs'
-import { requestMenu } from '../../utils/contextMenuItems'
+import { requestMenu, clipboardSection, convertSelectionSubmenu, sendToAiItem, sep } from '../../utils/contextMenuItems'
+import { useDecoderStore } from '../../store/decoderStore'
+import { getActiveSelection } from '../../utils/editorBridge'
 import { decodeBody } from '../../utils/decodeBody'
 
 type InterceptSubTab = 'request' | 'response'
@@ -281,17 +283,14 @@ export function Intercept() {
     const raw = responseRaw(item)
     const respProto = (item.entry?.protocol || '').toLowerCase() === 'http' ? 'http' : 'https'
     const url = item.entry ? `${respProto}://${item.entry.host}${item.entry.path}` : ''
+    const inEditor = contextMenu?.type === 'response_editor'
 
     return [
+      ...(inEditor ? [...clipboardSection(), sep()] : []),
       {
         label: 'Copy response',
         icon: <Copy size={12} />,
         action: () => { writeClipboard(raw); toast('Response copied', 'success') },
-      },
-      {
-        label: 'Send to Comparer',
-        icon: <ArrowLeftRight size={12} />,
-        action: () => { useComparerStore.getState().send(raw); useNavigationStore.getState().highlightTool('comparer'); toast('Response sent to Comparer', 'success') },
       },
       {
         label: 'Copy URL',
@@ -299,7 +298,25 @@ export function Intercept() {
         action: () => { if (url) writeClipboard(url); toast('URL copied', 'success') },
         disabled: !url,
       },
-      { label: '', action: () => {}, divider: true },
+      sep(),
+      {
+        label: 'Send to Comparer',
+        icon: <ArrowLeftRight size={12} />,
+        action: () => { useComparerStore.getState().send(raw); useNavigationStore.getState().highlightTool('comparer'); toast('Response sent to Comparer', 'success') },
+      },
+      {
+        label: 'Send to Decoder',
+        icon: <Copy size={12} />,
+        action: () => {
+          const selection = getActiveSelection()
+          useDecoderStore.getState().setText(selection || raw)
+          useNavigationStore.getState().highlightTool('decoder')
+          toast(selection ? 'Selection sent to Decoder' : 'Response sent to Decoder', 'success')
+        },
+      },
+      sendToAiItem(`HTTP Response ${url || ''}`, raw.slice(0, 20000)),
+      ...(inEditor ? [sep(), convertSelectionSubmenu()] : []),
+      sep(),
       {
         label: 'Add to scope',
         icon: <Shield size={12} />,
@@ -323,7 +340,7 @@ export function Intercept() {
         disabled: !url,
       },
       ...(contextMenu?.type === 'response_queue' && contextMenu.responseItem ? [
-        { label: '', action: () => {}, divider: true },
+        sep(),
         {
           label: 'Drop response',
           icon: <Trash2 size={12} />,

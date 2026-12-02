@@ -5,6 +5,7 @@ import { create } from 'zustand'
 import { proxy } from '../../wailsjs/go/models'
 import { StartIntruderAttack, StopIntruderAttack, GetIntruderResult, CleanupIntruderResults } from '../../wailsjs/go/main/App'
 import { isWailsReady } from './wailsEnv'
+import { autoMarkPositions } from '../utils/autoMark'
 
 export interface IntruderResult {
   id: number
@@ -658,12 +659,13 @@ export const useIntruderStore = create<IntruderStore>((set, get) => ({
   setTargetHost: (host: string) => set({ targetHost: host }),
   setTargetPort: (port: number) => set({ targetPort: port }),
   setTemplateFromRequest: (rawRequest: string, scheme?: 'http' | 'https') => {
-    const count = (rawRequest.match(/§/g) || []).length / 2
+    const marked = rawRequest.includes('§') ? rawRequest : autoMarkPositions(rawRequest)
+    const count = Math.floor((marked.match(/§/g) || []).length / 2)
     const state = get()
     const needed = Math.max(1, count)
     const sets = [...state.payloadSets]
     while (sets.length < needed) sets.push(defaultPayloadSet())
-    const update: Partial<IntruderStore> = { template: rawRequest, payloadSets: sets.slice(0, needed), activePayloadSetIndex: 0 }
+    const update: Partial<IntruderStore> = { template: marked, payloadSets: sets.slice(0, needed), activePayloadSetIndex: 0 }
     if (scheme) update.scheme = scheme
     // Extract target host from Host header for the TCP target (user can change independently later)
     const hostMatch = rawRequest.match(/Host:\s*([^\r\n]+)/i)

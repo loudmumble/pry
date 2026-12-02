@@ -163,15 +163,24 @@ export function Results() {
     })
   }, [results, filterPayload, filterMinStatus, filterMaxStatus, filterMinLength, filterMaxLength, filterGrepOnly, filterErrorOnly, notPayload, notStatus, notLength, filterResponseBody, notResponseBody, filterPayloadRegex, showMismatchesOnly])
 
-  const handleRowContextMenu = (e: React.MouseEvent, result: IntruderResult) => {
+  const handleRowContextMenu = async (e: React.MouseEvent, result: IntruderResult) => {
     e.preventDefault()
-    // Rows carry metadata only; select the row so its request/response is
-    // loaded, and the menu acts on the loaded detail.
-    if (selectedResult?.id !== result.id) {
+    const x = e.clientX
+    const y = e.clientY
+    // Rows carry metadata only; select the row and load its full request/response
+    // before opening the menu so Send-to and Copy-as actions receive the full payload.
+    let hydrated = result
+    if (selectedResult?.id !== result.id || !selectedResult?.request) {
       setSelectedResult(result)
-      if (attackId) void fetchResultDetail(attackId, result.id)
+      if (attackId) {
+        await fetchResultDetail(attackId, result.id)
+        const latest = useIntruderStore.getState().selectedResult
+        if (latest && latest.id === result.id) hydrated = latest
+      }
+    } else {
+      hydrated = selectedResult
     }
-    setContextMenu({ x: e.clientX, y: e.clientY, result })
+    setContextMenu({ x, y, result: hydrated })
   }
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {

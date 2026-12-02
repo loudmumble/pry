@@ -13,6 +13,7 @@ interface CopyParams {
 }
 
 import { splitHead } from './httpMessage'
+import { writeClipboard as writeOsClipboard } from './clipboard'
 export { splitHead }
 
 /** Parse raw HTTP request into structured CopyParams */
@@ -205,7 +206,7 @@ export function copyAsDirsearch(url: string): string {
 }
 
 export function writeClipboard(text: string): void {
-  void navigator.clipboard.writeText(text)
+  void writeOsClipboard(text)
 }
 
 /** Extract URL from a raw request string */

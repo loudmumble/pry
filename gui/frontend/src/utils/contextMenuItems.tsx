@@ -23,10 +23,19 @@ import { useProxyStore } from '../store/proxyStore'
 import { useAiStore } from '../store/aiStore'
 import { useExtensionStore } from '../store/extensionStore'
 import { useTrackerStore } from '../store/trackerStore'
+import { showPrompt } from '../store/promptStore'
 import type { main } from '../../wailsjs/go/models'
 import { DomInvaderScan } from '../../wailsjs/go/main/App'
 import type { ContextMenuItem } from '../components/Common/ContextMenu'
 import { conversions, firstSetCookieName, rawRequestForUrl, shq } from './requestText'
+import {
+  cutActiveSelection,
+  copyActiveSelection,
+  pasteIntoActiveTarget,
+  selectAllInActiveTarget,
+  getActiveSelection,
+  replaceActiveSelection,
+} from './editorBridge'
 
 export { rawRequestForUrl }
 import {
@@ -51,62 +60,27 @@ export function sep(): ContextMenuItem {
   return { label: '', action: () => {}, divider: true }
 }
 
-// Editing commands go through execCommand so the edit lands in the focused
-// input, textarea or Monaco editor the way a keystroke would (React and Monaco
-// both see it); plain assignment to .value is invisible to React.
-function editCommand(cmd: 'cut' | 'copy'): boolean {
-  try { return document.execCommand(cmd) } catch { return false }
-}
-
 export function clipboardSection(): ContextMenuItem[] {
   return [
     {
       label: 'Cut',
       icon: <Scissors size={12} />,
-      action: async () => {
-        const selection = window.getSelection()?.toString() ?? ''
-        if (!editCommand('cut') && selection) await navigator.clipboard.writeText(selection)
-      },
+      action: () => { void cutActiveSelection() },
     },
     {
       label: 'Copy',
       icon: <Copy size={12} />,
-      action: async () => {
-        const selection = window.getSelection()?.toString() ?? ''
-        if (selection) await navigator.clipboard.writeText(selection)
-        else editCommand('copy')
-      },
+      action: () => { void copyActiveSelection() },
     },
     {
       label: 'Paste',
       icon: <Clipboard size={12} />,
-      action: async () => {
-        let text = ''
-        try { text = await navigator.clipboard.readText() } catch { /* clipboard read refused */ }
-        if (!text) return
-        let inserted = false
-        try { inserted = document.execCommand('insertText', false, text) } catch { /* unsupported */ }
-        if (!inserted) {
-          const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
-          if (el && 'value' in el) {
-            const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
-            const start = el.selectionStart ?? el.value.length
-            const end = el.selectionEnd ?? el.value.length
-            setter?.call(el, el.value.slice(0, start) + text + el.value.slice(end))
-            el.dispatchEvent(new Event('input', { bubbles: true }))
-          }
-        }
-      },
+      action: () => { void pasteIntoActiveTarget() },
     },
     {
       label: 'Select All',
       icon: <AlignJustify size={12} />,
-      action: () => {
-        const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
-        if (el && 'select' in el) el.select()
-        else { try { document.execCommand('selectAll') } catch { window.getSelection()?.selectAllChildren(document.body) } }
-      },
+      action: () => { selectAllInActiveTarget() },
     },
   ]
 }
@@ -225,10 +199,39 @@ export function sendToSection(rawRequest: string, url: string, method: string, r
       label: 'Send to TurboIntruder',
       icon: <Zap size={12} />,
       action: () => {
-        useTurboIntruderStore.getState().setRawRequest(rawRequest)
+        const turbo = useTurboIntruderStore.getState()
+        turbo.setRawRequest(rawRequest)
+        if (url) turbo.setTargetUrl(url)
         useIntruderStore.getState().setActiveTab('turbo')
         highlight('intruder')
         toast('Sent to TurboIntruder', 'success')
+      },
+    },
+    {
+      label: 'Test Race Condition (20x H2)',
+      icon: <Zap size={12} />,
+      action: async () => {
+        const app = getApp()
+        if (!app.RunQuickRaceTest) { toast('Race test backend not available', 'warn'); return }
+        toast('Running 20x HTTP/2 single-packet race test…', 'info')
+        try {
+          const summary = await app.RunQuickRaceTest({
+            raw_request: rawRequest,
+            target_url: url,
+            count: 20,
+            engine: 'http2_single_packet',
+          }) as { total_sent?: number; status_counts?: Record<string, number>; unique_lengths?: number; duration_ms?: number; possible_race?: boolean; possible_race_msg?: string }
+          const statuses = Object.entries(summary?.status_counts ?? {})
+            .map(([code, n]) => `${n}×${code}`)
+            .join(', ')
+          if (summary?.possible_race) {
+            toast(`Possible race condition! ${summary.possible_race_msg || statuses} (${summary.duration_ms ?? 0}ms)`, 'warn')
+          } else {
+            toast(`Race test done (${summary?.total_sent ?? 20} sent in ${summary?.duration_ms ?? 0}ms): ${statuses || 'complete'}, ${summary?.unique_lengths ?? 0} unique length(s)`, 'success')
+          }
+        } catch (e) {
+          toast(`Race test failed: ${e}`, 'error')
+        }
       },
     },
     {
@@ -257,7 +260,7 @@ export function sendToSection(rawRequest: string, url: string, method: string, r
       label: 'Send to Decoder',
       icon: <RefreshCw size={12} />,
       action: () => {
-        const selection = window.getSelection()?.toString() || ''
+        const selection = getActiveSelection()
         useDecoderStore.getState().setText(selection || rawRequest)
         highlight('decoder')
         toast(selection ? 'Selection sent to Decoder' : 'Request sent to Decoder', 'success')
@@ -524,12 +527,13 @@ export function extensionsSubmenu(url: string, rawRequest?: string): ContextMenu
 export function convertSelectionSubmenu(): ContextMenuItem {
   const toast = useToastStore.getState().addToast
   const doConvert = (fn: (text: string) => string, label: string) => {
-    const text = window.getSelection()?.toString() || ''
+    const text = getActiveSelection()
     if (!text) { toast('No text selected', 'warn'); return }
     let out: string
     try { out = fn(text) } catch (e) { toast(`${label} failed: ${e instanceof Error ? e.message : e}`, 'error'); return }
-    void navigator.clipboard.writeText(out)
-    toast(`${label} result copied`, 'success')
+    writeClipboard(out)
+    const replaced = replaceActiveSelection(out)
+    toast(replaced ? `${label} applied & copied` : `${label} result copied`, 'success')
   }
   return {
     label: 'Convert Selection',
@@ -547,11 +551,11 @@ export function convertSelectionSubmenu(): ContextMenuItem {
       {
         label: 'Hash (SHA-256)',
         action: () => {
-          const text = window.getSelection()?.toString() || ''
+          const text = getActiveSelection()
           if (!text) { toast('No text selected', 'warn'); return }
           void crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)).then(hash => {
             const hex = Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('')
-            void navigator.clipboard.writeText(hex)
+            writeClipboard(hex)
             toast('SHA-256 hash copied', 'success')
           })
         },
@@ -634,8 +638,13 @@ export function engagementToolsSubmenu(url: string, method?: string, _headers?: 
       {
         label: 'Schedule Active Scan…',
         icon: <Clock size={12} />,
-        action: () => {
-          const answer = window.prompt(`Run an active scan of ${url} in how many minutes?`, '30')
+        action: async () => {
+          const answer = await showPrompt(
+            'Schedule Active Scan',
+            `Run an active scan of ${url} in how many minutes?`,
+            '30',
+            { placeholder: '1–1440', confirmLabel: 'Schedule' },
+          )
           if (answer === null) return
           const minutes = Number(answer)
           if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 24 * 60) { toast('Enter a number of minutes between 1 and 1440', 'warn'); return }
@@ -680,7 +689,7 @@ export function engagementToolsSubmenu(url: string, method?: string, _headers?: 
             '<script>document.forms[0].submit();<\/script>',
             '</body></html>',
           ]
-          void navigator.clipboard.writeText(pocParts.join('\n'))
+          writeClipboard(pocParts.join('\n'))
           toast('CSRF PoC copied — test with an authenticated session', 'success')
         },
       },
@@ -695,7 +704,7 @@ export function engagementToolsSubmenu(url: string, method?: string, _headers?: 
             'javascript:alert(document.cookie)',
             '<svg onload=alert(1)>',
           ]
-          void navigator.clipboard.writeText(payloads.join('\n'))
+          writeClipboard(payloads.join('\n'))
           toast('XSS PoC payloads copied', 'success')
         },
       },
@@ -749,10 +758,15 @@ export function commentItem(entryId?: string): ContextMenuItem {
     label: 'Add Comment…',
     icon: <MessageSquare size={12} />,
     disabled: !entryId,
-    action: () => {
+    action: async () => {
       if (!entryId) return
       const current = useProxyStore.getState().annotations[entryId]?.comment ?? ''
-      const comment = window.prompt('Comment for this request (empty to remove):', current)
+      const comment = await showPrompt(
+        'Request Comment',
+        'Comment for this request (leave empty to remove):',
+        current,
+        { placeholder: 'Add a note…', confirmLabel: 'Save' },
+      )
       if (comment === null) return
       useProxyStore.getState().setAnnotation(entryId, undefined, comment.trim())
       toast(comment.trim() ? 'Comment saved' : 'Comment removed', 'info')

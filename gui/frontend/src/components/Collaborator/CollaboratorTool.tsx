@@ -15,8 +15,16 @@ import {
   Server,
 } from 'lucide-react'
 import { useCollaboratorStore } from '../../store/collaboratorStore'
+import { useDecoderStore } from '../../store/decoderStore'
+import { useComparerStore } from '../../store/comparerStore'
+import { useNavigationStore } from '../../store/navigationStore'
+import { useToastStore } from '../../store/toastStore'
 import { MonacoEditor } from '../Common/MonacoEditor'
 import { SplitPane } from '../Common/SplitPane'
+import { ContextMenu } from '../Common/ContextMenu'
+import { clipboardSection, sep } from '../../utils/contextMenuItems'
+import { writeClipboard } from '../../utils/copyAs'
+import { getActiveSelection } from '../../utils/editorBridge'
 
 const PROTOCOL_ICONS: Record<string, React.ReactNode> = {
   http: <Globe size={12} />,
@@ -48,7 +56,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(text)
+    writeClipboard(text)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
@@ -85,6 +93,7 @@ export function CollaboratorTool() {
 
   const [serverURL, setServerURL] = useState('oast.pro')
   const [activeDetailTab, setActiveDetailTab] = useState<'request' | 'response'>('request')
+  const [detailMenu, setDetailMenu] = useState<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
     fetchStatus()
@@ -293,7 +302,13 @@ export function CollaboratorTool() {
                           <span className="text-xs text-burp-text-muted font-mono">{selectedInteraction.remote_address}</span>
                         </div>
                       </div>
-                      <div className="flex-1 min-h-0 relative">
+                      <div
+                        className="flex-1 min-h-0 relative"
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          setDetailMenu({ x: e.clientX, y: e.clientY })
+                        }}
+                      >
                         <MonacoEditor
                           value={activeDetailTab === 'request'
                             ? (selectedInteraction.raw_request || 'No request data')
@@ -314,6 +329,55 @@ export function CollaboratorTool() {
           </div>
         </SplitPane>
       </div>
+      {detailMenu && selectedInteraction && (
+        <ContextMenu
+          x={detailMenu.x}
+          y={detailMenu.y}
+          onClose={() => setDetailMenu(null)}
+          items={[
+            ...clipboardSection(),
+            sep(),
+            {
+              label: 'Copy All',
+              icon: <Copy size={12} />,
+              action: () => {
+                const text = activeDetailTab === 'request'
+                  ? (selectedInteraction.raw_request || '')
+                  : (selectedInteraction.raw_response || '')
+                if (text) {
+                  writeClipboard(text)
+                  useToastStore.getState().addToast('Copied', 'success')
+                }
+              },
+            },
+            sep(),
+            {
+              label: 'Send to Decoder',
+              action: () => {
+                const full = activeDetailTab === 'request'
+                  ? (selectedInteraction.raw_request || '')
+                  : (selectedInteraction.raw_response || '')
+                const sel = getActiveSelection()
+                useDecoderStore.getState().setText(sel || full)
+                useNavigationStore.getState().highlightTool('decoder')
+                useToastStore.getState().addToast(sel ? 'Selection sent to Decoder' : 'Sent to Decoder', 'success')
+              },
+            },
+            {
+              label: 'Send to Comparer',
+              action: () => {
+                const full = activeDetailTab === 'request'
+                  ? (selectedInteraction.raw_request || '')
+                  : (selectedInteraction.raw_response || '')
+                if (!full) return
+                useComparerStore.getState().send(full)
+                useNavigationStore.getState().highlightTool('comparer')
+                useToastStore.getState().addToast('Sent to Comparer', 'success')
+              },
+            },
+          ]}
+        />
+      )}
     </div>
   )
 }

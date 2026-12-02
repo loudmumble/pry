@@ -86,8 +86,10 @@ function detectEncoding(value: string): DecodedValue | null {
 
 // ─── Clipboard ───────────────────────────────────────────────────────────────
 
+import { writeClipboard } from '../../utils/clipboard'
+
 function copyToClipboard(text: string) {
-  void navigator.clipboard.writeText(text)
+  void writeClipboard(text)
   useToastStore.getState().addToast('Copied to clipboard', 'success')
 }
 

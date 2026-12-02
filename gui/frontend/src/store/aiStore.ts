@@ -206,6 +206,9 @@ export const useAiStore = create<AiStore>((set, get) => ({
   },
 
   sendWithContext: async (message, context) => {
+    if (get().config === null) {
+      await get().loadConfig()
+    }
     const userMsg: AiMessage = {
       id: crypto.randomUUID(),
       role: 'user',
