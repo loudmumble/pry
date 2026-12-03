@@ -18,7 +18,6 @@ import (
 type HeadlessCrawlConfig struct {
 	CrawlConfig                  // embed the regular config
 	BrowserTimeout time.Duration // timeout for JS file fetches (default 10s)
-	WaitForIdle    time.Duration // reserved for future headless browser support
 }
 
 // spaRoutePatterns detect framework-specific route definitions in JS source.

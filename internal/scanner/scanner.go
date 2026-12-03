@@ -616,6 +616,25 @@ func (s *Scanner) FilterChecks(names []string) {
 	s.Checks = filtered
 }
 
+// FilterCategories keeps only checks whose Category matches one of the given
+// category names (case-insensitive).
+func (s *Scanner) FilterCategories(categories []string) {
+	if len(categories) == 0 {
+		return
+	}
+	catSet := make(map[string]bool, len(categories))
+	for _, cat := range categories {
+		catSet[strings.ToLower(strings.TrimSpace(cat))] = true
+	}
+	var filtered []Check
+	for _, c := range s.Checks {
+		if catSet[strings.ToLower(c.Category)] {
+			filtered = append(filtered, c)
+		}
+	}
+	s.Checks = filtered
+}
+
 func (s *Scanner) registerChecks() {
 	s.Checks = []Check{
 		// XSS
@@ -679,9 +698,6 @@ func (s *Scanner) registerChecks() {
 
 		// Cache Poisoning
 		{Name: "cache-poisoning", Category: "cache", Run: s.checkCachePoisoning},
-
-		// HTTP Smuggling
-		{Name: "http-smuggling", Category: "smuggling", Run: s.checkHTTPRequestSmuggling},
 
 		// JWT
 		{Name: "jwt-weakness", Category: "jwt", Run: s.checkJWTWeakness},
@@ -2319,13 +2335,6 @@ func (s *Scanner) checkCachePoisoning(target string, client *http.Client) []Find
 			})}
 		}
 	}
-	return nil
-}
-
-func (s *Scanner) checkHTTPRequestSmuggling(_ string, _ *http.Client) []Finding {
-	// Basic string-indicator check removed — it is redundant with the real
-	// CL.TE/TE.CL desync check in checks_extended.go (smuggling-clte) and
-	// produced false positives on pages that happened to contain indicator words.
 	return nil
 }
 

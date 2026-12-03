@@ -11,6 +11,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { requestMenu, rawRequestForUrl } from '../../utils/contextMenuItems'
 import { TrackerExportDialog } from './TrackerExportDialog'
 import { useToastStore } from '../../store/toastStore'
+import { showConfirm } from '../../store/promptStore'
 import { saveTextFile } from '../../utils/files'
 
 const STATUSES: IssueStatus[] = ['new', 'confirmed', 'false_positive', 'fixed', 'accepted', 'retest']
@@ -619,9 +620,37 @@ export function TrackerTool() {
           </button>
         )}
 
+        {dbOpen && (
+          <button
+            onClick={async () => {
+              const addToast = useToastStore.getState().addToast
+              const app = (window as unknown as { go?: { main?: { App?: { TrackerImportFromScanner?: () => Promise<number> } } } }).go?.main?.App
+              if (!app?.TrackerImportFromScanner) { addToast('Import from Scanner unavailable', 'warn'); return }
+              try {
+                const count = await app.TrackerImportFromScanner()
+                await listIssues()
+                addToast(`Imported ${count ?? 0} finding(s) from Scanner`, 'success')
+              } catch (e) {
+                addToast(`Import failed: ${e}`, 'error')
+              }
+            }}
+            className="burp-btn text-xs py-1 flex items-center gap-1.5"
+            title="Import all current Scanner findings into Issue Tracker"
+          >
+            <Download size={12} /> Import Scanner
+          </button>
+        )}
+
         {dbOpen && issues.length > 0 && (
           <button
-            onClick={() => { if (confirm('Clear all tracker issues? This cannot be undone.')) clearAll() }}
+            onClick={async () => {
+              const ok = await showConfirm(
+                'Clear All Tracker Issues',
+                'Clear all tracker issues? This cannot be undone.',
+                { confirmLabel: 'Clear All', danger: true },
+              )
+              if (ok) clearAll()
+            }}
             className="burp-btn text-xs py-1 flex items-center gap-1.5 text-red-400 hover:text-red-300"
           >
             <Trash2 size={12} /> Clear All

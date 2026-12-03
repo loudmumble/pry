@@ -409,6 +409,212 @@ export function WSSetInterceptEnabled(arg1:boolean):Promise<void>;
 
 export function GetProxyURL():Promise<string>;
 
-export function GetGatewayURL():Promise<string>;
-
 export function NavigateBrowser(arg1:string):Promise<void>;
+
+export function AddBountyTarget(arg1: any, arg2: any, arg3: any, arg4: any, arg5: any, arg6: any): Promise<any>;
+
+export function AiAnalyzeTraffic(): Promise<any>;
+
+export function AiDetectLocalServers(): Promise<any>;
+
+export function AiDiscoverChains(arg1: any, arg2: any): Promise<any>;
+
+export function AiGeneratePayloads(arg1: any, arg2: any): Promise<any>;
+
+export function AiGenerateRemediation(arg1: any, arg2: any): Promise<any>;
+
+export function AiGenerateWAFBypasses(arg1: any, arg2: any): Promise<any>;
+
+export function AiModelChoices(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function AiResolveModel(arg1: any, arg2: any): Promise<any>;
+
+export function AiTestProvider(arg1: any): Promise<any>;
+
+export function AiTriageFinding(arg1: any, arg2: any): Promise<any>;
+
+export function AuthzCompare(arg1: any): Promise<any>;
+
+export function BountyResolveModelRoles(): Promise<any>;
+
+export function CIRun(arg1: any, arg2: any, arg3: any, arg4: any, arg5: any, arg6: any, arg7: any, arg8: any, arg9: any): Promise<any>;
+
+export function CIStop(): Promise<any>;
+
+export function ClearTriageSuggestions(): Promise<any>;
+
+export function DecideBountyHunt(arg1: any): Promise<any>;
+
+export function DeleteBountyTarget(arg1: any): Promise<any>;
+
+export function DeleteHistoryEntries(arg1: any): Promise<any>;
+
+export function DomFetchPage(arg1: any): Promise<any>;
+
+export function ExportBountyFindings(arg1: any): Promise<any>;
+
+export function GetBountyConfig(): Promise<any>;
+
+export function GetBountyHuntConfig(): Promise<any>;
+
+export function GetBountyHuntStatus(): Promise<any>;
+
+export function GetBountyModelRoles(): Promise<any>;
+
+export function GetBountyPlatforms(): Promise<any>;
+
+export function GetBountyPresets(): Promise<any>;
+
+export function GetBountyProviderEndpoints(): Promise<any>;
+
+export function GetBountyResult(): Promise<any>;
+
+export function GetBountyTargets(): Promise<any>;
+
+export function GetExtensionConfig(arg1: any): Promise<any>;
+
+export function GetHistoryList(arg1: any, arg2: any): Promise<any>;
+
+export function GetTriageSuggestions(): Promise<any>;
+
+export function GetVersion(): Promise<any>;
+
+export function HMAC(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function HistoryStats(): Promise<any>;
+
+export function JWTDecode(arg1: any): Promise<any>;
+
+export function JWTDecodeString(arg1: any): Promise<any>;
+
+export function LoadIntruderAttacks(): Promise<any>;
+
+export function LoadIntruderResults(arg1: any): Promise<any>;
+
+export function LoadProjectFindings(): Promise<any>;
+
+export function LoadRepeaterTabs(): Promise<any>;
+
+export function NotebookClose(): Promise<any>;
+
+export function NotebookCreate(arg1: any): Promise<any>;
+
+export function NotebookDelete(arg1: any): Promise<any>;
+
+export function NotebookGet(arg1: any): Promise<any>;
+
+export function NotebookList(arg1: any): Promise<any>;
+
+export function NotebookOpen(arg1: any): Promise<any>;
+
+export function NotebookSearch(arg1: any): Promise<any>;
+
+export function NotebookUpdate(arg1: any, arg2: any): Promise<any>;
+
+export function OpenTextFile(arg1: any): Promise<any>;
+
+export function ParseGraphQLSchemaToRepeater(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function ParseOpenAPIToRepeater(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function ReconStart(arg1: any, arg2: any, arg3: any, arg4: any): Promise<any>;
+
+export function ReconStop(): Promise<any>;
+
+export function RegenerateCA(): Promise<any>;
+
+export function RunAuthzMatrix(arg1: any): Promise<any>;
+
+export function RunQuickRaceTest(arg1: any): Promise<any>;
+
+export function RunSubdomainScan(arg1: any): Promise<any>;
+
+export function SaveBountyModelRoles(arg1: any): Promise<any>;
+
+export function SaveBountyProviderEndpoints(arg1: any): Promise<any>;
+
+export function SavePlatformAPIKey(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function SaveRepeaterTabs(arg1: any): Promise<any>;
+
+export function SaveTextFile(arg1: any, arg2: any): Promise<any>;
+
+export function SendRepeatRawH2(arg1: any, arg2: any, arg3: any, arg4: any): Promise<any>;
+
+export function SessionHandlingGetConfig(): Promise<any>;
+
+export function SessionHandlingListMacros(): Promise<any>;
+
+export function SessionHandlingSetConfig(arg1: any, arg2: any): Promise<any>;
+
+export function SetBountyConfig(arg1: any): Promise<any>;
+
+export function SetBountyHuntConfig(arg1: any): Promise<any>;
+
+export function SetBountyModelRole(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function SetDefaultPlatform(arg1: any): Promise<any>;
+
+export function SetExtensionConfig(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function SetHistoryComment(arg1: any, arg2: any): Promise<any>;
+
+export function SetHistoryHighlight(arg1: any, arg2: any): Promise<any>;
+
+export function SidekickPushHost(arg1: any, arg2: any): Promise<any>;
+
+export function StartBountyHunt(arg1: any, arg2: any, arg3: any, arg4: any, arg5: any, arg6: any): Promise<any>;
+
+export function StopBountyHunt(): Promise<any>;
+
+export function SupportedEncodings(): Promise<any>;
+
+export function SupportedHMACAlgorithms(): Promise<any>;
+
+export function SupportedHashAlgorithms(): Promise<any>;
+
+export function TLSGetReport(arg1: any): Promise<any>;
+
+export function TrackerAddIssue(arg1: any): Promise<any>;
+
+export function TrackerAddNote(arg1: any, arg2: any): Promise<any>;
+
+export function TrackerAddTags(arg1: any, arg2: any): Promise<any>;
+
+export function TrackerBulkUpdateStatus(arg1: any, arg2: any): Promise<any>;
+
+export function TrackerDeleteIssue(arg1: any): Promise<any>;
+
+export function TrackerExportToDefectDojo(arg1: any): Promise<any>;
+
+export function TrackerExportToFaraday(arg1: any): Promise<any>;
+
+export function TrackerExportToGitLab(arg1: any): Promise<any>;
+
+export function TrackerExportToJira(arg1: any): Promise<any>;
+
+export function TrackerExportToPlexTrac(arg1: any): Promise<any>;
+
+export function TrackerGetAuditLog(arg1: any): Promise<any>;
+
+export function TrackerGetIssue(arg1: any): Promise<any>;
+
+export function TrackerImportFromScanner(arg1: any): Promise<any>;
+
+export function TrackerRemoveTags(arg1: any, arg2: any): Promise<any>;
+
+export function UpdateBountyTarget(arg1: any): Promise<any>;
+
+export function ValidateFinding(arg1: any): Promise<any>;
+
+export function WSInterceptDecide(arg1: any, arg2: any, arg3: any, arg4: any, arg5: any): Promise<any>;
+
+export function WSRepeaterClose(arg1: any): Promise<any>;
+
+export function WSRepeaterOpen(arg1: any, arg2: any): Promise<any>;
+
+export function WSRepeaterSend(arg1: any, arg2: any, arg3: any, arg4: any): Promise<any>;
+
+export function WraithATLASLookup(arg1: any): Promise<any>;
+
+export function WraithListProbes(): Promise<any>;

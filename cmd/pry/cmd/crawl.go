@@ -26,6 +26,8 @@ var crawlJSON bool
 var crawlFollowRedirects bool
 var crawlMaxRedirects int
 var crawlHeaders []string
+var crawlHeadless bool
+var crawlAnalyzeJS bool
 
 var crawlCmd = &cobra.Command{
 	Use:   "crawl",
@@ -37,14 +39,14 @@ The crawler respects scope patterns, avoids duplicates, and can honour robots.tx
 	Example: `  # Basic crawl
   pry crawl --url https://example.com --depth 3
 
-  # Crawl with scope and exclusions
-  pry crawl --url https://example.com --scope "example\\.com" --exclude "logout|signout"
+  # Headless browser SPA crawl (Chromium via go-rod)
+  pry crawl --url https://spa.example.com --headless --pages 50
+
+  # JS-aware static crawl extracting SPA routes & API endpoints
+  pry crawl --url https://example.com --analyze-js --depth 3
 
   # High-concurrency crawl with JSON output
-  pry crawl --url https://example.com --depth 5 --pages 500 --concurrency 10 --json
-
-  # Crawl respecting robots.txt
-  pry crawl --url https://example.com --respect-robots --depth 3`,
+  pry crawl --url https://example.com --depth 5 --pages 500 --concurrency 10 --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if crawlURL == "" {
 			return fmt.Errorf("--url is required")
@@ -74,21 +76,88 @@ The crawler respects scope patterns, avoids duplicates, and can honour robots.tx
 			Headers:          headers,
 		}
 
-		c := crawler.New(config)
-
 		// Handle Ctrl+C gracefully
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, os.Interrupt)
+
+		out := cmd.OutOrStdout()
+
+		if crawlHeadless {
+			go func() {
+				<-sigCh
+				fmt.Fprintln(cmd.ErrOrStderr(), "\nStopping headless crawl...")
+				cancel()
+			}()
+			if !crawlJSON {
+				fmt.Fprintf(out, "Starting headless browser crawl: %s (pages=%d)\n\n", crawlURL, crawlMaxPages)
+			}
+			hcfg := crawler.HeadlessBrowserConfig{
+				HeadlessCrawlConfig: crawler.HeadlessCrawlConfig{
+					CrawlConfig:    config,
+					BrowserTimeout: time.Duration(crawlTimeout) * time.Second,
+				},
+				WaitAfterLoad: 1500 * time.Millisecond,
+			}
+			start := time.Now()
+			graph, err := crawler.CrawlHeadlessBrowser(ctx, hcfg)
+			if err != nil && ctx.Err() == nil {
+				return fmt.Errorf("headless crawl failed: %w", err)
+			}
+			if graph != nil {
+				if crawlJSON {
+					_ = json.NewEncoder(out).Encode(graph)
+				} else {
+					for u, n := range graph.Nodes {
+						fmt.Fprintf(out, "  [%d] %s (depth=%d, links=%d, forms=%d)\n",
+							n.StatusCode, u, n.Depth, len(n.Links), len(n.Forms))
+					}
+					fmt.Fprintf(out, "\n--- Headless Crawl Summary ---\nPages crawled: %d\nDuration:      %s\n",
+						len(graph.Nodes), time.Since(start).Round(time.Millisecond))
+				}
+			}
+			return nil
+		}
+
+		if crawlAnalyzeJS {
+			go func() {
+				<-sigCh
+				fmt.Fprintln(cmd.ErrOrStderr(), "\nStopping JS-aware crawl...")
+				cancel()
+			}()
+			if !crawlJSON {
+				fmt.Fprintf(out, "Starting JS-aware crawl: %s (depth=%d, pages=%d)\n\n", crawlURL, crawlDepth, crawlMaxPages)
+			}
+			start := time.Now()
+			graph, err := crawler.CrawlHeadless(ctx, crawler.HeadlessCrawlConfig{
+				CrawlConfig:    config,
+				BrowserTimeout: time.Duration(crawlTimeout) * time.Second,
+			})
+			if err != nil && ctx.Err() == nil {
+				return fmt.Errorf("JS-aware crawl failed: %w", err)
+			}
+			if graph != nil {
+				if crawlJSON {
+					_ = json.NewEncoder(out).Encode(graph)
+				} else {
+					for u := range graph.Nodes {
+						fmt.Fprintf(out, "  %s\n", u)
+					}
+					fmt.Fprintf(out, "\n--- JS-Aware Crawl Summary ---\nNodes discovered: %d\nDuration:         %s\n",
+						len(graph.Nodes), time.Since(start).Round(time.Millisecond))
+				}
+			}
+			return nil
+		}
+
+		c := crawler.New(config)
 		go func() {
 			<-sigCh
 			fmt.Fprintln(cmd.ErrOrStderr(), "\nStopping crawl...")
 			c.Stop()
 			cancel()
 		}()
-
-		out := cmd.OutOrStdout()
 
 		if !crawlJSON {
 			fmt.Fprintf(out, "Starting crawl: %s (depth=%d, pages=%d, workers=%d)\n\n",
@@ -167,5 +236,7 @@ func init() {
 	crawlCmd.Flags().BoolVar(&crawlFollowRedirects, "follow-redirects", true, "Follow HTTP redirects")
 	crawlCmd.Flags().IntVar(&crawlMaxRedirects, "max-redirects", 10, "Maximum redirect hops")
 	crawlCmd.Flags().StringSliceVar(&crawlHeaders, "header", nil, "Custom headers in 'Key: Value' format (repeatable)")
+	crawlCmd.Flags().BoolVar(&crawlHeadless, "headless", false, "Use headless Chromium browser (go-rod) for SPA crawling")
+	crawlCmd.Flags().BoolVar(&crawlAnalyzeJS, "analyze-js", false, "Extract SPA routes and API endpoints from external/inline JS")
 	rootCmd.AddCommand(crawlCmd)
 }

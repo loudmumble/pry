@@ -10,6 +10,7 @@ import { MethodBadge } from '../Common/MethodBadge'
 import { parseAuthzHeaders, pickAuthzCandidates, AUTHZ_VERDICTS, AuthzRow } from '../../utils/authz'
 import { buildMessage } from '../../utils/httpMessage'
 import { decodeBody } from '../../utils/decodeBody'
+import { AuthzMatrixPanel } from './AuthzMatrixPanel'
 
 interface AuthzBackend {
   AuthzCompare?: (req: {
@@ -41,6 +42,7 @@ export function AuthzTool() {
   const [running, setRunning] = useState(false)
   const [rows, setRows] = useState<AuthzRow[]>([])
   const [onlyFlagged, setOnlyFlagged] = useState(false)
+  const [authzMode, setAuthzMode] = useState<'compare' | 'matrix'>('compare')
 
   const candidates = useMemo(
     () => pickAuthzCandidates(history, { host: hostFilter, skipStatic, limit }),
@@ -116,8 +118,26 @@ export function AuthzTool() {
 
   const shown = onlyFlagged ? rows.filter((r) => r.verdict === 'bypass' || r.verdict === 'different') : rows
 
+  if (authzMode === 'matrix') {
+    return (
+      <div className="flex flex-col h-full">
+        <div className="flex items-center gap-1 px-3 bg-burp-panel border-b border-burp-border shrink-0">
+          <button onClick={() => setAuthzMode('compare')} className="tool-tab">2-Session Compare</button>
+          <button onClick={() => setAuthzMode('matrix')} className="tool-tab active">Multi-Role Matrix</button>
+        </div>
+        <div className="flex-1 min-h-0">
+          <AuthzMatrixPanel />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col h-full">
+      <div className="flex items-center gap-1 px-3 bg-burp-panel border-b border-burp-border shrink-0">
+        <button onClick={() => setAuthzMode('compare')} className="tool-tab active">2-Session Compare</button>
+        <button onClick={() => setAuthzMode('matrix')} className="tool-tab">Multi-Role Matrix</button>
+      </div>
       <div className="p-3 border-b border-burp-border bg-burp-panel space-y-2 shrink-0">
         <div className="flex items-center gap-2">
           <ShieldAlert size={14} className="text-burp-accent" />

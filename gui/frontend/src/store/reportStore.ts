@@ -52,6 +52,7 @@ interface ReportStore {
   ciResult: CIResult | null
   ciError: string | null
   runCI: (targetURL: string, profile: string, crawl: boolean, depth: number, authHeader: string, cookie: string, outputFormat: string, failOn: string, baseline: string) => Promise<void>
+  stopCI: () => Promise<void>
   clearCI: () => void
 }
 
@@ -117,6 +118,15 @@ export const useReportStore = create<ReportStore>((set) => ({
       set({ ciResult: result, ciRunning: false })
     } catch (e) {
       set({ ciError: String(e), ciRunning: false })
+    }
+  },
+
+  stopCI: async () => {
+    const app = getGoApp() as ReportGoApp & { CIStop?: () => Promise<void> }
+    try {
+      if (app.CIStop) await app.CIStop()
+    } finally {
+      set({ ciRunning: false })
     }
   },
 }))

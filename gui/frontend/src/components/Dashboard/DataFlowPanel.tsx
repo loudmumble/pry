@@ -483,6 +483,81 @@ export function DataFlowPanel() {
           </div>
         </div>
       </div>
+
+      <ToolchainActionsCard />
+    </div>
+  )
+}
+
+function ToolchainActionsCard() {
+  const [target, setTarget] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [output, setOutput] = useState('')
+
+  const runAction = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(true)
+    setOutput('')
+    try {
+      const res = await fn()
+      setOutput(typeof res === 'string' ? res : JSON.stringify(res, null, 2))
+    } catch (e) {
+      setOutput(`${label} failed: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="bg-burp-panel border border-burp-border rounded-lg p-3 space-y-2">
+      <div className="text-xs font-semibold text-burp-text-bright">Toolchain Quick Actions</div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <input
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+          placeholder="Target host / URL (for TLS Assess or Sidekick Push)..."
+          className="burp-input text-xs font-mono flex-1 min-w-[220px]"
+        />
+        <button
+          disabled={busy || !target.trim()}
+          onClick={() => void runAction('TLS Assess', () => callWails('TLSAssess', target.trim()))}
+          className="burp-btn text-xs py-1 disabled:opacity-40"
+        >
+          TLS Assess
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => void runAction('Burrow Sessions', () => callWails('BurrowListSessions'))}
+          className="burp-btn text-xs py-1 disabled:opacity-40"
+        >
+          Burrow Sessions
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => void runAction('Wraith Probes', () => callWails('WraithListProbes'))}
+          className="burp-btn text-xs py-1 disabled:opacity-40"
+        >
+          Wraith Probes
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => void runAction('Athena Presets', () => callWails('AthenaLoadPresets'))}
+          className="burp-btn text-xs py-1 disabled:opacity-40"
+        >
+          Athena Presets
+        </button>
+        <button
+          disabled={busy || !target.trim()}
+          onClick={() => void runAction('Sidekick Push Host', () => callWails('SidekickPushHost', target.trim(), []))}
+          className="burp-btn text-xs py-1 disabled:opacity-40"
+        >
+          Push Host
+        </button>
+      </div>
+      {output && (
+        <pre className="max-h-40 overflow-auto bg-burp-bg border border-burp-border rounded p-2 text-[11px] font-mono text-burp-text whitespace-pre-wrap">
+          {output}
+        </pre>
+      )}
     </div>
   )
 }

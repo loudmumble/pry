@@ -21,6 +21,7 @@ import { SplitPane } from '../Common/SplitPane'
 import { HttpMessageViewer, RequestTab, ResponseTab } from '../Common/HttpMessageViewer'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
+import { TriagePanel } from './TriagePanel'
 import { requestMenu, addToTrackerItem } from '../../utils/contextMenuItems'
 import {
   writeClipboard, copyAsCurl, parseRawRequest,
@@ -1153,7 +1154,7 @@ export function ScannerTool() {
     clearDiscovery,
   } = useScannerStore()
 
-  const [activeTab, setActiveTab] = useState<'findings' | 'discovery'>('findings')
+  const [activeTab, setActiveTab] = useState<'findings' | 'discovery' | 'triage'>('findings')
   const [discoveryInput, setDiscoveryInput] = useState('')
   const [scanUrlInput, setScanUrlInput] = useState('')
   const [showScanModal, setShowScanModal] = useState(false)
@@ -1234,10 +1235,14 @@ export function ScannerTool() {
     const extraConfig: ScanExtraConfig = {
       concurrency: scanConcurrency,
       timeoutSec: scanTimeout,
+      followRedirect: scanFollowRedirect,
+      maxRedirects: scanMaxRedirects,
       userAgent: scanUserAgent || undefined,
       customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,
       rateLimit: scanRateLimit > 0 ? scanRateLimit : undefined,
       verifyTls: scanVerifyTLS || undefined,
+      enabledCategories: enabledCategories.length > 0 ? enabledCategories : undefined,
+      extensionsEnabled,
     }
     await queueScan(scanUrlInput.trim(), selectedProfile || undefined, extraConfig)
     setShowScanModal(false)
@@ -1434,11 +1439,19 @@ export function ScannerTool() {
           {discoveryResults.length > 0 && <span className="bg-burp-accent/20 text-burp-accent px-1.5 py-0.5 rounded text-[10px] ml-1">{discoveryResults.length}</span>}
           {discoveryRunning && <div className="w-2 h-2 ml-1 rounded-full bg-green-400 animate-pulse" />}
         </button>
+        <button
+          onClick={() => setActiveTab('triage')}
+          className={clsx('tool-tab', activeTab === 'triage' && 'active')}
+        >
+          Passive Triage
+        </button>
       </div>
 
       {/* ─── Main Content ─── */}
       <div className="flex-1 min-h-0 bg-burp-sidebar">
-        {activeTab === 'findings' ? (
+        {activeTab === 'triage' ? (
+          <TriagePanel />
+        ) : activeTab === 'findings' ? (
           <SplitPane defaultSizes={[30, 70]}>
             <div className="h-full flex flex-col">
               <div className="section-header flex items-center justify-between">

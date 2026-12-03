@@ -223,7 +223,6 @@ func ServeTCPWithProxy(ctx context.Context, addr string, liveProxy *proxy.Proxy,
 					scope:        scope,
 					matchReplace: mr,
 					out:          c,
-					proxyInst:    liveProxy,
 					historyDB:    historyDB,
 					// A TCP peer that sends anything but JSON-RPC is dropped:
 					// otherwise a web page could POST a JSON line to this port
@@ -244,7 +243,6 @@ type server struct {
 	scope        *proxy.Scope
 	matchReplace *proxy.MatchReplaceEngine
 	out          io.Writer
-	proxyInst    *proxy.Proxy     // optional: live proxy for shared state
 	historyDB    *proxy.HistoryDB // optional: injected proxy history DB
 	strict       bool             // end the session on the first line that is not JSON
 }

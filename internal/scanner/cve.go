@@ -96,12 +96,9 @@ var staticCVEMap = map[string][]CVERef{
 	"jwt-rs256-hs256": {
 		{ID: "CVE-2016-10555", Description: "RS256/HS256 algorithm confusion attack — public key used as HMAC secret", CVSS: "8.1", Severity: "high"},
 	},
-	"http-smuggling": {
-		{ID: "CVE-2020-11985", Description: "Apache HTTP Server request smuggling via mod_proxy", CVSS: "5.8", Severity: "medium"},
-		{ID: "CVE-2021-37580", Description: "Apache SkyWalking GraphQL HTTP request smuggling", CVSS: "9.8", Severity: "critical"},
-	},
 	"smuggling-clte": {
 		{ID: "CVE-2020-11985", Description: "Apache mod_proxy CL.TE request smuggling", CVSS: "5.8", Severity: "medium"},
+		{ID: "CVE-2021-37580", Description: "Apache SkyWalking GraphQL HTTP request smuggling", CVSS: "9.8", Severity: "critical"},
 	},
 	"smuggling-tecl": {
 		{ID: "CVE-2019-18278", Description: "HAProxy TE.CL request smuggling via obfuscated Transfer-Encoding", CVSS: "7.5", Severity: "high"},
