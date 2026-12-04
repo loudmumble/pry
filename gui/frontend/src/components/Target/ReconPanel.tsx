@@ -18,7 +18,7 @@ function StatusCodeBadge({ code }: { code: number }) {
 }
 
 export function ReconPanel() {
-  const { running, domain, result, subdomains, setDomain, startRecon, subscribe } = useReconStore()
+  const { running, domain, result, subdomains, setDomain, startRecon, stopRecon, subscribe } = useReconStore()
   const toast = useToastStore((s) => s.addToast)
   const scrollRef = useRef<HTMLDivElement>(null)
   const [subdomainEnum, setSubdomainEnum] = useState(true)
@@ -56,7 +56,13 @@ export function ReconPanel() {
         </label>
         <input type="number" value={concurrency} onChange={(e) => setConcurrency(Number(e.target.value))} className="burp-input text-[10px] w-14" min={1} max={50} disabled={running} title="Concurrency" />
         {running ? (
-          <button className="burp-btn text-xs text-red-400 flex items-center gap-1"><Square size={10} /> Running...</button>
+          <button
+            onClick={() => { void stopRecon(); toast('Recon stopped', 'info') }}
+            className="burp-btn text-xs text-red-400 hover:bg-red-900/30 flex items-center gap-1"
+            title="Stop active recon"
+          >
+            <Square size={10} /> Stop
+          </button>
         ) : (
           <button onClick={handleStart} className="burp-btn-accent text-xs flex items-center gap-1"><Play size={10} /> Start Recon</button>
         )}

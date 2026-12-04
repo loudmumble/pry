@@ -107,7 +107,8 @@ describe('Send to X persistent store flows', () => {
 
   it('showPrompt resolves submitted value and null on cancel', async () => {
     const p1 = showPrompt('Title', 'Enter value', '30')
-    expect(usePromptStore.getState().current?.defaultValue).toBe('30')
+    const cur = usePromptStore.getState().current
+    expect(cur?.kind === 'prompt' ? cur.defaultValue : undefined).toBe('30')
     usePromptStore.getState().submit('45')
     expect(await p1).toBe('45')
 

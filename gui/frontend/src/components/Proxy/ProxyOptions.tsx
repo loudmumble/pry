@@ -4,6 +4,7 @@ import { matchReplaceError, targetLabel } from '../../utils/matchReplace'
 import { Plus, Trash2, Eye, Download } from 'lucide-react'
 import { useToastStore } from '../../store/toastStore'
 import { useProxyStore } from '../../store/proxyStore'
+import { writeClipboard } from '../../utils/clipboard'
 import { Http2Option, HistoryRetentionOption, InterceptFilterRules, ResponseModificationOptions } from './ProxyBehaviour'
 import {
   GetMatchReplaceRules,
@@ -476,7 +477,11 @@ export function ProxyOptions() {
         </pre>
         <div className="mt-3 flex justify-end">
           <button
-            onClick={() => { navigator.clipboard.writeText(caPEM); setShowCertModal(false) }}
+            onClick={() => {
+              void writeClipboard(caPEM)
+              useToastStore.getState().addToast('CA PEM copied', 'success')
+              setShowCertModal(false)
+            }}
             className="burp-btn text-xs py-1"
           >
             Copy to Clipboard

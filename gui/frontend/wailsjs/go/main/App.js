@@ -790,10 +790,422 @@ export function GetProxyURL() {
   return window['go']['main']['App']['GetProxyURL']();
 }
 
-export function GetGatewayURL() {
-  return window['go']['main']['App']['GetGatewayURL']();
-}
-
 export function NavigateBrowser(arg1) {
   return window['go']['main']['App']['NavigateBrowser'](arg1);
+}
+
+export function AddBountyTarget(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['AddBountyTarget'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function AiAnalyzeTraffic() {
+  return window['go']['main']['App']['AiAnalyzeTraffic']();
+}
+
+export function AiDetectLocalServers() {
+  return window['go']['main']['App']['AiDetectLocalServers']();
+}
+
+export function AiDiscoverChains(arg1, arg2) {
+  return window['go']['main']['App']['AiDiscoverChains'](arg1, arg2);
+}
+
+export function AiGeneratePayloads(arg1, arg2) {
+  return window['go']['main']['App']['AiGeneratePayloads'](arg1, arg2);
+}
+
+export function AiGenerateRemediation(arg1, arg2) {
+  return window['go']['main']['App']['AiGenerateRemediation'](arg1, arg2);
+}
+
+export function AiGenerateWAFBypasses(arg1, arg2) {
+  return window['go']['main']['App']['AiGenerateWAFBypasses'](arg1, arg2);
+}
+
+export function AiModelChoices(arg1, arg2, arg3) {
+  return window['go']['main']['App']['AiModelChoices'](arg1, arg2, arg3);
+}
+
+export function AiResolveModel(arg1, arg2) {
+  return window['go']['main']['App']['AiResolveModel'](arg1, arg2);
+}
+
+export function AiTestProvider(arg1) {
+  return window['go']['main']['App']['AiTestProvider'](arg1);
+}
+
+export function AiTriageFinding(arg1, arg2) {
+  return window['go']['main']['App']['AiTriageFinding'](arg1, arg2);
+}
+
+export function AuthzCompare(arg1) {
+  return window['go']['main']['App']['AuthzCompare'](arg1);
+}
+
+export function BountyResolveModelRoles() {
+  return window['go']['main']['App']['BountyResolveModelRoles']();
+}
+
+export function CIRun(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
+  return window['go']['main']['App']['CIRun'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
+}
+
+export function CIStop() {
+  return window['go']['main']['App']['CIStop']();
+}
+
+export function ClearTriageSuggestions() {
+  return window['go']['main']['App']['ClearTriageSuggestions']();
+}
+
+export function DecideBountyHunt(arg1) {
+  return window['go']['main']['App']['DecideBountyHunt'](arg1);
+}
+
+export function DeleteBountyTarget(arg1) {
+  return window['go']['main']['App']['DeleteBountyTarget'](arg1);
+}
+
+export function DeleteHistoryEntries(arg1) {
+  return window['go']['main']['App']['DeleteHistoryEntries'](arg1);
+}
+
+export function DomFetchPage(arg1) {
+  return window['go']['main']['App']['DomFetchPage'](arg1);
+}
+
+export function ExportBountyFindings(arg1) {
+  return window['go']['main']['App']['ExportBountyFindings'](arg1);
+}
+
+export function GetBountyConfig() {
+  return window['go']['main']['App']['GetBountyConfig']();
+}
+
+export function GetBountyHuntConfig() {
+  return window['go']['main']['App']['GetBountyHuntConfig']();
+}
+
+export function GetBountyHuntStatus() {
+  return window['go']['main']['App']['GetBountyHuntStatus']();
+}
+
+export function GetBountyModelRoles() {
+  return window['go']['main']['App']['GetBountyModelRoles']();
+}
+
+export function GetBountyPlatforms() {
+  return window['go']['main']['App']['GetBountyPlatforms']();
+}
+
+export function GetBountyPresets() {
+  return window['go']['main']['App']['GetBountyPresets']();
+}
+
+export function GetBountyProviderEndpoints() {
+  return window['go']['main']['App']['GetBountyProviderEndpoints']();
+}
+
+export function GetBountyResult() {
+  return window['go']['main']['App']['GetBountyResult']();
+}
+
+export function GetBountyTargets() {
+  return window['go']['main']['App']['GetBountyTargets']();
+}
+
+export function GetExtensionConfig(arg1) {
+  return window['go']['main']['App']['GetExtensionConfig'](arg1);
+}
+
+export function GetHistoryList(arg1, arg2) {
+  return window['go']['main']['App']['GetHistoryList'](arg1, arg2);
+}
+
+export function GetTriageSuggestions() {
+  return window['go']['main']['App']['GetTriageSuggestions']();
+}
+
+export function GetVersion() {
+  return window['go']['main']['App']['GetVersion']();
+}
+
+export function HMAC(arg1, arg2, arg3) {
+  return window['go']['main']['App']['HMAC'](arg1, arg2, arg3);
+}
+
+export function HistoryStats() {
+  return window['go']['main']['App']['HistoryStats']();
+}
+
+export function JWTDecode(arg1) {
+  return window['go']['main']['App']['JWTDecode'](arg1);
+}
+
+export function JWTDecodeString(arg1) {
+  return window['go']['main']['App']['JWTDecodeString'](arg1);
+}
+
+export function LoadIntruderAttacks() {
+  return window['go']['main']['App']['LoadIntruderAttacks']();
+}
+
+export function LoadIntruderResults(arg1) {
+  return window['go']['main']['App']['LoadIntruderResults'](arg1);
+}
+
+export function LoadProjectFindings() {
+  return window['go']['main']['App']['LoadProjectFindings']();
+}
+
+export function LoadRepeaterTabs() {
+  return window['go']['main']['App']['LoadRepeaterTabs']();
+}
+
+export function NotebookClose() {
+  return window['go']['main']['App']['NotebookClose']();
+}
+
+export function NotebookCreate(arg1) {
+  return window['go']['main']['App']['NotebookCreate'](arg1);
+}
+
+export function NotebookDelete(arg1) {
+  return window['go']['main']['App']['NotebookDelete'](arg1);
+}
+
+export function NotebookGet(arg1) {
+  return window['go']['main']['App']['NotebookGet'](arg1);
+}
+
+export function NotebookList(arg1) {
+  return window['go']['main']['App']['NotebookList'](arg1);
+}
+
+export function NotebookOpen(arg1) {
+  return window['go']['main']['App']['NotebookOpen'](arg1);
+}
+
+export function NotebookSearch(arg1) {
+  return window['go']['main']['App']['NotebookSearch'](arg1);
+}
+
+export function NotebookUpdate(arg1, arg2) {
+  return window['go']['main']['App']['NotebookUpdate'](arg1, arg2);
+}
+
+export function OpenTextFile(arg1) {
+  return window['go']['main']['App']['OpenTextFile'](arg1);
+}
+
+export function ParseGraphQLSchemaToRepeater(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ParseGraphQLSchemaToRepeater'](arg1, arg2, arg3);
+}
+
+export function ParseOpenAPIToRepeater(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ParseOpenAPIToRepeater'](arg1, arg2, arg3);
+}
+
+export function ReconStart(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ReconStart'](arg1, arg2, arg3, arg4);
+}
+
+export function ReconStop() {
+  return window['go']['main']['App']['ReconStop']();
+}
+
+export function RegenerateCA() {
+  return window['go']['main']['App']['RegenerateCA']();
+}
+
+export function RunAuthzMatrix(arg1) {
+  return window['go']['main']['App']['RunAuthzMatrix'](arg1);
+}
+
+export function RunQuickRaceTest(arg1) {
+  return window['go']['main']['App']['RunQuickRaceTest'](arg1);
+}
+
+export function RunSubdomainScan(arg1) {
+  return window['go']['main']['App']['RunSubdomainScan'](arg1);
+}
+
+export function SaveBountyModelRoles(arg1) {
+  return window['go']['main']['App']['SaveBountyModelRoles'](arg1);
+}
+
+export function SaveBountyProviderEndpoints(arg1) {
+  return window['go']['main']['App']['SaveBountyProviderEndpoints'](arg1);
+}
+
+export function SavePlatformAPIKey(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SavePlatformAPIKey'](arg1, arg2, arg3);
+}
+
+export function SaveRepeaterTabs(arg1) {
+  return window['go']['main']['App']['SaveRepeaterTabs'](arg1);
+}
+
+export function SaveTextFile(arg1, arg2) {
+  return window['go']['main']['App']['SaveTextFile'](arg1, arg2);
+}
+
+export function SendRepeatRawH2(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SendRepeatRawH2'](arg1, arg2, arg3, arg4);
+}
+
+export function SessionHandlingGetConfig() {
+  return window['go']['main']['App']['SessionHandlingGetConfig']();
+}
+
+export function SessionHandlingListMacros() {
+  return window['go']['main']['App']['SessionHandlingListMacros']();
+}
+
+export function SessionHandlingSetConfig(arg1, arg2) {
+  return window['go']['main']['App']['SessionHandlingSetConfig'](arg1, arg2);
+}
+
+export function SetBountyConfig(arg1) {
+  return window['go']['main']['App']['SetBountyConfig'](arg1);
+}
+
+export function SetBountyHuntConfig(arg1) {
+  return window['go']['main']['App']['SetBountyHuntConfig'](arg1);
+}
+
+export function SetBountyModelRole(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetBountyModelRole'](arg1, arg2, arg3);
+}
+
+export function SetDefaultPlatform(arg1) {
+  return window['go']['main']['App']['SetDefaultPlatform'](arg1);
+}
+
+export function SetExtensionConfig(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetExtensionConfig'](arg1, arg2, arg3);
+}
+
+export function SetHistoryComment(arg1, arg2) {
+  return window['go']['main']['App']['SetHistoryComment'](arg1, arg2);
+}
+
+export function SetHistoryHighlight(arg1, arg2) {
+  return window['go']['main']['App']['SetHistoryHighlight'](arg1, arg2);
+}
+
+export function SidekickPushHost(arg1, arg2) {
+  return window['go']['main']['App']['SidekickPushHost'](arg1, arg2);
+}
+
+export function StartBountyHunt(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['StartBountyHunt'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function StopBountyHunt() {
+  return window['go']['main']['App']['StopBountyHunt']();
+}
+
+export function SupportedEncodings() {
+  return window['go']['main']['App']['SupportedEncodings']();
+}
+
+export function SupportedHMACAlgorithms() {
+  return window['go']['main']['App']['SupportedHMACAlgorithms']();
+}
+
+export function SupportedHashAlgorithms() {
+  return window['go']['main']['App']['SupportedHashAlgorithms']();
+}
+
+export function TLSGetReport(arg1) {
+  return window['go']['main']['App']['TLSGetReport'](arg1);
+}
+
+export function TrackerAddIssue(arg1) {
+  return window['go']['main']['App']['TrackerAddIssue'](arg1);
+}
+
+export function TrackerAddNote(arg1, arg2) {
+  return window['go']['main']['App']['TrackerAddNote'](arg1, arg2);
+}
+
+export function TrackerAddTags(arg1, arg2) {
+  return window['go']['main']['App']['TrackerAddTags'](arg1, arg2);
+}
+
+export function TrackerBulkUpdateStatus(arg1, arg2) {
+  return window['go']['main']['App']['TrackerBulkUpdateStatus'](arg1, arg2);
+}
+
+export function TrackerDeleteIssue(arg1) {
+  return window['go']['main']['App']['TrackerDeleteIssue'](arg1);
+}
+
+export function TrackerExportToDefectDojo(arg1) {
+  return window['go']['main']['App']['TrackerExportToDefectDojo'](arg1);
+}
+
+export function TrackerExportToFaraday(arg1) {
+  return window['go']['main']['App']['TrackerExportToFaraday'](arg1);
+}
+
+export function TrackerExportToGitLab(arg1) {
+  return window['go']['main']['App']['TrackerExportToGitLab'](arg1);
+}
+
+export function TrackerExportToJira(arg1) {
+  return window['go']['main']['App']['TrackerExportToJira'](arg1);
+}
+
+export function TrackerExportToPlexTrac(arg1) {
+  return window['go']['main']['App']['TrackerExportToPlexTrac'](arg1);
+}
+
+export function TrackerGetAuditLog(arg1) {
+  return window['go']['main']['App']['TrackerGetAuditLog'](arg1);
+}
+
+export function TrackerGetIssue(arg1) {
+  return window['go']['main']['App']['TrackerGetIssue'](arg1);
+}
+
+export function TrackerImportFromScanner(arg1) {
+  return window['go']['main']['App']['TrackerImportFromScanner'](arg1);
+}
+
+export function TrackerRemoveTags(arg1, arg2) {
+  return window['go']['main']['App']['TrackerRemoveTags'](arg1, arg2);
+}
+
+export function UpdateBountyTarget(arg1) {
+  return window['go']['main']['App']['UpdateBountyTarget'](arg1);
+}
+
+export function ValidateFinding(arg1) {
+  return window['go']['main']['App']['ValidateFinding'](arg1);
+}
+
+export function WSInterceptDecide(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['WSInterceptDecide'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function WSRepeaterClose(arg1) {
+  return window['go']['main']['App']['WSRepeaterClose'](arg1);
+}
+
+export function WSRepeaterOpen(arg1, arg2) {
+  return window['go']['main']['App']['WSRepeaterOpen'](arg1, arg2);
+}
+
+export function WSRepeaterSend(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['WSRepeaterSend'](arg1, arg2, arg3, arg4);
+}
+
+export function WraithATLASLookup(arg1) {
+  return window['go']['main']['App']['WraithATLASLookup'](arg1);
+}
+
+export function WraithListProbes() {
+  return window['go']['main']['App']['WraithListProbes']();
 }

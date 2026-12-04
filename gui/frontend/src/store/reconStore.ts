@@ -18,6 +18,7 @@ export interface ReconResult {
 
 interface ReconGoApp {
   ReconStart?: (domain: string, subdomainEnum: boolean, techDetect: boolean, concurrency: number) => Promise<void>
+  ReconStop?: () => Promise<void>
 }
 
 function getApp(): ReconGoApp {
@@ -43,10 +44,11 @@ interface ReconStore {
 
   setDomain: (d: string) => void
   startRecon: (domain: string, subdomainEnum: boolean, techDetect: boolean, concurrency: number) => Promise<void>
+  stopRecon: () => Promise<void>
   subscribe: () => () => void
 }
 
-export const useReconStore = create<ReconStore>((set, get) => ({
+export const useReconStore = create<ReconStore>((set) => ({
   running: false,
   domain: '',
   result: null,
@@ -61,6 +63,15 @@ export const useReconStore = create<ReconStore>((set, get) => ({
     try {
       await app.ReconStart(domain, subdomainEnum, techDetect, concurrency)
     } catch {
+      set({ running: false })
+    }
+  },
+
+  stopRecon: async () => {
+    const app = getApp()
+    try {
+      if (app.ReconStop) await app.ReconStop()
+    } finally {
       set({ running: false })
     }
   },

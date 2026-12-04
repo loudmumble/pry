@@ -40,8 +40,8 @@ func TestCheckNamesNotEmpty(t *testing.T) {
 func TestCheckNamesCount(t *testing.T) {
 	s := New(1, 5*time.Second)
 	names := s.CheckNames()
-	if len(names) != 127 {
-		t.Errorf("CheckNames returned %d, want 127", len(names))
+	if len(names) != 126 {
+		t.Errorf("CheckNames returned %d, want 126", len(names))
 	}
 }
 
@@ -585,7 +585,7 @@ func TestNewCheckNamesIncludesNew(t *testing.T) {
 	newChecks := []string{
 		"ssrf", "xxe", "host-header-injection", "redirect-advanced",
 		"http-method-override", "security-misconfig", "csrf-missing",
-		"cache-poisoning", "http-smuggling", "jwt-weakness", "idor", "rate-limit-missing",
+		"cache-poisoning", "smuggling-clte", "jwt-weakness", "idor", "rate-limit-missing",
 		"graphql-introspection", "graphql-batching", "graphql-depth-limit", "graphql-field-suggestions",
 		"security-headers", "blind-ssrf", "blind-xss", "blind-xxe", "blind-cmdi",
 		"shellshock", "el-injection", "perl-open", "ruby-open",

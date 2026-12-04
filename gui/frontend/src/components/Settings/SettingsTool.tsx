@@ -19,6 +19,8 @@ import { useSettingsStore } from '../../store/settingsStore'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useCrawlerStore } from '../../store/crawlerStore'
 import { useTrackerStore } from '../../store/trackerStore'
+import { showConfirm } from '../../store/promptStore'
+import { writeClipboard } from '../../utils/clipboard'
 
 // saveAndSync persists settings and refreshes both the settings store and
 // per-tool defaults stores so every change takes effect immediately without
@@ -489,7 +491,12 @@ function CertificateSettings() {
       useToastStore.getState().addToast('Regenerating the CA needs a rebuilt application (run ./install.sh)', 'error')
       return
     }
-    if (!window.confirm('Create a new CA certificate? Browsers and devices that trust the current one must import the new one, and the proxy must be restarted to use it. The old certificate and key are kept in ~/.pry with a .bak suffix.')) return
+    const confirmed = await showConfirm(
+      'Regenerate CA Certificate',
+      'Create a new CA certificate? Browsers and devices that trust the current one must import the new one, and the proxy must be restarted to use it. The old certificate and key are kept in ~/.pry with a .bak suffix.',
+      { confirmLabel: 'Regenerate CA', danger: true },
+    )
+    if (!confirmed) return
     setRegenerating(true)
     try {
       await app.RegenerateCA()
@@ -522,7 +529,10 @@ function CertificateSettings() {
         </div>
         <div className="flex gap-2 mt-3">
           <button
-            onClick={() => navigator.clipboard.writeText(pem)}
+            onClick={() => {
+              void writeClipboard(pem)
+              useToastStore.getState().addToast('CA PEM copied', 'success')
+            }}
             className="burp-btn text-xs py-1"
           >
             Copy PEM
@@ -2196,15 +2206,19 @@ function MacrosSettings() {
 
 // ─── Report Settings ──────────────────────────────────────────────────────────
 
+const VALID_REPORT_TEMPLATES = new Set(['executive', 'technical', 'compliance'])
+
 function ReportSettings() {
   const [outputDir, setOutputDir] = useState('~/.pry/reports')
-  const [template, setTemplate] = useState('html')
+  const [template, setTemplate] = useState('technical')
   const [executiveSummary, setExecutiveSummary] = useState(true)
 
   useEffect(() => {
     (LoadSettings() as Promise<AppSettings>).then((s) => {
       if (s.report_output_dir) setOutputDir(s.report_output_dir)
-      if (s.report_template) setTemplate(s.report_template)
+      if (s.report_template && VALID_REPORT_TEMPLATES.has(s.report_template)) {
+        setTemplate(s.report_template)
+      }
       if (s.report_executive_summary !== undefined) setExecutiveSummary(s.report_executive_summary)
     }).catch(() => {})
   }, [])
@@ -2238,11 +2252,11 @@ function ReportSettings() {
           <select
             value={template}
             onChange={(e) => setTemplate(e.target.value)}
-            className="burp-input text-xs w-36"
+            className="burp-input text-xs w-40"
           >
-            <option value="html">HTML</option>
-            <option value="json">JSON</option>
-            <option value="csv">CSV</option>
+            <option value="executive">Executive</option>
+            <option value="technical">Technical</option>
+            <option value="compliance">Compliance</option>
           </select>
         </SettingRow>
 
