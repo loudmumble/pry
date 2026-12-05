@@ -68,3 +68,35 @@ func TestSoft404BaselineSPACatchAll(t *testing.T) {
 		t.Fatal("real /.env disclosure must NOT be classified as soft-404")
 	}
 }
+
+func TestNormalizeRouteKeyEncodedBoundaries(t *testing.T) {
+	kEncodedSlash := NormalizeRouteKey("GET", "https://example.com/files/a%2Fb")
+	kTwoSegments := NormalizeRouteKey("GET", "https://example.com/files/a/b")
+	if kEncodedSlash == kTwoSegments {
+		t.Fatalf("encoded slash path collided with multi-segment path: %q", kEncodedSlash)
+	}
+
+	kAmpName := NormalizeRouteKey("GET", "https://example.com/search?a%26b=1")
+	kTwoParams := NormalizeRouteKey("GET", "https://example.com/search?a=1&b=2")
+	if kAmpName == kTwoParams {
+		t.Fatalf("escaped query param name collided with two separate params: %q", kAmpName)
+	}
+}
+
+func TestSoft404BaselineLargeSPAShell(t *testing.T) {
+	// 100 KiB SPA shell exceeds the 64 KiB token sample window.
+	largeShell := "<!doctype html><html><body><div id='root'></div>" + strings.Repeat("<!-- pad -->", 9000) + "</body></html>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(largeShell))
+	}))
+	defer srv.Close()
+
+	base := ComputeSoft404Baseline(context.Background(), srv.Client(), srv.URL)
+	if !base.Valid {
+		t.Fatal("expected valid HostBaseline for large SPA shell")
+	}
+	if !base.IsSoft404(200, largeShell) {
+		t.Fatalf("expected 100 KiB SPA shell (len=%d) to be classified as soft-404", len(largeShell))
+	}
+}

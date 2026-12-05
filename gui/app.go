@@ -273,6 +273,9 @@ type App struct {
 	matchReplace *proxy.MatchReplaceEngine
 	scope        *proxy.Scope
 
+	fidelityMu sync.RWMutex
+	fidelity   proxyFidelityState
+
 	interceptMu    sync.Mutex
 	interceptQueue map[string]*interceptPending
 	interceptSeq   int
@@ -836,6 +839,7 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	)
 
 	p := proxy.New(opts...)
+	a.applyProxyFidelity(p)
 
 	p.SetDomRulesHandler(func(requestURL string, body []byte) []byte {
 		a.domRulesMu.Lock()
@@ -2155,7 +2159,6 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
-		a.attachSessionTransport(sc)
 
 		// Apply TLS verification before any transport wrapping.
 		if cfg.VerifyTLS {
@@ -2179,6 +2182,9 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			sc.RateLimit = cfg.RateLimit
 			sc.ApplyRateLimit()
 		}
+
+		// Attach session-handling transport after TLS verification and base wrappers.
+		a.attachSessionTransport(sc)
 
 		// Wire redirect behaviour: ScanConfig takes precedence; AppSettings is the fallback.
 		if cfg.MaxRedirects > 0 {

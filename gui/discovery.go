@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/url"
 	"regexp"
 	"sort"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/loudmumble/pry/pkg/crawler"
 	"github.com/loudmumble/pry/pkg/proxy"
+	"golang.org/x/net/html"
 )
 
 // DiscoveredAssets summarizes passively harvested endpoints, parameter names,
@@ -30,18 +32,16 @@ type hostAssets struct {
 }
 
 // PassiveDiscoveryStore passively harvests API endpoints, hidden parameter
-// names (from JSON bodies, query strings, and HTML form inputs), and JS
-// secrets/DOM sinks from proxied traffic with zero extra network requests.
+// names (from JSON bodies, form bodies, query strings, and HTML form inputs),
+// and JS secrets/DOM sinks from proxied traffic with zero extra network requests.
 type PassiveDiscoveryStore struct {
-	mu       sync.Mutex
-	byHost   map[string]*hostAssets
+	mu         sync.Mutex
+	byHost     map[string]*hostAssets
 	maxPerHost int
+	generation uint64
 }
 
-var (
-	reInputName = regexp.MustCompile(`(?i)<(?:input|select|textarea)\b[^>]*\bname=["']([A-Za-z0-9_.\[\]-]{1,64})["']`)
-	reJSParam   = regexp.MustCompile(`(?i)[?&]([A-Za-z0-9_-]{1,48})=`)
-)
+var reJSParam = regexp.MustCompile(`(?i)[?&]([A-Za-z0-9_-]{1,48})=`)
 
 func newPassiveDiscoveryStore(maxPerHost int) *PassiveDiscoveryStore {
 	if maxPerHost <= 0 {
@@ -70,12 +70,57 @@ func (s *PassiveDiscoveryStore) getOrCreateLocked(host string) *hostAssets {
 	return ha
 }
 
+// extractHTMLFormInputNames tokenizes HTML and extracts the exact `name`
+// attribute from <input>, <select>, and <textarea> tags, handling unquoted
+// values, spaces around '=', and ignoring attributes like data-name.
+func extractHTMLFormInputNames(body string, out *[]string) {
+	z := html.NewTokenizer(strings.NewReader(body))
+	count := 0
+	for count < 200 {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			if z.Err() == io.EOF {
+				break
+			}
+			break
+		}
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+		tn, hasAttr := z.TagName()
+		if !hasAttr {
+			continue
+		}
+		tag := strings.ToLower(string(tn))
+		if tag != "input" && tag != "select" && tag != "textarea" {
+			continue
+		}
+		for {
+			k, v, more := z.TagAttr()
+			if strings.EqualFold(string(k), "name") {
+				name := strings.TrimSpace(string(v))
+				if name != "" && len(name) <= 64 {
+					*out = append(*out, name)
+					count++
+				}
+			}
+			if !more {
+				break
+			}
+		}
+	}
+}
+
 // Ingest inspects a captured proxy request/response pair and records
 // discovered endpoints, parameter names, and JS analyzer findings.
 func (s *PassiveDiscoveryStore) Ingest(entry *proxy.RequestEntry) {
 	if entry == nil || entry.Host == "" {
 		return
 	}
+
+	s.mu.Lock()
+	gen := s.generation
+	s.mu.Unlock()
 
 	var endpoints []string
 	var params []string
@@ -90,10 +135,25 @@ func (s *PassiveDiscoveryStore) Ingest(entry *proxy.RequestEntry) {
 		}
 	}
 
-	// 2. Request body JSON keys or form params
+	// 2. Request body JSON keys or URL-encoded form params
 	if len(entry.RequestBody) > 0 && len(entry.RequestBody) <= 512<<10 {
+		reqCT := ""
+		for k, vs := range entry.RequestHeaders {
+			if strings.EqualFold(k, "Content-Type") && len(vs) > 0 {
+				reqCT = strings.ToLower(vs[0])
+				break
+			}
+		}
 		reqBody := strings.TrimSpace(string(entry.RequestBody))
-		if strings.HasPrefix(reqBody, "{") || strings.HasPrefix(reqBody, "[") {
+		if strings.Contains(reqCT, "application/x-www-form-urlencoded") {
+			if vals, err := url.ParseQuery(string(entry.RequestBody)); err == nil {
+				for k := range vals {
+					if k != "" && len(k) <= 64 {
+						params = append(params, k)
+					}
+				}
+			}
+		} else if strings.Contains(reqCT, "json") || strings.HasPrefix(reqBody, "{") || strings.HasPrefix(reqBody, "[") {
 			extractJSONKeys(reqBody, &params)
 		}
 	}
@@ -132,11 +192,7 @@ func (s *PassiveDiscoveryStore) Ingest(entry *proxy.RequestEntry) {
 		} else if isJSON {
 			extractJSONKeys(respBody, &params)
 		} else if isHTML {
-			for _, m := range reInputName.FindAllStringSubmatch(respBody, 200) {
-				if len(m) > 1 {
-					params = append(params, m[1])
-				}
-			}
+			extractHTMLFormInputNames(respBody, &params)
 		}
 	}
 
@@ -146,6 +202,10 @@ func (s *PassiveDiscoveryStore) Ingest(entry *proxy.RequestEntry) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// If Clear() ran while this Ingest was analyzing traffic, discard stale data.
+	if s.generation != gen {
+		return
+	}
 	ha := s.getOrCreateLocked(entry.Host)
 	for _, ep := range endpoints {
 		if len(ha.endpoints) < s.maxPerHost {
@@ -246,10 +306,13 @@ func (s *PassiveDiscoveryStore) Snapshot(host string) DiscoveredAssets {
 	}
 }
 
-// Clear removes discovered assets for host (or all hosts when host == "").
+// Clear removes discovered assets for host (or all hosts when host == "")
+// and advances the generation counter so in-flight Ingest calls cannot
+// re-populate cleared entries.
 func (s *PassiveDiscoveryStore) Clear(host string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.generation++
 	h := strings.ToLower(strings.TrimSpace(host))
 	if h == "" {
 		s.byHost = make(map[string]*hostAssets)

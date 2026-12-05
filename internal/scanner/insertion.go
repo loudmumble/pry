@@ -9,17 +9,28 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
+// JSONPathStep identifies one step in a JSON traversal (either an object key
+// or an array element index), keeping literal keys containing "." distinct from
+// nested traversal syntax.
+type JSONPathStep struct {
+	Key     string `json:"key,omitempty"`
+	Index   int    `json:"index,omitempty"`
+	IsIndex bool   `json:"is_index,omitempty"`
+}
+
 // InsertionPoint identifies one injectable input location inside a captured
 // HTTP request (query param, path segment, form field, JSON leaf, cookie, or header).
 type InsertionPoint struct {
-	Kind  string `json:"kind"`  // query | path | form | json | cookie | header
-	Name  string `json:"name"`  // parameter/key/header name or JSON dot path
-	Value string `json:"value"` // original value
-	Index int    `json:"index"` // segment index (for path)
+	Kind     string         `json:"kind"`               // query | path | form | json | cookie | header
+	Name     string         `json:"name"`               // display name or JSON path label
+	Value    string         `json:"value"`              // original value
+	Index    int            `json:"index"`              // segment index (for path)
+	JSONPath []JSONPathStep `json:"json_path,omitempty"` // structured path for JSON mutation
 }
 
 // ParsedRequest holds a structured representation of a raw HTTP/1.x request
@@ -29,6 +40,7 @@ type ParsedRequest struct {
 	Scheme      string
 	Host        string
 	Path        string
+	EscapedPath string
 	Query       url.Values
 	Headers     http.Header
 	HeaderOrder []string
@@ -36,25 +48,26 @@ type ParsedRequest struct {
 	ContentType string
 }
 
-// ParseRawRequest parses a wire-format HTTP/1.x request string into a
-// mutable ParsedRequest.
+// ParseRawRequest parses a wire-format HTTP/1.x request string into a mutable
+// ParsedRequest without trimming trailing body whitespace and decoding chunked
+// transfer-encoded bodies into plain entity bytes.
 func ParseRawRequest(rawReq, scheme string) (*ParsedRequest, error) {
-	rawReq = strings.TrimSpace(rawReq)
-	if rawReq == "" {
+	if strings.TrimSpace(rawReq) == "" {
 		return nil, fmt.Errorf("empty raw request")
 	}
+	rawNoLeading := strings.TrimLeft(rawReq, "\r\n")
 	sep := "\r\n\r\n"
-	idx := strings.Index(rawReq, sep)
+	idx := strings.Index(rawNoLeading, sep)
 	if idx == -1 {
 		sep = "\n\n"
-		idx = strings.Index(rawReq, sep)
+		idx = strings.Index(rawNoLeading, sep)
 	}
 	var head, body string
 	if idx >= 0 {
-		head = rawReq[:idx]
-		body = rawReq[idx+len(sep):]
+		head = rawNoLeading[:idx]
+		body = rawNoLeading[idx+len(sep):]
 	} else {
-		head = rawReq
+		head = rawNoLeading
 	}
 	head = strings.ReplaceAll(strings.ReplaceAll(head, "\r\n", "\n"), "\n", "\r\n")
 	wire := head + "\r\n\r\n" + body
@@ -63,7 +76,20 @@ func ParseRawRequest(rawReq, scheme string) (*ParsedRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read raw request: %w", err)
 	}
-	defer req.Body.Close()
+
+	// Decode chunked transfer-encoded bodies via req.Body so chunk framing is
+	// never treated as application data; otherwise preserve exact raw body bytes.
+	entityBody := body
+	if isChunkedTransfer(req.TransferEncoding) {
+		decoded, derr := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if derr != nil {
+			return nil, fmt.Errorf("decode chunked request body: %w", derr)
+		}
+		entityBody = string(decoded)
+	} else {
+		_ = req.Body.Close()
+	}
 
 	if scheme == "" {
 		scheme = "https"
@@ -86,9 +112,16 @@ func ParseRawRequest(rawReq, scheme string) (*ParsedRequest, error) {
 		return nil, fmt.Errorf("parse request URI: %w", err)
 	}
 
+	headers := req.Header.Clone()
+	headers.Del("Transfer-Encoding")
 	var order []string
-	for k := range req.Header {
+	for k := range headers {
 		order = append(order, k)
+	}
+
+	escapedPath := u.EscapedPath()
+	if escapedPath == "" {
+		escapedPath = "/"
 	}
 
 	return &ParsedRequest{
@@ -96,12 +129,23 @@ func ParseRawRequest(rawReq, scheme string) (*ParsedRequest, error) {
 		Scheme:      scheme,
 		Host:        req.Host,
 		Path:        u.Path,
+		EscapedPath: escapedPath,
 		Query:       u.Query(),
-		Headers:     req.Header.Clone(),
+		Headers:     headers,
 		HeaderOrder: order,
-		Body:        body,
-		ContentType: strings.ToLower(req.Header.Get("Content-Type")),
+		Body:        entityBody,
+		ContentType: strings.ToLower(headers.Get("Content-Type")),
 	}, nil
+}
+
+func decodeJSONWithNumbers(raw string) (interface{}, error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var obj interface{}
+	if err := dec.Decode(&obj); err != nil {
+		return nil, err
+	}
+	return obj, nil
 }
 
 // ExtractInsertionPoints enumerates all testable input locations inside req.
@@ -120,13 +164,21 @@ func ExtractInsertionPoints(req *ParsedRequest) []InsertionPoint {
 		pts = append(pts, InsertionPoint{Kind: "query", Name: k, Value: v})
 	}
 
-	// 2. Non-empty path segments (skip common static prefixes like "api", "v1")
-	segs := strings.Split(strings.Trim(req.Path, "/"), "/")
+	// 2. Non-empty escaped path segments (skip common static prefixes like "api", "v1")
+	ep := req.EscapedPath
+	if ep == "" {
+		ep = req.Path
+	}
+	segs := strings.Split(strings.Trim(ep, "/"), "/")
 	for i, seg := range segs {
-		if seg == "" || seg == "api" || (strings.HasPrefix(seg, "v") && len(seg) <= 3) {
+		decoded, err := url.PathUnescape(seg)
+		if err != nil {
+			decoded = seg
+		}
+		if decoded == "" || decoded == "api" || (strings.HasPrefix(decoded, "v") && len(decoded) <= 3) {
 			continue
 		}
-		pts = append(pts, InsertionPoint{Kind: "path", Name: fmt.Sprintf("path[%d]", i), Value: seg, Index: i})
+		pts = append(pts, InsertionPoint{Kind: "path", Name: fmt.Sprintf("path[%d]", i), Value: decoded, Index: i})
 	}
 
 	// 3. Form-urlencoded body parameters
@@ -142,11 +194,11 @@ func ExtractInsertionPoints(req *ParsedRequest) []InsertionPoint {
 		}
 	}
 
-	// 4. JSON body leaf values (recursive dot-paths)
-	if (strings.Contains(req.ContentType, "application/json") || strings.HasPrefix(strings.TrimSpace(req.Body), "{")) && strings.TrimSpace(req.Body) != "" {
-		var obj interface{}
-		if err := json.Unmarshal([]byte(req.Body), &obj); err == nil {
-			collectJSONInsertionPoints("", obj, &pts)
+	// 4. JSON body leaf values (recursive objects AND arrays, preserving json.Number)
+	trimmedBody := strings.TrimSpace(req.Body)
+	if (strings.Contains(req.ContentType, "application/json") || strings.HasPrefix(trimmedBody, "{") || strings.HasPrefix(trimmedBody, "[")) && trimmedBody != "" {
+		if obj, err := decodeJSONWithNumbers(req.Body); err == nil {
+			collectJSONInsertionPoints(nil, obj, &pts)
 		}
 	}
 
@@ -179,49 +231,100 @@ func ExtractInsertionPoints(req *ParsedRequest) []InsertionPoint {
 	return pts
 }
 
-func collectJSONInsertionPoints(prefix string, node interface{}, out *[]InsertionPoint) {
+func formatJSONPathLabel(steps []JSONPathStep) string {
+	var b strings.Builder
+	for i, s := range steps {
+		if s.IsIndex {
+			b.WriteString("[")
+			b.WriteString(strconv.Itoa(s.Index))
+			b.WriteString("]")
+		} else {
+			if i > 0 {
+				b.WriteByte('.')
+			}
+			b.WriteString(s.Key)
+		}
+	}
+	return b.String()
+}
+
+func collectJSONInsertionPoints(path []JSONPathStep, node interface{}, out *[]InsertionPoint) {
 	switch v := node.(type) {
 	case map[string]interface{}:
 		for k, child := range v {
-			p := k
-			if prefix != "" {
-				p = prefix + "." + k
-			}
-			collectJSONInsertionPoints(p, child, out)
+			next := make([]JSONPathStep, len(path)+1)
+			copy(next, path)
+			next[len(path)] = JSONPathStep{Key: k}
+			collectJSONInsertionPoints(next, child, out)
+		}
+	case []interface{}:
+		for i, child := range v {
+			next := make([]JSONPathStep, len(path)+1)
+			copy(next, path)
+			next[len(path)] = JSONPathStep{Index: i, IsIndex: true}
+			collectJSONInsertionPoints(next, child, out)
 		}
 	case string:
-		if prefix != "" {
-			*out = append(*out, InsertionPoint{Kind: "json", Name: prefix, Value: v})
+		if len(path) > 0 {
+			*out = append(*out, InsertionPoint{
+				Kind:     "json",
+				Name:     formatJSONPathLabel(path),
+				Value:    v,
+				JSONPath: path,
+			})
 		}
-	case float64:
-		if prefix != "" {
-			*out = append(*out, InsertionPoint{Kind: "json", Name: prefix, Value: fmt.Sprintf("%g", v)})
+	case json.Number:
+		if len(path) > 0 {
+			*out = append(*out, InsertionPoint{
+				Kind:     "json",
+				Name:     formatJSONPathLabel(path),
+				Value:    v.String(),
+				JSONPath: path,
+			})
 		}
 	}
 }
 
-func setJSONPath(node interface{}, path []string, value string) bool {
-	if len(path) == 0 {
+func setJSONPathSteps(node interface{}, steps []JSONPathStep, value string) bool {
+	if len(steps) == 0 {
 		return false
+	}
+	step := steps[0]
+	if step.IsIndex {
+		arr, ok := node.([]interface{})
+		if !ok || step.Index < 0 || step.Index >= len(arr) {
+			return false
+		}
+		if len(steps) == 1 {
+			arr[step.Index] = value
+			return true
+		}
+		return setJSONPathSteps(arr[step.Index], steps[1:], value)
 	}
 	m, ok := node.(map[string]interface{})
 	if !ok {
 		return false
 	}
-	if len(path) == 1 {
-		if _, exists := m[path[0]]; !exists {
+	if len(steps) == 1 {
+		if _, exists := m[step.Key]; !exists {
 			return false
 		}
-		m[path[0]] = value
+		m[step.Key] = value
 		return true
 	}
-	return setJSONPath(m[path[0]], path[1:], value)
+	return setJSONPathSteps(m[step.Key], steps[1:], value)
 }
 
 // MutateInsertionPoint builds an executable *http.Request and its exact
 // wire-format rawRequest string with ip replaced by payload.
 func MutateInsertionPoint(ctx context.Context, base *ParsedRequest, ip InsertionPoint, payload string) (*http.Request, string, error) {
-	path := base.Path
+	escapedPath := base.EscapedPath
+	if escapedPath == "" {
+		escapedPath = base.Path
+	}
+	if escapedPath == "" {
+		escapedPath = "/"
+	}
 	query := url.Values{}
 	for k, vs := range base.Query {
 		query[k] = append([]string(nil), vs...)
@@ -233,21 +336,29 @@ func MutateInsertionPoint(ctx context.Context, base *ParsedRequest, ip Insertion
 	case "query":
 		query.Set(ip.Name, payload)
 	case "path":
-		segs := strings.Split(strings.Trim(path, "/"), "/")
+		segs := strings.Split(strings.Trim(escapedPath, "/"), "/")
 		if ip.Index >= 0 && ip.Index < len(segs) {
 			segs[ip.Index] = url.PathEscape(payload)
-			path = "/" + strings.Join(segs, "/")
+			escapedPath = "/" + strings.Join(segs, "/")
 		}
 	case "form":
 		vals, _ := url.ParseQuery(body)
 		vals.Set(ip.Name, payload)
 		body = vals.Encode()
 	case "json":
-		var obj interface{}
-		if err := json.Unmarshal([]byte(body), &obj); err != nil {
+		obj, err := decodeJSONWithNumbers(body)
+		if err != nil {
 			return nil, "", err
 		}
-		setJSONPath(obj, strings.Split(ip.Name, "."), payload)
+		steps := ip.JSONPath
+		if len(steps) == 0 && ip.Name != "" {
+			for _, part := range strings.Split(ip.Name, ".") {
+				steps = append(steps, JSONPathStep{Key: part})
+			}
+		}
+		if !setJSONPathSteps(obj, steps, payload) {
+			return nil, "", fmt.Errorf("json insertion point %q not found", ip.Name)
+		}
 		enc, err := json.Marshal(obj)
 		if err != nil {
 			return nil, "", err
@@ -271,9 +382,9 @@ func MutateInsertionPoint(ctx context.Context, base *ParsedRequest, ip Insertion
 		headers.Set(ip.Name, payload)
 	}
 
-	reqURI := path
-	if reqURI == "" {
-		reqURI = "/"
+	reqURI := escapedPath
+	if !strings.HasPrefix(reqURI, "/") {
+		reqURI = "/" + reqURI
 	}
 	if encoded := query.Encode(); encoded != "" {
 		reqURI += "?" + encoded
@@ -285,7 +396,7 @@ func MutateInsertionPoint(ctx context.Context, base *ParsedRequest, ip Insertion
 		return nil, "", err
 	}
 	for k, vals := range headers {
-		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Host") {
+		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Host") || strings.EqualFold(k, "Transfer-Encoding") {
 			continue
 		}
 		for _, v := range vals {
@@ -322,6 +433,14 @@ var sqlErrorIndicators = []string{
 	"sqlstate[42000]",
 }
 
+type probeResponse struct {
+	wireReq     string
+	rawResp     string
+	body        string
+	contentType string
+	statusCode  int
+}
+
 // ScanRawRequest performs insertion-point-aware active scanning on a captured
 // raw HTTP request (preserving method, content-type, cookies, and auth headers).
 // Every finding includes the exact triggering RawRequest, RawResponse, Parameter,
@@ -347,14 +466,17 @@ func (s *Scanner) ScanRawRequest(ctx context.Context, rawReq string, scheme stri
 		return nil, err
 	}
 	baseResp, err := client.Do(baseReq)
+	if err != nil {
+		return nil, fmt.Errorf("baseline request failed: %w", err)
+	}
 	var baseBodyLower string
-	if err == nil && baseResp != nil {
+	if baseResp != nil {
 		b, _ := io.ReadAll(io.LimitReader(baseResp.Body, 256<<10))
 		_ = baseResp.Body.Close()
 		baseBodyLower = strings.ToLower(string(b))
 	}
 
-	targetURL := parsed.Scheme + "://" + parsed.Host + parsed.Path
+	targetURL := parsed.Scheme + "://" + parsed.Host + parsed.EscapedPath
 	var findings []Finding
 	seen := make(map[string]bool)
 
@@ -367,32 +489,44 @@ func (s *Scanner) ScanRawRequest(ctx context.Context, rawReq string, scheme stri
 		findings = append(findings, f)
 	}
 
-	doProbe := func(ip InsertionPoint, payload string) (string, string, int, error) {
+	succeededProbes := 0
+	var lastProbeErr error
+
+	doProbe := func(ip InsertionPoint, payload string) (probeResponse, error) {
 		req, wireReq, merr := MutateInsertionPoint(ctx, parsed, ip, payload)
 		if merr != nil {
-			return "", "", 0, merr
+			lastProbeErr = merr
+			return probeResponse{}, merr
 		}
 		resp, rerr := client.Do(req)
 		if rerr != nil {
-			return "", "", 0, rerr
+			lastProbeErr = rerr
+			return probeResponse{}, rerr
 		}
+		succeededProbes++
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 		_ = resp.Body.Close()
-		return wireReq, formatRawResponse(resp, b), resp.StatusCode, nil
+		return probeResponse{
+			wireReq:     wireReq,
+			rawResp:     formatRawResponse(resp, b),
+			body:        string(b),
+			contentType: strings.ToLower(resp.Header.Get("Content-Type")),
+			statusCode:  resp.StatusCode,
+		}, nil
 	}
 
 	for _, ip := range points {
 		if ctx.Err() != nil {
-			break
+			return findings, ctx.Err()
 		}
 		paramLabel := ip.Kind + ":" + ip.Name
 
 		// 1. SQL syntax-error differential probe (single quote vs benign baseline).
 		sqPayload := ip.Value + "'"
-		if wireReq, rawResp, status, perr := doProbe(ip, sqPayload); perr == nil {
-			respLower := strings.ToLower(rawResp)
+		if pr, perr := doProbe(ip, sqPayload); perr == nil {
+			bodyLower := strings.ToLower(pr.body)
 			for _, sig := range sqlErrorIndicators {
-				if strings.Contains(respLower, sig) && !strings.Contains(baseBodyLower, sig) {
+				if strings.Contains(bodyLower, sig) && !strings.Contains(baseBodyLower, sig) {
 					addFinding(Finding{
 						CheckName:   "insertion-sqli-error",
 						Severity:    SeverityHigh,
@@ -403,9 +537,9 @@ func (s *Scanner) ScanRawRequest(ctx context.Context, rawReq string, scheme stri
 						Parameter:   paramLabel,
 						Payload:     sqPayload,
 						Evidence:    sig,
-						RawRequest:  wireReq,
-						RawResponse: rawResp,
-						Description: fmt.Sprintf("Database syntax error triggered via %s insertion point (HTTP %d).", paramLabel, status),
+						RawRequest:  pr.wireReq,
+						RawResponse: pr.rawResp,
+						Description: fmt.Sprintf("Database syntax error triggered via %s insertion point (HTTP %d).", paramLabel, pr.statusCode),
 						Remediation: "Use parameterized queries / prepared statements for all untrusted input.",
 					})
 					break
@@ -415,8 +549,8 @@ func (s *Scanner) ScanRawRequest(ctx context.Context, rawReq string, scheme stri
 
 		// 2. Server-Side Template Injection (SSTI) arithmetic canary probe (191*193 = 36863).
 		sstiPayload := "{{191*193}}"
-		if wireReq, rawResp, _, perr := doProbe(ip, sstiPayload); perr == nil {
-			if strings.Contains(rawResp, "36863") && !strings.Contains(baseBodyLower, "36863") {
+		if pr, perr := doProbe(ip, sstiPayload); perr == nil {
+			if strings.Contains(pr.body, "36863") && !strings.Contains(baseBodyLower, "36863") {
 				addFinding(Finding{
 					CheckName:   "insertion-ssti",
 					Severity:    SeverityCritical,
@@ -427,19 +561,19 @@ func (s *Scanner) ScanRawRequest(ctx context.Context, rawReq string, scheme stri
 					Parameter:   paramLabel,
 					Payload:     sstiPayload,
 					Evidence:    "36863",
-					RawRequest:  wireReq,
-					RawResponse: rawResp,
+					RawRequest:  pr.wireReq,
+					RawResponse: pr.rawResp,
 					Description: fmt.Sprintf("Server-side template expression evaluated via %s insertion point.", paramLabel),
 					Remediation: "Never pass untrusted input into template compilation; use sandboxed logic-less templates.",
 				})
 			}
 		}
 
-		// 3. Unescaped HTML reflection canary probe (checks if angle brackets + quotes reflect raw in HTML).
+		// 3. Unescaped HTML reflection canary probe (checks response body only, not headers).
 		canary := "pry7x<'canary>"
-		if wireReq, rawResp, _, perr := doProbe(ip, canary); perr == nil {
-			if strings.Contains(strings.ToLower(rawResp), "content-type: text/html") &&
-				strings.Contains(rawResp, canary) &&
+		if pr, perr := doProbe(ip, canary); perr == nil {
+			if strings.Contains(pr.contentType, "text/html") &&
+				strings.Contains(pr.body, canary) &&
 				!strings.Contains(baseBodyLower, "pry7x") {
 				addFinding(Finding{
 					CheckName:   "insertion-html-reflection",
@@ -451,13 +585,17 @@ func (s *Scanner) ScanRawRequest(ctx context.Context, rawReq string, scheme stri
 					Parameter:   paramLabel,
 					Payload:     canary,
 					Evidence:    canary,
-					RawRequest:  wireReq,
-					RawResponse: rawResp,
-					Description: fmt.Sprintf("Unencoded HTML metacharacters reflected in text/html response via %s insertion point.", paramLabel),
+					RawRequest:  pr.wireReq,
+					RawResponse: pr.rawResp,
+					Description: fmt.Sprintf("Unencoded HTML metacharacters reflected in text/html response body via %s insertion point.", paramLabel),
 					Remediation: "Apply context-aware HTML output encoding and enforce a strict Content-Security-Policy.",
 				})
 			}
 		}
+	}
+
+	if succeededProbes == 0 && lastProbeErr != nil {
+		return findings, fmt.Errorf("all insertion-point probes failed: %w", lastProbeErr)
 	}
 
 	return findings, nil

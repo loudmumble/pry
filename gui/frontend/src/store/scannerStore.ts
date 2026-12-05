@@ -509,6 +509,35 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
       })
     }))
 
+    // Scan error — mark matching task as failed and surface error message
+    unsubs.push(rt.EventsOn('scanner:error', (data: unknown) => {
+      const payload = data as { op_id?: string; error?: string } | null
+      if (!payload) return
+      const taskId = payload.op_id ? opIdToTaskId.get(payload.op_id) : undefined
+      if (payload.op_id) opIdToTaskId.delete(payload.op_id)
+      const errMsg = payload.error || 'Scan failed'
+
+      set((state) => {
+        const updatedQueue = state.scanQueue.map((t) => {
+          if (taskId && t.id !== taskId) return t
+          if (!taskId && t.status !== 'running') return t
+          const interval = progressIntervals.get(t.id)
+          if (interval) { clearInterval(interval); progressIntervals.delete(t.id) }
+          return {
+            ...t,
+            status: 'failed' as const,
+            error: errMsg,
+            endTime: Date.now(),
+          }
+        })
+        return {
+          scanQueue: updatedQueue,
+          error: errMsg,
+          scanning: updatedQueue.some((t) => t.status === 'running'),
+        }
+      })
+    }))
+
     // scanner:subdomain was removed — subdomains are handled by reconStore via recon:subdomain.
 
     unsubs.push(rt.EventsOn('scanner:discovery:done', () => {

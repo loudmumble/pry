@@ -23,7 +23,8 @@ var (
 
 // NormalizeRouteKey produces a structural route key for scan deduplication so
 // parameterized REST URLs (e.g. /users/123?sort=asc and /users/456?sort=desc)
-// collapse to the same key ("GET https://host/users/{int}?sort").
+// collapse to the same key ("GET https://host/users/{int}?sort"), while
+// preserving encoded path-segment boundaries (%2F) and escaping query names.
 func NormalizeRouteKey(method, rawURL string) string {
 	m := strings.ToUpper(strings.TrimSpace(method))
 	if m == "" {
@@ -34,17 +35,24 @@ func NormalizeRouteKey(method, rawURL string) string {
 		return m + " " + strings.TrimSpace(rawURL)
 	}
 
-	segs := strings.Split(u.Path, "/")
+	// Split the escaped path first so an encoded slash (%2F) inside a segment
+	// stays distinct from a real segment separator ("/").
+	escapedPath := u.EscapedPath()
+	segs := strings.Split(escapedPath, "/")
 	for i, seg := range segs {
 		if seg == "" {
 			continue
 		}
+		decoded, uerr := url.PathUnescape(seg)
+		if uerr != nil {
+			decoded = seg
+		}
 		switch {
-		case reNormInt.MatchString(seg):
+		case reNormInt.MatchString(decoded):
 			segs[i] = "{int}"
-		case reNormUUID.MatchString(seg):
+		case reNormUUID.MatchString(decoded):
 			segs[i] = "{uuid}"
-		case reNormHex.MatchString(seg):
+		case reNormHex.MatchString(decoded):
 			segs[i] = "{hex}"
 		}
 	}
@@ -57,7 +65,8 @@ func NormalizeRouteKey(method, rawURL string) string {
 	if u.RawQuery != "" {
 		q := u.Query()
 		for k := range q {
-			paramNames = append(paramNames, k)
+			// Escape query names before joining so ?a%26b=1 never collides with ?a=1&b=2.
+			paramNames = append(paramNames, url.QueryEscape(k))
 		}
 		sort.Strings(paramNames)
 	}
@@ -159,6 +168,8 @@ func tokenJaccard(a, b map[string]struct{}) float64 {
 
 // ComputeSoft404Baseline probes two guaranteed-nonexistent paths on origin and
 // builds a baseline signature for detecting soft-404 / SPA catch-all responses.
+// Token extraction stays bounded to 64 KiB, while total body length is measured
+// across the full response (up to 4 MiB) so large SPA shells compare accurately.
 func ComputeSoft404Baseline(ctx context.Context, client *http.Client, origin string) HostBaseline {
 	origin = strings.TrimRight(origin, "/")
 	if origin == "" || client == nil {
@@ -181,24 +192,23 @@ func ComputeSoft404Baseline(ctx context.Context, client *http.Client, origin str
 		if err != nil {
 			continue
 		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		sample, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		extra, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<20))
 		_ = resp.Body.Close()
+
 		statuses = append(statuses, resp.StatusCode)
-		lengths = append(lengths, len(raw))
-		sets = append(sets, extractTokenSet(string(raw)))
+		lengths = append(lengths, len(sample)+int(extra))
+		sets = append(sets, extractTokenSet(string(sample)))
 	}
 	if len(statuses) == 0 {
 		return HostBaseline{}
 	}
-	// If the server already returns real 404/410, soft-404 suppression is not needed for 200s,
-	// but we still record the baseline status & token signature.
 	avgLen := lengths[0]
 	if len(lengths) == 2 {
 		avgLen = (lengths[0] + lengths[1]) / 2
 	}
 	merged := sets[0]
 	if len(sets) == 2 {
-		// Keep intersection of tokens across both probes so random URL reflection doesn't pollute signature.
 		inter := make(map[string]struct{})
 		for k := range sets[0] {
 			if _, ok := sets[1][k]; ok {
@@ -230,7 +240,6 @@ func (b HostBaseline) IsSoft404(status int, body string) bool {
 	if status != b.StatusCode {
 		return false
 	}
-	// Length similarity within 15% (or +/- 128 bytes for small shells) AND high token Jaccard.
 	diff := math.Abs(float64(len(body) - b.AvgBodyLength))
 	maxLen := math.Max(float64(b.AvgBodyLength), 1)
 	lenClose := diff <= 128 || (diff/maxLen) <= 0.15

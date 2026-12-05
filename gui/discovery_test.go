@@ -52,3 +52,50 @@ func TestPassiveDiscoveryStoreHarvestsJSAndJSONParams(t *testing.T) {
 		t.Fatal("expected empty snapshot after Clear")
 	}
 }
+
+func TestPassiveDiscoveryFormBodyAndHTMLTokenizer(t *testing.T) {
+	store := newPassiveDiscoveryStore(500)
+
+	// URL-encoded form request body
+	store.Ingest(&proxy.RequestEntry{
+		Host:           "form.example.com",
+		URL:            "https://form.example.com/update",
+		Path:           "/update",
+		RequestHeaders: map[string][]string{"Content-Type": {"application/x-www-form-urlencoded; charset=utf-8"}},
+		RequestBody:    []byte("csrf_nonce=abc&debug_mode=1"),
+	})
+
+	// HTML response with spaces around '=', unquoted attr, and data-name (which must be ignored)
+	store.Ingest(&proxy.RequestEntry{
+		Host:            "form.example.com",
+		URL:             "https://form.example.com/edit",
+		Path:            "/edit",
+		ResponseHeaders: map[string][]string{"Content-Type": {"text/html"}},
+		ResponseBody:    []byte(`<form><input name = "spaced_field"><select name=unquoted_select></select><textarea data-name="ignored_attr" name="real_area"></textarea></form>`),
+	})
+
+	snap := store.Snapshot("form.example.com")
+	got := make(map[string]bool)
+	for _, p := range snap.Params {
+		got[p] = true
+	}
+	for _, want := range []string{"csrf_nonce", "debug_mode", "spaced_field", "unquoted_select", "real_area"} {
+		if !got[want] {
+			t.Errorf("expected discovered param %q in %v", want, snap.Params)
+		}
+	}
+	if got["ignored_attr"] {
+		t.Errorf("data-name attribute should not be extracted as a form param: %v", snap.Params)
+	}
+}
+
+func TestRedactRawHTTPHeaders(t *testing.T) {
+	raw := "POST /api HTTP/1.1\r\nHost: target.test\r\nAuthorization: Bearer top-secret\r\nCookie: sid=xyz123\r\nX-Custom: keep-me\r\n\r\n{\"ok\":true}"
+	redacted := redactRawHTTPHeaders(raw)
+	if redacted == raw {
+		t.Fatal("expected sensitive headers to be redacted")
+	}
+	if got := redacted; got != "POST /api HTTP/1.1\r\nHost: target.test\r\nAuthorization: [REDACTED]\r\nCookie: [REDACTED]\r\nX-Custom: keep-me\r\n\r\n{\"ok\":true}" {
+		t.Fatalf("unexpected redacted output:\n%s", got)
+	}
+}

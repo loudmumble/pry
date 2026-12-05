@@ -2,23 +2,27 @@ package macro
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 )
+
+const maxSessionRetryBodyBytes = 10 << 20 // 10 MiB
 
 // SessionTransport is an http.RoundTripper middleware that applies a
 // SessionHandler (login macros, CSRF token extraction, cookie/header injection,
 // and automatic 401/403 re-authentication with body replay) to every outgoing
-// request. Concurrent 401/403 responses coalesce so only one refresh macro
-// executes at a time and all waiting workers inherit the refreshed headers.
+// request. Concurrent 401/403 responses coalesce per-origin so only one refresh
+// macro executes at a time and cached credentials never leak cross-origin.
 type SessionTransport struct {
 	Base    http.RoundTripper
 	Handler *SessionHandler
 
-	refreshMu      sync.Mutex
-	refreshEpoch   uint64
-	refreshedHdrs  map[string][]string
+	refreshMu     sync.Mutex
+	refreshEpochs map[string]uint64
+	refreshedHdrs map[string]map[string][]string // origin -> header -> values
 }
 
 // NewSessionTransport wraps base (or http.DefaultTransport when nil) with
@@ -28,13 +32,30 @@ func NewSessionTransport(handler *SessionHandler, base http.RoundTripper) *Sessi
 		base = http.DefaultTransport
 	}
 	return &SessionTransport{
-		Base:    base,
-		Handler: handler,
+		Base:          base,
+		Handler:       handler,
+		refreshEpochs: make(map[string]uint64),
+		refreshedHdrs: make(map[string]map[string][]string),
 	}
 }
 
+func requestOrigin(req *http.Request) string {
+	if req == nil || req.URL == nil {
+		return ""
+	}
+	scheme := strings.ToLower(req.URL.Scheme)
+	if scheme == "" {
+		scheme = "https"
+	}
+	host := strings.ToLower(req.URL.Host)
+	if host == "" {
+		host = strings.ToLower(req.Host)
+	}
+	return scheme + "://" + host
+}
+
 // RoundTrip executes req through Base while transparently applying pre-request
-// session rules and coalesced 401/403 macro refresh + single retry.
+// session rules and origin-scoped, coalesced 401/403 macro refresh + single retry.
 func (t *SessionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.Base
 	if base == nil {
@@ -46,14 +67,19 @@ func (t *SessionTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 
 	// Never mutate the caller's *http.Request per http.RoundTripper contract.
 	cloned := req.Clone(req.Context())
+	origin := requestOrigin(cloned)
 
 	// Buffer request body so a 401/403 retry can replay POST/PUT/PATCH payloads.
+	// Detect oversized bodies explicitly instead of silently forwarding a truncated prefix.
 	var savedBody []byte
 	if cloned.Body != nil {
-		b, err := io.ReadAll(io.LimitReader(cloned.Body, 10<<20))
+		b, err := io.ReadAll(io.LimitReader(cloned.Body, maxSessionRetryBodyBytes+1))
 		_ = cloned.Body.Close()
 		if err != nil {
 			return nil, err
+		}
+		if len(b) > maxSessionRetryBodyBytes {
+			return nil, fmt.Errorf("request body exceeds %d byte session-retry buffer limit", maxSessionRetryBodyBytes)
 		}
 		savedBody = b
 		cloned.Body = io.NopCloser(bytes.NewReader(savedBody))
@@ -62,15 +88,33 @@ func (t *SessionTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		}
 	}
 
-	// Snapshot refresh epoch and apply any previously refreshed credentials.
+	// Snapshot origin-scoped refresh epoch and apply only credentials cached for this exact origin.
 	t.refreshMu.Lock()
-	epochBefore := t.refreshEpoch
-	applyHeaderSnapshot(cloned.Header, t.refreshedHdrs)
+	if t.refreshEpochs == nil {
+		t.refreshEpochs = make(map[string]uint64)
+	}
+	if t.refreshedHdrs == nil {
+		t.refreshedHdrs = make(map[string]map[string][]string)
+	}
+	epochBefore := t.refreshEpochs[origin]
+	if origin != "" {
+		applyHeaderSnapshot(cloned.Header, t.refreshedHdrs[origin])
+	}
 	t.refreshMu.Unlock()
 
 	// Pre-request pass: apply "always" macros.
 	if err := t.Handler.HandleRequest(cloned, 0); err != nil {
 		return nil, err
+	}
+
+	// Capture body bytes after any "always" body_replace macro mutations.
+	if cloned.Body != nil {
+		if postAlways, err := io.ReadAll(io.LimitReader(cloned.Body, maxSessionRetryBodyBytes+1)); err == nil {
+			_ = cloned.Body.Close()
+			savedBody = postAlways
+			cloned.Body = io.NopCloser(bytes.NewReader(savedBody))
+			cloned.ContentLength = int64(len(savedBody))
+		}
 	}
 
 	resp, err := base.RoundTrip(cloned)
@@ -86,20 +130,27 @@ func (t *SessionTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return resp, nil
 	}
 
-	// Coalesce concurrent refreshes: if another goroutine already bumped the
-	// refresh epoch while our request was in flight, inherit its refreshed
-	// headers instead of re-running the login macro.
+	// Restore body on cloned BEFORE running the 401/403 refresh macro so
+	// ApplyAs: "body_replace" extractions can inspect and mutate the request body.
+	if savedBody != nil {
+		cloned.Body = io.NopCloser(bytes.NewReader(savedBody))
+		cloned.ContentLength = int64(len(savedBody))
+	}
+
+	// Coalesce concurrent refreshes per-origin.
 	t.refreshMu.Lock()
-	if t.refreshEpoch == epochBefore {
+	if t.refreshEpochs[origin] == epochBefore {
 		beforeHdrs := cloned.Header.Clone()
 		if err := t.Handler.HandleRequest(cloned, resp.StatusCode); err != nil {
 			t.refreshMu.Unlock()
 			return resp, nil
 		}
-		t.refreshedHdrs = diffHeaders(beforeHdrs, cloned.Header)
-		t.refreshEpoch++
-	} else {
-		applyHeaderSnapshot(cloned.Header, t.refreshedHdrs)
+		if origin != "" {
+			t.refreshedHdrs[origin] = diffHeaders(beforeHdrs, cloned.Header)
+		}
+		t.refreshEpochs[origin]++
+	} else if origin != "" {
+		applyHeaderSnapshot(cloned.Header, t.refreshedHdrs[origin])
 	}
 	t.refreshMu.Unlock()
 
@@ -107,11 +158,19 @@ func (t *SessionTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 
-	// Build a fresh retry request with the buffered body.
+	// Preserve any body mutations performed by HandleRequest (e.g. body_replace CSRF token).
+	retryBody := savedBody
+	if cloned.Body != nil {
+		if updated, err := io.ReadAll(io.LimitReader(cloned.Body, maxSessionRetryBodyBytes+1)); err == nil {
+			_ = cloned.Body.Close()
+			retryBody = updated
+		}
+	}
+
 	retryReq := cloned.Clone(req.Context())
-	if savedBody != nil {
-		retryReq.Body = io.NopCloser(bytes.NewReader(savedBody))
-		retryReq.ContentLength = int64(len(savedBody))
+	if retryBody != nil {
+		retryReq.Body = io.NopCloser(bytes.NewReader(retryBody))
+		retryReq.ContentLength = int64(len(retryBody))
 	}
 
 	retryResp, retryErr := base.RoundTrip(retryReq)

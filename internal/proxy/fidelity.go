@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -94,6 +96,50 @@ func (p *Proxy) dialContextWithOverrides(ctx context.Context, network, addr stri
 	return p.dialerWithResolver().DialContext(ctx, network, resolved)
 }
 
+// dialViaUpstreamProxy opens a CONNECT tunnel to targetAddr through proxyURL
+// so per-host mTLS handshakes work seamlessly behind an upstream HTTP proxy.
+func (p *Proxy) dialViaUpstreamProxy(ctx context.Context, proxyURL *url.URL, targetAddr string) (net.Conn, error) {
+	proxyAddr := proxyURL.Host
+	if _, _, err := net.SplitHostPort(proxyAddr); err != nil {
+		if strings.EqualFold(proxyURL.Scheme, "https") {
+			proxyAddr = net.JoinHostPort(proxyAddr, "443")
+		} else {
+			proxyAddr = net.JoinHostPort(proxyAddr, "8080")
+		}
+	}
+	conn, err := p.dialerWithResolver().DialContext(ctx, "tcp", proxyAddr)
+	if err != nil {
+		return nil, err
+	}
+	var reqBuf strings.Builder
+	fmt.Fprintf(&reqBuf, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", targetAddr, targetAddr)
+	if proxyURL.User != nil {
+		pw, _ := proxyURL.User.Password()
+		cred := base64.StdEncoding.EncodeToString([]byte(proxyURL.User.Username() + ":" + pw))
+		fmt.Fprintf(&reqBuf, "Proxy-Authorization: Basic %s\r\n", cred)
+	}
+	reqBuf.WriteString("\r\n")
+	if _, err := io.WriteString(conn, reqBuf.String()); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_ = conn.Close()
+		return nil, fmt.Errorf("upstream proxy CONNECT %s failed: %s", targetAddr, resp.Status)
+	}
+	if br.Buffered() > 0 {
+		return &bufferedConn{Conn: conn, r: br}, nil
+	}
+	return conn, nil
+}
+
 // AddClientCertRule validates and installs a per-host mTLS client certificate.
 func (p *Proxy) AddClientCertRule(rule ClientCertRule) error {
 	pattern := strings.ToLower(strings.TrimSpace(rule.HostPattern))
@@ -147,6 +193,8 @@ func (p *Proxy) GetClientCertRules() []ClientCertRule {
 }
 
 // matchClientCert looks up the best matching mTLS certificate for serverHost.
+// Exact host matches win first; among overlapping wildcards (e.g. *.api.example.com
+// vs *.example.com), the most specific (longest suffix) pattern wins deterministically.
 func (p *Proxy) matchClientCert(serverHost string) (tls.Certificate, bool) {
 	host := strings.ToLower(strings.TrimSpace(serverHost))
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -157,13 +205,22 @@ func (p *Proxy) matchClientCert(serverHost string) (tls.Certificate, bool) {
 	if cert, ok := p.hostClientCerts[host]; ok {
 		return cert, true
 	}
+	var bestPattern string
+	var bestCert tls.Certificate
 	for pattern, cert := range p.hostClientCerts {
-		if strings.HasPrefix(pattern, "*.") {
-			suffix := pattern[1:] // ".example.com"
-			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
-				return cert, true
+		if !strings.HasPrefix(pattern, "*.") {
+			continue
+		}
+		suffix := pattern[1:] // ".example.com"
+		if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
+			if len(pattern) > len(bestPattern) || (len(pattern) == len(bestPattern) && pattern < bestPattern) {
+				bestPattern = pattern
+				bestCert = cert
 			}
 		}
+	}
+	if bestPattern != "" {
+		return bestCert, true
 	}
 	if p.clientCert != nil {
 		return *p.clientCert, true
@@ -190,10 +247,92 @@ func (c *bufferedConn) Read(b []byte) (int, error) {
 	return c.r.Read(b)
 }
 
+// peekClientHelloSNI non-destructively extracts the TLS SNI server_name from
+// a buffered ClientHello record so TLS pass-through can be honored before MITM.
+func peekClientHelloSNI(br *bufio.Reader) string {
+	hdr, err := br.Peek(5)
+	if err != nil || len(hdr) < 5 || hdr[0] != 0x16 {
+		return ""
+	}
+	recLen := int(hdr[3])<<8 | int(hdr[4])
+	if recLen <= 0 || recLen > 16384 {
+		return ""
+	}
+	rec, err := br.Peek(5 + recLen)
+	if err != nil || len(rec) < 5+42 {
+		return ""
+	}
+	data := rec[5:]
+	if data[0] != 0x01 { // ClientHello
+		return ""
+	}
+	pos := 4 + 2 + 32 // handshake header (4) + version (2) + random (32)
+	if pos >= len(data) {
+		return ""
+	}
+	// Session ID
+	sidLen := int(data[pos])
+	pos += 1 + sidLen
+	if pos+2 > len(data) {
+		return ""
+	}
+	// Cipher suites
+	csLen := int(data[pos])<<8 | int(data[pos+1])
+	pos += 2 + csLen
+	if pos+1 > len(data) {
+		return ""
+	}
+	// Compression methods
+	cmLen := int(data[pos])
+	pos += 1 + cmLen
+	if pos+2 > len(data) {
+		return ""
+	}
+	// Extensions
+	extTotal := int(data[pos])<<8 | int(data[pos+1])
+	pos += 2
+	end := pos + extTotal
+	if end > len(data) {
+		end = len(data)
+	}
+	for pos+4 <= end {
+		extType := int(data[pos])<<8 | int(data[pos+1])
+		extLen := int(data[pos+2])<<8 | int(data[pos+3])
+		pos += 4
+		if pos+extLen > end {
+			break
+		}
+		if extType == 0x0000 && extLen >= 5 { // server_name
+			nameType := data[pos+2]
+			nameLen := int(data[pos+3])<<8 | int(data[pos+4])
+			if nameType == 0 && pos+5+nameLen <= pos+extLen {
+				return string(data[pos+5 : pos+5+nameLen])
+			}
+		}
+		pos += extLen
+	}
+	return ""
+}
+
 // handleInvisibleTLS terminates a direct TLS ClientHello (no HTTP CONNECT)
 // using SNI to mint a MITM certificate and forwards decrypted HTTP/1.x requests
-// to the SNI target host.
+// to the SNI target host. Honors TLS pass-through rules before terminating TLS.
 func (p *Proxy) handleInvisibleTLS(rawConn net.Conn, br *bufio.Reader) {
+	peekedSNI := peekClientHelloSNI(br)
+	if peekedSNI != "" && p.shouldPassthrough(peekedSNI) {
+		upstream, err := p.dialContextWithOverrides(context.Background(), "tcp", net.JoinHostPort(peekedSNI, "443"))
+		if err != nil {
+			return
+		}
+		defer upstream.Close()
+		bConn := &bufferedConn{Conn: rawConn, r: br}
+		done := make(chan struct{}, 2)
+		go func() { _, _ = io.Copy(upstream, bConn); done <- struct{}{} }()
+		go func() { _, _ = io.Copy(rawConn, upstream); done <- struct{}{} }()
+		<-done
+		return
+	}
+
 	if p.ca == nil {
 		return
 	}
