@@ -273,6 +273,9 @@ type App struct {
 	matchReplace *proxy.MatchReplaceEngine
 	scope        *proxy.Scope
 
+	fidelityMu sync.RWMutex
+	fidelity   proxyFidelityState
+
 	interceptMu    sync.Mutex
 	interceptQueue map[string]*interceptPending
 	interceptSeq   int
@@ -836,6 +839,7 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	)
 
 	p := proxy.New(opts...)
+	a.applyProxyFidelity(p)
 
 	p.SetDomRulesHandler(func(requestURL string, body []byte) []byte {
 		a.domRulesMu.Lock()
@@ -2158,7 +2162,6 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
-		a.attachSessionTransport(sc)
 
 		// Apply profile check filter first (if specified), while preserving all
 		// explicit ScanConfig overrides (headers, rate limit, TLS, redirects, etc.).
@@ -2201,13 +2204,14 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			sc.ApplyRateLimit()
 		}
 
-		// Wire redirect behaviour: honor FollowRedirect=false as well as explicit MaxRedirects.
-		maxRedirects := cfg.MaxRedirects
-		if maxRedirects <= 0 {
-			maxRedirects = a.settings.MaxRedirects
-		}
-		if maxRedirects <= 0 {
-			maxRedirects = 5
+		// Attach session-handling transport after TLS verification and base wrappers.
+		a.attachSessionTransport(sc)
+
+		// Wire redirect behaviour: ScanConfig takes precedence; AppSettings is the fallback.
+		if cfg.MaxRedirects > 0 {
+			sc.SetFollowRedirects(cfg.FollowRedirect, cfg.MaxRedirects)
+		} else if a.settings.MaxRedirects > 0 {
+			sc.SetFollowRedirects(a.settings.FollowRedirects, a.settings.MaxRedirects)
 		}
 		sc.SetFollowRedirects(cfg.FollowRedirect, maxRedirects)
 

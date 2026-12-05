@@ -2535,8 +2535,20 @@ func (p *Proxy) getTransport() *http.Transport {
 		t.DialContext = p.dialContextWithOverrides
 	}
 	if hasHostCerts {
+		var parsedUpstream *url.URL
+		if p.upstreamProxy != "" {
+			if pu, perr := url.Parse(p.upstreamProxy); perr == nil {
+				parsedUpstream = pu
+			}
+		}
 		t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			rawConn, err := p.dialContextWithOverrides(ctx, network, addr)
+			var rawConn net.Conn
+			var err error
+			if parsedUpstream != nil {
+				rawConn, err = p.dialViaUpstreamProxy(ctx, parsedUpstream, addr)
+			} else {
+				rawConn, err = p.dialContextWithOverrides(ctx, network, addr)
+			}
 			if err != nil {
 				return nil, err
 			}

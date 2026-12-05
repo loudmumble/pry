@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -23,30 +24,40 @@ type VerifyResult struct {
 	VerifiedAt    string `json:"verified_at"`
 }
 
+func isChunkedTransfer(te []string) bool {
+	for _, v := range te {
+		if strings.EqualFold(strings.TrimSpace(v), "chunked") {
+			return true
+		}
+	}
+	return false
+}
+
 // parseRawHTTPRequest reconstructs an executable *http.Request from a raw
 // wire-format HTTP/1.x request string and target scheme ("http" or "https").
+// Whitespace in the body is preserved verbatim and chunked bodies are decoded.
 func parseRawHTTPRequest(ctx context.Context, rawReq, fallbackURL, scheme string) (*http.Request, error) {
-	rawReq = strings.TrimSpace(rawReq)
-	if rawReq == "" {
+	if strings.TrimSpace(rawReq) == "" {
 		if fallbackURL == "" {
 			return nil, fmt.Errorf("finding has neither raw_request nor url")
 		}
 		return http.NewRequestWithContext(ctx, http.MethodGet, fallbackURL, nil)
 	}
 
-	// Normalize LF-only line endings in headers so http.ReadRequest parses cleanly.
+	// Preserve body whitespace verbatim — only normalize line endings in the header block.
+	rawNoLeading := strings.TrimLeft(rawReq, "\r\n")
 	sep := "\r\n\r\n"
-	idx := strings.Index(rawReq, sep)
+	idx := strings.Index(rawNoLeading, sep)
 	if idx == -1 {
 		sep = "\n\n"
-		idx = strings.Index(rawReq, sep)
+		idx = strings.Index(rawNoLeading, sep)
 	}
 	var head, body string
 	if idx >= 0 {
-		head = rawReq[:idx]
-		body = rawReq[idx+len(sep):]
+		head = rawNoLeading[:idx]
+		body = rawNoLeading[idx+len(sep):]
 	} else {
-		head = rawReq
+		head = rawNoLeading
 	}
 	head = strings.ReplaceAll(strings.ReplaceAll(head, "\r\n", "\n"), "\n", "\r\n")
 	wire := head + "\r\n\r\n" + body
@@ -54,6 +65,21 @@ func parseRawHTTPRequest(ctx context.Context, rawReq, fallbackURL, scheme string
 	parsed, err := http.ReadRequest(bufio.NewReader(strings.NewReader(wire)))
 	if err != nil {
 		return nil, fmt.Errorf("parse raw request: %w", err)
+	}
+
+	// Decode chunked transfer-encoded bodies via parsed.Body so chunk framing is
+	// not sent as application data; otherwise preserve the exact raw body bytes.
+	var bodyBytes []byte
+	if isChunkedTransfer(parsed.TransferEncoding) {
+		decoded, derr := io.ReadAll(parsed.Body)
+		_ = parsed.Body.Close()
+		if derr != nil {
+			return nil, fmt.Errorf("decode chunked body: %w", derr)
+		}
+		bodyBytes = decoded
+	} else {
+		_ = parsed.Body.Close()
+		bodyBytes = []byte(body)
 	}
 
 	if scheme == "" {
@@ -88,14 +114,12 @@ func parseRawHTTPRequest(ctx context.Context, rawReq, fallbackURL, scheme string
 	}
 
 	fullURL := scheme + "://" + targetHost + reqURI
-	_ = parsed.Body.Close()
-
-	req, err := http.NewRequestWithContext(ctx, parsed.Method, fullURL, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, parsed.Method, fullURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, err
 	}
 	for k, vals := range parsed.Header {
-		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Host") {
+		if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, "Host") || strings.EqualFold(k, "Transfer-Encoding") {
 			continue
 		}
 		for _, v := range vals {
@@ -125,8 +149,20 @@ func formatRawResponse(resp *http.Response, body []byte) string {
 	return b.String()
 }
 
+func formatResponseHeaders(resp *http.Response) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s\r\n", resp.Proto, resp.Status)
+	for k, vals := range resp.Header {
+		for _, v := range vals {
+			fmt.Fprintf(&b, "%s: %s\r\n", k, v)
+		}
+	}
+	return b.String()
+}
+
 // VerifyFinding replays a Finding's stored RawRequest (or URL fallback) and
 // checks whether the original evidence or marker reproduces in the live response.
+// Searches the full 256 KiB captured body + headers before applying the 64 KiB display limit.
 func (s *Scanner) VerifyFinding(ctx context.Context, f Finding) VerifyResult {
 	now := time.Now().UTC().Format(time.RFC3339)
 	scheme := "https"
@@ -160,15 +196,20 @@ func (s *Scanner) VerifyFinding(ctx context.Context, f Finding) VerifyResult {
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	_ = resp.Body.Close()
 
-	rawResp := formatRawResponse(resp, bodyBytes)
+	// Match evidence against full 256 KiB body + response headers before display truncation.
+	headersText := formatResponseHeaders(resp)
 	bodyStr := string(bodyBytes)
-	combined := rawResp
+	rawRespDisplay := formatRawResponse(resp, bodyBytes)
 
 	needle := strings.TrimSpace(f.Evidence)
 	evidenceFound := false
-	if needle != "" && strings.Contains(strings.ToLower(combined), strings.ToLower(needle)) {
-		evidenceFound = true
-	} else if needle == "" && strings.TrimSpace(f.Payload) != "" && strings.Contains(bodyStr, f.Payload) {
+	if needle != "" {
+		needleLower := strings.ToLower(needle)
+		if strings.Contains(strings.ToLower(bodyStr), needleLower) ||
+			strings.Contains(strings.ToLower(headersText), needleLower) {
+			evidenceFound = true
+		}
+	} else if strings.TrimSpace(f.Payload) != "" && strings.Contains(bodyStr, f.Payload) {
 		evidenceFound = true
 	}
 
@@ -182,7 +223,7 @@ func (s *Scanner) VerifyFinding(ctx context.Context, f Finding) VerifyResult {
 		StatusCode:    resp.StatusCode,
 		EvidenceFound: evidenceFound,
 		RawRequest:    f.RawRequest,
-		RawResponse:   rawResp,
+		RawResponse:   rawRespDisplay,
 		Note:          note,
 		VerifiedAt:    now,
 	}

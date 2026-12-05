@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw, Trash2, Copy, Send, Sparkles } from 'lucide-react'
 import { useIntruderStore } from '../../store/intruderStore'
 import { useNavigationStore } from '../../store/navigationStore'
@@ -30,14 +30,17 @@ export function DiscoveredAssetsPanel() {
   const [hostFilter, setHostFilter] = useState('')
   const [assets, setAssets] = useState<DiscoveredAssets>({ host: '', endpoints: [], params: [], secrets: [] })
   const [loading, setLoading] = useState(false)
+  const seqRef = useRef(0)
   const toast = useToastStore((s) => s.addToast)
 
   const refresh = useCallback(async () => {
     const app = getDiscoveryApp()
     if (!app.GetDiscoveredAssets) return
+    const seq = ++seqRef.current
     setLoading(true)
     try {
       const res = await app.GetDiscoveredAssets(hostFilter.trim())
+      if (seq !== seqRef.current) return
       if (res) {
         setAssets({
           host: res.host || '',
@@ -47,7 +50,9 @@ export function DiscoveredAssetsPanel() {
         })
       }
     } finally {
-      setLoading(false)
+      if (seq === seqRef.current) {
+        setLoading(false)
+      }
     }
   }, [hostFilter])
 
@@ -79,7 +84,14 @@ export function DiscoveredAssetsPanel() {
           <RefreshCw size={11} className={loading ? 'animate-spin' : ''} /> Refresh
         </button>
         <button
-          onClick={() => { void writeClipboard(assets.params.join('\n')); toast(`Copied ${assets.params.length} param(s)`, 'success') }}
+          onClick={async () => {
+            const ok = await writeClipboard(assets.params.join('\n'))
+            if (ok) {
+              toast(`Copied ${assets.params.length} param(s)`, 'success')
+            } else {
+              toast('Failed to copy parameters to clipboard', 'error')
+            }
+          }}
           disabled={assets.params.length === 0}
           className="burp-btn text-xs py-0.5 flex items-center gap-1 disabled:opacity-40 ml-auto"
         >
@@ -96,7 +108,10 @@ export function DiscoveredAssetsPanel() {
           onClick={async () => {
             const app = getDiscoveryApp()
             if (app.ClearDiscoveredAssets) {
+              const seq = ++seqRef.current
+              setLoading(false)
               await app.ClearDiscoveredAssets(hostFilter.trim())
+              if (seq !== seqRef.current) return
               setAssets({ host: hostFilter.trim(), endpoints: [], params: [], secrets: [] })
               toast('Cleared discovered assets', 'info')
             }

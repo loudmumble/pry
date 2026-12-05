@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus, Trash2, Shield, Globe } from 'lucide-react'
 import { useToastStore } from '../../store/toastStore'
 
@@ -36,6 +36,9 @@ export function NetworkFidelitySection() {
   const toast = useToastStore((s) => s.addToast)
   const [invisible, setInvisible] = useState(false)
   const [overrides, setOverrides] = useState<HostOverride[]>([])
+  const overridesRef = useRef<HostOverride[]>([])
+  const [overridesLoaded, setOverridesLoaded] = useState(false)
+  const [overrideBusy, setOverrideBusy] = useState(false)
   const [newHost, setNewHost] = useState('')
   const [newTarget, setNewTarget] = useState('')
   const [certs, setCerts] = useState<ClientCertRule[]>([])
@@ -46,7 +49,18 @@ export function NetworkFidelitySection() {
   useEffect(() => {
     const app = getFidelityApp()
     if (app.GetInvisibleProxy) void app.GetInvisibleProxy().then(setInvisible).catch(() => {})
-    if (app.GetHostOverrides) void app.GetHostOverrides().then((l) => setOverrides(l || [])).catch(() => {})
+    if (app.GetHostOverrides) {
+      void app.GetHostOverrides()
+        .then((l) => {
+          const list = l || []
+          overridesRef.current = list
+          setOverrides(list)
+        })
+        .catch(() => {})
+        .finally(() => setOverridesLoaded(true))
+    } else {
+      setOverridesLoaded(true)
+    }
     if (app.GetClientCerts) void app.GetClientCerts().then((l) => setCerts(l || [])).catch(() => {})
   }, [])
 
@@ -63,29 +77,44 @@ export function NetworkFidelitySection() {
   }
 
   const addOverride = async () => {
-    if (!newHost.trim() || !newTarget.trim()) return
-    const next = [...overrides.filter((o) => o.host.toLowerCase() !== newHost.trim().toLowerCase()), { host: newHost.trim(), target: newTarget.trim() }]
+    if (!overridesLoaded || overrideBusy) return
+    const host = newHost.trim()
+    const target = newTarget.trim()
+    if (!host || !target) return
+    setOverrideBusy(true)
+    const next = [
+      ...overridesRef.current.filter((o) => o.host.toLowerCase() !== host.toLowerCase()),
+      { host, target },
+    ]
     try {
       const app = getFidelityApp()
       if (app.SetHostOverrides) await app.SetHostOverrides(next)
+      overridesRef.current = next
       setOverrides(next)
       setNewHost('')
       setNewTarget('')
       toast('Hostname override saved', 'success')
     } catch (e) {
       toast(`Failed to save host override: ${e}`, 'error')
+    } finally {
+      setOverrideBusy(false)
     }
   }
 
   const removeOverride = async (host: string) => {
-    const next = overrides.filter((o) => o.host !== host)
+    if (!overridesLoaded || overrideBusy) return
+    setOverrideBusy(true)
+    const next = overridesRef.current.filter((o) => o.host !== host)
     try {
       const app = getFidelityApp()
       if (app.SetHostOverrides) await app.SetHostOverrides(next)
+      overridesRef.current = next
       setOverrides(next)
       toast('Hostname override removed', 'info')
     } catch (e) {
       toast(`Failed to remove host override: ${e}`, 'error')
+    } finally {
+      setOverrideBusy(false)
     }
   }
 
@@ -145,7 +174,7 @@ export function NetworkFidelitySection() {
         <div className="flex gap-2">
           <input value={newHost} onChange={(e) => setNewHost(e.target.value)} placeholder="api.target.com" className="burp-input text-xs font-mono flex-1" />
           <input value={newTarget} onChange={(e) => setNewTarget(e.target.value)} placeholder="10.0.0.5 or 127.0.0.1:8443" className="burp-input text-xs font-mono flex-1" />
-          <button onClick={() => void addOverride()} className="burp-btn-accent text-xs py-1 px-2.5 flex items-center gap-1">
+          <button onClick={() => void addOverride()} disabled={!overridesLoaded || overrideBusy} className="burp-btn-accent text-xs py-1 px-2.5 flex items-center gap-1 disabled:opacity-40">
             <Plus size={11} /> Add
           </button>
         </div>
@@ -154,7 +183,7 @@ export function NetworkFidelitySection() {
             {overrides.map((o) => (
               <div key={o.host} className="flex items-center justify-between px-2.5 py-1 bg-burp-bg border border-burp-border rounded text-xs font-mono">
                 <span><span className="text-burp-accent">{o.host}</span> → {o.target}</span>
-                <button onClick={() => void removeOverride(o.host)} className="text-burp-text-muted hover:text-red-400">
+                <button onClick={() => void removeOverride(o.host)} disabled={!overridesLoaded || overrideBusy} className="text-burp-text-muted hover:text-red-400 disabled:opacity-40">
                   <Trash2 size={11} />
                 </button>
               </div>

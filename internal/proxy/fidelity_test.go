@@ -122,3 +122,30 @@ func TestInvisibleProxyRelativeURI(t *testing.T) {
 		t.Fatalf("unexpected invisible proxy response: %s", string(body))
 	}
 }
+
+func TestClientCertMostSpecificWildcard(t *testing.T) {
+	broadCert, broadKey, _ := generateTestClientCertPEM(t, "broad-wildcard")
+	specificCert, specificKey, _ := generateTestClientCertPEM(t, "specific-wildcard")
+
+	p := New()
+	if err := p.AddClientCertRule(ClientCertRule{HostPattern: "*.internal.test", CertPEM: broadCert, KeyPEM: broadKey}); err != nil {
+		t.Fatalf("add broad cert: %v", err)
+	}
+	if err := p.AddClientCertRule(ClientCertRule{HostPattern: "*.api.internal.test", CertPEM: specificCert, KeyPEM: specificKey}); err != nil {
+		t.Fatalf("add specific cert: %v", err)
+	}
+
+	for i := 0; i < 20; i++ {
+		cert, ok := p.matchClientCert("v1.api.internal.test")
+		if !ok || len(cert.Certificate) == 0 {
+			t.Fatal("expected matching client cert")
+		}
+		leaf, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			t.Fatalf("parse leaf: %v", err)
+		}
+		if leaf.Subject.CommonName != "specific-wildcard" {
+			t.Fatalf("iteration %d: expected most specific wildcard cert, got %q", i, leaf.Subject.CommonName)
+		}
+	}
+}

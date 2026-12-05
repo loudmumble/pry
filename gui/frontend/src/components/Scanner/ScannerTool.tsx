@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import clsx from 'clsx'
 import {
   Search, ScanSearch, ExternalLink, ChevronRight, ChevronDown,
@@ -785,8 +785,11 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
   const rawRequest = buildRawRequest(finding)
   const [verifying, setVerifying] = useState(false)
   const [verifyRes, setVerifyRes] = useState<{ verified: boolean; note: string; status_code?: number } | null>(null)
+  const verifyReqIdRef = useRef(0)
 
   useEffect(() => {
+    verifyReqIdRef.current += 1
+    setVerifying(false)
     setVerifyRes(null)
   }, [finding])
 
@@ -798,15 +801,20 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
       toast('VerifyFinding backend unavailable', 'warn')
       return
     }
+    const reqId = ++verifyReqIdRef.current
     setVerifying(true)
     try {
       const res = await app.VerifyFinding(finding)
+      if (reqId !== verifyReqIdRef.current) return
       setVerifyRes(res)
       toast(res.verified ? `Verified: ${res.note}` : `Not reproduced: ${res.note}`, res.verified ? 'success' : 'warn')
     } catch (e) {
+      if (reqId !== verifyReqIdRef.current) return
       toast(`Verification failed: ${e}`, 'error')
     } finally {
-      setVerifying(false)
+      if (reqId === verifyReqIdRef.current) {
+        setVerifying(false)
+      }
     }
   }
 
@@ -990,49 +998,48 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
         <p className="text-xs text-burp-text leading-relaxed">{description}</p>
       </DetailSection>
 
+      {/* Verification & pry Tools — always available regardless of static exploitation guide */}
+      <DetailSection title="Verification & Actions">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void handleVerify()}
+              disabled={verifying}
+              className="flex items-center gap-2 text-xs text-green-400 hover:text-green-300 transition-colors text-left disabled:opacity-50"
+            >
+              <Check size={10} /> {verifying ? 'Re-verifying PoC…' : 'Re-verify finding live'}
+            </button>
+            {verifyRes && (
+              <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-mono', verifyRes.verified ? 'bg-green-950/50 text-green-300 border border-green-700/50' : 'bg-yellow-950/50 text-yellow-300 border border-yellow-700/50')}>
+                {verifyRes.verified ? 'VERIFIED' : 'NOT REPRODUCED'}
+              </span>
+            )}
+          </div>
+          <button onClick={handleSendToRepeater} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
+            <Send size={10} /> Send PoC to Repeater for manual testing
+          </button>
+          <button onClick={handleSendToIntruder} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
+            <Terminal size={10} /> Send to Intruder for payload fuzzing
+          </button>
+          <button onClick={handleSendToAi} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
+            <Brain size={10} /> Ask AI for exploitation guidance
+          </button>
+          <button onClick={handleInvestigate} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
+            <ScanSearch size={10} /> Launch autonomous investigation
+          </button>
+        </div>
+      </DetailSection>
+
       {/* Exploitation Guidance */}
       {exploitation.length > 0 && (
         <DetailSection title="Exploitation Guidance">
-          <div className="space-y-3">
-            <ol className="space-y-1">
-              {exploitation.map((step, i) => (
-                <li key={i} className="text-xs text-burp-text leading-relaxed font-mono">
-                  {step}
-                </li>
-              ))}
-            </ol>
-            <div className="border-t border-burp-border pt-2 mt-2">
-              <span className="text-[10px] text-burp-text-muted uppercase tracking-wider">pry Tools</span>
-              <div className="flex flex-col gap-1 mt-1">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => void handleVerify()}
-                    disabled={verifying}
-                    className="flex items-center gap-2 text-xs text-green-400 hover:text-green-300 transition-colors text-left disabled:opacity-50"
-                  >
-                    <Check size={10} /> {verifying ? 'Re-verifying PoC…' : 'Re-verify finding live'}
-                  </button>
-                  {verifyRes && (
-                    <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-mono', verifyRes.verified ? 'bg-green-950/50 text-green-300 border border-green-700/50' : 'bg-yellow-950/50 text-yellow-300 border border-yellow-700/50')}>
-                      {verifyRes.verified ? 'VERIFIED' : 'NOT REPRODUCED'}
-                    </span>
-                  )}
-                </div>
-                <button onClick={handleSendToRepeater} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
-                  <Send size={10} /> Send PoC to Repeater for manual testing
-                </button>
-                <button onClick={handleSendToIntruder} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
-                  <Terminal size={10} /> Send to Intruder for payload fuzzing
-                </button>
-                <button onClick={handleSendToAi} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
-                  <Brain size={10} /> Ask AI for exploitation guidance
-                </button>
-                <button onClick={handleInvestigate} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
-                  <ScanSearch size={10} /> Launch autonomous investigation
-                </button>
-              </div>
-            </div>
-          </div>
+          <ol className="space-y-1">
+            {exploitation.map((step, i) => (
+              <li key={i} className="text-xs text-burp-text leading-relaxed font-mono">
+                {step}
+              </li>
+            ))}
+          </ol>
         </DetailSection>
       )}
 
