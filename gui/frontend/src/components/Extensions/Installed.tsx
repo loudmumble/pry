@@ -4,6 +4,7 @@ import { useExtensionStore, ExtensionLog } from '../../store/extensionStore'
 import { useToastStore } from '../../store/toastStore'
 import { SplitPane } from '../Common/SplitPane'
 import { LoadExtensionDialog } from '../../../wailsjs/go/main/App'
+import { showPrompt } from '../../store/promptStore'
 import clsx from 'clsx'
 
 export function Installed() {
@@ -79,8 +80,11 @@ export function Installed() {
     fetchExtensions()
   }
 
-  const handleSaveProfile = () => {
-    const name = window.prompt('Profile name:')
+  const handleSaveProfile = async () => {
+    const name = await showPrompt('Save Extension Profile', 'Enter a name for this profile:', '', {
+      placeholder: 'e.g. API Testing',
+      confirmLabel: 'Save',
+    })
     if (!name || !name.trim()) return
     saveCustomProfile(name.trim())
     addToast(`Profile "${name.trim()}" saved`, 'success')

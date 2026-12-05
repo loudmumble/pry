@@ -23,7 +23,9 @@ import { useAiStore, AiConfig, AiProviderConfig } from '../../store/aiStore'
 import { useScannerStore } from '../../store/scannerStore'
 import { useProxyStore } from '../../store/proxyStore'
 import { useTrackerStore } from '../../store/trackerStore'
+import { writeClipboard } from '../../utils/clipboard'
 import { InvestigationPanel } from './InvestigationPanel'
+import { AiSecurityToolsDrawer } from './AiSecurityToolsDrawer'
 import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
 
 
@@ -70,7 +72,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(code)
+    void writeClipboard(code)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }, [code])
@@ -567,6 +569,7 @@ export function AiTool() {
 
   const [input, setInput] = useState('')
   const [mode, setMode] = useState<'chat' | 'investigate'>('chat')
+  const [showTools, setShowTools] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const proxySubRef = useRef<(() => void) | null>(null)
@@ -726,7 +729,15 @@ export function AiTool() {
         >
           Investigate
         </button>
+        <button
+          onClick={() => setShowTools((v) => !v)}
+          className={clsx('tool-tab ml-auto flex items-center gap-1', showTools && 'active')}
+          title="Traffic Intel, Attack Chains, Payload Gen, WAF Bypass, Remediation & Traces"
+        >
+          <Sparkles size={11} /> Security Tools
+        </button>
       </div>
+      {showTools && <AiSecurityToolsDrawer onClose={() => setShowTools(false)} />}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-burp-border bg-burp-panel shrink-0">
         <Brain size={16} className="text-burp-accent shrink-0" />
         <span className="text-sm font-semibold text-burp-text-bright mr-2">AI Security Agent</span>
