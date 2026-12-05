@@ -284,10 +284,11 @@ export function sendToSection(rawRequest: string, url: string, method: string, r
   return items
 }
 
-export function scanSection(url: string): ContextMenuItem[] {
+export function scanSection(url: string, rawRequest?: string): ContextMenuItem[] {
   const toast = useToastStore.getState().addToast
   const highlight = useNavigationStore.getState().highlightTool
-  return [
+  const scheme = url.startsWith('http://') ? 'http' : 'https'
+  const items: ContextMenuItem[] = [
     {
       label: 'Active Scan',
       icon: <Zap size={12} />,
@@ -297,25 +298,39 @@ export function scanSection(url: string): ContextMenuItem[] {
         toast('Active scan started', 'success')
       },
     },
-    {
-      label: 'Passive Scan',
-      icon: <Eye size={12} />,
-      action: async () => {
-        const app = getApp()
-        if (!app.ScanWithProfile) { toast('Passive scan needs a rebuilt application (run ./install.sh)', 'warn'); return }
-        toast('Passive scan running…', 'info')
-        try {
-          const findings = (await app.ScanWithProfile(url, 'passive') || []) as import('../../wailsjs/go/models').scanner.Finding[]
-          const add = useScannerStore.getState().addFinding
-          findings.forEach((f) => add(f))
-          highlight('scanner')
-          toast(findings.length ? `Passive scan: ${findings.length} finding(s)` : 'Passive scan: no issues found', findings.length ? 'warn' : 'success')
-        } catch (e) {
-          toast(`Passive scan failed: ${e}`, 'error')
-        }
-      },
-    },
   ]
+  if (rawRequest) {
+    items.push({
+      label: 'Active Scan (All Insertion Points)',
+      icon: <ScanSearch size={12} />,
+      action: () => {
+        const app = getApp()
+        if (!app.ScanRawRequest) { toast('Insertion-point scan unavailable', 'warn'); return }
+        void app.ScanRawRequest(rawRequest, scheme)
+        highlight('scanner')
+        toast('Insertion-point scan started (JSON, form, query, cookies, headers)', 'success')
+      },
+    })
+  }
+  items.push({
+    label: 'Passive Scan',
+    icon: <Eye size={12} />,
+    action: async () => {
+      const app = getApp()
+      if (!app.ScanWithProfile) { toast('Passive scan needs a rebuilt application (run ./install.sh)', 'warn'); return }
+      toast('Passive scan running…', 'info')
+      try {
+        const findings = (await app.ScanWithProfile(url, 'passive') || []) as import('../../wailsjs/go/models').scanner.Finding[]
+        const add = useScannerStore.getState().addFinding
+        findings.forEach((f) => add(f))
+        highlight('scanner')
+        toast(findings.length ? `Passive scan: ${findings.length} finding(s)` : 'Passive scan: no issues found', findings.length ? 'warn' : 'success')
+      } catch (e) {
+        toast(`Passive scan failed: ${e}`, 'error')
+      }
+    },
+  })
+  return items
 }
 
 export function openInBrowserItem(url: string): ContextMenuItem {
@@ -850,7 +865,7 @@ export function requestMenu(o: RequestMenuOptions): ContextMenuItem[] {
     sep(),
     ...sendToSection(o.rawRequest, o.url, o.method, o.rawResponse),
     sep(),
-    ...scanSection(o.url),
+    ...scanSection(o.url, o.rawRequest),
     extensionsSubmenu(o.url, o.rawRequest),
     sep(),
     openInBrowserItem(o.url),

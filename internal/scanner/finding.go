@@ -48,8 +48,11 @@ type Finding struct {
 	Remediation  string     `json:"remediation,omitempty"`
 	PoC          string     `json:"poc,omitempty"`
 	ExploitSteps []string   `json:"exploit_steps,omitempty"`
-	CVEs         []CVERef   `json:"cves,omitempty"`
-	References   []string   `json:"references,omitempty"`
+	CVEs             []CVERef   `json:"cves,omitempty"`
+	References       []string   `json:"references,omitempty"`
+	Verified         bool       `json:"verified,omitempty"`
+	VerificationNote string     `json:"verification_note,omitempty"`
+	VerifiedAt       string     `json:"verified_at,omitempty"`
 }
 
 // SeverityOrder returns a numeric order for sorting (lower = more severe).

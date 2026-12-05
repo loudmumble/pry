@@ -13,7 +13,12 @@ type (
 	CrawlGraph  = internal.CrawlGraph
 	FormInfo    = internal.FormInfo
 	FormField   = internal.FormField
+	JSAnalyzer  = internal.JSAnalyzer
+	JSFinding   = internal.JSFinding
 )
 
-// Constructor
-var New = internal.New
+// Constructors
+var (
+	New           = internal.New
+	NewJSAnalyzer = internal.NewJSAnalyzer
+)

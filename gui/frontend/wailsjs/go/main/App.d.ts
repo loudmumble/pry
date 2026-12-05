@@ -412,3 +412,25 @@ export function GetProxyURL():Promise<string>;
 export function GetGatewayURL():Promise<string>;
 
 export function NavigateBrowser(arg1:string):Promise<void>;
+
+export function AddClientCert(arg1: any): Promise<any>;
+
+export function ClearDiscoveredAssets(arg1: any): Promise<any>;
+
+export function GetClientCerts(): Promise<any>;
+
+export function GetDiscoveredAssets(arg1: any): Promise<any>;
+
+export function GetHostOverrides(): Promise<any>;
+
+export function GetInvisibleProxy(): Promise<any>;
+
+export function RemoveClientCert(arg1: any): Promise<any>;
+
+export function ScanRawRequest(arg1: any, arg2: any): Promise<any>;
+
+export function SetHostOverrides(arg1: any): Promise<any>;
+
+export function SetInvisibleProxy(arg1: any): Promise<any>;
+
+export function VerifyFinding(arg1: any): Promise<any>;

@@ -16,13 +16,15 @@ type (
 	ValidationResult = internal.ValidationResult
 	SessionHandler   = internal.SessionHandler
 	SessionRule      = internal.SessionRule
+	SessionTransport = internal.SessionTransport
 )
 
 // Constructor and factory functions
 var (
-	NewMacro          = internal.NewMacro
-	NewSessionHandler = internal.NewSessionHandler
-	SaveMacro         = internal.SaveMacro
-	LoadMacro         = internal.LoadMacro
-	ValidateMacro     = internal.ValidateMacro
+	NewMacro            = internal.NewMacro
+	NewSessionHandler   = internal.NewSessionHandler
+	NewSessionTransport = internal.NewSessionTransport
+	SaveMacro           = internal.SaveMacro
+	LoadMacro           = internal.LoadMacro
+	ValidateMacro       = internal.ValidateMacro
 )

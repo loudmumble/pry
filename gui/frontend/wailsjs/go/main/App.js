@@ -797,3 +797,47 @@ export function GetGatewayURL() {
 export function NavigateBrowser(arg1) {
   return window['go']['main']['App']['NavigateBrowser'](arg1);
 }
+
+export function AddClientCert(arg1) {
+  return window['go']['main']['App']['AddClientCert'](arg1);
+}
+
+export function ClearDiscoveredAssets(arg1) {
+  return window['go']['main']['App']['ClearDiscoveredAssets'](arg1);
+}
+
+export function GetClientCerts() {
+  return window['go']['main']['App']['GetClientCerts']();
+}
+
+export function GetDiscoveredAssets(arg1) {
+  return window['go']['main']['App']['GetDiscoveredAssets'](arg1);
+}
+
+export function GetHostOverrides() {
+  return window['go']['main']['App']['GetHostOverrides']();
+}
+
+export function GetInvisibleProxy() {
+  return window['go']['main']['App']['GetInvisibleProxy']();
+}
+
+export function RemoveClientCert(arg1) {
+  return window['go']['main']['App']['RemoveClientCert'](arg1);
+}
+
+export function ScanRawRequest(arg1, arg2) {
+  return window['go']['main']['App']['ScanRawRequest'](arg1, arg2);
+}
+
+export function SetHostOverrides(arg1) {
+  return window['go']['main']['App']['SetHostOverrides'](arg1);
+}
+
+export function SetInvisibleProxy(arg1) {
+  return window['go']['main']['App']['SetInvisibleProxy'](arg1);
+}
+
+export function VerifyFinding(arg1) {
+  return window['go']['main']['App']['VerifyFinding'](arg1);
+}

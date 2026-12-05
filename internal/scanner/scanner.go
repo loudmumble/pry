@@ -177,6 +177,24 @@ func (s *Scanner) SetTLSVerify(verify bool) {
 	// noFollowClient shares the same *http.Transport base, so it is updated too.
 }
 
+// SetTransportWrapper wraps the scanner's HTTP transports (e.g. with a
+// macro.SessionTransport for automatic session refresh and CSRF rotation).
+func (s *Scanner) SetTransportWrapper(wrap func(http.RoundTripper) http.RoundTripper) {
+	if wrap == nil {
+		return
+	}
+	for _, c := range []*http.Client{s.client, s.noFollowClient} {
+		if c == nil {
+			continue
+		}
+		base := c.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		c.Transport = wrap(base)
+	}
+}
+
 // SetAuth configures authentication on the scanner by wrapping the HTTP
 // transport with an authTransport that injects the configured headers into
 // every request. Safe to call before Scan(). If auth is nil this is a no-op.

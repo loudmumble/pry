@@ -5,6 +5,7 @@ import { Plus, Trash2, Eye, Download } from 'lucide-react'
 import { useToastStore } from '../../store/toastStore'
 import { useProxyStore } from '../../store/proxyStore'
 import { Http2Option, HistoryRetentionOption, InterceptFilterRules, ResponseModificationOptions } from './ProxyBehaviour'
+import { NetworkFidelitySection } from './NetworkFidelitySection'
 import {
   GetMatchReplaceRules,
   AddMatchReplaceRule,
@@ -468,6 +469,8 @@ export function ProxyOptions() {
           </div>
         </div>
       </section>
+
+      <NetworkFidelitySection />
 
       {/* CA Cert Modal */}
       <Modal isOpen={showCertModal} onClose={() => setShowCertModal(false)} title="CA Certificate (PEM)">
