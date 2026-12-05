@@ -17,7 +17,7 @@ function SeverityBadge({ severity }: { severity: string }) {
 }
 
 export function CIPanel() {
-  const { ciRunning, ciResult, ciError, runCI, clearCI } = useReportStore()
+  const { ciRunning, ciResult, ciError, runCI, stopCI, clearCI } = useReportStore()
   const toast = useToastStore((s) => s.addToast)
   const [targetURL, setTargetURL] = useState('')
   const [profile, setProfile] = useState('normal')
@@ -51,7 +51,13 @@ export function CIPanel() {
           {SEVERITIES.map(s => <option key={s} value={s}>Fail on {s}+</option>)}
         </select>
         {ciRunning ? (
-          <button className="burp-btn text-xs text-red-400 flex items-center gap-1"><Square size={10} /> Running...</button>
+          <button
+            onClick={() => { void stopCI(); toast('CI scan cancelled', 'info') }}
+            className="burp-btn text-xs text-red-400 hover:bg-red-900/30 flex items-center gap-1"
+            title="Stop active CI scan"
+          >
+            <Square size={10} /> Stop
+          </button>
         ) : (
           <button onClick={handleRun} className="burp-btn-accent text-xs flex items-center gap-1"><Play size={10} /> Run CI</button>
         )}

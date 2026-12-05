@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
+import { writeClipboard } from '../../utils/clipboard'
 import {
   Code2,
   Shield,
@@ -937,7 +938,7 @@ export function DomEditorTool() {
   }
 
   const copyToClipboard = (text: string) => {
-    void navigator.clipboard.writeText(text)
+    void writeClipboard(text)
     toast('Copied to clipboard', 'success')
   }
 
@@ -1001,6 +1002,29 @@ export function DomEditorTool() {
           </button>
         ))}
         <div className="w-px h-5 bg-burp-border" />
+        <button
+          onClick={async () => {
+            if (!iframeHtml) { toast('Load a page first', 'warn'); return }
+            const app = (window as unknown as { go?: { main?: { App?: { DomDetectInjectionPoints?: (html: string) => Promise<Array<{ type?: string; selector?: string; detail?: string }>> } } } }).go?.main?.App
+            if (!app?.DomDetectInjectionPoints) { toast('DOM injection detector unavailable', 'warn'); return }
+            try {
+              const pts = (await app.DomDetectInjectionPoints(iframeHtml)) || []
+              if (pts.length === 0) {
+                toast('No DOM injection points detected', 'success')
+              } else {
+                const summary = pts.slice(0, 5).map((p) => p.type || p.selector || 'point').join(', ')
+                toast(`Detected ${pts.length} DOM injection point(s): ${summary}`, 'warn')
+              }
+            } catch (e) {
+              toast(`Detection failed: ${e}`, 'error')
+            }
+          }}
+          className="burp-btn text-xs py-1 px-2 flex items-center gap-1"
+          title="Scan loaded HTML for DOM injection points and sinks"
+        >
+          <Zap size={12} className="text-yellow-400" />
+          Detect Sinks
+        </button>
         <button
           onClick={() => setRulesEnabled((v) => !v)}
           className={`burp-btn text-xs py-1 px-2 flex items-center gap-1 ${rulesEnabled ? 'text-orange-400' : 'text-burp-text-muted'}`}

@@ -22,6 +22,8 @@ import { HttpMessageViewer, RequestTab, ResponseTab } from '../Common/HttpMessag
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
 import { DiscoveredAssetsPanel } from './DiscoveredAssetsPanel'
+import { TriagePanel } from './TriagePanel'
+
 import { requestMenu, addToTrackerItem } from '../../utils/contextMenuItems'
 import {
   writeClipboard, copyAsCurl, parseRawRequest,
@@ -1276,10 +1278,14 @@ export function ScannerTool() {
     const extraConfig: ScanExtraConfig = {
       concurrency: scanConcurrency,
       timeoutSec: scanTimeout,
+      followRedirect: scanFollowRedirect,
+      maxRedirects: scanMaxRedirects,
       userAgent: scanUserAgent || undefined,
       customHeaders: Object.keys(customHeaders).length > 0 ? customHeaders : undefined,
       rateLimit: scanRateLimit > 0 ? scanRateLimit : undefined,
       verifyTls: scanVerifyTLS || undefined,
+      enabledCategories: enabledCategories.length > 0 ? enabledCategories : undefined,
+      extensionsEnabled,
     }
     await queueScan(scanUrlInput.trim(), selectedProfile || undefined, extraConfig)
     setShowScanModal(false)

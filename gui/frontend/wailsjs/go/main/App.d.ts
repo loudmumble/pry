@@ -409,8 +409,6 @@ export function WSSetInterceptEnabled(arg1:boolean):Promise<void>;
 
 export function GetProxyURL():Promise<string>;
 
-export function GetGatewayURL():Promise<string>;
-
 export function NavigateBrowser(arg1:string):Promise<void>;
 
 export function AddClientCert(arg1: any): Promise<any>;

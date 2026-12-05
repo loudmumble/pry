@@ -2129,14 +2129,17 @@ func (a *App) ClearFindings() error {
 }
 
 type ScanConfig struct {
-	Concurrency    int               `json:"concurrency"`
-	TimeoutSec     int               `json:"timeout_sec"`
-	FollowRedirect bool              `json:"follow_redirect"`
-	MaxRedirects   int               `json:"max_redirects"`
-	UserAgent      string            `json:"user_agent"`
-	CustomHeaders  map[string]string `json:"custom_headers"`
-	RateLimit      int               `json:"rate_limit"`
-	VerifyTLS      bool              `json:"verify_tls"`
+	Concurrency       int               `json:"concurrency"`
+	TimeoutSec        int               `json:"timeout_sec"`
+	FollowRedirect    bool              `json:"follow_redirect"`
+	MaxRedirects      int               `json:"max_redirects"`
+	UserAgent         string            `json:"user_agent"`
+	CustomHeaders     map[string]string `json:"custom_headers"`
+	RateLimit         int               `json:"rate_limit"`
+	VerifyTLS         bool              `json:"verify_tls"`
+	EnabledCategories []string          `json:"enabled_categories,omitempty"`
+	ExtensionsEnabled *bool             `json:"extensions_enabled,omitempty"`
+	Profile           string            `json:"profile,omitempty"`
 }
 
 // ScanURLWithConfig runs a vulnerability scan asynchronously to avoid blocking
@@ -2156,6 +2159,24 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 		}
 		sc := scanner.New(concurrency, timeout)
 		a.attachSessionTransport(sc)
+
+		// Apply profile check filter first (if specified), while preserving all
+		// explicit ScanConfig overrides (headers, rate limit, TLS, redirects, etc.).
+		if cfg.Profile != "" {
+			for _, p := range scanner.GetProfiles() {
+				if strings.EqualFold(p.Name, cfg.Profile) {
+					if len(p.Checks) > 0 {
+						sc.FilterChecks(p.Checks)
+					}
+					break
+				}
+			}
+		}
+
+		// Apply category filter when user explicitly selected categories.
+		if len(cfg.EnabledCategories) > 0 {
+			sc.FilterCategories(cfg.EnabledCategories)
+		}
 
 		// Apply TLS verification before any transport wrapping.
 		if cfg.VerifyTLS {
@@ -2180,12 +2201,15 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			sc.ApplyRateLimit()
 		}
 
-		// Wire redirect behaviour: ScanConfig takes precedence; AppSettings is the fallback.
-		if cfg.MaxRedirects > 0 {
-			sc.SetFollowRedirects(cfg.FollowRedirect, cfg.MaxRedirects)
-		} else if a.settings.MaxRedirects > 0 {
-			sc.SetFollowRedirects(a.settings.FollowRedirects, a.settings.MaxRedirects)
+		// Wire redirect behaviour: honor FollowRedirect=false as well as explicit MaxRedirects.
+		maxRedirects := cfg.MaxRedirects
+		if maxRedirects <= 0 {
+			maxRedirects = a.settings.MaxRedirects
 		}
+		if maxRedirects <= 0 {
+			maxRedirects = 5
+		}
+		sc.SetFollowRedirects(cfg.FollowRedirect, maxRedirects)
 
 		// Wire a cancellable context so StopScan can abort this scan.
 		scanCtx, scanCancel := context.WithCancel(context.Background())
@@ -2222,30 +2246,33 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			a.maybeSidekickPush(f)
 		}
 
-		a.bcheckMu.RLock()
-		var enabledChecks []*bcheck.BCheck
-		for _, bc := range a.bchecks {
-			if a.bcheckEnabled[bc.Metadata.Name] {
-				enabledChecks = append(enabledChecks, bc)
-			}
-		}
-		a.bcheckMu.RUnlock()
-
-		for _, bc := range enabledChecks {
-			result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
-			for _, issue := range result.Issues {
-				f := scanner.Finding{
-					CheckName:   "bcheck:" + bc.Metadata.Name,
-					Severity:    scanner.Severity(issue.Severity),
-					URL:         targetURL,
-					Description: issue.Detail,
+		runExts := cfg.ExtensionsEnabled == nil || *cfg.ExtensionsEnabled
+		if runExts {
+			a.bcheckMu.RLock()
+			var enabledChecks []*bcheck.BCheck
+			for _, bc := range a.bchecks {
+				if a.bcheckEnabled[bc.Metadata.Name] {
+					enabledChecks = append(enabledChecks, bc)
 				}
-				findings = append(findings, f)
-				runtime.EventsEmit(a.ctx, "scanner:finding", f)
-				a.persistFinding(f, "bcheck")
-				a.importFindingToTracker(f)
-				a.maybeAutoInvestigate(f)
-				a.maybeSidekickPush(f)
+			}
+			a.bcheckMu.RUnlock()
+
+			for _, bc := range enabledChecks {
+				result := bcheck.RunCheck(bc, targetURL, "GET", "", nil)
+				for _, issue := range result.Issues {
+					f := scanner.Finding{
+						CheckName:   "bcheck:" + bc.Metadata.Name,
+						Severity:    scanner.Severity(issue.Severity),
+						URL:         targetURL,
+						Description: issue.Detail,
+					}
+					findings = append(findings, f)
+					runtime.EventsEmit(a.ctx, "scanner:finding", f)
+					a.persistFinding(f, "bcheck")
+					a.importFindingToTracker(f)
+					a.maybeAutoInvestigate(f)
+					a.maybeSidekickPush(f)
+				}
 			}
 		}
 
@@ -4062,8 +4089,10 @@ func (a *App) ReconStart(domain string, subdomainEnum bool, techDetect bool, con
 			runtime.EventsEmit(a.ctx, "recon:subdomain", sub)
 		},
 	}
+	ctx, done := beginReconContext()
 	go func() {
-		result, err := recon.Run(context.Background(), reconCfg)
+		defer done()
+		result, err := recon.Run(ctx, reconCfg)
 		if err != nil {
 			runtime.EventsEmit(a.ctx, "recon:done", map[string]interface{}{"error": err.Error()})
 			return
@@ -5559,7 +5588,9 @@ func (a *App) CIRun(targetURL string, profile string, crawl bool, depth int, aut
 		}
 	}
 
-	result, err := p.Run(context.Background(), targetURL)
+	ctx, done := beginCIContext()
+	defer done()
+	result, err := p.Run(ctx, targetURL)
 	if err != nil {
 		return nil, err
 	}

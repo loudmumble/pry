@@ -18,6 +18,7 @@ import { useDecoderStore } from '../../store/decoderStore'
 import { useComparerStore } from '../../store/comparerStore'
 import { useNavigationStore } from '../../store/navigationStore'
 import { getActiveSelection } from '../../utils/editorBridge'
+import { ApiSpecImportModal } from './ApiSpecImportModal'
 
 interface RepeaterContextState {
   x: number
@@ -192,6 +193,7 @@ export function RepeaterTool() {
   const addToast = useToastStore((s) => s.addToast)
   const [wordWrap, setWordWrap] = useState(true)
   const [contextMenu, setContextMenu] = useState<RepeaterContextState | null>(null)
+  const [showSpecImport, setShowSpecImport] = useState(false)
 
   const handleEditorContextMenu = useCallback((e: React.MouseEvent, pane: 'request' | 'response') => {
     e.preventDefault()
@@ -432,6 +434,13 @@ export function RepeaterTool() {
 
             <div className="flex items-center gap-1 ml-2 border-l border-burp-border pl-2">
               <button
+                onClick={() => setShowSpecImport(true)}
+                className="burp-btn text-xs py-0.5 px-2 flex items-center gap-1"
+                title="Import OpenAPI/Swagger or GraphQL Introspection JSON into Repeater tabs"
+              >
+                Import Spec
+              </button>
+              <button
                 onClick={() => toggleSequenceMode(activeTab.id)}
                 className={clsx(
                   'burp-btn text-xs py-0.5 px-2 flex items-center gap-1',
@@ -661,6 +670,8 @@ export function RepeaterTool() {
           onClose={() => setContextMenu(null)}
         />
       )}
+
+      <ApiSpecImportModal isOpen={showSpecImport} onClose={() => setShowSpecImport(false)} />
     </div>
   )
 }

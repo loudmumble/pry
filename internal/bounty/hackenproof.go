@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -167,20 +168,33 @@ func (c *HackenproofClient) ListReports(ctx context.Context, filters ReportFilte
 	}
 	var resp struct {
 		Data []struct {
-			ID      string    `json:"id"`
-			Title   string    `json:"title"`
-			State   string    `json:"state"`
-			Created time.Time `json:"created_at"`
+			ID        string    `json:"id"`
+			Title     string    `json:"title"`
+			State     string    `json:"state"`
+			Severity  string    `json:"severity"`
+			ProgramID string    `json:"program_id"`
+			Created   time.Time `json:"created_at"`
 		} `json:"data"`
 	}
 	json.Unmarshal(data, &resp)
 
 	var summaries []ReportSummary
 	for _, d := range resp.Data {
+		if filters.ProgramID != "" && !strings.EqualFold(d.ProgramID, filters.ProgramID) {
+			continue
+		}
+		if filters.Status != "" && !strings.EqualFold(d.State, filters.Status) {
+			continue
+		}
+		if filters.Severity != "" && !strings.EqualFold(d.Severity, filters.Severity) {
+			continue
+		}
 		summaries = append(summaries, ReportSummary{
 			ReportID:  d.ID,
 			Title:     d.Title,
 			Status:    d.State,
+			Severity:  d.Severity,
+			ProgramID: d.ProgramID,
 			Platform:  "hackenproof",
 			CreatedAt: d.Created,
 		})
@@ -189,5 +203,21 @@ func (c *HackenproofClient) ListReports(ctx context.Context, filters ReportFilte
 }
 
 func (c *HackenproofClient) GetReputation(ctx context.Context) (*Reputation, error) {
-	return &Reputation{Platform: "hackenproof"}, nil
+	data, err := c.doRequest(ctx, "GET", "/profile", nil)
+	if err != nil {
+		return nil, fmt.Errorf("hackenproof get reputation: %w", err)
+	}
+	var resp struct {
+		Data struct {
+			Username   string `json:"username"`
+			Reputation int    `json:"reputation"`
+			Rank       int    `json:"rank"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(data, &resp)
+	return &Reputation{
+		Platform:   "hackenproof",
+		Username:   resp.Data.Username,
+		Reputation: resp.Data.Reputation,
+	}, nil
 }

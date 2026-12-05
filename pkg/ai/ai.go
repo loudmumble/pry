@@ -45,21 +45,25 @@ const (
 )
 
 type (
-	TraceLogger      = internal.TraceLogger
-	TraceSessionMeta = internal.TraceSessionMeta
+	TraceLogger         = internal.TraceLogger
+	TraceSessionMeta    = internal.TraceSessionMeta
+	TrafficIntelligence = internal.TrafficIntelligence
+	EndpointInfo        = internal.EndpointInfo
+	IntelFinding        = internal.IntelFinding
 )
 
 var (
-	NewRegistry         = internal.NewRegistry
-	DefaultConfig       = internal.DefaultConfig
-	NewAgent            = internal.NewAgent
-	BuildTools          = internal.BuildTools
-	NewTraceLogger      = internal.NewTraceLogger
-	GeneratePayloads    = internal.GeneratePayloads
-	TriageFinding       = internal.TriageFinding
-	DiscoverChains      = internal.DiscoverChains
-	GenerateRemediation = internal.GenerateRemediation
-	GenerateWAFBypasses = internal.GenerateWAFBypasses
+	NewRegistry            = internal.NewRegistry
+	DefaultConfig          = internal.DefaultConfig
+	NewAgent               = internal.NewAgent
+	BuildTools             = internal.BuildTools
+	NewTraceLogger         = internal.NewTraceLogger
+	NewTrafficIntelligence = internal.NewTrafficIntelligence
+	GeneratePayloads       = internal.GeneratePayloads
+	TriageFinding          = internal.TriageFinding
+	DiscoverChains         = internal.DiscoverChains
+	GenerateRemediation    = internal.GenerateRemediation
+	GenerateWAFBypasses    = internal.GenerateWAFBypasses
 
 	AutoModelFor        = internal.AutoModelFor
 	ParseAutoModel      = internal.ParseAutoModel

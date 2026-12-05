@@ -15,10 +15,14 @@ import {
 export interface ScanExtraConfig {
   concurrency?: number
   timeoutSec?: number
+  followRedirect?: boolean
+  maxRedirects?: number
   userAgent?: string
   customHeaders?: Record<string, string>
   rateLimit?: number
   verifyTls?: boolean
+  enabledCategories?: string[]
+  extensionsEnabled?: boolean
 }
 
 export interface ScanProfile {
@@ -232,7 +236,7 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
 
     try {
       let opId: string | undefined
-      if (profile) {
+      if (profile && !extraConfig) {
         const app = getProfileGoApp()
         if (app.ScanWithProfile) {
           const findings = (await app.ScanWithProfile(url, profile)) || []
@@ -248,17 +252,25 @@ export const useScannerStore = create<ScannerStore>((set, get) => ({
           }))
         }
       } else {
-        const result = extraConfig
-          ? await ScanURLWithConfig(url, {
-              concurrency: extraConfig.concurrency ?? 4,
-              timeout_sec: extraConfig.timeoutSec ?? 10,
-              follow_redirect: true,
-              max_redirects: 5,
-              user_agent: extraConfig.userAgent ?? '',
-              custom_headers: extraConfig.customHeaders ?? {},
-              rate_limit: extraConfig.rateLimit ?? 0,
-              verify_tls: extraConfig.verifyTls ?? false,
-            })
+        const cfgPayload: Record<string, unknown> = {
+          concurrency: extraConfig?.concurrency ?? 4,
+          timeout_sec: extraConfig?.timeoutSec ?? 10,
+          follow_redirect: extraConfig?.followRedirect ?? true,
+          max_redirects: extraConfig?.maxRedirects ?? 5,
+          user_agent: extraConfig?.userAgent ?? '',
+          custom_headers: extraConfig?.customHeaders ?? {},
+          rate_limit: extraConfig?.rateLimit ?? 0,
+          verify_tls: extraConfig?.verifyTls ?? false,
+          ...(extraConfig?.enabledCategories && extraConfig.enabledCategories.length > 0
+            ? { enabled_categories: extraConfig.enabledCategories }
+            : {}),
+          ...(extraConfig?.extensionsEnabled !== undefined
+            ? { extensions_enabled: extraConfig.extensionsEnabled }
+            : {}),
+          ...(profile ? { profile } : {}),
+        }
+        const result = extraConfig || profile
+          ? await (ScanURLWithConfig as unknown as (u: string, c: Record<string, unknown>) => Promise<string>)(url, cfgPayload)
           : await ScanURL(url)
         // ScanURL/ScanURLWithConfig returns an opID string; findings arrive via scanner:finding / scanner:complete events
         if (typeof result === 'string' && result) {

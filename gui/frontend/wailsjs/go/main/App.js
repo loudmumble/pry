@@ -790,10 +790,6 @@ export function GetProxyURL() {
   return window['go']['main']['App']['GetProxyURL']();
 }
 
-export function GetGatewayURL() {
-  return window['go']['main']['App']['GetGatewayURL']();
-}
-
 export function NavigateBrowser(arg1) {
   return window['go']['main']['App']['NavigateBrowser'](arg1);
 }

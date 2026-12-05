@@ -12,6 +12,7 @@ import { useToastStore } from '../../store/toastStore'
 import { useAiStore } from '../../store/aiStore'
 import { ProviderDropdown, ModelDropdown } from '../Common/AiDropdowns'
 import { fetchModelChoices, isAutoModel, autoFor, type ModelChoices, type ModelRole } from '../../utils/aiModels'
+import { writeClipboard } from '../../utils/clipboard'
 import type { BountyRoleModel } from '../../store/bountyStore'
 
 /** Asks the backend which provider and concrete model each role would use now. */
@@ -1236,7 +1237,7 @@ function CopyBtn({ text, label }: { text: string; label?: string }) {
   const toast = useToastStore((s) => s.addToast)
   return (
     <button
-      onClick={(e) => { e.stopPropagation(); void navigator.clipboard.writeText(text); toast('Copied to clipboard', 'success') }}
+      onClick={(e) => { e.stopPropagation(); void writeClipboard(text); toast('Copied to clipboard', 'success') }}
       className="burp-btn text-[9px] py-0.5 px-1.5 flex items-center gap-1"
       title="Copy to clipboard"
     >
@@ -1489,7 +1490,7 @@ function ValidationPanel() {
           <div className="flex gap-1">
             <input className="burp-input text-xs flex-1 font-mono" placeholder="e.g., 550e8400-e29b-41d4-a716-446655440000" value={canaryUUID} onChange={e => setCanaryUUID(e.target.value)} />
             <button onClick={() => setCanaryUUID(crypto.randomUUID())} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Generate</button>
-            {canaryUUID && <button onClick={() => navigator.clipboard.writeText(canaryUUID).then(() => toast('Copied', 'success'))} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Copy</button>}
+            {canaryUUID && <button onClick={() => void writeClipboard(canaryUUID).then(() => toast('Copied', 'success'))} className="burp-btn text-[10px] px-2 py-0.5 shrink-0">Copy</button>}
           </div>
           <p className="text-[10px] text-burp-text-muted">
             Plant a canary file in a Docker target, then set its UUID here. The LFI/RCE validators will check for this exact value.

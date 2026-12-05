@@ -36,10 +36,11 @@ describe('intruderStore', () => {
     expect(useIntruderStore.getState().isRunning).toBe(false)
   })
 
-  it('addResult appends the row and advances progress', () => {
+  it('addResult appends the row and advances progress', async () => {
     const s = useIntruderStore.getState()
     s.addResult(sampleResult(1))
     s.addResult(sampleResult(2))
+    await new Promise((r) => setTimeout(r, 30))
     const after = useIntruderStore.getState()
     expect(after.results.map((r) => r.id)).toEqual([1, 2])
     expect(after.progress).toBe(2)
@@ -47,16 +48,17 @@ describe('intruderStore', () => {
 
   // Regression lock: when a row's detail was FIFO-evicted on a huge attack,
   // GetIntruderResult returns null — the store must still resolve to a defined
-  // request so the detail pane shows a note instead of spinning forever.
+  // request on selectedResult so the detail pane shows a note instead of spinning forever.
   it('fetchResultDetail resolves a defined request even when detail was evicted', async () => {
     useIntruderStore.setState({ results: [sampleResult(7)], selectedResult: sampleResult(7) })
     ;(GetIntruderResult as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(null)
 
     await useIntruderStore.getState().fetchResultDetail('atk-1', 7)
 
-    const row = useIntruderStore.getState().results.find((r) => r.id === 7)
-    expect(row?.request).toBeDefined()
-    expect(row?.request).toContain('not retained')
+    const selected = useIntruderStore.getState().selectedResult
+    expect(selected?.id).toBe(7)
+    expect(selected?.request).toBeDefined()
+    expect(selected?.request).toContain('not kept')
   })
 
   it('fetchResultDetail populates request/response when detail exists', async () => {
@@ -68,8 +70,9 @@ describe('intruderStore', () => {
 
     await useIntruderStore.getState().fetchResultDetail('atk-1', 8)
 
-    const row = useIntruderStore.getState().results.find((r) => r.id === 8)
-    expect(row?.request).toBe('GET / HTTP/1.1')
-    expect(row?.response).toBe('HTTP/1.1 200 OK')
+    const selected = useIntruderStore.getState().selectedResult
+    expect(selected?.id).toBe(8)
+    expect(selected?.request).toBe('GET / HTTP/1.1')
+    expect(selected?.response).toBe('HTTP/1.1 200 OK')
   })
 })

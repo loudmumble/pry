@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -204,11 +205,22 @@ func (c *BugcrowdClient) ListReports(ctx context.Context, filters ReportFilters)
 
 	var summaries []ReportSummary
 	for _, s := range resp.Submissions {
+		sev := fmt.Sprintf("P%d", s.Severity)
+		if filters.ProgramID != "" && !strings.EqualFold(s.BountyCode, filters.ProgramID) {
+			continue
+		}
+		if filters.Status != "" && !strings.EqualFold(s.State, filters.Status) {
+			continue
+		}
+		if filters.Severity != "" && !strings.EqualFold(sev, filters.Severity) &&
+			fmt.Sprintf("P%d", mapSeverityBugcrowd(strings.ToLower(filters.Severity))) != sev {
+			continue
+		}
 		summaries = append(summaries, ReportSummary{
 			ReportID:  s.UUID,
 			Title:     s.Title,
 			Status:    s.State,
-			Severity:  fmt.Sprintf("P%d", s.Severity),
+			Severity:  sev,
 			Platform:  "bugcrowd",
 			ProgramID: s.BountyCode,
 			CreatedAt: s.Created,
@@ -218,7 +230,29 @@ func (c *BugcrowdClient) ListReports(ctx context.Context, filters ReportFilters)
 }
 
 func (c *BugcrowdClient) GetReputation(ctx context.Context) (*Reputation, error) {
-	return &Reputation{Platform: "bugcrowd", Username: c.email}, nil
+	data, err := c.doRequest(ctx, "GET", "/user", nil)
+	if err != nil {
+		return nil, fmt.Errorf("bugcrowd get reputation: %w", err)
+	}
+	var resp struct {
+		Username   string `json:"username"`
+		Email      string `json:"email"`
+		Reputation int    `json:"reputation"`
+		Rank       int    `json:"rank"`
+	}
+	_ = json.Unmarshal(data, &resp)
+	user := resp.Username
+	if user == "" {
+		user = resp.Email
+	}
+	if user == "" {
+		user = c.email
+	}
+	return &Reputation{
+		Platform:   "bugcrowd",
+		Username:   user,
+		Reputation: resp.Reputation,
+	}, nil
 }
 
 func mapSeverityBugcrowd(severity string) int {
