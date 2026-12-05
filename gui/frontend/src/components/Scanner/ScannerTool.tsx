@@ -21,7 +21,9 @@ import { SplitPane } from '../Common/SplitPane'
 import { HttpMessageViewer, RequestTab, ResponseTab } from '../Common/HttpMessageViewer'
 import { ContextMenu } from '../Common/ContextMenu'
 import type { ContextMenuItem } from '../Common/ContextMenu'
+import { DiscoveredAssetsPanel } from './DiscoveredAssetsPanel'
 import { TriagePanel } from './TriagePanel'
+
 import { requestMenu, addToTrackerItem } from '../../utils/contextMenuItems'
 import {
   writeClipboard, copyAsCurl, parseRawRequest,
@@ -781,11 +783,38 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
   const exploitation = getExploitGuide(finding.check_name)
   const remediation = getRemediation(finding.check_name)
   const rawRequest = buildRawRequest(finding)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyRes, setVerifyRes] = useState<{ verified: boolean; note: string; status_code?: number } | null>(null)
+
+  useEffect(() => {
+    setVerifyRes(null)
+  }, [finding])
+
+  const handleVerify = async () => {
+    const app = (window as unknown as {
+      go?: { main?: { App?: { VerifyFinding?: (f: scanner.Finding) => Promise<{ verified: boolean; note: string; status_code: number }> } } }
+    }).go?.main?.App
+    if (!app?.VerifyFinding) {
+      toast('VerifyFinding backend unavailable', 'warn')
+      return
+    }
+    setVerifying(true)
+    try {
+      const res = await app.VerifyFinding(finding)
+      setVerifyRes(res)
+      toast(res.verified ? `Verified: ${res.note}` : `Not reproduced: ${res.note}`, res.verified ? 'success' : 'warn')
+    } catch (e) {
+      toast(`Verification failed: ${e}`, 'error')
+    } finally {
+      setVerifying(false)
+    }
+  }
 
   const handleSendToRepeater = () => {
-    useRepeaterStore.getState().addTab({ rawRequest, url: finding.url, method: 'GET' })
+    const methodMatch = rawRequest.match(/^([A-Z]+)\s/)
+    useRepeaterStore.getState().addTab({ rawRequest, url: finding.url, method: methodMatch?.[1] || 'GET' })
     highlight('repeater')
-    toast('Sent to Repeater', 'success')
+    toast('Sent PoC request to Repeater', 'success')
   }
 
   const handleSendToIntruder = () => {
@@ -975,8 +1004,22 @@ function FindingDetail({ finding, onDismiss, onDismissType, onEditorContextMenu 
             <div className="border-t border-burp-border pt-2 mt-2">
               <span className="text-[10px] text-burp-text-muted uppercase tracking-wider">pry Tools</span>
               <div className="flex flex-col gap-1 mt-1">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => void handleVerify()}
+                    disabled={verifying}
+                    className="flex items-center gap-2 text-xs text-green-400 hover:text-green-300 transition-colors text-left disabled:opacity-50"
+                  >
+                    <Check size={10} /> {verifying ? 'Re-verifying PoC…' : 'Re-verify finding live'}
+                  </button>
+                  {verifyRes && (
+                    <span className={clsx('text-[10px] px-1.5 py-0.5 rounded font-mono', verifyRes.verified ? 'bg-green-950/50 text-green-300 border border-green-700/50' : 'bg-yellow-950/50 text-yellow-300 border border-yellow-700/50')}>
+                      {verifyRes.verified ? 'VERIFIED' : 'NOT REPRODUCED'}
+                    </span>
+                  )}
+                </div>
                 <button onClick={handleSendToRepeater} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
-                  <Send size={10} /> Send to Repeater for manual testing
+                  <Send size={10} /> Send PoC to Repeater for manual testing
                 </button>
                 <button onClick={handleSendToIntruder} className="flex items-center gap-2 text-xs text-burp-accent hover:text-burp-text-bright transition-colors text-left">
                   <Terminal size={10} /> Send to Intruder for payload fuzzing
@@ -1154,7 +1197,7 @@ export function ScannerTool() {
     clearDiscovery,
   } = useScannerStore()
 
-  const [activeTab, setActiveTab] = useState<'findings' | 'discovery' | 'triage'>('findings')
+  const [activeTab, setActiveTab] = useState<'findings' | 'discovery' | 'assets'>('findings')
   const [discoveryInput, setDiscoveryInput] = useState('')
   const [scanUrlInput, setScanUrlInput] = useState('')
   const [showScanModal, setShowScanModal] = useState(false)
@@ -1440,17 +1483,17 @@ export function ScannerTool() {
           {discoveryRunning && <div className="w-2 h-2 ml-1 rounded-full bg-green-400 animate-pulse" />}
         </button>
         <button
-          onClick={() => setActiveTab('triage')}
-          className={clsx('tool-tab', activeTab === 'triage' && 'active')}
+          onClick={() => setActiveTab('assets')}
+          className={clsx('tool-tab', activeTab === 'assets' && 'active')}
         >
-          Passive Triage
+          Discovered Params &amp; Routes
         </button>
       </div>
 
       {/* ─── Main Content ─── */}
       <div className="flex-1 min-h-0 bg-burp-sidebar">
-        {activeTab === 'triage' ? (
-          <TriagePanel />
+        {activeTab === 'assets' ? (
+          <DiscoveredAssetsPanel />
         ) : activeTab === 'findings' ? (
           <SplitPane defaultSizes={[30, 70]}>
             <div className="h-full flex flex-col">

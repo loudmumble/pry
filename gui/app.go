@@ -1063,6 +1063,7 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 				runtime.EventsEmit(a.ctx, "triage:suggestion", sug)
 			}
 		}
+		getPassiveDiscoveryStore().Ingest(entry)
 	})
 
 	// Wire findings handler for passive scan persistence and UI events
@@ -2157,6 +2158,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
+		a.attachSessionTransport(sc)
 
 		// Apply profile check filter first (if specified), while preserving all
 		// explicit ScanConfig overrides (headers, rate limit, TLS, redirects, etc.).

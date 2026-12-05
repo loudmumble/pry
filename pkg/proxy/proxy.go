@@ -68,6 +68,8 @@ type (
 	WSInterceptHandler          = internal.WSInterceptHandler
 	ResponseInterceptDecision   = internal.ResponseInterceptDecision
 	ResponseInterceptHandler    = internal.ResponseInterceptHandler
+	HostOverride                = internal.HostOverride
+	ClientCertRule              = internal.ClientCertRule
 	DomRulesHandler             = internal.DomRulesHandler
 	RequestModHandler           = internal.RequestModHandler
 	ResponseModifications       = internal.ResponseModifications

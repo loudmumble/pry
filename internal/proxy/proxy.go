@@ -165,7 +165,13 @@ type Proxy struct {
 	stripResponseHeaders []string
 
 	// Client certificate for mTLS to upstream targets.
-	clientCert *tls.Certificate
+	clientCert          *tls.Certificate
+	hostClientCerts     map[string]tls.Certificate
+	hostClientCertRules map[string]ClientCertRule
+
+	// Network fidelity: invisible proxy mode and in-app hostname overrides.
+	invisibleMode bool
+	hostOverrides map[string]string
 
 	// Response modifications applied automatically to HTML responses.
 	responseMods ResponseModifications
@@ -1399,9 +1405,21 @@ func (p *Proxy) handleConnection(conn net.Conn) {
 	defer conn.Close()
 
 	br := bufio.NewReader(conn)
+	if p.IsInvisibleMode() {
+		if first, err := br.Peek(1); err == nil && len(first) == 1 && first[0] == 0x16 {
+			p.handleInvisibleTLS(conn, br)
+			return
+		}
+	}
+
 	req, err := http.ReadRequest(br)
 	if err != nil {
 		return
+	}
+
+	if p.IsInvisibleMode() && req.Method != http.MethodConnect && req.URL.Host == "" && req.Host != "" {
+		req.URL.Scheme = "http"
+		req.URL.Host = req.Host
 	}
 
 	if req.Method == http.MethodConnect {
@@ -2507,13 +2525,36 @@ func (p *Proxy) getTransport() *http.Transport {
 		MaxIdleConnsPerHost: maxIdlePerHost,
 		IdleConnTimeout:     idleTimeout,
 	}
-	// Route name resolution through a custom DNS server when configured; leave
-	// the transport's default dialer untouched otherwise.
+	// Route name resolution through custom DNS or HostOverrides when configured.
 	p.mu.RLock()
 	customDNS := p.dnsServer
+	hasOverrides := len(p.hostOverrides) > 0
+	hasHostCerts := len(p.hostClientCerts) > 0
 	p.mu.RUnlock()
-	if customDNS != "" {
-		t.DialContext = p.dialerWithResolver().DialContext
+	if customDNS != "" || hasOverrides {
+		t.DialContext = p.dialContextWithOverrides
+	}
+	if hasHostCerts {
+		t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			rawConn, err := p.dialContextWithOverrides(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			host, _, _ := net.SplitHostPort(addr)
+			cfg := tlsCfg.Clone()
+			if cfg.ServerName == "" {
+				cfg.ServerName = host
+			}
+			if cert, ok := p.matchClientCert(addr); ok {
+				cfg.Certificates = []tls.Certificate{cert}
+			}
+			tlsConn := tls.Client(rawConn, cfg)
+			if err := tlsConn.HandshakeContext(ctx); err != nil {
+				_ = rawConn.Close()
+				return nil, err
+			}
+			return tlsConn, nil
+		}
 	}
 	if p.upstreamProxy != "" {
 		proxyURL, err := url.Parse(p.upstreamProxy)
