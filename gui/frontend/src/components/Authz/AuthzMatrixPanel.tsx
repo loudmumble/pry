@@ -21,6 +21,7 @@ export interface AuthzMatrixCell {
 }
 
 export interface AuthzMatrixRow {
+  run_id?: string
   entry_id: string
   method: string
   url: string
@@ -42,6 +43,7 @@ function getMatrixBackend() {
       main?: {
         App?: {
           RunAuthzMatrix?: (req: {
+            run_id?: string
             entry_ids: string[]
             roles: AuthzRoleProfile[]
             strip_headers: string[]
@@ -121,16 +123,17 @@ export function AuthzMatrixPanel() {
       headers: r.anonymous ? [] : parseAuthzHeaders(r.headerBlock).headers,
     }))
 
+    const runId = `authz-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     setRunning(true)
     setRows([])
     setRunRoleNames(compiledRoles.map((r) => r.name))
 
-    // Stream live authz:matrix-row updates as each endpoint completes.
+    // Stream live authz:matrix-row updates only for this run_id.
     const rt = (window as unknown as { runtime?: { EventsOn?: (ev: string, cb: (d: unknown) => void) => () => void } }).runtime
     const offRow = rt?.EventsOn
       ? rt.EventsOn('authz:matrix-row', (data: unknown) => {
-          const row = data as AuthzMatrixRow | null
-          if (!row?.entry_id) return
+          const row = data as (AuthzMatrixRow & { run_id?: string }) | null
+          if (!row?.entry_id || row.run_id !== runId) return
           setRows((prev) => {
             if (prev.some((r) => r.entry_id === row.entry_id)) return prev
             return [...prev, row]
@@ -140,6 +143,7 @@ export function AuthzMatrixPanel() {
 
     try {
       const result = await app.RunAuthzMatrix({
+        run_id: runId,
         entry_ids: candidates.map((e) => e.id),
         roles: compiledRoles,
         strip_headers: ['Cookie', 'Authorization', 'X-API-Key'],

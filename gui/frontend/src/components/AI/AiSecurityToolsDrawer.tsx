@@ -68,11 +68,12 @@ export function AiSecurityToolsDrawer({ onClose }: { onClose: () => void }) {
         })
       } else if (tool === 'triage') {
         if (!app.AiTriageFinding) throw new Error('AiTriageFinding unavailable')
-        const f = selectedFinding || findings[0] || {
-          check_name: vulnType || 'manual-check',
+        const hasManualInput = Boolean(payloadInput.trim() || targetUrl.trim())
+        const f = (!hasManualInput && selectedFinding) ? selectedFinding : {
+          check_name: vulnType.trim() || 'manual-check',
           severity: 'Medium',
           url: targetUrl.trim(),
-          description: payloadInput || `${vulnType} finding`,
+          description: payloadInput.trim() || `${vulnType.trim() || 'manual'} finding`,
         }
         res = await app.AiTriageFinding(selectedProvider, {
           finding: f,

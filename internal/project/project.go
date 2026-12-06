@@ -299,11 +299,26 @@ func (pf *ProjectFile) SaveHistory(entries []*proxy.RequestEntry) error {
 	defer tx.Rollback() //nolint:errcheck
 
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO history
+		INSERT INTO history
 			(id, method, url, host, path, protocol, req_headers, req_body,
 			 resp_status, resp_headers, resp_body, duration_ms, timestamp,
 			 is_intercepted, was_modified)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			method=excluded.method,
+			url=excluded.url,
+			host=excluded.host,
+			path=excluded.path,
+			protocol=excluded.protocol,
+			req_headers=excluded.req_headers,
+			req_body=excluded.req_body,
+			resp_status=excluded.resp_status,
+			resp_headers=excluded.resp_headers,
+			resp_body=excluded.resp_body,
+			duration_ms=excluded.duration_ms,
+			timestamp=excluded.timestamp,
+			is_intercepted=excluded.is_intercepted,
+			was_modified=excluded.was_modified`)
 	if err != nil {
 		return fmt.Errorf("prepare statement: %w", err)
 	}

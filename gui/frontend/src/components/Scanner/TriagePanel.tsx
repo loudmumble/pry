@@ -55,7 +55,17 @@ export function TriagePanel() {
     setLoading(true)
     try {
       const list = (await app.GetTriageSuggestions()) || []
-      setItems(list)
+      setItems((prev) => {
+        if (prev.length === 0) return list
+        const byId = new Map<string, TriageSuggestion>()
+        for (const item of list) byId.set(item.id, item)
+        // Keep any newer live items that arrived while GetTriageSuggestions was in flight.
+        const merged: TriageSuggestion[] = []
+        for (const item of prev) {
+          if (!byId.has(item.id)) merged.push(item)
+        }
+        return [...merged, ...list].slice(0, 200)
+      })
     } catch {
       // ignore if backend not ready
     } finally {

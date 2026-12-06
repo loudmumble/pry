@@ -2237,14 +2237,15 @@ func (p *Proxy) addHistory(entry *RequestEntry) {
 	// Auto-fuzz in background if enabled and method is POST/PUT/PATCH
 	p.mu.RLock()
 	doAutoFuzz := p.autoFuzz
+	fuzzCtx := p.autoFuzzCtx
 	p.mu.RUnlock()
-	if doAutoFuzz && (entry.Method == "POST" || entry.Method == "PUT" || entry.Method == "PATCH") && len(entry.RequestBody) > 0 {
+	if doAutoFuzz && fuzzCtx != nil && (entry.Method == "POST" || entry.Method == "PUT" || entry.Method == "PATCH") && len(entry.RequestBody) > 0 {
 		select {
 		case p.autoFuzzSem <- struct{}{}:
-			go func() {
+			go func(ctx context.Context) {
 				defer func() { <-p.autoFuzzSem }()
-				p.runAutoFuzz(entry)
-			}()
+				p.runAutoFuzz(ctx, entry)
+			}(fuzzCtx)
 		default:
 			// Auto-fuzz at capacity, skip this request
 		}

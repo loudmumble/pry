@@ -347,7 +347,7 @@ export function HttpHistory() {
     }
 
     return result
-  }, [history, httpqlPred, mimeFilter, notMime, inScopeOnly, includeRules, bodySearch, notBody, bodyRegex, filter.query, notQuery, queryRegex, filter.host, notHost, hostRegex])
+  }, [history, httpqlPred, mimeFilter, notMime, inScopeOnly, includeRules, excludeRules, bodySearch, notBody, bodyRegex, filter.query, notQuery, queryRegex, filter.host, notHost, hostRegex])
 
   const handleExportCSV = () => {
     // Quote every field: paths and comments contain commas and quotes.
