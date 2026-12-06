@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -130,7 +131,7 @@ func flattenJSON(prefix string, data map[string]interface{}, result map[string]s
 }
 
 // runAutoFuzz performs a sniper intruder pass against all detected parameters.
-func (p *Proxy) runAutoFuzz(entry *RequestEntry) {
+func (p *Proxy) runAutoFuzz(ctx context.Context, entry *RequestEntry) {
 	contentType := ""
 	for k, vals := range entry.RequestHeaders {
 		if strings.ToLower(k) == "content-type" && len(vals) > 0 {
@@ -151,7 +152,7 @@ func (p *Proxy) runAutoFuzz(entry *RequestEntry) {
 		for _, payload := range autoFuzzWordlist {
 			// Check for cancellation before each fuzz request
 			select {
-			case <-p.autoFuzzCtx.Done():
+			case <-ctx.Done():
 				p.logger.Printf("[auto-fuzz] Cancelled fuzzing %s %s", entry.Method, entry.URL)
 				return
 			default:
@@ -195,7 +196,7 @@ func (p *Proxy) runAutoFuzz(entry *RequestEntry) {
 
 			// Small delay to avoid overwhelming target
 			select {
-			case <-p.autoFuzzCtx.Done():
+			case <-ctx.Done():
 				p.logger.Printf("[auto-fuzz] Cancelled fuzzing %s %s", entry.Method, entry.URL)
 				return
 			case <-time.After(50 * time.Millisecond):

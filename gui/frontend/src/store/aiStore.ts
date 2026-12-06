@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { isWailsReady } from './wailsEnv'
+import { useScopeStore } from './scopeStore'
 import { AUTO_MODEL, fetchModelChoices, isAutoModel } from '../utils/aiModels'
 
 export interface AiMessage {
@@ -270,15 +271,34 @@ export const useAiStore = create<AiStore>((set, get) => ({
       if (!get().autoAnalyze || get().streaming) return
       const now = Date.now()
       if (now - lastAnalyzed < 5000) return
-      lastAnalyzed = now
       const data = args[0] as { entry?: { method?: string; url?: string; response_status?: number } } | null
       const entry = data?.entry
       if (!entry) return
       const url = entry.url || ''
       if (/\.(js|css|png|jpg|gif|ico|svg|woff|woff2|ttf|eot)$/i.test(url)) return
+      // Enforce configured scope rules before passively sending captured traffic to AI.
+      const { includeRules, excludeRules } = useScopeStore.getState()
+      if (includeRules.length > 0) {
+        const included = includeRules.some((p) => { try { return new RegExp(p).test(url) } catch { return false } })
+        if (!included) return
+      }
+      if (excludeRules.length > 0) {
+        const excluded = excludeRules.some((p) => { try { return new RegExp(p).test(url) } catch { return false } })
+        if (excluded) return
+      }
+      // Strip query parameter values so tokens/secrets in query strings are not leaked passively.
+      let safeUrl = url
+      try {
+        const parsed = new URL(url)
+        const paramNames = Array.from(new Set(Array.from(parsed.searchParams.keys())))
+        safeUrl = parsed.origin + parsed.pathname + (paramNames.length > 0 ? `?${paramNames.map((k) => `${k}=<redacted>`).join('&')}` : '')
+      } catch {
+        safeUrl = url.split('?')[0]
+      }
+      lastAnalyzed = now
       get().sendMessage(
-        `Briefly analyze this request for security issues (1-2 sentences max):\n${entry.method} ${url} → Status ${entry.response_status}`,
-        `[Auto-Analysis] ${entry.method} ${url} → ${entry.response_status}`
+        `Briefly analyze this request for security issues (1-2 sentences max):\n${entry.method} ${safeUrl} → Status ${entry.response_status}`,
+        `[Auto-Analysis] ${entry.method} ${safeUrl} → ${entry.response_status}`
       )
     })
     return off

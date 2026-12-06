@@ -275,7 +275,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (tool: string) => void 
           <div className="p-3 border-r border-burp-border">
             <div className="flex items-center justify-between mb-1">
               <span className="text-[10px] font-semibold text-burp-text-muted uppercase">Activity</span>
-              <span className="text-[10px] text-burp-text-muted">{rateData.length} req</span>
+              <span className="text-[10px] text-burp-text-muted">{rateData.reduce((sum, b) => sum + b.count, 0)} req</span>
             </div>
             <div className="h-16"><RequestChart history={rateData} /></div>
             <div className="flex items-center gap-2 mt-1">

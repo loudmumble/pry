@@ -1019,7 +1019,7 @@ export function DomEditorTool() {
             }).go?.main?.App
             if (!app?.DomDetectInjectionPoints) { toast('DOM injection detector unavailable', 'warn'); return }
             try {
-              const pts = (await app.DomDetectInjectionPoints(iframeHtml, targetUrl || '')) || []
+              const pts = (await app.DomDetectInjectionPoints(iframeHtml, currentPageUrlRef.current || targetUrl || '')) || []
               if (pts.length === 0) {
                 toast('No DOM injection points detected', 'success')
               } else {
