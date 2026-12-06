@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // HostOverride maps a target hostname (case-insensitive) to a specific IP or
@@ -111,6 +112,24 @@ func (p *Proxy) dialViaUpstreamProxy(ctx context.Context, proxyURL *url.URL, tar
 	if err != nil {
 		return nil, err
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	if strings.EqualFold(proxyURL.Scheme, "https") {
+		proxyHost := proxyURL.Hostname()
+		p.mu.RLock()
+		verifyUpstream := p.upstreamTLSVerify
+		p.mu.RUnlock()
+		tlsConn := tls.Client(conn, &tls.Config{
+			ServerName:         proxyHost,
+			InsecureSkipVerify: !verifyUpstream, //nolint:gosec
+		})
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("upstream proxy TLS handshake failed: %w", err)
+		}
+		conn = tlsConn
+	}
 	var reqBuf strings.Builder
 	fmt.Fprintf(&reqBuf, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", targetAddr, targetAddr)
 	if proxyURL.User != nil {
@@ -134,6 +153,7 @@ func (p *Proxy) dialViaUpstreamProxy(ctx context.Context, proxyURL *url.URL, tar
 		_ = conn.Close()
 		return nil, fmt.Errorf("upstream proxy CONNECT %s failed: %s", targetAddr, resp.Status)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	if br.Buffered() > 0 {
 		return &bufferedConn{Conn: conn, r: br}, nil
 	}

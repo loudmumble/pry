@@ -25,7 +25,8 @@ export function ReconPanel() {
   const [techDetect, setTechDetect] = useState(true)
   const [concurrency, setConcurrency] = useState(10)
 
-  useEffect(() => { const u = subscribe(); return u }, [subscribe])
+  // Recon Wails event subscriptions are kept alive globally in App.tsx so
+  // switching tabs mid-recon never drops subdomain or completion events.
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [subdomains])

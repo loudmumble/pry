@@ -17,6 +17,10 @@ import { useToastStore } from './store/toastStore'
 import { useSettingsStore } from './store/settingsStore'
 import { useTrackerStore } from './store/trackerStore'
 import { useCrawlerStore } from './store/crawlerStore'
+import { useReconStore } from './store/reconStore'
+import { useInvestigationStore } from './store/investigationStore'
+import { useAiStore } from './store/aiStore'
+import { useScopeStore } from './store/scopeStore'
 
 import { proxy, main, scanner } from '../wailsjs/go/models'
 
@@ -84,165 +88,173 @@ export function App() {
     // Surface store errors as toasts
     const cleanupErrorWatchers = setupErrorWatchers()
 
+    void useScopeStore.getState().fetchScope()
+
     // Safe Wails event registration
     const unsubs: Array<() => void> = []
 
     if (typeof window !== 'undefined' && 'runtime' in window) {
       const rt = (window as unknown as Record<string, Record<string, (...args: unknown[]) => () => void>>).runtime
-      if (typeof rt.EventsOn !== 'function') return
+      if (typeof rt.EventsOn === 'function') {
+        const EventsOn = rt.EventsOn.bind(rt)
 
-      const EventsOn = rt.EventsOn.bind(rt)
+        unsubs.push(EventsOn('proxy:request', (data: unknown) => {
+          const d = data as { entry?: proxy.RequestEntry } | null
+          if (d?.entry) {
+            addHistoryEntry(normalizeEntry(d.entry))
+            const cur = useProxyStore.getState().status
+            setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })
 
-      unsubs.push(EventsOn('proxy:request', (data: unknown) => {
-        const d = data as { entry?: proxy.RequestEntry } | null
-        if (d?.entry) {
-          addHistoryEntry(normalizeEntry(d.entry))
-          const cur = useProxyStore.getState().status
-          setStatus({ ...cur, request_count: (cur.request_count || 0) + 1 })
-
-          // Evaluate enabled bambdas in the script sandbox and highlight the
-          // entry when one matches.
-          if (d.entry.id) {
-            const entryId = d.entry.id
-            const active = useBambdaStore.getState().bambdas.filter((b) => b.enabled)
-            if (active.length > 0) {
-              void evaluateBambdas(
-                active.map((b) => ({ id: b.id, code: b.code })),
-                {
-                  request: {
-                    url: d.entry.url,
-                    host: hostOf(d.entry.url),
-                    method: d.entry.method,
-                    headers: d.entry.request_headers ?? {},
-                    body: decodeBody(d.entry.request_body),
+            // Evaluate enabled bambdas in the script sandbox and highlight the
+            // entry when one matches.
+            if (d.entry.id) {
+              const entryId = d.entry.id
+              const active = useBambdaStore.getState().bambdas.filter((b) => b.enabled)
+              if (active.length > 0) {
+                void evaluateBambdas(
+                  active.map((b) => ({ id: b.id, code: b.code })),
+                  {
+                    request: {
+                      url: d.entry.url,
+                      host: hostOf(d.entry.url),
+                      method: d.entry.method,
+                      headers: d.entry.request_headers ?? {},
+                      body: decodeBody(d.entry.request_body),
+                    },
+                    response: {
+                      status: d.entry.response_status ?? 0,
+                      headers: d.entry.response_headers ?? {},
+                      body: decodeBody(d.entry.response_body),
+                    },
                   },
-                  response: {
-                    status: d.entry.response_status ?? 0,
-                    headers: d.entry.response_headers ?? {},
-                    body: decodeBody(d.entry.response_body),
-                  },
-                },
-              ).then((outcome) => {
-                if (outcome.matchId) useProxyStore.getState().setAnnotation(entryId, 'yellow', undefined)
-                if (outcome.timedOutId) {
-                  // A bambda that never returns would stall every later entry.
-                  const store = useBambdaStore.getState()
-                  const hung = store.bambdas.find((b) => b.id === outcome.timedOutId)
-                  if (hung?.enabled) {
-                    store.updateBambda(hung.id, { enabled: false })
-                    useToastStore.getState().addToast(`Bambda "${hung.name}" did not return in time and was disabled`, 'error')
+                ).then((outcome) => {
+                  if (outcome.matchId) useProxyStore.getState().setAnnotation(entryId, 'yellow', undefined)
+                  if (outcome.timedOutId) {
+                    // A bambda that never returns would stall every later entry.
+                    const store = useBambdaStore.getState()
+                    const hung = store.bambdas.find((b) => b.id === outcome.timedOutId)
+                    if (hung?.enabled) {
+                      store.updateBambda(hung.id, { enabled: false })
+                      useToastStore.getState().addToast(`Bambda "${hung.name}" did not return in time and was disabled`, 'error')
+                    }
                   }
-                }
-              })
+                })
+              }
             }
           }
-        }
-      }))
+        }))
 
-      // intercept:queued — Go emits InterceptQueueItem DIRECTLY (not wrapped)
-      unsubs.push(EventsOn('intercept:queued', (data: unknown) => {
-        const item = data as main.InterceptQueueItem | null
-        if (item?.id) {
-          addToQueue(item)
-        }
-      }))
+        // history:pruned — refresh proxy history list after retention prune
+        unsubs.push(EventsOn('history:pruned', () => {
+          void fetchHistory()
+        }))
 
-      unsubs.push(EventsOn('intercept:cleared', (data: unknown) => {
-        const id = typeof data === 'string' ? data : (data as { id?: string })?.id
-        if (id) removeFromQueue(id)
-      }))
+        // intercept:queued — Go emits InterceptQueueItem DIRECTLY (not wrapped)
+        unsubs.push(EventsOn('intercept:queued', (data: unknown) => {
+          const item = data as main.InterceptQueueItem | null
+          if (item?.id) {
+            addToQueue(item)
+          }
+        }))
 
-      unsubs.push(EventsOn('intercept:response:queued', (data: unknown) => {
-        const item = data as main.ResponseInterceptQueueItem | null
-        if (item?.id) {
-          addToResponseQueue(item)
-        }
-      }))
+        unsubs.push(EventsOn('intercept:cleared', (data: unknown) => {
+          const id = typeof data === 'string' ? data : (data as { id?: string })?.id
+          if (id) removeFromQueue(id)
+        }))
 
-      unsubs.push(EventsOn('intercept:response:cleared', (data: unknown) => {
-        const id = typeof data === 'string' ? data : (data as { id?: string })?.id
-        if (id) removeFromResponseQueue(id)
-      }))
-      // scannerStore.subscribe() wires scanner:finding/progress/complete into the
-      // store. Must run always-on (not just when Scanner tab is mounted) so findings
-      // are captured during scans triggered from any other tab.
-      unsubs.push(scannerSubscribe())
+        unsubs.push(EventsOn('intercept:response:queued', (data: unknown) => {
+          const item = data as main.ResponseInterceptQueueItem | null
+          if (item?.id) {
+            addToResponseQueue(item)
+          }
+        }))
 
-      // scanner:finding — UX side-effects only (alert badge + toast); storage is
-      // handled above by scannerSubscribe().
-      unsubs.push(EventsOn('scanner:finding', (data: unknown) => {
-        const finding = data as scanner.Finding | null
-        if (finding?.check_name) {
-          addAlert({
-            type: 'finding',
-            title: finding.check_name || 'Unknown Finding',
-            detail: finding.description || finding.evidence || '',
-            severity: finding.severity as 'critical' | 'high' | 'medium' | 'low' | 'info' | undefined,
-            url: finding.url,
-          })
-          const sevLevel = finding.severity === 'critical' || finding.severity === 'high' ? 'warn' : 'info'
-          addToast(`Finding: ${finding.check_name}`, sevLevel)
-        }
-      }))
+        unsubs.push(EventsOn('intercept:response:cleared', (data: unknown) => {
+          const id = typeof data === 'string' ? data : (data as { id?: string })?.id
+          if (id) removeFromResponseQueue(id)
+        }))
 
-      // extension:output — Go emits { id, message, level }
-      unsubs.push(EventsOn('extension:output', (data: unknown) => {
-        const d = data as { id?: string; message?: string; level?: string } | null
-        if (d) {
-          addLog({
-            extensionId: d.id || 'unknown',
-            message: d.message || '',
-            level: d.level || 'info',
-          })
-        }
-      }))
+        // Global tool store subscriptions — kept alive across tab switches so
+        // long-running scans, crawls, recon, investigations, and AI auto-analyze
+        // never drop events when inactive tabs unmount.
+        unsubs.push(scannerSubscribe())
+        unsubs.push(useCrawlerStore.getState().subscribePageEvents())
+        unsubs.push(useReconStore.getState().subscribe())
+        unsubs.push(useInvestigationStore.getState().subscribe())
+        unsubs.push(useAiStore.getState().subscribeToProxy())
 
-      // scanner:discovery — Realtime subdomain results
-      unsubs.push(EventsOn('scanner:discovery', (data: unknown) => {
-        if (typeof data === 'string') {
-          useScannerStore.setState(s => ({
-            discoveryResults: [...s.discoveryResults, data]
-          }))
-        }
-      }))
+        // scanner:finding — UX side-effects only (alert badge + toast); storage is
+        // handled above by scannerSubscribe().
+        unsubs.push(EventsOn('scanner:finding', (data: unknown) => {
+          const finding = data as scanner.Finding | null
+          if (finding?.check_name) {
+            addAlert({
+              type: 'finding',
+              title: finding.check_name || 'Unknown Finding',
+              detail: finding.description || finding.evidence || '',
+              severity: finding.severity as 'critical' | 'high' | 'medium' | 'low' | 'info' | undefined,
+              url: finding.url,
+            })
+            const sevLevel = finding.severity === 'critical' || finding.severity === 'high' ? 'warn' : 'info'
+            addToast(`Finding: ${finding.check_name}`, sevLevel)
+          }
+        }))
 
-      unsubs.push(EventsOn('scanner:discovery:done', () => {
-        useScannerStore.setState({ discoveryRunning: false })
-      }))
+        // extension:output — Go emits { id, message, level }
+        unsubs.push(EventsOn('extension:output', (data: unknown) => {
+          const d = data as { id?: string; message?: string; level?: string } | null
+          if (d) {
+            addLog({
+              extensionId: d.id || 'unknown',
+              message: d.message || '',
+              level: d.level || 'info',
+            })
+          }
+        }))
 
-      // proxy:status — Go emits partial ProxyStatus map
-      unsubs.push(EventsOn('proxy:status', (data: unknown) => {
-        const d = data as Partial<main.ProxyStatus> | null
-        if (d) {
-          const currentStatus = useProxyStore.getState().status
-          setStatus({
-            ...currentStatus,
-            ...d,
-            request_count: d.request_count ?? currentStatus.request_count ?? 0,
-          })
-        }
-      }))
+        // scanner:discovery — Realtime subdomain results (completion handled by scannerSubscribe)
+        unsubs.push(EventsOn('scanner:discovery', (data: unknown) => {
+          if (typeof data === 'string') {
+            useScannerStore.setState(s => ({
+              discoveryResults: [...s.discoveryResults, data]
+            }))
+          }
+        }))
 
-      // ai:error — surface auto-investigate and other AI failures
-      unsubs.push(EventsOn('ai:error', (data: unknown) => {
-        const msg = typeof data === 'string' ? data : String(data)
-        addToast(msg, 'warn')
-      }))
+        // proxy:status — Go emits partial ProxyStatus map
+        unsubs.push(EventsOn('proxy:status', (data: unknown) => {
+          const d = data as Partial<main.ProxyStatus> | null
+          if (d) {
+            const currentStatus = useProxyStore.getState().status
+            setStatus({
+              ...currentStatus,
+              ...d,
+              request_count: d.request_count ?? currentStatus.request_count ?? 0,
+            })
+          }
+        }))
 
-      // intruder:event — every Intruder attack event, tagged with its id.
-      // The router holds events that arrive before StartIntruderAttack has
-      // returned the id, so a fast attack loses nothing.
-      const intruderRouter = createIntruderEventRouter({
-        onResult: (_id, result) => addResult(result as unknown as IntruderResult),
-        onPlanned: (_id, planned) => useIntruderStore.getState().setPlanned(planned),
-        onDone: (_id, sent, stopped) => useIntruderStore.getState().finishAttack(sent, stopped),
-      })
-      unsubs.push(EventsOn('intruder:event', (data: unknown) => intruderRouter.handle(data)))
-      intruderRouter.activate(useIntruderStore.getState().attackId)
-      const storeUnsub = useIntruderStore.subscribe((state, prevState) => {
-        if (state.attackId !== prevState.attackId) intruderRouter.activate(state.attackId)
-      })
-      unsubs.push(storeUnsub)
+        // ai:error — surface auto-investigate and other AI failures
+        unsubs.push(EventsOn('ai:error', (data: unknown) => {
+          const msg = typeof data === 'string' ? data : String(data)
+          addToast(msg, 'warn')
+        }))
+
+        // intruder:event — every Intruder attack event, tagged with its id.
+        // The router holds events that arrive before StartIntruderAttack has
+        // returned the id, so a fast attack loses nothing.
+        const intruderRouter = createIntruderEventRouter({
+          onResult: (_id, result) => addResult(result as unknown as IntruderResult),
+          onPlanned: (_id, planned) => useIntruderStore.getState().setPlanned(planned),
+          onDone: (_id, sent, stopped) => useIntruderStore.getState().finishAttack(sent, stopped),
+        })
+        unsubs.push(EventsOn('intruder:event', (data: unknown) => intruderRouter.handle(data)))
+        intruderRouter.activate(useIntruderStore.getState().attackId)
+        const storeUnsub = useIntruderStore.subscribe((state, prevState) => {
+          if (state.attackId !== prevState.attackId) intruderRouter.activate(state.attackId)
+        })
+        unsubs.push(storeUnsub)
+      }
     }
 
     return () => {

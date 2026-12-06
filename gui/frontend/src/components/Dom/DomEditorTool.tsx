@@ -1005,14 +1005,25 @@ export function DomEditorTool() {
         <button
           onClick={async () => {
             if (!iframeHtml) { toast('Load a page first', 'warn'); return }
-            const app = (window as unknown as { go?: { main?: { App?: { DomDetectInjectionPoints?: (html: string) => Promise<Array<{ type?: string; selector?: string; detail?: string }>> } } } }).go?.main?.App
+            const app = (window as unknown as {
+              go?: {
+                main?: {
+                  App?: {
+                    DomDetectInjectionPoints?: (
+                      responseBody: string,
+                      targetURL: string,
+                    ) => Promise<Array<{ type?: string; location?: string; parameter?: string; evidence?: string; confidence?: string }>>
+                  }
+                }
+              }
+            }).go?.main?.App
             if (!app?.DomDetectInjectionPoints) { toast('DOM injection detector unavailable', 'warn'); return }
             try {
-              const pts = (await app.DomDetectInjectionPoints(iframeHtml)) || []
+              const pts = (await app.DomDetectInjectionPoints(iframeHtml, targetUrl || '')) || []
               if (pts.length === 0) {
                 toast('No DOM injection points detected', 'success')
               } else {
-                const summary = pts.slice(0, 5).map((p) => p.type || p.selector || 'point').join(', ')
+                const summary = pts.slice(0, 5).map((p) => [p.type, p.parameter || p.location].filter(Boolean).join(': ') || 'point').join(', ')
                 toast(`Detected ${pts.length} DOM injection point(s): ${summary}`, 'warn')
               }
             } catch (e) {

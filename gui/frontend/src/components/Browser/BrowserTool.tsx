@@ -65,9 +65,10 @@ export function BrowserTool() {
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault()
+      if (!proxyActive) return
       void open(inputUrl)
     }
-  }, [inputUrl, open])
+  }, [inputUrl, open, proxyActive])
 
   const handleDomInvader = useCallback(async () => {
     const target = inputUrl.trim()

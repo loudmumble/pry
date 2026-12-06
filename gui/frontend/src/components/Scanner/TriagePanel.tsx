@@ -63,7 +63,16 @@ export function TriagePanel() {
     }
   }, [])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    void refresh()
+    const rt = (window as unknown as { runtime?: { EventsOn?: (ev: string, cb: (d: unknown) => void) => () => void } }).runtime
+    if (!rt?.EventsOn) return
+    return rt.EventsOn('triage:suggestion', (data: unknown) => {
+      const item = data as TriageSuggestion | null
+      if (!item?.url) return
+      setItems((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 200))
+    })
+  }, [refresh])
 
   const handleClear = async () => {
     const app = getTriageApp()

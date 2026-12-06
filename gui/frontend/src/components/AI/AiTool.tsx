@@ -607,18 +607,11 @@ export function AiTool() {
     [setSelectedProvider]
   )
 
-  useEffect(() => () => { proxySubRef.current?.() }, [])
-
+  // Auto-analyze proxy subscription is kept alive globally in App.tsx and
+  // gated on useAiStore.getState().autoAnalyze && !streaming.
   const handleToggleAutoAnalyze = useCallback(() => {
-    const next = !autoAnalyze
-    setAutoAnalyze(next)
-    if (next && !proxySubRef.current) {
-      proxySubRef.current = subscribeToProxy()
-    } else if (!next && proxySubRef.current) {
-      proxySubRef.current()
-      proxySubRef.current = null
-    }
-  }, [autoAnalyze, setAutoAnalyze, subscribeToProxy])
+    setAutoAnalyze(!autoAnalyze)
+  }, [autoAnalyze, setAutoAnalyze])
 
   const handleSend = useCallback(() => {
     const text = input.trim()

@@ -27,6 +27,12 @@ import {
   Dices,
   Puzzle,
   Radio,
+  ShieldAlert,
+  Code2,
+  Brain,
+  Trophy,
+  Share2,
+  AppWindow,
 } from 'lucide-react'
 import { PrybarIcon } from './PrybarIcon'
 import clsx from 'clsx'
@@ -41,7 +47,7 @@ import { useReportStore } from '../../store/reportStore'
 interface Command {
   id: string
   label: string
-  category: 'Navigation' | 'Proxy' | 'Tools' | 'Encoding'
+  category: 'Navigation' | 'Proxy' | 'Tools'
   icon: React.ReactNode
   shortcut?: string
   action: () => void
@@ -60,6 +66,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
   const interceptEnabled = useProxyStore((s) => s.status?.intercept_enabled)
   const responseInterceptEnabled = useProxyStore((s) => s.responseInterceptEnabled)
   const proxyRunning = useProxyStore((s) => s.status?.running)
+  const passiveScanEnabled = useScannerStore((s) => s.passiveScanEnabled)
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -78,24 +85,30 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
 
   const commands: Command[] = useMemo(() => [
     // ── Navigation ──
+    { id: 'nav-project', label: 'Go to Project', category: 'Navigation', icon: <FolderOpen size={14} />, action: () => onNavigate('project') },
     { id: 'nav-dashboard', label: 'Go to Dashboard', category: 'Navigation', icon: <LayoutDashboard size={14} />, action: () => onNavigate('dashboard') },
     { id: 'nav-alerts', label: 'Go to Alerts', category: 'Navigation', icon: <Bell size={14} />, action: () => onNavigate('alerts') },
     { id: 'nav-proxy', label: 'Go to Proxy', category: 'Navigation', icon: <PrybarIcon size={14} />, shortcut: 'Ctrl+Shift+P', action: () => onNavigate('proxy') },
-    { id: 'nav-repeater', label: 'Go to Repeater', category: 'Navigation', icon: <RotateCcw size={14} />, shortcut: 'Ctrl+Shift+R', action: () => onNavigate('repeater') },
-    { id: 'nav-intruder', label: 'Go to Intruder', category: 'Navigation', icon: <Crosshair size={14} />, shortcut: 'Ctrl+Shift+I', action: () => onNavigate('intruder') },
-    { id: 'nav-scanner', label: 'Go to Scanner', category: 'Navigation', icon: <ScanSearch size={14} />, shortcut: 'Ctrl+Shift+S', action: () => onNavigate('scanner') },
-    { id: 'nav-decoder', label: 'Go to Decoder', category: 'Navigation', icon: <Code size={14} />, action: () => onNavigate('decoder') },
     { id: 'nav-target', label: 'Go to Target', category: 'Navigation', icon: <Globe size={14} />, shortcut: shortcutCombo('nav-target'), action: () => onNavigate('target') },
     { id: 'nav-crawler', label: 'Go to Crawler', category: 'Navigation', icon: <Network size={14} />, action: () => onNavigate('crawler') },
-    { id: 'nav-logger', label: 'Go to Logger', category: 'Navigation', icon: <ScrollText size={14} />, shortcut: shortcutCombo('nav-logger'), action: () => onNavigate('logger') },
-    { id: 'nav-comparer', label: 'Go to Comparer', category: 'Navigation', icon: <Columns size={14} />, action: () => onNavigate('comparer') },
-    { id: 'nav-sequencer', label: 'Go to Sequencer', category: 'Navigation', icon: <Dices size={14} />, action: () => onNavigate('sequencer') },
+    { id: 'nav-repeater', label: 'Go to Repeater', category: 'Navigation', icon: <RotateCcw size={14} />, shortcut: 'Ctrl+Shift+R', action: () => onNavigate('repeater') },
+    { id: 'nav-intruder', label: 'Go to Intruder', category: 'Navigation', icon: <Crosshair size={14} />, shortcut: 'Ctrl+Shift+I', action: () => onNavigate('intruder') },
+    { id: 'nav-authz', label: 'Go to Authz', category: 'Navigation', icon: <ShieldAlert size={14} />, action: () => onNavigate('authz') },
     { id: 'nav-macros', label: 'Go to Macros', category: 'Navigation', icon: <Workflow size={14} />, action: () => onNavigate('macros') },
-    { id: 'nav-tracker', label: 'Go to Tracker', category: 'Navigation', icon: <ClipboardCheck size={14} />, action: () => onNavigate('tracker') },
+    { id: 'nav-scanner', label: 'Go to Scanner', category: 'Navigation', icon: <ScanSearch size={14} />, shortcut: 'Ctrl+Shift+S', action: () => onNavigate('scanner') },
     { id: 'nav-collaborator', label: 'Go to Collaborator', category: 'Navigation', icon: <Radio size={14} />, action: () => onNavigate('collaborator') },
+    { id: 'nav-tracker', label: 'Go to Tracker', category: 'Navigation', icon: <ClipboardCheck size={14} />, action: () => onNavigate('tracker') },
+    { id: 'nav-sequencer', label: 'Go to Sequencer', category: 'Navigation', icon: <Dices size={14} />, action: () => onNavigate('sequencer') },
+    { id: 'nav-decoder', label: 'Go to Decoder', category: 'Navigation', icon: <Code size={14} />, action: () => onNavigate('decoder') },
+    { id: 'nav-comparer', label: 'Go to Comparer', category: 'Navigation', icon: <Columns size={14} />, action: () => onNavigate('comparer') },
+    { id: 'nav-dom', label: 'Go to DOM Editor', category: 'Navigation', icon: <Code2 size={14} />, action: () => onNavigate('dom') },
     { id: 'nav-extensions', label: 'Go to Extensions', category: 'Navigation', icon: <Puzzle size={14} />, action: () => onNavigate('extensions') },
-    { id: 'nav-project', label: 'Go to Project', category: 'Navigation', icon: <FolderOpen size={14} />, action: () => onNavigate('project') },
+    { id: 'nav-logger', label: 'Go to Logger', category: 'Navigation', icon: <ScrollText size={14} />, shortcut: shortcutCombo('nav-logger'), action: () => onNavigate('logger') },
     { id: 'nav-report', label: 'Go to Report', category: 'Navigation', icon: <FileBarChart size={14} />, action: () => onNavigate('report') },
+    { id: 'nav-ai', label: 'Go to AI Assistant', category: 'Navigation', icon: <Brain size={14} />, action: () => onNavigate('ai') },
+    { id: 'nav-bounty', label: 'Go to Bounty', category: 'Navigation', icon: <Trophy size={14} />, action: () => onNavigate('bounty') },
+    { id: 'nav-dataflow', label: 'Go to Data Flow', category: 'Navigation', icon: <Share2 size={14} />, action: () => onNavigate('dataflow') },
+    { id: 'nav-browser', label: 'Go to Browser', category: 'Navigation', icon: <AppWindow size={14} />, action: () => onNavigate('browser') },
     { id: 'nav-settings', label: 'Go to Settings', category: 'Navigation', icon: <Settings size={14} />, action: () => onNavigate('settings') },
 
     // ── Proxy ──
@@ -185,7 +198,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
     },
     {
       id: 'tools-toggle-passive-scan',
-      label: useScannerStore.getState().passiveScanEnabled ? 'Disable Passive Scanner' : 'Enable Passive Scanner',
+      label: passiveScanEnabled ? 'Disable Passive Scanner' : 'Enable Passive Scanner',
       category: 'Tools',
       icon: <ScanSearch size={14} />,
       action: () => {
@@ -210,7 +223,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
         onNavigate('report')
       },
     },
-  ], [onNavigate, interceptEnabled, responseInterceptEnabled, proxyRunning])
+  ], [onNavigate, interceptEnabled, responseInterceptEnabled, proxyRunning, passiveScanEnabled])
 
   const filtered = useMemo(() => {
     if (!query) return commands
@@ -229,7 +242,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setSelectedIndex((prev) => Math.min(prev + 1, filtered.length - 1))
+      setSelectedIndex((prev) => Math.min(prev + 1, Math.max(filtered.length - 1, 0)))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setSelectedIndex((prev) => Math.max(prev - 1, 0))
@@ -243,11 +256,11 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
   }
 
   useEffect(() => {
-    const el = listRef.current?.children[selectedIndex] as HTMLElement | undefined
+    const el = listRef.current?.querySelector(`[data-cmd-index="${selectedIndex}"]`) as HTMLElement | null
     el?.scrollIntoView({ block: 'nearest' })
   }, [selectedIndex])
 
-  const categoryOrder: Command['category'][] = ['Navigation', 'Proxy', 'Tools', 'Encoding']
+  const categoryOrder: Command['category'][] = ['Navigation', 'Proxy', 'Tools']
   const grouped = categoryOrder
     .map((cat) => ({ category: cat, items: filtered.filter((c) => c.category === cat) }))
     .filter((g) => g.items.length > 0)
@@ -292,6 +305,7 @@ export function CommandPalette({ onClose, onNavigate }: Props) {
                   return (
                     <button
                       key={cmd.id}
+                      data-cmd-index={globalIdx}
                       onClick={() => { cmd.action(); onClose() }}
                       className={clsx(
                         'w-full flex items-center gap-3 px-4 py-2 text-left transition-colors',

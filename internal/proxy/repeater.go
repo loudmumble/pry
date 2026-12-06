@@ -93,6 +93,7 @@ func Repeat(rr RepeatRequest) (*RepeatResponse, error) {
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: !rr.VerifyTLS}, //nolint:gosec
 		ForceAttemptHTTP2: rr.ForceHTTP2,
 	}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{
 		Timeout:   time.Duration(timeout) * time.Second,
 		Transport: transport,

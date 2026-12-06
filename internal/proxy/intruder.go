@@ -1737,6 +1737,12 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
+			wg.Wait()
+			if cfg.Generator != nil {
+				if closer, ok := cfg.Generator.(io.Closer); ok {
+					_ = closer.Close()
+				}
+			}
 			close(resultCh)
 			return ctx.Err()
 		}
@@ -1745,7 +1751,7 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			// Resource pool: apply request delay
+			// Resource pool: apply request delay (context-aware so cancellation exits promptly)
 			if cfg.RequestDelay > 0 {
 				delay := time.Duration(cfg.RequestDelay) * time.Millisecond
 
@@ -1761,7 +1767,13 @@ func RunIntruder(ctx context.Context, cfg IntruderConfig, resultCh chan<- Intrud
 					delay += time.Duration(jitter) * time.Millisecond
 				}
 
-				time.Sleep(delay)
+				timer := time.NewTimer(delay)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				}
 			}
 
 			for ti, tmpl := range templates {

@@ -4,6 +4,7 @@ import { matchReplaceError, targetLabel } from '../../utils/matchReplace'
 import { Plus, Trash2, Eye, Download } from 'lucide-react'
 import { useToastStore } from '../../store/toastStore'
 import { useProxyStore } from '../../store/proxyStore'
+import { useScopeStore } from '../../store/scopeStore'
 import { writeClipboard } from '../../utils/clipboard'
 import { Http2Option, HistoryRetentionOption, InterceptFilterRules, ResponseModificationOptions } from './ProxyBehaviour'
 import { NetworkFidelitySection } from './NetworkFidelitySection'
@@ -185,6 +186,8 @@ export function ProxyOptions() {
       }
       await SetScopePatterns(includePatterns)
       await SetScopeExcludePatterns(excludePatternsList)
+      useScopeStore.getState().setIncludeRules(includePatterns)
+      useScopeStore.getState().setExcludeRules(excludePatternsList)
       showSuccess('Scope patterns saved')
     } catch (e) { showError(`Failed to save scope: ${e}`) }
   }
@@ -194,6 +197,7 @@ export function ProxyOptions() {
       const next = !scopeEnforced
       setScopeEnforced(next)
       await SetScopeEnforced(next)
+      useScopeStore.setState({ enforced: next })
     } catch (e) { showError(`Failed to toggle scope: ${e}`) }
   }
 

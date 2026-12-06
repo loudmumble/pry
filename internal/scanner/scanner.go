@@ -127,8 +127,12 @@ type rateLimitedTransport struct {
 }
 
 func (rt *rateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	<-rt.ticker.C
-	return rt.base.RoundTrip(req)
+	select {
+	case <-rt.ticker.C:
+		return rt.base.RoundTrip(req)
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
 }
 
 // ApplyRateLimit installs a per-request rate limiter on the scanner's HTTP
@@ -557,8 +561,19 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 			}
 		}
 		s.waitIfPaused()
+		if s.ctx != nil {
+			select {
+			case sem <- struct{}{}:
+			case <-s.ctx.Done():
+				break
+			}
+			if s.ctx.Err() != nil {
+				break
+			}
+		} else {
+			sem <- struct{}{}
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(c Check) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -591,7 +606,17 @@ func (s *Scanner) runChecks(targetURL string, checkNames []string, concurrency i
 		for _, cumulative := range []time.Duration{3 * time.Second, 7 * time.Second, 15 * time.Second} {
 			wait := cumulative - elapsed
 			if wait > 0 {
-				time.Sleep(wait)
+				if s.ctx != nil {
+					timer := time.NewTimer(wait)
+					select {
+					case <-timer.C:
+					case <-s.ctx.Done():
+						timer.Stop()
+						return allFindings
+					}
+				} else {
+					time.Sleep(wait)
+				}
 			}
 			elapsed = cumulative
 			interactions, err := s.OOBClient.Poll()

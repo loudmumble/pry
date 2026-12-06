@@ -22,9 +22,10 @@ function getAiActionsApp(): AiActionApp {
 export function AiSecurityToolsDrawer({ onClose }: { onClose: () => void }) {
   const selectedProvider = useAiStore((s) => s.selectedProvider)
   const findings = useScannerStore((s) => s.findings)
+  const selectedFinding = useScannerStore((s) => s.selectedFinding)
   const toast = useToastStore((s) => s.addToast)
 
-  const [tool, setTool] = useState<'traffic' | 'chains' | 'payloads' | 'waf' | 'remediation' | 'traces'>('traffic')
+  const [tool, setTool] = useState<'traffic' | 'chains' | 'triage' | 'payloads' | 'waf' | 'remediation' | 'traces'>('traffic')
   const [targetUrl, setTargetUrl] = useState('')
   const [vulnType, setVulnType] = useState('xss')
   const [payloadInput, setPayloadInput] = useState('')
@@ -43,34 +44,69 @@ export function AiSecurityToolsDrawer({ onClose }: { onClose: () => void }) {
         res = await app.AiAnalyzeTraffic()
       } else if (tool === 'chains') {
         if (!app.AiDiscoverChains) throw new Error('AiDiscoverChains unavailable')
-        const mapped = findings.slice(0, 20).map((f) => ({
-          name: f.check_name,
-          severity: f.severity,
-          url: f.url,
-          description: f.description,
-        }))
-        res = await app.AiDiscoverChains(selectedProvider, { target_url: targetUrl, findings: mapped })
+        const hostMap: Record<string, string[]> = {}
+        const list = findings.slice(0, 20)
+        for (const f of list) {
+          try {
+            const u = new URL(f.url)
+            hostMap[u.host] = Array.from(new Set([...(hostMap[u.host] || []), u.pathname]))
+          } catch {
+            // ignore non-URL entries
+          }
+        }
+        if (targetUrl.trim()) {
+          try {
+            const u = new URL(targetUrl.trim())
+            hostMap[u.host] = Array.from(new Set([...(hostMap[u.host] || []), u.pathname]))
+          } catch {
+            hostMap[targetUrl.trim()] = hostMap[targetUrl.trim()] || ['/']
+          }
+        }
+        res = await app.AiDiscoverChains(selectedProvider, {
+          findings: list,
+          host_map: hostMap,
+        })
+      } else if (tool === 'triage') {
+        if (!app.AiTriageFinding) throw new Error('AiTriageFinding unavailable')
+        const f = selectedFinding || findings[0] || {
+          check_name: vulnType || 'manual-check',
+          severity: 'Medium',
+          url: targetUrl.trim(),
+          description: payloadInput || `${vulnType} finding`,
+        }
+        res = await app.AiTriageFinding(selectedProvider, {
+          finding: f,
+          tech_stack: [],
+          auth_mechanism: '',
+          related_urls: targetUrl.trim() ? [targetUrl.trim()] : [],
+        })
       } else if (tool === 'payloads') {
         if (!app.AiGeneratePayloads) throw new Error('AiGeneratePayloads unavailable')
         res = await app.AiGeneratePayloads(selectedProvider, {
           vuln_type: vulnType,
-          url: targetUrl,
+          target_url: targetUrl.trim(),
           parameter: payloadInput || 'q',
-          count: 15,
         })
       } else if (tool === 'waf') {
         if (!app.AiGenerateWAFBypasses) throw new Error('AiGenerateWAFBypasses unavailable')
         res = await app.AiGenerateWAFBypasses(selectedProvider, {
-          waf_name: wafName,
+          waf_product: wafName,
           vuln_type: vulnType,
-          blocked_payload: payloadInput || '<script>alert(1)</script>',
+          target_url: targetUrl.trim(),
+          blocked_payload: payloadInput || 'test-canary',
         })
       } else if (tool === 'remediation') {
         if (!app.AiGenerateRemediation) throw new Error('AiGenerateRemediation unavailable')
+        const f = selectedFinding || {
+          check_name: vulnType || 'vulnerability',
+          severity: 'Medium',
+          url: targetUrl.trim(),
+          description: payloadInput || `${vulnType} finding`,
+        }
         res = await app.AiGenerateRemediation(selectedProvider, {
-          vuln_type: vulnType,
-          url: targetUrl,
-          description: payloadInput || `${vulnType} vulnerability`,
+          finding: f,
+          detected_framework: '',
+          detected_language: '',
         })
       } else {
         if (!app.AiListTraces) throw new Error('AiListTraces unavailable')
@@ -94,6 +130,7 @@ export function AiSecurityToolsDrawer({ onClose }: { onClose: () => void }) {
         {([
           ['traffic', 'Traffic Intel', <Activity key="t" size={10} />],
           ['chains', 'Attack Chains', <Link2 key="c" size={10} />],
+          ['triage', 'Triage', <Sparkles key="tg" size={10} />],
           ['payloads', 'Payloads', <Terminal key="p" size={10} />],
           ['waf', 'WAF Bypass', <Shield key="w" size={10} />],
           ['remediation', 'Remediation', <Wrench key="r" size={10} />],
@@ -125,11 +162,11 @@ export function AiSecurityToolsDrawer({ onClose }: { onClose: () => void }) {
             className="burp-input text-xs font-mono flex-1 min-w-[160px]"
           />
         )}
-        {(tool === 'payloads' || tool === 'waf' || tool === 'remediation') && (
+        {(tool === 'payloads' || tool === 'waf' || tool === 'remediation' || tool === 'triage') && (
           <input
             value={vulnType}
             onChange={(e) => setVulnType(e.target.value)}
-            placeholder="Vuln type (xss, sqli, ssrf...)"
+            placeholder="Check type (xss, sqli, ssrf...)"
             className="burp-input text-xs w-36"
           />
         )}
@@ -141,11 +178,11 @@ export function AiSecurityToolsDrawer({ onClose }: { onClose: () => void }) {
             className="burp-input text-xs w-36"
           />
         )}
-        {(tool === 'payloads' || tool === 'waf' || tool === 'remediation') && (
+        {(tool === 'payloads' || tool === 'waf' || tool === 'remediation' || tool === 'triage') && (
           <input
             value={payloadInput}
             onChange={(e) => setPayloadInput(e.target.value)}
-            placeholder={tool === 'payloads' ? 'Parameter name' : tool === 'waf' ? 'Blocked payload' : 'Finding description'}
+            placeholder={tool === 'payloads' ? 'Parameter name' : tool === 'waf' ? 'Blocked input' : 'Finding description'}
             className="burp-input text-xs font-mono flex-1 min-w-[160px]"
           />
         )}

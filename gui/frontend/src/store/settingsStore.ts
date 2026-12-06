@@ -46,7 +46,7 @@ export const SETTINGS_DEFAULTS: PrySettings = {
   crawler_user_agent: '',
   crawler_respect_robots: true,
   proxy_addr: "127.0.0.1",
-  proxy_port: 8080,
+  proxy_port: 8888,
   intruder_attack_type: 'sniper',
   intruder_throttle: 0,
   intruder_concurrency: 10,

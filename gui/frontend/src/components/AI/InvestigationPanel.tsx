@@ -114,11 +114,8 @@ export function InvestigationPanel() {
 
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  // Subscribe to Wails events on mount
-  useEffect(() => {
-    const unsub = subscribe()
-    return unsub
-  }, [subscribe])
+  // Investigation Wails event subscriptions are kept alive globally in App.tsx
+  // so auto-investigate runs and tab switches never drop steps or completion.
 
   // Load trace state and auto-investigate setting on mount
   useEffect(() => {

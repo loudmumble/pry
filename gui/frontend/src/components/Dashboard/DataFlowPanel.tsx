@@ -547,7 +547,13 @@ function ToolchainActionsCard() {
         </button>
         <button
           disabled={busy || !target.trim()}
-          onClick={() => void runAction('Sidekick Push Host', () => callWails('SidekickPushHost', target.trim(), []))}
+          onClick={() => {
+            const val = target.trim()
+            const isIP = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(val) || val.includes(':')
+            void runAction('Sidekick Push Host', () =>
+              callWails('SidekickPushHost', isIP ? val : '', isIP ? '' : val),
+            )
+          }}
           className="burp-btn text-xs py-1 disabled:opacity-40"
         >
           Push Host

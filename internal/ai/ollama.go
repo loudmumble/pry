@@ -7,7 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
+
+// aiHTTPClient enforces a sane upper timeout on provider HTTP calls so
+// background contexts without a deadline cannot hang indefinitely.
+var aiHTTPClient = &http.Client{Timeout: 90 * time.Second}
 
 type OllamaProvider struct {
 	baseURL string
@@ -40,7 +45,7 @@ func (p *OllamaProvider) Chat(ctx context.Context, messages []Message, model str
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := aiHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -77,7 +82,7 @@ func (p *OllamaProvider) ListModels(ctx context.Context) ([]string, error) {
 	if p.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := aiHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
