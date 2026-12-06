@@ -44,6 +44,21 @@ func defaultUpstreamHostPort(u *url.URL) string {
 	return hostPort
 }
 
+type contextDialerFunc struct {
+	timeout time.Duration
+	fn      func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func (d contextDialerFunc) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.fn(ctx, network, addr)
+}
+
+func (d contextDialerFunc) Dial(network, addr string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), d.timeout)
+	defer cancel()
+	return d.fn(ctx, network, addr)
+}
+
 // BuildHTTPTransport constructs a configured *http.Transport applying host
 // resolution overrides, optional custom DNS, per-host mTLS client certificates,
 // and optional upstream HTTP/HTTPS/SOCKS5 proxy tunneling.
@@ -58,6 +73,24 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 	maxIdle := cfg.MaxIdleConns
 	if maxIdle <= 0 {
 		maxIdle = 100
+	}
+
+	// Build a lightweight Proxy holder first so host-override, custom-DNS,
+	// upstream-CONNECT, and most-specific-wildcard mTLS logic can also be
+	// used as the forwarder for SOCKS5 upstream proxies.
+	helper := &Proxy{
+		dialTimeout:       dialTimeout,
+		dnsServer:         cfg.DNSServer,
+		upstreamProxy:     cfg.UpstreamProxy,
+		upstreamTLSVerify: cfg.UpstreamTLSVerify,
+	}
+	if len(cfg.HostOverrides) > 0 {
+		helper.SetHostOverrides(cfg.HostOverrides)
+	}
+	for _, rule := range cfg.ClientCerts {
+		if err := helper.AddClientCertRule(rule); err != nil {
+			return nil, err
+		}
 	}
 
 	var upstreamURL *url.URL
@@ -78,28 +111,15 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 		scheme := strings.ToLower(u.Scheme)
 		if scheme == "socks5" || scheme == "socks5h" {
 			isSocks = true
-			d, derr := xproxy.FromURL(u, &net.Dialer{Timeout: dialTimeout})
+			forwarder := contextDialerFunc{
+				timeout: dialTimeout,
+				fn:      helper.dialContextWithOverrides,
+			}
+			d, derr := xproxy.FromURL(u, forwarder)
 			if derr != nil {
 				return nil, fmt.Errorf("invalid SOCKS upstream proxy %q: %w", raw, derr)
 			}
 			socksDialer = d
-		}
-	}
-
-	// Build a lightweight Proxy holder to reuse host-override, custom-DNS,
-	// upstream-CONNECT, and most-specific-wildcard mTLS matching logic.
-	helper := &Proxy{
-		dialTimeout:       dialTimeout,
-		dnsServer:         cfg.DNSServer,
-		upstreamProxy:     cfg.UpstreamProxy,
-		upstreamTLSVerify: cfg.UpstreamTLSVerify,
-	}
-	if len(cfg.HostOverrides) > 0 {
-		helper.SetHostOverrides(cfg.HostOverrides)
-	}
-	for _, rule := range cfg.ClientCerts {
-		if err := helper.AddClientCertRule(rule); err != nil {
-			return nil, err
 		}
 	}
 
@@ -109,8 +129,10 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 	}
 
 	dialSocks := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		sctx, cancel := context.WithTimeout(ctx, dialTimeout)
+		defer cancel()
 		if cd, ok := socksDialer.(xproxy.ContextDialer); ok {
-			return cd.DialContext(ctx, network, addr)
+			return cd.DialContext(sctx, network, addr)
 		}
 		return socksDialer.Dial(network, addr)
 	}
@@ -126,6 +148,22 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 		ExpectContinueTimeout: 1 * time.Second,
 	}
 
+	// For plain http:// requests routed through an https:// upstream proxy,
+	// return a unique per-transport sentinel host from tr.Proxy so DialTLSContext
+	// selects proxy-hop TLS (UpstreamTLSVerify) strictly by request scheme rather
+	// than by comparing addr to upstreamHostPort (which collides when an https://
+	// target shares the proxy's authority).
+	var proxyHopSentinelAddr string
+	var proxyHopURL *url.URL
+	if upstreamURL != nil && !isSocks && strings.EqualFold(upstreamURL.Scheme, "https") {
+		proxyHopSentinelAddr = fmt.Sprintf("pry-upstream-proxy-%p.invalid:443", tr)
+		proxyHopURL = &url.URL{
+			Scheme: "https",
+			User:   upstreamURL.User,
+			Host:   proxyHopSentinelAddr,
+		}
+	}
+
 	if isSocks {
 		tr.DialContext = dialSocks
 	} else if upstreamURL != nil {
@@ -139,6 +177,9 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 			if req != nil && req.URL != nil && strings.EqualFold(req.URL.Scheme, "https") {
 				return nil, nil
 			}
+			if proxyHopURL != nil {
+				return proxyHopURL, nil
+			}
 			return upstreamURL, nil
 		}
 	}
@@ -149,11 +190,11 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 			handshakeTimeout = 10 * time.Second
 		}
 		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			// When Go dials an https:// upstream proxy for a plain http:// target,
-			// addr is the upstream proxy's host:port. Establish proxy-hop TLS directly
-			// using UpstreamTLSVerify without CONNECT or target mTLS certificates.
-			if upstreamURL != nil && !isSocks && strings.EqualFold(upstreamURL.Scheme, "https") && strings.EqualFold(addr, upstreamHostPort) {
-				rawConn, err := helper.dialContextWithOverrides(ctx, network, addr)
+			// Plain http:// targets routed through an https:// upstream proxy arrive
+			// with proxyHopSentinelAddr. Establish proxy-hop TLS directly to
+			// upstreamHostPort using UpstreamTLSVerify without CONNECT or target mTLS.
+			if proxyHopSentinelAddr != "" && addr == proxyHopSentinelAddr {
+				rawConn, err := helper.dialContextWithOverrides(ctx, network, upstreamHostPort)
 				if err != nil {
 					return nil, err
 				}

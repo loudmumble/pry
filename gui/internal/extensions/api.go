@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -182,6 +183,21 @@ func (api *ExtensionAPI) SetProxyURL(rawProxyURL string) {
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(u),
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // local MITM proxy
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			api.mu.Lock()
+			token := api.internalToken
+			shouldMark := api.ShouldMarkInternal
+			api.mu.Unlock()
+			if token != "" && req.URL != nil && (shouldMark == nil || shouldMark(req.URL.String())) {
+				req.Header.Set("X-Pry-Ext-Internal", token)
+			} else {
+				req.Header.Del("X-Pry-Ext-Internal")
+			}
+			return nil
 		},
 	}
 	api.proxied = true

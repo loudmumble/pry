@@ -47,6 +47,7 @@ export function TriagePanel() {
   const [items, setItems] = useState<TriageSuggestion[]>([])
   const [loading, setLoading] = useState(false)
   const liveSinceRefreshRef = useRef<TriageSuggestion[]>([])
+  const refreshPendingRef = useRef(false)
   const toast = useToastStore((s) => s.addToast)
   const highlight = useNavigationStore((s) => s.highlightTool)
 
@@ -54,6 +55,7 @@ export function TriagePanel() {
     const app = getTriageApp()
     if (!app.GetTriageSuggestions) return
     liveSinceRefreshRef.current = []
+    refreshPendingRef.current = true
     setLoading(true)
     try {
       const list = (await app.GetTriageSuggestions()) || []
@@ -68,6 +70,8 @@ export function TriagePanel() {
     } catch {
       // ignore if backend not ready
     } finally {
+      refreshPendingRef.current = false
+      liveSinceRefreshRef.current = []
       setLoading(false)
     }
   }, [])
@@ -79,7 +83,9 @@ export function TriagePanel() {
     return rt.EventsOn('triage:suggestion', (data: unknown) => {
       const item = data as TriageSuggestion | null
       if (!item?.url) return
-      liveSinceRefreshRef.current = [item, ...liveSinceRefreshRef.current.filter((p) => p.id !== item.id)]
+      if (refreshPendingRef.current) {
+        liveSinceRefreshRef.current = [item, ...liveSinceRefreshRef.current.filter((p) => p.id !== item.id)]
+      }
       setItems((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 200))
     })
   }, [refresh])

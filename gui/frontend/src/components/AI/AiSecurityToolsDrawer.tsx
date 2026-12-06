@@ -139,7 +139,13 @@ export function AiSecurityToolsDrawer({ onClose }: { onClose: () => void }) {
         ] as const).map(([id, label, icon]) => (
           <button
             key={id}
-            onClick={() => { setTool(id); setPayloadInput(''); setOutput('') }}
+            onClick={() => {
+              if (id !== tool) {
+                setTool(id)
+                setPayloadInput('')
+                setOutput('')
+              }
+            }}
             className={`px-2 py-0.5 rounded text-[11px] flex items-center gap-1 border ${
               tool === id
                 ? 'bg-burp-accent text-white border-burp-accent'

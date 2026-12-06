@@ -11,6 +11,8 @@ interface ScopeStore {
   excludeLoaded: boolean
   includeDirty: boolean
   excludeDirty: boolean
+  includeRev: number
+  excludeRev: number
 
   setIncludeRules: (rules: string[]) => void
   setExcludeRules: (rules: string[]) => void
@@ -67,11 +69,14 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
   excludeLoaded: false,
   includeDirty: false,
   excludeDirty: false,
+  includeRev: 0,
+  excludeRev: 0,
 
-  setIncludeRules: (rules) => set({ includeRules: rules, includeDirty: true }),
-  setExcludeRules: (rules) => set({ excludeRules: rules, excludeDirty: true }),
+  setIncludeRules: (rules) => set((state) => ({ includeRules: rules, includeDirty: true, includeRev: state.includeRev + 1 })),
+  setExcludeRules: (rules) => set((state) => ({ excludeRules: rules, excludeDirty: true, excludeRev: state.excludeRev + 1 })),
 
   fetchScope: async () => {
+    const { includeRev: startIncRev, excludeRev: startExcRev } = get()
     set({ loading: true, error: null })
     const [incRes, excRes, enfRes] = await Promise.allSettled([
       callBackend<string[]>('GetScopePatterns'),
@@ -82,16 +87,20 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
     set((state) => {
       const next: Partial<ScopeStore> = { loading: false }
       if (incRes.status === 'fulfilled') {
-        next.includeRules = incRes.value || []
+        if (state.includeRev === startIncRev) {
+          next.includeRules = incRes.value || []
+          next.includeDirty = false
+        }
         next.includeLoaded = true
-        next.includeDirty = false
       } else {
         failures.push(`include patterns: ${incRes.reason}`)
       }
       if (excRes.status === 'fulfilled') {
-        next.excludeRules = excRes.value || []
+        if (state.excludeRev === startExcRev) {
+          next.excludeRules = excRes.value || []
+          next.excludeDirty = false
+        }
         next.excludeLoaded = true
-        next.excludeDirty = false
       } else {
         failures.push(`exclude patterns: ${excRes.reason}`)
       }
@@ -108,18 +117,35 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
   },
 
   applyScope: async () => {
-    const { includeRules, excludeRules, includeLoaded, excludeLoaded, includeDirty, excludeDirty } = get()
+    const {
+      includeRules,
+      excludeRules,
+      includeLoaded,
+      excludeLoaded,
+      includeDirty,
+      excludeDirty,
+      includeRev,
+      excludeRev,
+    } = get()
     try {
       if (includeLoaded || includeDirty) {
         await callBackend<void>('SetScopePatterns', includeRules.filter(Boolean))
-        set({ includeDirty: false })
+        set((state) => ({
+          includeLoaded: true,
+          includeDirty: state.includeRev === includeRev ? false : state.includeDirty,
+        }))
       }
       if (excludeLoaded || excludeDirty) {
         await callBackend<void>('SetScopeExcludePatterns', excludeRules.filter(Boolean))
-        set({ excludeDirty: false })
+        set((state) => ({
+          excludeLoaded: true,
+          excludeDirty: state.excludeRev === excludeRev ? false : state.excludeDirty,
+        }))
       }
+      set({ error: null })
     } catch (e) {
       set({ error: `Failed to apply scope: ${e}` })
+      throw e
     }
   },
 
@@ -148,12 +174,17 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
     set((state) => {
       const existing = state.includeRules
       if (existing.includes(rule)) return state
-      return { includeRules: [...existing, rule], includeDirty: true }
+      return { includeRules: [...existing, rule], includeDirty: true, includeRev: state.includeRev + 1 }
     })
     // Auto-apply to backend
-    const { includeRules } = get()
+    const { includeRules, includeRev } = get()
     void callBackend<void>('SetScopePatterns', includeRules.filter(Boolean))
-      .then(() => set({ includeDirty: false }))
+      .then(() =>
+        set((state) => ({
+          includeLoaded: true,
+          includeDirty: state.includeRev === includeRev ? false : state.includeDirty,
+        })),
+      )
       .catch((e) => set({ error: `Failed to save include scope: ${e}` }))
   },
 
@@ -163,12 +194,17 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
     set((state) => {
       const existing = state.excludeRules
       if (existing.includes(rule)) return state
-      return { excludeRules: [...existing, rule], excludeDirty: true }
+      return { excludeRules: [...existing, rule], excludeDirty: true, excludeRev: state.excludeRev + 1 }
     })
     // Auto-apply to backend (mirrors addToScope behaviour)
-    const { excludeRules } = get()
+    const { excludeRules, excludeRev } = get()
     void callBackend<void>('SetScopeExcludePatterns', excludeRules.filter(Boolean))
-      .then(() => set({ excludeDirty: false }))
+      .then(() =>
+        set((state) => ({
+          excludeLoaded: true,
+          excludeDirty: state.excludeRev === excludeRev ? false : state.excludeDirty,
+        })),
+      )
       .catch((e) => set({ error: `Failed to save exclude scope: ${e}` }))
   },
 }))

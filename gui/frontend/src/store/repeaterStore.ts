@@ -447,6 +447,15 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
 
     updateTab(tabId, { sequenceRunning: true, error: null, extractedVariables: {} })
 
+    // Bind connection/transport settings to the launch snapshot so mid-run UI edits
+    // cannot redirect extracted tokens or remaining steps to a different destination.
+    const launchOverride = tab.targetUrl?.trim() || ''
+    const launchRawMode = Boolean(tab.rawMode)
+    const launchUpdateContentLength = tab.updateContentLength !== false
+    const launchForceHttp2 = Boolean(tab.forceHttp2)
+    const launchH2Exact = tab.h2Exact === true
+    const launchTimeout = tab.timeout ?? 30
+
     let variables: Record<string, string> = {}
 
     try {
@@ -460,16 +469,21 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
         try {
           const interpolated = applyVariables(step.rawRequest, variables)
           const { method, url, headers: rawHeaders, headerList, body } = parseRawRequest(interpolated, step.url)
-          const currentTab = get().tabs.find((t) => t.id === tabId)
           const resolvedUrl = applyVariables(url, variables)
-          const override = currentTab?.targetUrl?.trim() || ''
-          const connectTarget = override || resolvedUrl
-          const timeout = currentTab?.timeout ?? 30
+          const connectTarget = launchOverride || resolvedUrl
 
           let result: unknown
-          if (currentTab?.rawMode) {
-            const sentRequest = currentTab.updateContentLength !== false ? syncContentLength(interpolated) : interpolated
-            result = await SendRepeatRaw(sentRequest, connectTarget, timeout)
+          if (launchRawMode) {
+            const sentRequest = launchUpdateContentLength ? syncContentLength(interpolated) : interpolated
+            if (launchForceHttp2) {
+              const sendH2 = (window as unknown as {
+                go?: { main?: { App?: { SendRepeatRawH2?: (raw: string, target: string, timeout: number, exact: boolean) => Promise<unknown> } } }
+              }).go?.main?.App?.SendRepeatRawH2
+              if (!sendH2) throw new Error('Raw HTTP/2 needs a rebuilt application (run ./install.sh)')
+              result = await sendH2(sentRequest, connectTarget, launchTimeout, launchH2Exact)
+            } else {
+              result = await SendRepeatRaw(sentRequest, connectTarget, launchTimeout)
+            }
           } else {
             const req = repeatRequest({
               method,
@@ -477,7 +491,7 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
               headers: legacyHeaderMap(rawHeaders),
               header_list: headerList,
               body,
-              timeout,
+              timeout: launchTimeout,
             })
             result = await SendRepeat(req)
           }
