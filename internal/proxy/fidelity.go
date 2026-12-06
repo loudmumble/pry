@@ -112,9 +112,17 @@ func (p *Proxy) dialViaUpstreamProxy(ctx context.Context, proxyURL *url.URL, tar
 	if err != nil {
 		return nil, err
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		p.mu.RLock()
+		timeout := p.dialTimeout
+		p.mu.RUnlock()
+		if timeout <= 0 {
+			timeout = 15 * time.Second
+		}
+		deadline = time.Now().Add(timeout)
 	}
+	_ = conn.SetDeadline(deadline)
 	if strings.EqualFold(proxyURL.Scheme, "https") {
 		proxyHost := proxyURL.Hostname()
 		p.mu.RLock()

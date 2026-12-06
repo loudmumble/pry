@@ -6,13 +6,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 )
 
-// aiHTTPClient enforces a sane upper timeout on provider HTTP calls so
-// background contexts without a deadline cannot hang indefinitely.
-var aiHTTPClient = &http.Client{Timeout: 90 * time.Second}
+// aiHTTPClient enforces bounded dial, TLS handshake, and response-header
+// timeouts without imposing a total body-read deadline so active SSE/streaming
+// responses can complete naturally while stalled connections fail promptly.
+var aiHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+	},
+}
 
 type OllamaProvider struct {
 	baseURL string

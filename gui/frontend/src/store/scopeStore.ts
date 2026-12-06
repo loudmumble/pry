@@ -6,6 +6,9 @@ interface ScopeStore {
   excludeRules: string[]
   enforced: boolean
   loading: boolean
+  error: string | null
+  includeLoaded: boolean
+  excludeLoaded: boolean
 
   setIncludeRules: (rules: string[]) => void
   setExcludeRules: (rules: string[]) => void
@@ -57,35 +60,58 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
   excludeRules: [],
   enforced: false,
   loading: false,
+  error: null,
+  includeLoaded: false,
+  excludeLoaded: false,
 
-  setIncludeRules: (rules) => set({ includeRules: rules }),
-  setExcludeRules: (rules) => set({ excludeRules: rules }),
+  setIncludeRules: (rules) => set({ includeRules: rules, includeLoaded: true }),
+  setExcludeRules: (rules) => set({ excludeRules: rules, excludeLoaded: true }),
 
   fetchScope: async () => {
-    set({ loading: true })
-    try {
-      const [patterns, excludes, enforced] = await Promise.all([
-        callBackend<string[]>('GetScopePatterns').catch(() => []),
-        callBackend<string[]>('GetScopeExcludePatterns').catch(() => []),
-        callBackend<boolean>('GetScopeEnforced').catch(() => false),
-      ])
-      set({
-        includeRules: patterns || [],
-        excludeRules: excludes || [],
-        enforced: Boolean(enforced),
-        loading: false,
-      })
-    } catch {
-      set({ loading: false })
-    }
+    set({ loading: true, error: null })
+    const [incRes, excRes, enfRes] = await Promise.allSettled([
+      callBackend<string[]>('GetScopePatterns'),
+      callBackend<string[]>('GetScopeExcludePatterns'),
+      callBackend<boolean>('GetScopeEnforced'),
+    ])
+    const failures: string[] = []
+    set((state) => {
+      const next: Partial<ScopeStore> = { loading: false }
+      if (incRes.status === 'fulfilled') {
+        next.includeRules = incRes.value || []
+        next.includeLoaded = true
+      } else {
+        failures.push(`include patterns: ${incRes.reason}`)
+      }
+      if (excRes.status === 'fulfilled') {
+        next.excludeRules = excRes.value || []
+        next.excludeLoaded = true
+      } else {
+        failures.push(`exclude patterns: ${excRes.reason}`)
+      }
+      if (enfRes.status === 'fulfilled') {
+        next.enforced = Boolean(enfRes.value)
+      } else {
+        failures.push(`scope enforcement: ${enfRes.reason}`)
+      }
+      if (failures.length > 0) {
+        next.error = `Failed to load scope (${failures.join('; ')})`
+      }
+      return { ...state, ...next }
+    })
   },
 
   applyScope: async () => {
-    const { includeRules, excludeRules } = get()
+    const { includeRules, excludeRules, includeLoaded, excludeLoaded } = get()
     try {
-      await callBackend<void>('SetScopePatterns', includeRules.filter(Boolean))
-      await callBackend<void>('SetScopeExcludePatterns', excludeRules.filter(Boolean))
-    } catch {
+      if (includeLoaded) {
+        await callBackend<void>('SetScopePatterns', includeRules.filter(Boolean))
+      }
+      if (excludeLoaded) {
+        await callBackend<void>('SetScopeExcludePatterns', excludeRules.filter(Boolean))
+      }
+    } catch (e) {
+      set({ error: `Failed to apply scope: ${e}` })
     }
   },
 

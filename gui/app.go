@@ -862,10 +862,15 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	// request headers and/or body before forwarding. Only enabled extensions run.
 	p.SetRequestModHandler(func(entry *proxy.RequestEntry) bool {
 		if entry != nil && entry.RequestHeaders != nil {
-			for k := range entry.RequestHeaders {
+			expectedToken := a.extRegistry.API().InternalMarkerToken()
+			for k, vals := range entry.RequestHeaders {
 				if strings.EqualFold(k, "X-Pry-Ext-Internal") {
+					matched := expectedToken != "" && len(vals) == 1 && vals[0] == expectedToken
 					delete(entry.RequestHeaders, k)
-					return true // stripped internal header; do not re-enter extension hooks
+					if matched {
+						return true // verified internal extension request; skip re-entering modifiers
+					}
+					break
 				}
 			}
 		}

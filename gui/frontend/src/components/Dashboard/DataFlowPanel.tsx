@@ -548,10 +548,20 @@ function ToolchainActionsCard() {
         <button
           disabled={busy || !target.trim()}
           onClick={() => {
-            const val = target.trim()
-            const isIP = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(val) || val.includes(':')
+            let host = target.trim()
+            if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(host)) {
+              try {
+                host = new URL(host).hostname
+              } catch {
+                // fall back to raw input
+              }
+            }
+            const bare = host.replace(/^\[(.*)\]$/, '$1')
+            const isIPv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(bare)
+            const isIPv6 = bare.includes(':') && /^[0-9a-fA-F:]+$/.test(bare)
+            const isIP = isIPv4 || isIPv6
             void runAction('Sidekick Push Host', () =>
-              callWails('SidekickPushHost', isIP ? val : '', isIP ? '' : val),
+              callWails('SidekickPushHost', isIP ? bare : '', isIP ? '' : bare),
             )
           }}
           className="burp-btn text-xs py-1 disabled:opacity-40"

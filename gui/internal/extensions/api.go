@@ -3,8 +3,10 @@
 package extensions
 
 import (
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/url"
@@ -110,6 +112,18 @@ type ExtensionAPI struct {
 	// Per-extension persistent configuration storage
 	GetStorage func(extID, key string) string
 	SetStorage func(extID, key, value string) error
+
+	proxied       bool
+	internalToken string
+}
+
+// InternalMarkerToken returns the per-process random token attached to
+// proxy-routed extension HTTP requests so the proxy can skip recursive
+// extension callbacks without trusting a spoofable static header.
+func (api *ExtensionAPI) InternalMarkerToken() string {
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	return api.internalToken
 }
 
 func (api *ExtensionAPI) GenerateCollaboratorPayload(protocol string) string {
@@ -134,8 +148,11 @@ const maxExtensionOutputs = 500
 // NewExtensionAPI creates a new API helper instance with a 5-second HTTP
 // timeout matching the extension execution guard.
 func NewExtensionAPI() *ExtensionAPI {
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
 	return &ExtensionAPI{
-		httpClient: &http.Client{Timeout: 5 * time.Second},
+		httpClient:    &http.Client{Timeout: 5 * time.Second},
+		internalToken: hex.EncodeToString(raw[:]),
 	}
 }
 
@@ -147,6 +164,7 @@ func (api *ExtensionAPI) SetProxyURL(rawProxyURL string) {
 	defer api.mu.Unlock()
 	if strings.TrimSpace(rawProxyURL) == "" {
 		api.httpClient = &http.Client{Timeout: 5 * time.Second}
+		api.proxied = false
 		return
 	}
 	u, err := url.Parse(rawProxyURL)
@@ -160,6 +178,7 @@ func (api *ExtensionAPI) SetProxyURL(rawProxyURL string) {
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // local MITM proxy
 		},
 	}
+	api.proxied = true
 }
 
 // MakeHTTPRequest performs an HTTP request and returns the response.
@@ -177,10 +196,14 @@ func (api *ExtensionAPI) MakeHTTPRequest(method, reqURL string, headers map[stri
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	req.Header.Set("X-Pry-Ext-Internal", "1")
 	api.mu.Lock()
 	client := api.httpClient
+	proxied := api.proxied
+	token := api.internalToken
 	api.mu.Unlock()
+	if proxied && token != "" {
+		req.Header.Set("X-Pry-Ext-Internal", token)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		api.AddOutput("makeHttpRequest error: "+err.Error(), "error")
