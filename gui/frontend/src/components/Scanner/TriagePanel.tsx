@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import clsx from 'clsx'
 import { RefreshCw, Trash2, Send, Zap, Brain, Sparkles } from 'lucide-react'
 import { useRepeaterStore } from '../../store/repeaterStore'
@@ -46,26 +46,25 @@ function sevBadge(sev: string): string {
 export function TriagePanel() {
   const [items, setItems] = useState<TriageSuggestion[]>([])
   const [loading, setLoading] = useState(false)
+  const liveSinceRefreshRef = useRef<TriageSuggestion[]>([])
   const toast = useToastStore((s) => s.addToast)
   const highlight = useNavigationStore((s) => s.highlightTool)
 
   const refresh = useCallback(async () => {
     const app = getTriageApp()
     if (!app.GetTriageSuggestions) return
+    liveSinceRefreshRef.current = []
     setLoading(true)
     try {
       const list = (await app.GetTriageSuggestions()) || []
-      setItems((prev) => {
-        if (prev.length === 0) return list
-        const byId = new Map<string, TriageSuggestion>()
-        for (const item of list) byId.set(item.id, item)
-        // Keep any newer live items that arrived while GetTriageSuggestions was in flight.
-        const merged: TriageSuggestion[] = []
-        for (const item of prev) {
-          if (!byId.has(item.id)) merged.push(item)
-        }
-        return [...merged, ...list].slice(0, 200)
-      })
+      const liveArrivals = liveSinceRefreshRef.current
+      if (liveArrivals.length === 0) {
+        setItems(list)
+      } else {
+        const byId = new Set(list.map((i) => i.id))
+        const fresh = liveArrivals.filter((i) => !byId.has(i.id))
+        setItems([...fresh, ...list].slice(0, 200))
+      }
     } catch {
       // ignore if backend not ready
     } finally {
@@ -80,6 +79,7 @@ export function TriagePanel() {
     return rt.EventsOn('triage:suggestion', (data: unknown) => {
       const item = data as TriageSuggestion | null
       if (!item?.url) return
+      liveSinceRefreshRef.current = [item, ...liveSinceRefreshRef.current.filter((p) => p.id !== item.id)]
       setItems((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 200))
     })
   }, [refresh])

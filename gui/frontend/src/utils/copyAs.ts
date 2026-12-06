@@ -26,7 +26,7 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
   const method = parts[0] || 'GET'
   const path = parts[1] || '/'
 
-  const headers: Record<string, string[]> = {}
+  const headers: Record<string, string[]> = Object.create(null)
   const headerList: Array<[string, string]> = []
   let host = ''
 
@@ -35,7 +35,7 @@ export function parseRawRequest(raw: string, fallbackUrl?: string, fallbackSchem
     if (colonIdx > 0) {
       const key = lines[i].substring(0, colonIdx).trim()
       const value = lines[i].substring(colonIdx + 1).trim()
-      if (!headers[key]) headers[key] = []
+      if (!Object.prototype.hasOwnProperty.call(headers, key)) headers[key] = []
       headers[key].push(value)
       headerList.push([key, value])
       if (key.toLowerCase() === 'host') {
@@ -56,14 +56,14 @@ export function parseRawResponse(raw: string) {
   const lines = headerRaw.split(/\r?\n/)
   const firstLine = lines[0] || ''
   
-  const headers: Record<string, string[]> = {}
+  const headers: Record<string, string[]> = Object.create(null)
 
   for (let i = 1; i < lines.length; i++) {
     const colonIdx = lines[i].indexOf(':')
     if (colonIdx > 0) {
       const key = lines[i].substring(0, colonIdx).trim()
       const value = lines[i].substring(colonIdx + 1).trim()
-      if (!headers[key]) headers[key] = []
+      if (!Object.prototype.hasOwnProperty.call(headers, key)) headers[key] = []
       headers[key].push(value)
     }
   }

@@ -105,7 +105,7 @@ func (p *Proxy) dialViaUpstreamProxy(ctx context.Context, proxyURL *url.URL, tar
 		if strings.EqualFold(proxyURL.Scheme, "https") {
 			proxyAddr = net.JoinHostPort(proxyAddr, "443")
 		} else {
-			proxyAddr = net.JoinHostPort(proxyAddr, "8080")
+			proxyAddr = net.JoinHostPort(proxyAddr, "80")
 		}
 	}
 	conn, err := p.dialerWithResolver().DialContext(ctx, "tcp", proxyAddr)

@@ -1097,7 +1097,18 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 
 	a.proxyInst = p
 	if a.extRegistry != nil {
-		a.extRegistry.API().SetProxyURL("http://" + proxyDialAddr(addr, port))
+		api := a.extRegistry.API()
+		api.ShouldMarkInternal = func(rawURL string) bool {
+			// If scope enforcement is active and the target is out of scope,
+			// Pry transparently forwards / blind-tunnels it without running
+			// the request-modifier callback; withhold the internal token so
+			// it cannot leak to the destination.
+			if a.GetScopeEnforced() && !a.TestScope(rawURL) {
+				return false
+			}
+			return true
+		}
+		api.SetProxyURL("http://" + proxyDialAddr(addr, port))
 	}
 	runtime.EventsEmit(a.ctx, "proxy:status", map[string]interface{}{
 		"running": true,
@@ -2930,7 +2941,7 @@ func (a *App) GetScopePatterns() []string {
 	return []string{}
 }
 
-// SetScopePatterns replaces all scope include patterns.
+// SetScopePatterns replaces all scope include patterns while preserving existing exclude patterns.
 func (a *App) SetScopePatterns(patterns []string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -2939,6 +2950,13 @@ func (a *App) SetScopePatterns(patterns []string) error {
 	for _, p := range patterns {
 		if err := newScope.AddInclude(p); err != nil {
 			return fmt.Errorf("invalid pattern %q: %w", p, err)
+		}
+	}
+	if a.scope != nil {
+		for _, p := range a.scope.Patterns() {
+			if len(p) > 1 && p[0] == '!' {
+				_ = newScope.AddExclude(p[1:])
+			}
 		}
 	}
 	a.scope = newScope
@@ -6469,7 +6487,16 @@ func (a *App) AiChat(providerName, model, userMessage string, history []ai.Messa
 
 	// An empty or "auto" model is resolved by the registry: the provider's
 	// configured model, or the best model it currently offers.
-	return provider.Chat(a.ctx, messages, model, func(chunk ai.StreamChunk) {
+	// Use a per-chunk inactivity watchdog (60s) so active streams can run
+	// beyond 90s while a stalled response body cancels cleanly.
+	const streamIdleTimeout = 60 * time.Second
+	chatCtx, chatCancel := context.WithCancel(a.ctx)
+	defer chatCancel()
+	idleTimer := time.AfterFunc(streamIdleTimeout, chatCancel)
+	defer idleTimer.Stop()
+
+	return provider.Chat(chatCtx, messages, model, func(chunk ai.StreamChunk) {
+		idleTimer.Reset(streamIdleTimeout)
 		runtime.EventsEmit(a.ctx, "ai:chunk", chunk)
 	})
 }

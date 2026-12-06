@@ -558,7 +558,7 @@ function ToolchainActionsCard() {
             }
             const bare = host.replace(/^\[(.*)\]$/, '$1')
             const isIPv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(bare)
-            const isIPv6 = bare.includes(':') && /^[0-9a-fA-F:]+$/.test(bare)
+            const isIPv6 = bare.includes(':') && /^[0-9a-fA-F:.]+$/.test(bare)
             const isIP = isIPv4 || isIPv6
             void runAction('Sidekick Push Host', () =>
               callWails('SidekickPushHost', isIP ? bare : '', isIP ? '' : bare),

@@ -113,6 +113,12 @@ type ExtensionAPI struct {
 	GetStorage func(extID, key string) string
 	SetStorage func(extID, key, value string) error
 
+	// ShouldMarkInternal, when set, gates whether MakeHTTPRequest attaches the
+	// internal recursion-guard header for reqURL. Returning false withholds the
+	// token on requests that bypass the proxy request-modifier hook (e.g. TLS
+	// pass-through or scope-enforced out-of-scope transparent forwarding).
+	ShouldMarkInternal func(rawURL string) bool
+
 	proxied       bool
 	internalToken string
 }
@@ -200,8 +206,9 @@ func (api *ExtensionAPI) MakeHTTPRequest(method, reqURL string, headers map[stri
 	client := api.httpClient
 	proxied := api.proxied
 	token := api.internalToken
+	shouldMark := api.ShouldMarkInternal
 	api.mu.Unlock()
-	if proxied && token != "" {
+	if proxied && token != "" && (shouldMark == nil || shouldMark(reqURL)) {
 		req.Header.Set("X-Pry-Ext-Internal", token)
 	}
 	resp, err := client.Do(req)
