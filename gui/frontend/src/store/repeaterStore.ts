@@ -449,47 +449,59 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
 
     let variables: Record<string, string> = {}
 
-    for (const step of tab.sequenceSteps) {
-      updateSequenceStep(tabId, step.id, { response: null, error: null })
+    try {
+      for (const step of tab.sequenceSteps) {
+        updateSequenceStep(tabId, step.id, { response: null, error: null })
 
-      if (step.delayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, step.delayMs))
-      }
-
-      const interpolated = applyVariables(step.rawRequest, variables)
-      const { method, url, headers: rawHeaders, headerList, body } = parseRawRequest(interpolated, step.url)
-
-      try {
-        const currentTab = get().tabs.find((t) => t.id === tabId)
-        const req = repeatRequest({
-          method,
-          url: applyVariables(url, variables),
-          headers: legacyHeaderMap(rawHeaders),
-          header_list: headerList,
-          body,
-          timeout: currentTab?.timeout ?? 30,
-        })
-
-        const result = await SendRepeat(req)
-        const response = (typeof result === 'object' && result !== null && 'status' in result)
-          ? result as RepeatResponse
-          : null
-        if (response) {
-          updateSequenceStep(tabId, step.id, { response })
+        if (step.delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, step.delayMs))
         }
 
-        if (response && step.extractions.length > 0 && response.body) {
-          const extracted = extractVariables(response.body, step.extractions)
-          variables = { ...variables, ...extracted }
-          updateTab(tabId, { extractedVariables: { ...variables } })
+        try {
+          const interpolated = applyVariables(step.rawRequest, variables)
+          const { method, url, headers: rawHeaders, headerList, body } = parseRawRequest(interpolated, step.url)
+          const currentTab = get().tabs.find((t) => t.id === tabId)
+          const resolvedUrl = applyVariables(url, variables)
+          const override = currentTab?.targetUrl?.trim() || ''
+          const connectTarget = override || resolvedUrl
+          const timeout = currentTab?.timeout ?? 30
+
+          let result: unknown
+          if (currentTab?.rawMode) {
+            const sentRequest = currentTab.updateContentLength !== false ? syncContentLength(interpolated) : interpolated
+            result = await SendRepeatRaw(sentRequest, connectTarget, timeout)
+          } else {
+            const req = repeatRequest({
+              method,
+              url: connectTarget,
+              headers: legacyHeaderMap(rawHeaders),
+              header_list: headerList,
+              body,
+              timeout,
+            })
+            result = await SendRepeat(req)
+          }
+
+          const response = (typeof result === 'object' && result !== null && 'status' in result)
+            ? result as RepeatResponse
+            : null
+          if (response) {
+            updateSequenceStep(tabId, step.id, { response })
+          }
+
+          if (response && step.extractions.length > 0 && response.body) {
+            const extracted = extractVariables(response.body, step.extractions)
+            variables = { ...variables, ...extracted }
+            updateTab(tabId, { extractedVariables: { ...variables } })
+          }
+        } catch (e) {
+          updateSequenceStep(tabId, step.id, { error: String(e) })
+          break
         }
-      } catch (e) {
-        updateSequenceStep(tabId, step.id, { error: String(e) })
-        break
       }
+    } finally {
+      updateTab(tabId, { sequenceRunning: false })
     }
-
-    updateTab(tabId, { sequenceRunning: false })
   },
 
   saveToProject: async () => {
@@ -555,16 +567,19 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
   },
 
   sendGroup: async (group, mode) => {
-    const targets = get().tabs.filter((t) => t.group === group)
-    if (targets.length === 0) return
-    const runTab = (t: RepeaterTab) =>
-      t.sequenceMode ? get().runSequence(t.id) : get().sendRequest(t.id)
+    const targetIds = get().tabs.filter((t) => t.group === group).map((t) => t.id)
+    if (targetIds.length === 0) return
+    const runTab = (tabId: string) => {
+      const current = get().tabs.find((t) => t.id === tabId)
+      if (!current) return Promise.resolve()
+      return current.sequenceMode ? get().runSequence(tabId) : get().sendRequest(tabId)
+    }
     if (mode === 'parallel') {
-      await Promise.all(targets.map(runTab))
+      await Promise.all(targetIds.map(runTab))
       return
     }
-    for (const t of targets) {
-      await runTab(t)
+    for (const tabId of targetIds) {
+      await runTab(tabId)
     }
   },
 }))

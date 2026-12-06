@@ -16,6 +16,7 @@ import (
 // responses can complete naturally while stalled connections fail promptly.
 var aiHTTPClient = &http.Client{
 	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,

@@ -15,6 +15,13 @@ import (
 // Many reverse proxies (Nginx, Varnish) honour these headers for internal routing,
 // allowing an attacker to reach admin endpoints even when the public URL is blocked.
 func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Finding {
+	// Use a no-redirect copy of client so a 302 -> 200 redirect cannot falsely
+	// look like an X-Original-URL dispatch bypass.
+	noRedirectClient := *client
+	noRedirectClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
 	fetch := func(hdrName, hdrVal string) (int, string, *http.Response, bool) {
 		req, err := http.NewRequest("GET", target, nil)
 		if err != nil {
@@ -23,12 +30,15 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 		if hdrName != "" {
 			req.Header.Set(hdrName, hdrVal)
 		}
-		resp, err := client.Do(req)
+		resp, err := noRedirectClient.Do(req)
 		if err != nil {
 			return 0, "", nil, false
 		}
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
+		if readErr != nil {
+			return 0, "", nil, false
+		}
 		return resp.StatusCode, strings.TrimSpace(string(b)), resp, true
 	}
 
@@ -65,16 +75,11 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 			if !ok || st != 200 || body == "" {
 				continue
 			}
-			// Require concrete evidence that the override header actually dispatched
-			// to a protected path rather than returning the baseline/dynamic page:
-			// 1. Negative control was NOT 200 (server routed nonexistent path to 404/403
-			//    and routed adminPath to 200), OR
-			// 2. Baseline was NOT 200 (public URL blocked) and adminPath returned 200, OR
-			// 3. Baseline is completely deterministic/stable, override header changed
-			//    dispatch behavior, and adminPath body differs from both baseline and control.
-			dispatched := (ctrlStatus != 200) ||
-				(baseStatus1 != 200) ||
-				(baselineStable && headerDispatches && body != baseBody1 && body != ctrlBody)
+			// Always require body content beyond the public baseline and negative
+			// control so non-200 status shortcuts or dynamic nonces alone cannot
+			// report a High-confidence access-control bypass.
+			hasDistinctBody := body != baseBody1 && body != ctrlBody
+			dispatched := hasDistinctBody && (ctrlStatus != 200 || baseStatus1 != 200 || (baselineStable && headerDispatches))
 			if !dispatched {
 				continue
 			}

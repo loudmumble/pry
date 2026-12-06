@@ -277,13 +277,15 @@ export const useAiStore = create<AiStore>((set, get) => ({
       const url = entry.url || ''
       if (/\.(js|css|png|jpg|gif|ico|svg|woff|woff2|ttf|eot)$/i.test(url)) return
       // Enforce configured scope rules before passively sending captured traffic to AI.
-      const { includeRules, excludeRules } = useScopeStore.getState()
+      // Do not submit traffic while scope lists are still loading or failed to load.
+      const { includeRules, excludeRules, includeLoaded, excludeLoaded } = useScopeStore.getState()
+      if (!includeLoaded || !excludeLoaded) return
       if (includeRules.length > 0) {
         const included = includeRules.some((p) => { try { return new RegExp(p).test(url) } catch { return false } })
         if (!included) return
       }
       if (excludeRules.length > 0) {
-        const excluded = excludeRules.some((p) => { try { return new RegExp(p).test(url) } catch { return false } })
+        const excluded = excludeRules.some((p) => { try { return new RegExp(p).test(url) } catch { return true } })
         if (excluded) return
       }
       // Strip query parameter values so tokens/secrets in query strings are not leaked passively.

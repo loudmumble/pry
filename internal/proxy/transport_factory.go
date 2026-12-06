@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	xproxy "golang.org/x/net/proxy"
 )
 
 // TransportFactoryConfig describes shared network fidelity settings
@@ -27,9 +29,24 @@ type TransportFactoryConfig struct {
 	MaxIdleConns      int
 }
 
+func defaultUpstreamHostPort(u *url.URL) string {
+	hostPort := u.Host
+	if _, _, err := net.SplitHostPort(hostPort); err != nil {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			hostPort = net.JoinHostPort(hostPort, "443")
+		case "socks5", "socks5h":
+			hostPort = net.JoinHostPort(hostPort, "1080")
+		default:
+			hostPort = net.JoinHostPort(hostPort, "80")
+		}
+	}
+	return hostPort
+}
+
 // BuildHTTPTransport constructs a configured *http.Transport applying host
 // resolution overrides, optional custom DNS, per-host mTLS client certificates,
-// and optional upstream HTTP/HTTPS proxy tunneling.
+// and optional upstream HTTP/HTTPS/SOCKS5 proxy tunneling.
 //
 // Returns an explicit error if UpstreamProxy is non-empty and cannot be parsed,
 // so misconfigured proxy routing never silently falls back to direct egress.
@@ -44,6 +61,10 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 	}
 
 	var upstreamURL *url.URL
+	var socksDialer xproxy.Dialer
+	var upstreamHostPort string
+	isSocks := false
+
 	if raw := strings.TrimSpace(cfg.UpstreamProxy); raw != "" {
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme == "" || u.Host == "" {
@@ -53,6 +74,16 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 			return nil, fmt.Errorf("invalid upstream proxy URL %q: scheme and host are required", raw)
 		}
 		upstreamURL = u
+		upstreamHostPort = defaultUpstreamHostPort(u)
+		scheme := strings.ToLower(u.Scheme)
+		if scheme == "socks5" || scheme == "socks5h" {
+			isSocks = true
+			d, derr := xproxy.FromURL(u, &net.Dialer{Timeout: dialTimeout})
+			if derr != nil {
+				return nil, fmt.Errorf("invalid SOCKS upstream proxy %q: %w", raw, derr)
+			}
+			socksDialer = d
+		}
 	}
 
 	// Build a lightweight Proxy holder to reuse host-override, custom-DNS,
@@ -77,6 +108,13 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 		alpn = []string{"h2", "http/1.1"}
 	}
 
+	dialSocks := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if cd, ok := socksDialer.(xproxy.ContextDialer); ok {
+			return cd.DialContext(ctx, network, addr)
+		}
+		return socksDialer.Dial(network, addr)
+	}
+
 	tr := &http.Transport{
 		DialContext:           helper.dialContextWithOverrides,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: !cfg.VerifyTLS, NextProtos: alpn}, //nolint:gosec
@@ -88,7 +126,9 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 		ExpectContinueTimeout: 1 * time.Second,
 	}
 
-	if upstreamURL != nil {
+	if isSocks {
+		tr.DialContext = dialSocks
+	} else if upstreamURL != nil {
 		// Use Go's standard Proxy hook for plain HTTP requests, while HTTPS
 		// requests are tunneled once inside DialTLSContext below so:
 		// 1. HTTPS upstream proxy TLS verification uses UpstreamTLSVerify
@@ -109,11 +149,39 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 			handshakeTimeout = 10 * time.Second
 		}
 		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			// When Go dials an https:// upstream proxy for a plain http:// target,
+			// addr is the upstream proxy's host:port. Establish proxy-hop TLS directly
+			// using UpstreamTLSVerify without CONNECT or target mTLS certificates.
+			if upstreamURL != nil && !isSocks && strings.EqualFold(upstreamURL.Scheme, "https") && strings.EqualFold(addr, upstreamHostPort) {
+				rawConn, err := helper.dialContextWithOverrides(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				hsCtx, hsCancel := context.WithTimeout(ctx, handshakeTimeout)
+				defer hsCancel()
+				if deadline, ok := hsCtx.Deadline(); ok {
+					_ = rawConn.SetDeadline(deadline)
+				}
+				tlsConn := tls.Client(rawConn, &tls.Config{
+					ServerName:         upstreamURL.Hostname(),
+					InsecureSkipVerify: !cfg.UpstreamTLSVerify, //nolint:gosec
+				})
+				if err := tlsConn.HandshakeContext(hsCtx); err != nil {
+					_ = rawConn.Close()
+					return nil, err
+				}
+				_ = rawConn.SetDeadline(time.Time{})
+				return tlsConn, nil
+			}
+
 			var rawConn net.Conn
 			var err error
-			if upstreamURL != nil {
+			switch {
+			case isSocks:
+				rawConn, err = dialSocks(ctx, network, addr)
+			case upstreamURL != nil:
 				rawConn, err = helper.dialViaUpstreamProxy(ctx, upstreamURL, addr)
-			} else {
+			default:
 				rawConn, err = helper.dialContextWithOverrides(ctx, network, addr)
 			}
 			if err != nil {
