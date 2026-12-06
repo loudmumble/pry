@@ -55,17 +55,21 @@ func TestScannerSignalQualityCorpus(t *testing.T) {
 
 	sc := New(4, 3*time.Second)
 
-	// Run passive profile against hardened target: expect zero High/Critical FPs.
-	hardenedFindings, err := sc.ScanWithProfile(hardened.URL+"/page", "passive")
-	if err != nil {
-		t.Fatalf("ScanWithProfile(hardened, passive): %v", err)
-	}
-	highOrCritFP := 0
-	for _, f := range hardenedFindings {
-		if f.Severity == SeverityHigh || f.Severity == SeverityCritical {
-			highOrCritFP++
-			t.Errorf("unexpected high/critical FP on hardened target: %s (%s)", f.CheckName, f.Evidence)
+	// Run passive, quick, normal, and api profiles against hardened target:
+	// expect zero High/Critical false positives across all profiles.
+	for _, profile := range []string{"passive", "quick", "normal", "api"} {
+		hardenedFindings, err := sc.ScanWithProfile(hardened.URL+"/page", profile)
+		if err != nil {
+			t.Fatalf("ScanWithProfile(hardened, %s): %v", profile, err)
 		}
+		highOrCritFP := 0
+		for _, f := range hardenedFindings {
+			if f.Severity == SeverityHigh || f.Severity == SeverityCritical {
+				highOrCritFP++
+				t.Errorf("unexpected high/critical FP on hardened target (%s): %s (%s)", profile, f.CheckName, f.Evidence)
+			}
+		}
+		t.Logf("Signal benchmark [hardened/%s]: total=%d high_or_crit_fp=%d", profile, len(hardenedFindings), highOrCritFP)
 	}
 
 	// Run quick profile against vulnerable target: expect true positives.
@@ -80,8 +84,7 @@ func TestScannerSignalQualityCorpus(t *testing.T) {
 	if len(vulnFindings) == 0 {
 		t.Fatal("expected findings on vulnerable corpus target, got 0")
 	}
-	t.Logf("Signal benchmark: hardened passive findings=%d (high/crit FP=%d), vulnerable quick findings=%d",
-		len(hardenedFindings), highOrCritFP, len(vulnFindings))
+	t.Logf("Signal benchmark [vulnerable/quick]: total=%d unique_checks=%d", len(vulnFindings), len(foundChecks))
 }
 
 func BenchmarkScannerQuickProfile(b *testing.B) {

@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -14,6 +15,19 @@ import (
 // Many reverse proxies (Nginx, Varnish) honour these headers for internal routing,
 // allowing an attacker to reach admin endpoints even when the public URL is blocked.
 func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Finding {
+	// Capture baseline response for target so we do not falsely flag servers
+	// that ignore X-Original-URL and return the normal 200 OK baseline page.
+	baseStatus := 0
+	baseBody := ""
+	if baseReq, err := http.NewRequest("GET", target, nil); err == nil {
+		if baseResp, err := client.Do(baseReq); err == nil {
+			baseStatus = baseResp.StatusCode
+			b, _ := io.ReadAll(io.LimitReader(baseResp.Body, 64<<10))
+			baseResp.Body.Close()
+			baseBody = strings.TrimSpace(string(b))
+		}
+	}
+
 	adminPaths := []string{"/admin", "/admin/", "/management", "/internal", "/api/admin", "/dashboard", "/control"}
 	headers := []struct {
 		name  string
@@ -35,9 +49,11 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 			if err != nil {
 				continue
 			}
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 			resp.Body.Close()
-			if resp.StatusCode == 200 {
-				return []Finding{withRaw(resp, "", Finding{
+			body := strings.TrimSpace(string(b))
+			if resp.StatusCode == 200 && (baseStatus != 200 || (body != "" && body != baseBody)) {
+				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "x-original-url-bypass",
 					Severity:   SeverityHigh,
 					CVSS:       8.3,

@@ -73,6 +73,8 @@ export interface RepeaterTab {
   sequenceMode: boolean
   sequenceSteps: SequenceStep[]
   sequenceRunning: boolean
+  /** Optional tab group name for sequential or parallel group sending. */
+  group?: string
   activeReqTab: RequestTab
   activeRespTab: ResponseTab
   extractedVariables: Record<string, string>
@@ -116,6 +118,8 @@ interface RepeaterStore {
   runSequence: (tabId: string) => Promise<void>
   saveToProject: () => Promise<void>
   loadFromProject: () => Promise<void>
+  setTabGroup: (tabId: string, group?: string) => void
+  sendGroup: (group: string, mode: 'sequential' | 'parallel') => Promise<void>
 }
 
 interface RepeaterGoApp {
@@ -540,6 +544,25 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
       }
     } catch (e) {
       console.error('[repeater] LoadRepeaterTabs failed:', e)
+    }
+  },
+
+  setTabGroup: (tabId, group) => {
+    const trimmed = group?.trim() || undefined
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === tabId ? { ...t, group: trimmed } : t)),
+    }))
+  },
+
+  sendGroup: async (group, mode) => {
+    const targets = get().tabs.filter((t) => t.group === group)
+    if (targets.length === 0) return
+    if (mode === 'parallel') {
+      await Promise.all(targets.map((t) => get().sendRequest(t.id)))
+      return
+    }
+    for (const t of targets) {
+      await get().sendRequest(t.id)
     }
   },
 }))

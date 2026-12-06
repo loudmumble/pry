@@ -99,6 +99,8 @@ export function AuthzMatrixPanel() {
     setRoles((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
   }
 
+  const [runRoleNames, setRunRoleNames] = useState<string[]>([])
+
   const handleRun = async () => {
     const app = getMatrixBackend()
     if (!app.RunAuthzMatrix) {
@@ -121,6 +123,21 @@ export function AuthzMatrixPanel() {
 
     setRunning(true)
     setRows([])
+    setRunRoleNames(compiledRoles.map((r) => r.name))
+
+    // Stream live authz:matrix-row updates as each endpoint completes.
+    const rt = (window as unknown as { runtime?: { EventsOn?: (ev: string, cb: (d: unknown) => void) => () => void } }).runtime
+    const offRow = rt?.EventsOn
+      ? rt.EventsOn('authz:matrix-row', (data: unknown) => {
+          const row = data as AuthzMatrixRow | null
+          if (!row?.entry_id) return
+          setRows((prev) => {
+            if (prev.some((r) => r.entry_id === row.entry_id)) return prev
+            return [...prev, row]
+          })
+        })
+      : undefined
+
     try {
       const result = await app.RunAuthzMatrix({
         entry_ids: candidates.map((e) => e.id),
@@ -139,9 +156,12 @@ export function AuthzMatrixPanel() {
     } catch (e) {
       toast(`Authz matrix failed: ${e}`, 'error')
     } finally {
+      offRow?.()
       setRunning(false)
     }
   }
+
+  const headerRoles = runRoleNames.length > 0 ? runRoleNames : roles.map((r) => r.name || 'Role')
 
   const visibleRows = onlyBypasses
     ? rows.filter((r) => r.cells.some((c) => c.verdict === 'bypass' || c.verdict === 'different'))
@@ -235,8 +255,8 @@ export function AuthzMatrixPanel() {
               <tr>
                 <th className="text-left px-3 py-1.5 font-medium text-burp-text-muted">Endpoint</th>
                 <th className="text-left px-2 py-1.5 font-medium text-burp-text-muted w-24">Baseline</th>
-                {roles.map((r) => (
-                  <th key={r.id} className="text-left px-2 py-1.5 font-medium text-burp-text-muted">{r.name}</th>
+                {headerRoles.map((name, idx) => (
+                  <th key={`${name}-${idx}`} className="text-left px-2 py-1.5 font-medium text-burp-text-muted">{name}</th>
                 ))}
               </tr>
             </thead>
