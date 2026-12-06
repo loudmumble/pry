@@ -20,6 +20,7 @@ type AuthzRoleProfile struct {
 
 // AuthzMatrixRequest replays selected history entries across N named roles.
 type AuthzMatrixRequest struct {
+	RunID        string             `json:"run_id,omitempty"`
 	EntryIDs     []string           `json:"entry_ids"`
 	Roles        []AuthzRoleProfile `json:"roles"`
 	StripHeaders []string           `json:"strip_headers"`
@@ -39,6 +40,7 @@ type AuthzMatrixCell struct {
 
 // AuthzMatrixRow holds the baseline and all N role outcomes for one endpoint.
 type AuthzMatrixRow struct {
+	RunID      string            `json:"run_id,omitempty"`
 	EntryID    string            `json:"entry_id"`
 	Method     string            `json:"method"`
 	URL        string            `json:"url"`
@@ -250,6 +252,7 @@ func (a *App) RunAuthzMatrix(req AuthzMatrixRequest) ([]AuthzMatrixRow, error) {
 				row.Cells[rIdx] = cell
 			}
 
+			row.RunID = req.RunID
 			rows[i] = row
 			if a.ctx != nil {
 				runtime.EventsEmit(a.ctx, "authz:matrix-row", row)

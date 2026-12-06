@@ -28,3 +28,11 @@ Use this checklist before tagging a release to verify all core desktop workflows
 - [ ] Open **Command Palette** (`Ctrl+K` / `Cmd+K`), navigate with arrow keys to **Project**, **AuthZ**, **AI**, and **Browser**.
 - [ ] Verify **Dashboard** shows newest requests first, time-bucketed activity chart, and clicking a Live Finding navigates to **Scanner**.
 - [ ] Save and reopen a `.pry` project file; verify history, findings, scope, and discovered assets restore cleanly.
+
+## 6. Extension Marketplace
+- [ ] Open **Extensions → Marketplace**, verify catalog entries load with names, versions, and descriptions, and install a bundled/verified extension.
+- [ ] Verify the installed extension appears in **Extensions → Installed**, can be toggled enabled/disabled, and emits output in the extension console without hanging traffic.
+
+## 7. DOM Editor
+- [ ] Open **DOM Editor** (or right-click a proxied HTML request → **Open in DOM-Editor**), load a page through the running proxy, and verify page + assets appear in **Proxy → HTTP History**.
+- [ ] Click **Detect Sinks** on a loaded (including redirected) page and toggle **Rules**; verify DOM injection points and rule modifications are reported cleanly.

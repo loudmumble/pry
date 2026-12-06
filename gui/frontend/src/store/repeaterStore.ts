@@ -557,12 +557,14 @@ export const useRepeaterStore = create<RepeaterStore>((set, get) => ({
   sendGroup: async (group, mode) => {
     const targets = get().tabs.filter((t) => t.group === group)
     if (targets.length === 0) return
+    const runTab = (t: RepeaterTab) =>
+      t.sequenceMode ? get().runSequence(t.id) : get().sendRequest(t.id)
     if (mode === 'parallel') {
-      await Promise.all(targets.map((t) => get().sendRequest(t.id)))
+      await Promise.all(targets.map(runTab))
       return
     }
     for (const t of targets) {
-      await get().sendRequest(t.id)
+      await runTab(t)
     }
   },
 }))

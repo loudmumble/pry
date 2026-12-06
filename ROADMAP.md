@@ -36,7 +36,7 @@ before the tag is pushed.
    `cd gui/frontend && npm ci && npm test && npm run build`.
 3. `cd gui && wails build` — regenerates `gui/frontend/wailsjs` (the committed
    bindings are older than the Go structs).
-4. Walk `GUI_SMOKE.md` end to end, including §10 (marketplace) and §11 (DOM Editor).
+4. Walk `docs/GUI_SMOKE.md` end to end, including §6 (Extension Marketplace) and §7 (DOM Editor).
 5. Push to GitHub and confirm `.github/workflows/ci.yml` is green.
 6. Add screenshots to the README (Proxy history, Repeater, Intruder, Bounty, DOM Editor).
 7. On Arch, `cd packaging/arch && makepkg -si -p PKGBUILD.local` and launch Pry from the app menu.

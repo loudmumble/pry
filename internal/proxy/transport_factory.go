@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,6 +30,9 @@ type TransportFactoryConfig struct {
 // BuildHTTPTransport constructs a configured *http.Transport applying host
 // resolution overrides, optional custom DNS, per-host mTLS client certificates,
 // and optional upstream HTTP/HTTPS proxy tunneling.
+//
+// Returns an explicit error if UpstreamProxy is non-empty and cannot be parsed,
+// so misconfigured proxy routing never silently falls back to direct egress.
 func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 	dialTimeout := cfg.DialTimeout
 	if dialTimeout <= 0 {
@@ -39,9 +43,20 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 		maxIdle = 100
 	}
 
-	// Build a temporary lightweight Proxy holder to reuse the battle-tested
-	// host-override, custom-DNS, upstream-CONNECT, and most-specific-wildcard
-	// mTLS matching logic without duplicating it.
+	var upstreamURL *url.URL
+	if raw := strings.TrimSpace(cfg.UpstreamProxy); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			if err != nil {
+				return nil, fmt.Errorf("invalid upstream proxy URL %q: %w", raw, err)
+			}
+			return nil, fmt.Errorf("invalid upstream proxy URL %q: scheme and host are required", raw)
+		}
+		upstreamURL = u
+	}
+
+	// Build a lightweight Proxy holder to reuse host-override, custom-DNS,
+	// upstream-CONNECT, and most-specific-wildcard mTLS matching logic.
 	helper := &Proxy{
 		dialTimeout:       dialTimeout,
 		dnsServer:         cfg.DNSServer,
@@ -57,17 +72,14 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 		}
 	}
 
-	var upstreamURL *url.URL
-	if strings.TrimSpace(cfg.UpstreamProxy) != "" {
-		u, err := url.Parse(strings.TrimSpace(cfg.UpstreamProxy))
-		if err == nil {
-			upstreamURL = u
-		}
+	alpn := []string{"http/1.1"}
+	if cfg.ForceHTTP2 {
+		alpn = []string{"h2", "http/1.1"}
 	}
 
 	tr := &http.Transport{
 		DialContext:           helper.dialContextWithOverrides,
-		TLSClientConfig:       &tls.Config{InsecureSkipVerify: !cfg.VerifyTLS}, //nolint:gosec
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: !cfg.VerifyTLS, NextProtos: alpn}, //nolint:gosec
 		ForceAttemptHTTP2:     cfg.ForceHTTP2,
 		MaxIdleConns:          maxIdle,
 		MaxIdleConnsPerHost:   maxIdle/5 + 1,
@@ -75,11 +87,27 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+
 	if upstreamURL != nil {
-		tr.Proxy = http.ProxyURL(upstreamURL)
+		// Use Go's standard Proxy hook for plain HTTP requests, while HTTPS
+		// requests are tunneled once inside DialTLSContext below so:
+		// 1. HTTPS upstream proxy TLS verification uses UpstreamTLSVerify
+		//    independently of target cfg.VerifyTLS,
+		// 2. an https:// upstream proxy is never tunneled through itself, and
+		// 3. per-host target mTLS certs are presented ONLY to the target.
+		tr.Proxy = func(req *http.Request) (*url.URL, error) {
+			if req != nil && req.URL != nil && strings.EqualFold(req.URL.Scheme, "https") {
+				return nil, nil
+			}
+			return upstreamURL, nil
+		}
 	}
 
-	if len(cfg.ClientCerts) > 0 {
+	if upstreamURL != nil || len(cfg.ClientCerts) > 0 {
+		handshakeTimeout := tr.TLSHandshakeTimeout
+		if handshakeTimeout <= 0 {
+			handshakeTimeout = 10 * time.Second
+		}
 		tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			var rawConn net.Conn
 			var err error
@@ -91,6 +119,7 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 			if err != nil {
 				return nil, err
 			}
+
 			host, _, splitErr := net.SplitHostPort(addr)
 			if splitErr != nil {
 				host = addr
@@ -98,15 +127,23 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 			tlsCfg := &tls.Config{
 				ServerName:         host,
 				InsecureSkipVerify: !cfg.VerifyTLS, //nolint:gosec
+				NextProtos:         alpn,
 			}
 			if cert, ok := helper.matchClientCert(host); ok {
 				tlsCfg.Certificates = []tls.Certificate{cert}
 			}
+
+			hsCtx, hsCancel := context.WithTimeout(ctx, handshakeTimeout)
+			defer hsCancel()
+			if deadline, ok := hsCtx.Deadline(); ok {
+				_ = rawConn.SetDeadline(deadline)
+			}
 			tlsConn := tls.Client(rawConn, tlsCfg)
-			if err := tlsConn.HandshakeContext(ctx); err != nil {
+			if err := tlsConn.HandshakeContext(hsCtx); err != nil {
 				_ = rawConn.Close()
 				return nil, err
 			}
+			_ = rawConn.SetDeadline(time.Time{})
 			return tlsConn, nil
 		}
 	}
@@ -117,8 +154,8 @@ func BuildHTTPTransport(cfg TransportFactoryConfig) (*http.Transport, error) {
 // BuildClientTransport returns an *http.Transport inheriting this proxy's
 // active host overrides, custom DNS, per-host mTLS client certificates, and
 // upstream proxy settings, while honoring the caller's verifyTLS and forceHTTP2
-// preferences.
-func (p *Proxy) BuildClientTransport(verifyTLS, forceHTTP2 bool) *http.Transport {
+// preferences. Propagates configuration errors instead of falling back to direct egress.
+func (p *Proxy) BuildClientTransport(verifyTLS, forceHTTP2 bool) (*http.Transport, error) {
 	p.mu.RLock()
 	dnsServer := p.dnsServer
 	upstream := p.upstreamProxy
@@ -134,7 +171,7 @@ func (p *Proxy) BuildClientTransport(verifyTLS, forceHTTP2 bool) *http.Transport
 	}
 	p.mu.RUnlock()
 
-	tr, err := BuildHTTPTransport(TransportFactoryConfig{
+	return BuildHTTPTransport(TransportFactoryConfig{
 		HostOverrides:     overrides,
 		DNSServer:         dnsServer,
 		ClientCerts:       certs,
@@ -144,11 +181,4 @@ func (p *Proxy) BuildClientTransport(verifyTLS, forceHTTP2 bool) *http.Transport
 		ForceHTTP2:        forceHTTP2,
 		DialTimeout:       dialTimeout,
 	})
-	if err != nil {
-		return &http.Transport{
-			TLSClientConfig:   &tls.Config{InsecureSkipVerify: !verifyTLS}, //nolint:gosec
-			ForceAttemptHTTP2: forceHTTP2,
-		}
-	}
-	return tr
 }

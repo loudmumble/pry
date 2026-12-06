@@ -60,7 +60,10 @@ func TestBuildHTTPTransportHostOverrideAndMTLS(t *testing.T) {
 	if err := p.AddClientCertRule(ClientCertRule{HostPattern: "*.factory.test", CertPEM: certPEM, KeyPEM: keyPEM}); err != nil {
 		t.Fatalf("AddClientCertRule failed: %v", err)
 	}
-	ptr := p.BuildClientTransport(false, false)
+	ptr, err := p.BuildClientTransport(false, false)
+	if err != nil {
+		t.Fatalf("Proxy.BuildClientTransport failed: %v", err)
+	}
 	defer ptr.CloseIdleConnections()
 	pClient := &http.Client{Transport: ptr, Timeout: 5 * time.Second}
 	pResp, err := pClient.Get("https://svc.factory.test/check")
@@ -71,5 +74,10 @@ func TestBuildHTTPTransportHostOverrideAndMTLS(t *testing.T) {
 	pBody, _ := io.ReadAll(pResp.Body)
 	if pResp.StatusCode != http.StatusOK || !strings.Contains(string(pBody), "factory-ok:factory-mtls-client") {
 		t.Fatalf("unexpected Proxy.BuildClientTransport response (%d): %s", pResp.StatusCode, string(pBody))
+	}
+
+	// Invalid UpstreamProxy must return an explicit error instead of falling back to direct egress.
+	if _, err := BuildHTTPTransport(TransportFactoryConfig{UpstreamProxy: "://bad-proxy"}); err == nil {
+		t.Fatal("expected error for invalid UpstreamProxy URL, got nil")
 	}
 }

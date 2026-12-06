@@ -15,18 +15,30 @@ import (
 // Many reverse proxies (Nginx, Varnish) honour these headers for internal routing,
 // allowing an attacker to reach admin endpoints even when the public URL is blocked.
 func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Finding {
-	// Capture baseline response for target so we do not falsely flag servers
-	// that ignore X-Original-URL and return the normal 200 OK baseline page.
-	baseStatus := 0
-	baseBody := ""
-	if baseReq, err := http.NewRequest("GET", target, nil); err == nil {
-		if baseResp, err := client.Do(baseReq); err == nil {
-			baseStatus = baseResp.StatusCode
-			b, _ := io.ReadAll(io.LimitReader(baseResp.Body, 64<<10))
-			baseResp.Body.Close()
-			baseBody = strings.TrimSpace(string(b))
+	fetch := func(hdrName, hdrVal string) (int, string, *http.Response, bool) {
+		req, err := http.NewRequest("GET", target, nil)
+		if err != nil {
+			return 0, "", nil, false
 		}
+		if hdrName != "" {
+			req.Header.Set(hdrName, hdrVal)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, "", nil, false
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		return resp.StatusCode, strings.TrimSpace(string(b)), resp, true
 	}
+
+	// Capture two baseline responses to detect dynamic nonces / timestamps.
+	baseStatus1, baseBody1, _, ok1 := fetch("", "")
+	baseStatus2, baseBody2, _, ok2 := fetch("", "")
+	if !ok1 || !ok2 {
+		return nil
+	}
+	baselineStable := baseStatus1 == baseStatus2 && baseBody1 == baseBody2
 
 	adminPaths := []string{"/admin", "/admin/", "/management", "/internal", "/api/admin", "/dashboard", "/control"}
 	headers := []struct {
@@ -38,29 +50,42 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 		{"X-Override-URL", "X-Override-URL"},
 	}
 
-	for _, adminPath := range adminPaths {
-		for _, hdr := range headers {
-			req, err := http.NewRequest("GET", target, nil)
-			if err != nil {
+	for _, hdr := range headers {
+		// Negative control: send a nonexistent path in the override header.
+		// If the server honors the header, it should return 404/403 (different from 200).
+		// If it ignores the header, it returns the same status/body as baseline.
+		ctrlStatus, ctrlBody, _, ctrlOK := fetch(hdr.name, "/pry-nonexistent-ctrl-9a7b3c")
+		if !ctrlOK {
+			continue
+		}
+		headerDispatches := ctrlStatus != baseStatus1 || (baselineStable && ctrlBody != baseBody1)
+
+		for _, adminPath := range adminPaths {
+			st, body, resp, ok := fetch(hdr.name, adminPath)
+			if !ok || st != 200 || body == "" {
 				continue
 			}
-			req.Header.Set(hdr.name, adminPath)
-			resp, err := client.Do(req)
-			if err != nil {
+			// Require concrete evidence that the override header actually dispatched
+			// to a protected path rather than returning the baseline/dynamic page:
+			// 1. Negative control was NOT 200 (server routed nonexistent path to 404/403
+			//    and routed adminPath to 200), OR
+			// 2. Baseline was NOT 200 (public URL blocked) and adminPath returned 200, OR
+			// 3. Baseline is completely deterministic/stable, override header changed
+			//    dispatch behavior, and adminPath body differs from both baseline and control.
+			dispatched := (ctrlStatus != 200) ||
+				(baseStatus1 != 200) ||
+				(baselineStable && headerDispatches && body != baseBody1 && body != ctrlBody)
+			if !dispatched {
 				continue
 			}
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-			resp.Body.Close()
-			body := strings.TrimSpace(string(b))
-			if resp.StatusCode == 200 && (baseStatus != 200 || (body != "" && body != baseBody)) {
-				return []Finding{withRaw(resp, body, Finding{
-					CheckName:  "x-original-url-bypass",
-					Severity:   SeverityHigh,
-					CVSS:       8.3,
-					Confidence: ConfidenceHigh,
-					URL:        target,
-					Payload:    fmt.Sprintf("%s: %s", hdr.name, adminPath),
-					Evidence:   fmt.Sprintf("%s: %s → HTTP 200 (access control bypassed)", hdr.name, adminPath),
+			return []Finding{withRaw(resp, body, Finding{
+				CheckName:  "x-original-url-bypass",
+				Severity:   SeverityHigh,
+				CVSS:       8.3,
+				Confidence: ConfidenceHigh,
+				URL:        target,
+				Payload:    fmt.Sprintf("%s: %s", hdr.name, adminPath),
+				Evidence:   fmt.Sprintf("%s: %s → HTTP 200 (control status=%d, baseline status=%d)", hdr.name, adminPath, ctrlStatus, baseStatus1),
 					Description: "Access control bypass via " + hdr.name + ": the proxy or application server " +
 						"honours the " + hdr.name + " header for internal path dispatch, overriding the URL-based " +
 						"access control applied by the front-end proxy. An attacker can reach any back-end path " +
@@ -80,7 +105,6 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 						"https://owasp.org/www-project-web-security-testing-guide/",
 					},
 				})}
-			}
 		}
 	}
 	return nil
