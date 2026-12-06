@@ -556,9 +556,24 @@ function ToolchainActionsCard() {
                 // fall back to raw input
               }
             }
-            const bare = host.replace(/^\[(.*)\]$/, '$1')
-            const isIPv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(bare)
-            const isIPv6 = bare.includes(':') && /^[0-9a-fA-F:.]+$/.test(bare)
+            let bare = host
+            const bracketed = host.match(/^\[([^\]]+)\](?::\d+)?$/)
+            if (bracketed) {
+              bare = bracketed[1]
+            } else if ((host.match(/:/g)?.length ?? 0) === 1) {
+              const hostPort = host.match(/^([^:]+):\d+$/)
+              if (hostPort) bare = hostPort[1]
+            }
+            const isIPv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(bare) && bare.split('.').every((o) => Number(o) <= 255)
+            let isIPv6 = false
+            if (!isIPv4 && bare.includes(':')) {
+              try {
+                const parsed = new URL(`http://[${bare}]/`)
+                isIPv6 = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
+              } catch {
+                isIPv6 = false
+              }
+            }
             const isIP = isIPv4 || isIPv6
             void runAction('Sidekick Push Host', () =>
               callWails('SidekickPushHost', isIP ? bare : '', isIP ? '' : bare),
