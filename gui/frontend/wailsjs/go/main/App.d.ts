@@ -432,3 +432,37 @@ export function SetHostOverrides(arg1: any): Promise<any>;
 export function SetInvisibleProxy(arg1: any): Promise<any>;
 
 export function VerifyFinding(arg1: any): Promise<any>;
+
+export function AiAnalyzeTraffic(): Promise<any>;
+
+export function AiDiscoverChains(arg1: string, arg2: Record<string, unknown>): Promise<any>;
+
+export function AiGeneratePayloads(arg1: string, arg2: Record<string, unknown>): Promise<Array<string>>;
+
+export function AiGenerateRemediation(arg1: string, arg2: Record<string, unknown>): Promise<any>;
+
+export function AiGenerateWAFBypasses(arg1: string, arg2: Record<string, unknown>): Promise<any>;
+
+export function AiTriageFinding(arg1: string, arg2: Record<string, unknown>): Promise<any>;
+
+export function CIStop(): Promise<boolean>;
+
+export function ReconStop(): Promise<boolean>;
+
+export function GetHistoryList(arg1: number, arg2: number): Promise<any>;
+
+export function GetVersion(): Promise<string>;
+
+export function SendRepeatRawH2(arg1: string, arg2: string, arg3: boolean): Promise<any>;
+
+export function AuthzCompare(arg1: any, arg2: any, arg3: any): Promise<any>;
+
+export function RunAuthzMatrix(arg1: any): Promise<any>;
+
+export function ParseOpenAPIToRepeater(arg1: string, arg2: string): Promise<any>;
+
+export function RunQuickRaceTest(arg1: string, arg2: string, arg3: number, arg4: boolean): Promise<any>;
+
+export function TrackerImportFromScanner(arg1: Array<scanner.Finding>): Promise<number>;
+
+export function SidekickPushHost(arg1: string, arg2: string): Promise<void>;

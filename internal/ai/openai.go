@@ -48,7 +48,7 @@ func (p *OpenAIProvider) Chat(ctx context.Context, messages []Message, model str
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := aiHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -195,7 +195,7 @@ func (p *OpenAIProvider) ChatWithTools(
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := aiHTTPClient.Do(req)
 	if err != nil {
 		return ChatWithToolsResponse{}, err
 	}
@@ -326,7 +326,7 @@ func (p *OpenAIProvider) ListModels(ctx context.Context) ([]string, error) {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := aiHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

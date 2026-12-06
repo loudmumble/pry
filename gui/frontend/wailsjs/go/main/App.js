@@ -837,3 +837,71 @@ export function SetInvisibleProxy(arg1) {
 export function VerifyFinding(arg1) {
   return window['go']['main']['App']['VerifyFinding'](arg1);
 }
+
+export function AiAnalyzeTraffic() {
+  return window['go']['main']['App']['AiAnalyzeTraffic']();
+}
+
+export function AiDiscoverChains(arg1, arg2) {
+  return window['go']['main']['App']['AiDiscoverChains'](arg1, arg2);
+}
+
+export function AiGeneratePayloads(arg1, arg2) {
+  return window['go']['main']['App']['AiGeneratePayloads'](arg1, arg2);
+}
+
+export function AiGenerateRemediation(arg1, arg2) {
+  return window['go']['main']['App']['AiGenerateRemediation'](arg1, arg2);
+}
+
+export function AiGenerateWAFBypasses(arg1, arg2) {
+  return window['go']['main']['App']['AiGenerateWAFBypasses'](arg1, arg2);
+}
+
+export function AiTriageFinding(arg1, arg2) {
+  return window['go']['main']['App']['AiTriageFinding'](arg1, arg2);
+}
+
+export function CIStop() {
+  return window['go']['main']['App']['CIStop']();
+}
+
+export function ReconStop() {
+  return window['go']['main']['App']['ReconStop']();
+}
+
+export function GetHistoryList(arg1, arg2) {
+  return window['go']['main']['App']['GetHistoryList'](arg1, arg2);
+}
+
+export function GetVersion() {
+  return window['go']['main']['App']['GetVersion']();
+}
+
+export function SendRepeatRawH2(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SendRepeatRawH2'](arg1, arg2, arg3);
+}
+
+export function AuthzCompare(arg1, arg2, arg3) {
+  return window['go']['main']['App']['AuthzCompare'](arg1, arg2, arg3);
+}
+
+export function RunAuthzMatrix(arg1) {
+  return window['go']['main']['App']['RunAuthzMatrix'](arg1);
+}
+
+export function ParseOpenAPIToRepeater(arg1, arg2) {
+  return window['go']['main']['App']['ParseOpenAPIToRepeater'](arg1, arg2);
+}
+
+export function RunQuickRaceTest(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RunQuickRaceTest'](arg1, arg2, arg3, arg4);
+}
+
+export function TrackerImportFromScanner(arg1) {
+  return window['go']['main']['App']['TrackerImportFromScanner'](arg1);
+}
+
+export function SidekickPushHost(arg1, arg2) {
+  return window['go']['main']['App']['SidekickPushHost'](arg1, arg2);
+}

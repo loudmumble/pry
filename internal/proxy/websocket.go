@@ -98,10 +98,13 @@ func (ws *WebSocketRelay) dialTarget(targetHost string) (net.Conn, error) {
 
 	switch proxyType {
 	case "socks5", "socks4":
-		auth := &proxydialer.Auth{}
+		var auth *proxydialer.Auth
 		if proxyURL.User != nil {
-			auth.User = proxyURL.User.Username()
-			auth.Password, _ = proxyURL.User.Password()
+			pw, _ := proxyURL.User.Password()
+			auth = &proxydialer.Auth{
+				User:     proxyURL.User.Username(),
+				Password: pw,
+			}
 		}
 		dialer, err := proxydialer.SOCKS5("tcp", proxyURL.Host, auth, &net.Dialer{Timeout: 30 * time.Second})
 		if err != nil {
@@ -116,7 +119,8 @@ func (ws *WebSocketRelay) dialTarget(targetHost string) (net.Conn, error) {
 		}
 		connectReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", targetHost, targetHost)
 		if proxyURL.User != nil {
-			creds := proxyURL.User.String()
+			pw, _ := proxyURL.User.Password()
+			creds := proxyURL.User.Username() + ":" + pw
 			connectReq += "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(creds)) + "\r\n"
 		}
 		connectReq += "\r\n"
@@ -124,7 +128,8 @@ func (ws *WebSocketRelay) dialTarget(targetHost string) (net.Conn, error) {
 			proxyConn.Close()
 			return nil, fmt.Errorf("send CONNECT to proxy: %w", err)
 		}
-		resp, err := http.ReadResponse(bufio.NewReader(proxyConn), nil)
+		br := bufio.NewReader(proxyConn)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 		if err != nil {
 			proxyConn.Close()
 			return nil, fmt.Errorf("read CONNECT response: %w", err)
@@ -133,6 +138,9 @@ func (ws *WebSocketRelay) dialTarget(targetHost string) (net.Conn, error) {
 		if resp.StatusCode != 200 {
 			proxyConn.Close()
 			return nil, fmt.Errorf("proxy CONNECT returned %d", resp.StatusCode)
+		}
+		if br.Buffered() > 0 {
+			return &bufferedConn{Conn: proxyConn, r: br}, nil
 		}
 		return proxyConn, nil
 	}

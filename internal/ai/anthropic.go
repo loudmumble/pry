@@ -219,7 +219,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]string, error) {
 		}
 		req.Header.Set("x-api-key", key)
 		req.Header.Set("anthropic-version", "2023-06-01")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := aiHTTPClient.Do(req)
 		if err != nil {
 			return nil, err
 		}

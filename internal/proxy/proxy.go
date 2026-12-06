@@ -535,6 +535,7 @@ func (p *Proxy) Start() error {
 
 	p.listener = ln
 	p.running = true
+	p.autoFuzzCtx, p.autoFuzzCancel = context.WithCancel(context.Background())
 
 	go p.serve()
 	return nil

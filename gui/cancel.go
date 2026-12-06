@@ -8,9 +8,11 @@ import (
 var (
 	reconCancelMu sync.Mutex
 	reconCancel   context.CancelFunc
+	reconRunID    uint64
 
 	ciCancelMu sync.Mutex
 	ciCancel   context.CancelFunc
+	ciRunID    uint64
 )
 
 func beginReconContext() (context.Context, context.CancelFunc) {
@@ -19,12 +21,16 @@ func beginReconContext() (context.Context, context.CancelFunc) {
 	if reconCancel != nil {
 		reconCancel()
 	}
+	reconRunID++
+	myID := reconRunID
 	ctx, cancel := context.WithCancel(context.Background())
 	reconCancel = cancel
 	return ctx, func() {
 		cancel()
 		reconCancelMu.Lock()
-		reconCancel = nil
+		if reconRunID == myID {
+			reconCancel = nil
+		}
 		reconCancelMu.Unlock()
 	}
 }
@@ -46,12 +52,16 @@ func beginCIContext() (context.Context, context.CancelFunc) {
 	if ciCancel != nil {
 		ciCancel()
 	}
+	ciRunID++
+	myID := ciRunID
 	ctx, cancel := context.WithCancel(context.Background())
 	ciCancel = cancel
 	return ctx, func() {
 		cancel()
 		ciCancelMu.Lock()
-		ciCancel = nil
+		if ciRunID == myID {
+			ciCancel = nil
+		}
 		ciCancelMu.Unlock()
 	}
 }

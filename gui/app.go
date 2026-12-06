@@ -861,6 +861,14 @@ func (a *App) StartProxy(addr string, port int, certPath string) error {
 	// Wire extension request modifiers so JS extensions can mutate
 	// request headers and/or body before forwarding. Only enabled extensions run.
 	p.SetRequestModHandler(func(entry *proxy.RequestEntry) bool {
+		if entry != nil && entry.RequestHeaders != nil {
+			for k := range entry.RequestHeaders {
+				if strings.EqualFold(k, "X-Pry-Ext-Internal") {
+					delete(entry.RequestHeaders, k)
+					return true // stripped internal header; do not re-enter extension hooks
+				}
+			}
+		}
 		enabledIDs := make(map[string]bool)
 		for _, ext := range a.extRegistry.List() {
 			if ext.Enabled {
@@ -2162,6 +2170,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			timeout = 10 * time.Second
 		}
 		sc := scanner.New(concurrency, timeout)
+		defer sc.Close()
 
 		// Apply profile check filter first (if specified), while preserving all
 		// explicit ScanConfig overrides (headers, rate limit, TLS, redirects, etc.).
@@ -2213,7 +2222,6 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 		} else if a.settings.MaxRedirects > 0 {
 			sc.SetFollowRedirects(a.settings.FollowRedirects, a.settings.MaxRedirects)
 		}
-		sc.SetFollowRedirects(cfg.FollowRedirect, maxRedirects)
 
 		// Wire a cancellable context so StopScan can abort this scan.
 		scanCtx, scanCancel := context.WithCancel(context.Background())

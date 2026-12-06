@@ -90,21 +90,7 @@ export function Dashboard({ onNavigate }: { onNavigate?: (tool: string) => void 
   const [recentLimit, setRecentLimit] = useState(25)
   const [expandedAlertId, setExpandedAlertId] = useState<string | null>(null)
 
-  const { alerts, addAlert, clearAlerts, unreadCount, markRead, markAllRead, severityFilter, typeFilter, setSeverityFilter, setTypeFilter } = useAlertStore()
-  const proxyError = useProxyStore((s) => s.error)
-  const scannerError = useScannerStore((s) => s.error)
-
-  useEffect(() => {
-    if (proxyError) {
-      addAlert({ type: 'error', title: 'Proxy Error', detail: proxyError })
-    }
-  }, [proxyError, addAlert])
-
-  useEffect(() => {
-    if (scannerError) {
-      addAlert({ type: 'error', title: 'Scanner Error', detail: scannerError })
-    }
-  }, [scannerError, addAlert])
+  const { alerts, clearAlerts, unreadCount, markRead, markAllRead, severityFilter, typeFilter, setSeverityFilter, setTypeFilter } = useAlertStore()
 
   const filteredAlerts = useMemo(() => alerts.filter((a) => {
     if (severityFilter !== 'all' && a.severity !== severityFilter) return false
@@ -114,17 +100,29 @@ export function Dashboard({ onNavigate }: { onNavigate?: (tool: string) => void 
 
   const recentHistory = useMemo(() => {
     const all = history || []
-    return recentLimit === 0 ? all : all.slice(0, recentLimit)
+    const slice = recentLimit === 0 ? all : all.slice(-recentLimit)
+    return [...slice].reverse()
   }, [history, recentLimit])
 
-  // Build request rate data (last 60 requests bucketed)
+  // Build real time-bucketed request rate data (10-second buckets across recent traffic)
   const rateData = useMemo(() => {
-    const last60 = (history || []).slice(0, 60).reverse()
-    const buckets: Array<{ timestamp: string; count: number }> = []
-    for (let i = 0; i < last60.length; i++) {
-      buckets.push({ timestamp: String(last60[i].timestamp), count: i + 1 })
+    const recent = (history || []).slice(-200)
+    if (recent.length === 0) return []
+    const bucketMs = 10_000
+    const counts = new Map<number, number>()
+    for (const entry of recent) {
+      const rawTs = entry.timestamp ? Date.parse(String(entry.timestamp)) : NaN
+      const ms = Number.isFinite(rawTs) ? rawTs : Date.now()
+      const bucket = Math.floor(ms / bucketMs) * bucketMs
+      counts.set(bucket, (counts.get(bucket) || 0) + 1)
     }
-    return buckets
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .slice(-30)
+      .map(([ts, count]) => ({
+        timestamp: new Date(ts).toLocaleTimeString([], { hour12: false }),
+        count,
+      }))
   }, [history])
 
   const findingsBySeverity = useMemo(() => {
@@ -362,7 +360,10 @@ export function Dashboard({ onNavigate }: { onNavigate?: (tool: string) => void 
                     <tr
                       key={i}
                       className="border-t border-burp-border/30 hover:bg-burp-selected/40 transition-colors cursor-pointer"
-                      onClick={() => useScannerStore.getState().setSelectedFinding(finding)}
+                      onClick={() => {
+                        useScannerStore.getState().setSelectedFinding(finding)
+                        onNavigate?.('scanner')
+                      }}
                     >
                       <td className="px-3 py-1.5">
                         <SeverityBadge severity={finding.severity} />

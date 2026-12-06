@@ -11,6 +11,7 @@ import { ContextMenu, ContextMenuItem } from '../Common/ContextMenu'
 import { requestMenu, rawRequestForUrl } from '../../utils/contextMenuItems'
 import { TrackerExportDialog } from './TrackerExportDialog'
 import { useToastStore } from '../../store/toastStore'
+import { useScannerStore } from '../../store/scannerStore'
 import { showConfirm } from '../../store/promptStore'
 import { saveTextFile } from '../../utils/files'
 
@@ -624,10 +625,14 @@ export function TrackerTool() {
           <button
             onClick={async () => {
               const addToast = useToastStore.getState().addToast
-              const app = (window as unknown as { go?: { main?: { App?: { TrackerImportFromScanner?: () => Promise<number> } } } }).go?.main?.App
+              const app = (window as unknown as {
+                go?: { main?: { App?: { TrackerImportFromScanner?: (findings: unknown[]) => Promise<number> } } }
+              }).go?.main?.App
               if (!app?.TrackerImportFromScanner) { addToast('Import from Scanner unavailable', 'warn'); return }
+              const findings = useScannerStore.getState().findings || []
+              if (findings.length === 0) { addToast('No Scanner findings to import', 'info'); return }
               try {
-                const count = await app.TrackerImportFromScanner()
+                const count = await app.TrackerImportFromScanner(findings)
                 await listIssues()
                 addToast(`Imported ${count ?? 0} finding(s) from Scanner`, 'success')
               } catch (e) {

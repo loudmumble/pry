@@ -189,10 +189,8 @@ export function CrawlerTool() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; page: CrawlResult } | null>(null)
   const [viewMode, setViewMode] = useState<'table' | 'tree'>('table')
 
-  useEffect(() => {
-    const unsub = subscribePageEvents()
-    return unsub
-  }, [subscribePageEvents])
+  // Crawler Wails event subscriptions are kept alive globally in App.tsx so
+  // switching tabs mid-crawl never drops pages or completion events.
 
   const getPageContextItems = useCallback((page: CrawlResult): ContextMenuItem[] => {
     return requestMenu({ rawRequest: rawRequestForUrl(page.URL), url: page.URL, method: 'GET' })

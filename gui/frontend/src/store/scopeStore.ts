@@ -64,8 +64,17 @@ export const useScopeStore = create<ScopeStore>((set, get) => ({
   fetchScope: async () => {
     set({ loading: true })
     try {
-      const patterns = await callBackend<string[]>('GetScopePatterns')
-      set({ includeRules: patterns || [], loading: false })
+      const [patterns, excludes, enforced] = await Promise.all([
+        callBackend<string[]>('GetScopePatterns').catch(() => []),
+        callBackend<string[]>('GetScopeExcludePatterns').catch(() => []),
+        callBackend<boolean>('GetScopeEnforced').catch(() => false),
+      ])
+      set({
+        includeRules: patterns || [],
+        excludeRules: excludes || [],
+        enforced: Boolean(enforced),
+        loading: false,
+      })
     } catch {
       set({ loading: false })
     }

@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   Share2,
   AppWindow,
+  FolderOpen,
 } from 'lucide-react'
 import { PrybarIcon } from '../Common/PrybarIcon'
 import { useAlertStore } from '../../store/alertStore'
@@ -63,6 +64,7 @@ interface Tool {
 }
 
 const tools: Tool[] = [
+  { id: 'project',   label: 'Project',   icon: <FolderOpen size={18} /> },
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
   { id: 'alerts',    label: 'Alerts',    icon: <Bell size={18} /> },
   { id: 'proxy',     label: 'Proxy',     icon: <PrybarIcon size={18} /> },
@@ -114,7 +116,7 @@ export function ToolSidebar({ activeTool, onSelect }: Props) {
   }, [highlightedTool])
 
   return (
-    <div className="flex flex-col w-14 bg-burp-sidebar border-r border-burp-border shrink-0">
+    <div className="flex flex-col w-14 bg-burp-sidebar border-r border-burp-border shrink-0 overflow-y-auto overflow-x-hidden">
       <style>{`
         @keyframes toolHighlightPulse {
           0% { color: var(--burp-accent, #e8612c); }

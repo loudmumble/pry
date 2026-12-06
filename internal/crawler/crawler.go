@@ -248,14 +248,83 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 	// WaitGroup tracks in-flight work: Add(1) before enqueue, Done() after processing.
 	// This avoids the race where a worker receives an item but hasn't signalled yet.
 	var itemWg sync.WaitGroup
+	// Hold one sentinel count until seeding completes so itemWg.Wait() cannot
+	// fire before seeds are enqueued.
+	itemWg.Add(1)
 
-	// Sitemap fetching (7.3): enqueue URLs from sitemap before seeds
-	for _, seed := range c.config.Seeds {
-		c.fetchSitemap(seed, &itemWg)
+	var workerWg sync.WaitGroup
+	for i := 0; i < c.config.Concurrency; i++ {
+		workerWg.Add(1)
+		go func() {
+			defer workerWg.Done()
+			for item := range c.queue {
+				if ctx.Err() != nil {
+					itemWg.Done()
+					continue
+				}
+
+				// Rate limiting (7.5)
+				c.applyRateLimit(ctx)
+				if ctx.Err() != nil {
+					itemWg.Done()
+					continue
+				}
+
+				result := c.crawlPage(ctx, item)
+
+				// Skip pages that weren't actually fetched (e.g. max pages exceeded)
+				if result.Error == "max pages reached" || ctx.Err() != nil {
+					itemWg.Done()
+					continue
+				}
+
+				c.graphMu.Lock()
+				c.graph.Nodes[result.URL] = &result
+				c.graph.Edges[result.URL] = result.Links
+				c.graphMu.Unlock()
+
+				if cb != nil {
+					cb(result)
+				}
+
+				for _, link := range result.Links {
+					c.enqueueIfNew(link, item.depth+1, &itemWg)
+				}
+				for _, s := range result.Scripts {
+					c.enqueueIfNew(s, item.depth+1, &itemWg)
+				}
+				for _, f := range result.Forms {
+					if f.Action != "" {
+						c.enqueueIfNew(f.Action, item.depth+1, &itemWg)
+					}
+				}
+
+				// Form submission (7.1)
+				if c.config.SubmitForms && ctx.Err() == nil {
+					for _, f := range result.Forms {
+						formURLs := c.submitForm(ctx, f, item.url)
+						for _, fu := range formURLs {
+							c.enqueueIfNew(fu, item.depth+1, &itemWg)
+						}
+					}
+				}
+
+				itemWg.Done()
+			}
+		}()
 	}
 
-	// Enqueue seeds
+	// Seed sitemaps and initial URLs now that workers are actively draining c.queue.
 	for _, seed := range c.config.Seeds {
+		if ctx.Err() != nil {
+			break
+		}
+		c.fetchSitemap(seed, &itemWg)
+	}
+	for _, seed := range c.config.Seeds {
+		if ctx.Err() != nil {
+			break
+		}
 		norm := normalizeURL(seed)
 		if norm == "" {
 			continue
@@ -264,74 +333,14 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 		itemWg.Add(1)
 		c.queue <- queueItem{url: norm, depth: 0}
 	}
+	// Release sentinel count so itemWg can reach zero once all work completes.
+	itemWg.Done()
 
-	// Close the queue channel once all work is done so workers exit.
+	// Close the queue channel once all work is done (or drained on cancel) so workers exit.
 	go func() {
 		itemWg.Wait()
 		close(c.queue)
 	}()
-
-	var workerWg sync.WaitGroup
-	for i := 0; i < c.config.Concurrency; i++ {
-		workerWg.Add(1)
-		go func() {
-			defer workerWg.Done()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case item, ok := <-c.queue:
-					if !ok {
-						return
-					}
-
-					// Rate limiting (7.5)
-					c.applyRateLimit(ctx)
-
-					result := c.crawlPage(ctx, item)
-
-					// Skip pages that weren't actually fetched (e.g. max pages exceeded)
-					if result.Error == "max pages reached" {
-						itemWg.Done()
-						continue
-					}
-
-					c.graphMu.Lock()
-					c.graph.Nodes[result.URL] = &result
-					c.graph.Edges[result.URL] = result.Links
-					c.graphMu.Unlock()
-
-					if cb != nil {
-						cb(result)
-					}
-
-					for _, link := range result.Links {
-						c.enqueueIfNew(link, item.depth+1, &itemWg)
-					}
-					for _, s := range result.Scripts {
-						c.enqueueIfNew(s, item.depth+1, &itemWg)
-					}
-					for _, f := range result.Forms {
-						if f.Action != "" {
-							c.enqueueIfNew(f.Action, item.depth+1, &itemWg)
-						}
-					}
-
-					// Form submission (7.1)
-					if c.config.SubmitForms {
-						for _, f := range result.Forms {
-							formURLs := c.submitForm(ctx, f, item.url)
-							for _, fu := range formURLs {
-								c.enqueueIfNew(fu, item.depth+1, &itemWg)
-							}
-						}
-					}
-
-					itemWg.Done()
-				}
-			}
-		}()
-	}
 
 	workerWg.Wait()
 	return c.graph, nil

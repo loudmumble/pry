@@ -167,17 +167,23 @@ func (q *ScanQueue) runJob(job *ScanJob) {
 
 	q.mu.Lock()
 	job.findings = findings
-	job.Status = "completed"
-	job.Progress.ChecksCompleted = job.Progress.ChecksTotal
+	if job.Status != "stopped" {
+		job.Status = "completed"
+		job.Progress.ChecksCompleted = job.Progress.ChecksTotal
+	}
 	job.Progress.FindingsCount = len(findings)
 	q.running--
 	// Try to start next pending jobs.
 	q.startLocked()
 	q.mu.Unlock()
 
-	q.results <- &ScanResult{
+	select {
+	case q.results <- &ScanResult{
 		JobID:    job.ID,
 		Findings: findings,
+	}:
+	default:
+		// Drop result notification if caller is not draining Results() to prevent goroutine leaks.
 	}
 }
 

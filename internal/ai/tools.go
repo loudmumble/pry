@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -142,10 +143,10 @@ func BuildTools(deps ToolDeps) map[string]ToolExecutor {
 				if strings.Contains(p.URL, "?") {
 					sep = "&"
 				}
-				targetURL = fmt.Sprintf("%s%s%s=%s", p.URL, sep, p.Parameter, payload)
+				targetURL = fmt.Sprintf("%s%s%s=%s", p.URL, sep, url.QueryEscape(p.Parameter), url.QueryEscape(payload))
 			case "body":
 				targetURL = p.URL
-				body = fmt.Sprintf("%s=%s", p.Parameter, payload)
+				body = fmt.Sprintf("%s=%s", url.QueryEscape(p.Parameter), url.QueryEscape(payload))
 				headers["Content-Type"] = "application/x-www-form-urlencoded"
 			case "header":
 				targetURL = p.URL

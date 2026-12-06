@@ -225,7 +225,7 @@ export function HttpHistory() {
   const { history, selectedEntry, setSelectedEntry, filter, setFilter, searchHistory, fetchHistory, clearHistory, annotations } = useProxyStore()
   const { addTab } = useRepeaterStore()
   const { setTemplateFromRequest } = useIntruderStore()
-  const { includeRules } = useScopeStore()
+  const { includeRules, excludeRules } = useScopeStore()
   const [sorting, setSorting] = useState<SortingState>([])
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [detailLayout, setDetailLayout] = useState<'vertical' | 'horizontal'>('horizontal')
@@ -299,8 +299,13 @@ export function HttpHistory() {
         : result.filter(e => getMimeCategory(e) === mimeFilter)
     }
 
-    if (inScopeOnly && includeRules.length > 0) {
-      result = result.filter(e => includeRules.some(p => { try { return new RegExp(p).test(e.url) } catch { return false } }))
+    if (inScopeOnly && (includeRules.length > 0 || excludeRules.length > 0)) {
+      result = result.filter((e) => {
+        const included = includeRules.length === 0 || includeRules.some((p) => { try { return new RegExp(p).test(e.url) } catch { return false } })
+        if (!included) return false
+        const excluded = excludeRules.some((p) => { try { return new RegExp(p).test(e.url) } catch { return false } })
+        return !excluded
+      })
     }
 
     if (bodySearch) {

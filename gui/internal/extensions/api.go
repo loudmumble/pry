@@ -177,6 +177,7 @@ func (api *ExtensionAPI) MakeHTTPRequest(method, reqURL string, headers map[stri
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	req.Header.Set("X-Pry-Ext-Internal", "1")
 	api.mu.Lock()
 	client := api.httpClient
 	api.mu.Unlock()

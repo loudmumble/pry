@@ -55,7 +55,8 @@ func (a *App) attachSessionTransport(sc *scanner.Scanner) {
 	if sh == nil {
 		return
 	}
-	if len(sh.Rules) == 0 {
+	rules, _ := sh.Snapshot()
+	if len(rules) == 0 {
 		return
 	}
 	sc.SetTransportWrapper(func(base http.RoundTripper) http.RoundTripper {
