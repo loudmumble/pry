@@ -120,7 +120,7 @@ git mv internal/macro/sprint7_test.go internal/macro/advanced_test.go
 | ✅ | Arch Linux package: `packaging/arch/PKGBUILD` (tagged release) and `PKGBUILD.local` (the current checkout) install both binaries, the desktop entry and the icon. |
 | ✅ | pry-extensions CI (`.github/workflows/check.yml`): every extension exercised in an emulated runtime, and the catalog checked for names, versions, HTTPS URLs and SHA-256 digests. |
 | ✅ | Component tests (vitest) and the `make verify-evidence` end-to-end target. |
-| ✅ | `GUI_SMOKE.md`: the manual pass for what automated tests cannot reach (rendering, the system browser, the desktop shell). |
+| ✅ | `docs/GUI_SMOKE.md`: the manual pass for what automated tests cannot reach (rendering, the system browser, the desktop shell). |
 
 ## 6. Burp-parity features
 
@@ -153,12 +153,6 @@ git mv internal/macro/sprint7_test.go internal/macro/advanced_test.go
 
 ## After 1.1
 
-Not commitments — directions for the next cycle, each to be turned into items
-with acceptance checks before work starts:
-
-- Scanner signal quality: measure false-positive rates against a fixed corpus of
-  vulnerable and clean apps, and track them per release.
-- History performance targets for very large projects (search and filter latency
-  at 1M requests).
-- Route extension requests (`helpers.makeHttpRequest`) through the proxy so they
-  appear in history.
+- ✅ Route extension requests (`helpers.makeHttpRequest`) through the proxy with loop-prevention guard so they appear in history.
+- ✅ Multi-profile scanner signal-quality corpus benchmark (`TestScannerSignalQualityCorpus` across `passive`, `quick`, `normal`, `api`).
+- ✅ Composite project history indexes (`host, timestamp`, `method`, `resp_status`) and keyset pagination (`LoadHistoryAfterID`) for large projects.

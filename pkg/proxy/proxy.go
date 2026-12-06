@@ -48,6 +48,7 @@ type (
 	DateGenerator               = internal.DateGenerator
 	BruteForceGenerator         = internal.BruteForceGenerator
 	UsernameGenerator           = internal.UsernameGenerator
+	TransportFactoryConfig      = internal.TransportFactoryConfig
 	NullPayloadGenerator        = internal.NullPayloadGenerator
 	CharSubstitutionGenerator   = internal.CharSubstitutionGenerator
 	CaseModificationGenerator   = internal.CaseModificationGenerator
@@ -179,4 +180,5 @@ var (
 	WithLogger                = internal.WithLogger
 	WithUpstreamCAs           = internal.WithUpstreamCAs
 	WithInterceptor           = internal.WithInterceptor
+	BuildHTTPTransport        = internal.BuildHTTPTransport
 )

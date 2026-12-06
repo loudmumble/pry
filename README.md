@@ -386,7 +386,9 @@ Pry runs JavaScript extensions modelled on well-known Burp Suite extensions (Aut
 
 Bundled extensions are installed from the copy inside the app, with no download.
 
-**What an extension can do.** An extension has Pry's reach, so load only scripts you have read or trust. It sees every proxied request and response (cookies and tokens included) and can rewrite them in flight; it can read proxy history, the site map and scan issues; and `helpers.makeHttpRequest` sends requests directly to the target — those do not pass through the proxy and are not in HTTP history. It has no access to files, processes or sockets.
+**What an extension can do.** An extension has Pry's reach, so load only scripts you have read or trust. It sees every proxied request and response (cookies and tokens included) and can rewrite them in flight; it can read proxy history, the site map and scan issues; and `helpers.makeHttpRequest` routes through the running proxy so extension requests appear in HTTP history (with an internal loop guard so extension modifiers never recurse on their own traffic). It has no access to files, processes or sockets.
+
+**Proxy Fidelity, Insertion-Point Scanning & Passive Discovery.** Pry supports invisible proxy mode (SNI + relative-URI routing without CONNECT), in-app hostname-to-IP overrides, per-host mTLS client certificates (with deterministic most-specific wildcard matching), insertion-point-aware raw request scanning (`ScanRawRequest` across query, path, form, JSON, cookie, and header inputs), 1-click live PoC re-verification (`VerifyFinding`), soft-404 route deduplication, and zero-noise passive JS/JSON/form/HTML parameter discovery.
 
 **Time limit.** Request/response modifiers and proxy listeners run inline with your traffic, so every call into an extension, including loading it, is interrupted after 5 seconds. The error is shown in the extension's output and traffic carries on.
 

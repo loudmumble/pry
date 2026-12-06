@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/loudmumble/pry/internal/macro"
@@ -56,6 +57,15 @@ CREATE TABLE IF NOT EXISTS history (
 
 CREATE INDEX IF NOT EXISTS idx_history_host ON history(host);
 CREATE INDEX IF NOT EXISTS idx_history_timestamp ON history(timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_host_ts ON history(host, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_method ON history(method);
+CREATE INDEX IF NOT EXISTS idx_history_status ON history(resp_status);
+
+CREATE TABLE IF NOT EXISTS discovered_assets (
+	host       TEXT PRIMARY KEY,
+	data_json  TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS findings (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1413,4 +1423,84 @@ func (pf *ProjectFile) LoadIntruderResultDetail(attackID string, resultID int) (
 		return "", "", false, nil
 	}
 	return req.String, resp.String, true, nil
+}
+
+// LoadHistoryAfterID returns up to limit history entries with rowid < cursorRowID
+// (or the most recent entries when cursorRowID <= 0) using SQLite rowid keyset
+// pagination so large projects (up to 1M rows) avoid O(N) OFFSET scans.
+// Returns the entries and the lowest rowid seen (pass as cursorRowID for the next page).
+func (pf *ProjectFile) LoadHistoryAfterID(cursorRowID int64, limit int) ([]*proxy.RequestEntry, int64, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	var rows *sql.Rows
+	var err error
+	if cursorRowID > 0 {
+		rows, err = pf.db.Query(
+			`SELECT rowid, id, method, url, host, path, protocol, req_headers, req_body,
+			        resp_status, resp_headers, resp_body, duration_ms, timestamp,
+			        is_intercepted, was_modified
+			 FROM history WHERE rowid < ? ORDER BY rowid DESC LIMIT ?`, cursorRowID, limit)
+	} else {
+		rows, err = pf.db.Query(
+			`SELECT rowid, id, method, url, host, path, protocol, req_headers, req_body,
+			        resp_status, resp_headers, resp_body, duration_ms, timestamp,
+			        is_intercepted, was_modified
+			 FROM history ORDER BY rowid DESC LIMIT ?`, limit)
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("keyset load history: %w", err)
+	}
+	defer rows.Close()
+
+	var entries []*proxy.RequestEntry
+	var lastRowID int64
+	for rows.Next() {
+		var e proxy.RequestEntry
+		var reqHdrsJSON, respHdrsJSON, tsStr string
+		var isIntercepted, wasModified int
+		if err := rows.Scan(
+			&lastRowID, &e.ID, &e.Method, &e.URL, &e.Host, &e.Path, &e.Protocol,
+			&reqHdrsJSON, &e.RequestBody, &e.ResponseStatus, &respHdrsJSON,
+			&e.ResponseBody, &e.DurationMs, &tsStr, &isIntercepted, &wasModified,
+		); err != nil {
+			return nil, 0, fmt.Errorf("scan history row: %w", err)
+		}
+		_ = json.Unmarshal([]byte(reqHdrsJSON), &e.RequestHeaders)
+		_ = json.Unmarshal([]byte(respHdrsJSON), &e.ResponseHeaders)
+		e.Timestamp, _ = time.Parse(time.RFC3339Nano, tsStr)
+		e.IsIntercepted = isIntercepted != 0
+		e.WasModified = wasModified != 0
+		entries = append(entries, &e)
+	}
+	return entries, lastRowID, rows.Err()
+}
+
+// SaveDiscoveredAssetsJSON persists passively harvested assets for a host into the project DB.
+func (pf *ProjectFile) SaveDiscoveredAssetsJSON(host, dataJSON string) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := pf.db.Exec(
+		`INSERT INTO discovered_assets(host, data_json, updated_at) VALUES(?, ?, ?)
+		 ON CONFLICT(host) DO UPDATE SET data_json=excluded.data_json, updated_at=excluded.updated_at`,
+		strings.ToLower(strings.TrimSpace(host)), dataJSON, now,
+	)
+	return err
+}
+
+// LoadDiscoveredAssetsJSON loads all persisted discovered asset blobs keyed by host.
+func (pf *ProjectFile) LoadDiscoveredAssetsJSON() (map[string]string, error) {
+	rows, err := pf.db.Query(`SELECT host, data_json FROM discovered_assets`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var h, data string
+		if err := rows.Scan(&h, &data); err != nil {
+			return nil, err
+		}
+		out[h] = data
+	}
+	return out, rows.Err()
 }
