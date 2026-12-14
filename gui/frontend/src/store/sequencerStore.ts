@@ -47,6 +47,8 @@ export interface SequencerResult {
   overall_rating: string
   token_count: number
   token_length: number
+  /** Shorter tokens left-padded with '0' to token_length. */
+  padded_tokens?: number
   fips_results: FIPSResult
   compression_ratio: number
   autocorrelation: number

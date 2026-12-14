@@ -248,6 +248,9 @@ func printAnalysisTable(w io.Writer, r *sequencer.AnalysisResult) {
 	// Summary
 	fmt.Fprintf(w, "  Tokens analyzed:  %d\n", r.TokenCount)
 	fmt.Fprintf(w, "  Token length:     %d chars\n", r.TokenLength)
+	if r.PaddedTokens > 0 {
+		fmt.Fprintf(w, "  Padded:           %d shorter tokens left-padded with 0\n", r.PaddedTokens)
+	}
 
 	scoreColor := output.Green
 	switch {

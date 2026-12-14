@@ -28,7 +28,7 @@ Example plan:
     - type: crawl
       with: { max_depth: 2, max_pages: 100 }
     - type: scan
-      with: { profile: balanced }
+      with: { profile: normal }
     - type: report
       with: { format: html, path: ./report.html }`,
 }

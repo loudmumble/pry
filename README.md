@@ -256,7 +256,7 @@ GUI features:
 - **Decoder**: Multi-layer smart decoding (Base64, URL, Hex, HTML, JWT, etc.)
 - **Scanner**: Active/passive vulnerability scanner (126 checks across 29 categories + GraphQL introspection + OOB/blind + timing-based), 5 scan profiles (Quick/Normal/Deep/API/Passive) with inline descriptions; BChecks and JS extensions run automatically during scans; per-scan configuration (user-agent, custom headers, rate limit, TLS verification, concurrency, timeout) fully applied to every scan; findings limit user-configurable in Settings (default 50,000). The CLI pre-flights target reachability so an unreachable host errors clearly instead of reporting a false "clean"
 - **Comparer**: Side-by-side request/response diffing
-- **Sequencer**: Token randomness analysis (FIPS 140-2, Shannon entropy, chi-squared, Monte Carlo)
+- **Sequencer**: Token randomness analysis (FIPS 140-2 monobit, poker (chi-squared), runs and long-runs tests, per-position Shannon entropy, Monte Carlo, predictable-pattern detection)
 - **Crawler/Spider**: Scope-aware web crawler with form extraction, crawl graph, and robots.txt support
 - **Session Macros**: Record/replay session handling with variable extraction and cookie jar
 - **Session Handling Rules**: Scope-matched rules that auto-run a macro to refresh authentication for matching proxy requests (with optional re-auth + retry on 401/403), configured in Settings → Sessions
@@ -265,6 +265,7 @@ GUI features:
 - **DOM Editor**: Inspect and edit a live page, and apply DOM manipulation rules to it; the page and every asset it loads go through the proxy (see [DOM Editor](#dom-editor)). "Open in DOM-Editor" is on every context menu
 - **BChecks**: Import and run Burp-compatible YAML scan checks — auto-run passively on all proxied traffic when passive scan is enabled
 - **Bambdas**: JavaScript request/response filter scripts — auto-evaluated on every proxied request; matching entries highlighted in HTTP history
+- **Data Flow**: Connects pry to companion services you run yourself — Sidekick (finding knowledge base), Athena (technique wiki), Marshald (agent registry), SysReptor (reporting), Burrow (tunnels), Wraith (model probes) and Scry. Shows which are reachable, stores their URLs in `~/.pry/toolchain.json`, and its Auto-Sync switches push scanner findings to Sidekick and SysReptor, register pry with Marshald on startup, and have the AI investigate high and critical findings. Everything is off until you set it up
 - **Context Menus**: One shared request menu across Proxy history, Intercept, Repeater, Intruder, Logger, Site map, Scanner, Crawler and Tracker — Copy URL / Copy As (cURL, fetch, Python, PowerShell, sqlmap, raw), Send to Repeater / Intruder / Turbo Intruder / Comparer / Decoder / Sequencer / AI, Active and Passive scan, Extensions submenu, Open in default browser or the proxied Chromium, DOM Editor / DOM Invader, Convert Selection, Engagement Tools (Analyze Target, Search History For, Find References, Discover Content, Schedule Active Scan, CSRF PoC), scope, highlight and comments
 
 The CLI (`pry`) and GUI (`pry-gui`) are independent binaries — build either or both.
@@ -335,6 +336,7 @@ Controls that keep it accountable:
 pry bounty target add https://app.example.com --name example
 pry bounty target list
 pry bounty hunt <target-id>
+pry bounty hunt <target-id> --report-unconfirmed   # also report findings no validator confirmed
 pry bounty resume <target-id>
 pry bounty models show
 pry bounty models resolve        # which model each role will use right now
@@ -437,6 +439,7 @@ pry proxy --passive-scan               # Auto-scan proxied responses for vulns
 pry proxy --auto-fuzz                  # Auto-fuzz POST/PUT/PATCH parameters
 pry proxy --passive-scan --auto-fuzz   # Both modes combined
 pry proxy --mitm --scope ".*example\\.com"  # Capture only matching hosts; the rest pass through
+pry proxy --mitm --verify-upstream     # Refuse upstream servers whose certificate does not verify
 pry intercept -p 8080                  # Print each intercepted request (--drop to block, -s to scope)
 ```
 
@@ -454,6 +457,8 @@ pry encode --encoding base64 -i "hello world"      # Encode data
 pry decode --encoding base64 -i "aGVsbG8gd29ybGQ=" # Decode data
 pry hash --algorithm sha256 -i "hello world"       # Hash data
 pry smart-decode -i "aGVsbG8gd29ybGQ="             # Auto-detect encoding layers
+pry hmac -i "message" --key secret --algorithm hmac-sha256  # HMAC (hmac-sha1, hmac-sha256, hmac-sha512)
+pry jwt-decode -i "eyJhbGciOi..."                   # Decode a JWT's header, payload and signature
 ```
 
 Supported encodings (16): `base64`, `base64url`, `url`, `url_all`, `html`, `html_decimal`, `html_hex`, `hex`, `ascii_hex`, `unicode`, `octal`, `binary`, `decimal`, `gzip`, `deflate`, `morse`.
@@ -522,7 +527,10 @@ pry tracker list                                  # List all tracked issues
 pry tracker add --check-name "XSS in /search" --severity high --url "https://x/search?q=1"  # Add an issue
 pry tracker update --id ISS-... --status confirmed  # Update issue status
 pry tracker export --format sarif -o issues.sarif # Export issues (json, csv, sarif)
+pry tracker export --include-fp                   # Include issues marked false positive
 ```
+
+Reports and exports leave out issues marked false positive unless asked for them.
 
 ### Report Generation
 
@@ -546,6 +554,52 @@ pry history clear                      # Clear all history
 ```
 
 History is stored in SQLite at `~/.pry/history.db`.
+
+### Sequencer
+
+```bash
+pry sequencer capture --url https://example.com/login --location cookie:session_id --count 100
+pry sequencer capture --url URL --location 'body-regex:csrf_token" value="([^"]+)"' --count 50
+pry sequencer analyze --tokens-file tokens.txt     # Or pipe tokens in, one per line
+```
+
+The score (0–100) is capped when tokens are identical, follow a predictable pattern, repeat, or carry under 64 bits of entropy, so a counter never rates as random. Tokens of different lengths are left-padded with `0` so their characters line up.
+
+### Recon
+
+```bash
+pry recon example.com                             # Probe the host and fingerprint its technologies
+pry recon example.com --subdomains --json         # Enumerate subdomains too (needs subfinder on PATH)
+```
+
+### Engagement Notebook
+
+```bash
+pry notebook add --title "Login bypass" --content "Steps..." --tags auth --finding-ref ISS-...
+pry notebook list
+pry notebook search bypass
+pry notebook view <id>
+pry notebook export --json > notes.json            # Markdown by default
+```
+
+### Project Files
+
+```bash
+pry project create --name "Pentest Q1" --path q1.pry
+pry project info --path q1.pry
+pry project export-history --path q1.pry -o history.json
+```
+
+### Automation and CI
+
+```bash
+pry automation validate plan.yaml                 # Check a plan without running it
+pry automation run plan.yaml --json               # Run its crawl, scan and report jobs in order
+pry ci https://example.com --fail-on medium       # Crawl, scan, write SARIF; exit non-zero at medium+
+pry ci https://example.com --baseline previous.sarif  # Report only findings that are new
+```
+
+`pry automation --help` shows a plan. Job types are `crawl`, `scan` and `report`; unknown jobs, keys and scan profiles are rejected before anything runs.
 
 ### Burp Suite Integration
 

@@ -702,6 +702,14 @@ func (a *App) startup(ctx context.Context) {
 	} else {
 		a.toolchainConfig = toolchain.DefaultConfig()
 	}
+	// Data Flow → "Marshald agent registration" registers pry on startup.
+	if a.toolchainConfig.Marshald.Enabled {
+		go func(cfg toolchain.MarshaldConfig) {
+			if _, err := toolchain.MarshaldRegisterAll(cfg); err != nil {
+				log.Printf("marshald registration: %v", err)
+			}
+		}(a.toolchainConfig.Marshald)
+	}
 
 	// Load auto-investigate severity setting
 	autoInvPath := filepath.Join(pryDir, "auto_investigate.json")
@@ -2304,7 +2312,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			a.persistFinding(f, "active")
 			a.importFindingToTracker(f)
 			a.maybeAutoInvestigate(f)
-			a.maybeSidekickPush(f)
+			a.maybeAutoPush(f)
 		}
 
 		runExts := cfg.ExtensionsEnabled == nil || *cfg.ExtensionsEnabled
@@ -2332,7 +2340,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 					a.persistFinding(f, "bcheck")
 					a.importFindingToTracker(f)
 					a.maybeAutoInvestigate(f)
-					a.maybeSidekickPush(f)
+					a.maybeAutoPush(f)
 				}
 			}
 		}
@@ -7264,8 +7272,22 @@ func (a *App) SysReptorHealthCheck() (map[string]interface{}, error) {
 	return map[string]interface{}{"connected": false, "error": fmt.Sprintf("API returned %d", resp.StatusCode)}, nil
 }
 
-// maybeSidekickPush auto-pushes a scanner finding to Sidekick if the integration is enabled.
-func (a *App) maybeSidekickPush(f scanner.Finding) {
+// maybeAutoPush forwards a scanner finding to Sidekick and SysReptor when
+// their auto-push switches (Data Flow → Auto-Sync) are on.
+func (a *App) maybeAutoPush(f scanner.Finding) {
+	a.sysReptorMu.RLock()
+	sysReptorOn := a.sysReptorConfig.Enabled
+	a.sysReptorMu.RUnlock()
+	if sysReptorOn {
+		if data, err := json.Marshal(f); err == nil {
+			go func() {
+				if err := a.PushFindingToSysReptor(string(data), ""); err != nil {
+					log.Printf("sysreptor auto-push: %v", err)
+				}
+			}()
+		}
+	}
+
 	cfg := a.GetToolchainConfig()
 	if !cfg.Sidekick.Enabled {
 		return

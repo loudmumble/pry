@@ -17,8 +17,10 @@ import (
 
 // AnalysisResult holds the complete output of token randomness analysis.
 type AnalysisResult struct {
-	TokenCount       int              `json:"token_count"`
-	TokenLength      int              `json:"token_length"`
+	TokenCount  int `json:"token_count"`
+	TokenLength int `json:"token_length"`
+	// PaddedTokens counts shorter tokens left-padded with '0' to TokenLength.
+	PaddedTokens     int              `json:"padded_tokens,omitempty"`
 	OverallScore     int              `json:"overall_score"`
 	OverallRating    string           `json:"overall_rating"`
 	CharAnalysis     []CharPosition   `json:"char_analysis"`
@@ -144,16 +146,25 @@ func AnalyzeTokens(tokens []string) (*AnalysisResult, error) {
 		return nil, fmt.Errorf("at least 2 non-empty tokens required, got %d", len(cleaned))
 	}
 
-	tokenLen := len(cleaned[0])
+	// Tokens of different lengths (counters, unpadded numbers) are padded on
+	// the left with '0' to the longest, so every character position lines up.
+	// A constant pad adds no entropy, so it cannot inflate the score.
+	tokenLen := 0
+	for _, t := range cleaned {
+		tokenLen = max(tokenLen, len(t))
+	}
+	padded := 0
 	for i, t := range cleaned {
-		if len(t) != tokenLen {
-			return nil, fmt.Errorf("token length mismatch: token[0]=%d, token[%d]=%d", tokenLen, i, len(t))
+		if len(t) < tokenLen {
+			cleaned[i] = strings.Repeat("0", tokenLen-len(t)) + t
+			padded++
 		}
 	}
 
 	result := &AnalysisResult{
-		TokenCount:  len(cleaned),
-		TokenLength: tokenLen,
+		TokenCount:   len(cleaned),
+		TokenLength:  tokenLen,
+		PaddedTokens: padded,
 	}
 
 	result.CharAnalysis = characterAnalysis(cleaned, tokenLen)

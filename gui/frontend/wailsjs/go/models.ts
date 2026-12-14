@@ -3827,6 +3827,7 @@ export namespace sequencer {
 	export class AnalysisResult {
 	    token_count: number;
 	    token_length: number;
+	    padded_tokens?: number;
 	    overall_score: number;
 	    overall_rating: string;
 	    char_analysis: CharPosition[];
@@ -3848,6 +3849,7 @@ export namespace sequencer {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.token_count = source["token_count"];
 	        this.token_length = source["token_length"];
+	        this.padded_tokens = source["padded_tokens"];
 	        this.overall_score = source["overall_score"];
 	        this.overall_rating = source["overall_rating"];
 	        this.char_analysis = this.convertValues(source["char_analysis"], CharPosition);
