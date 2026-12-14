@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 
 	"github.com/loudmumble/pry/internal/project"
+	"github.com/loudmumble/pry/internal/proxy"
 	"github.com/spf13/cobra"
 )
 
@@ -69,7 +69,7 @@ var projectInfoCmd = &cobra.Command{
 		info := pf.GetInfo()
 
 		if projectFlags.format == "json" {
-			data, _ := json.MarshalIndent(info, "", "  ")
+			data, _ := marshalJSON(info)
 			fmt.Fprintln(cmd.OutOrStdout(), string(data))
 			return nil
 		}
@@ -113,7 +113,10 @@ var projectExportHistoryCmd = &cobra.Command{
 			return fmt.Errorf("load history: %w", err)
 		}
 
-		data, err := json.MarshalIndent(entries, "", "  ")
+		if entries == nil {
+			entries = []*proxy.RequestEntry{} // print [] rather than null
+		}
+		data, err := marshalJSON(entries)
 		if err != nil {
 			return fmt.Errorf("marshal history: %w", err)
 		}

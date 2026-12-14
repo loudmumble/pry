@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -724,10 +725,12 @@ func TestCheckBlindXSSNoOOB(t *testing.T) {
 }
 
 func TestCheckESIInjection(t *testing.T) {
+	// An edge that processes ESI strips the tags from the echoed value.
+	esiTag := regexp.MustCompile(`<esi:[^>]*/>`)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("q")
 		if q != "" {
-			fmt.Fprintf(w, "Result: %s", q)
+			fmt.Fprintf(w, "Result: %s", esiTag.ReplaceAllString(q, ""))
 			return
 		}
 		fmt.Fprint(w, "ok")
@@ -742,6 +745,20 @@ func TestCheckESIInjection(t *testing.T) {
 	}
 	if findings[0].CheckName != "esi-injection" {
 		t.Errorf("check name = %q, want esi-injection", findings[0].CheckName)
+	}
+}
+
+// Echoing the tag back unprocessed is reflection, not ESI injection.
+func TestCheckESIInjectionIgnoresReflection(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "Result: %s", r.URL.Query().Get("q"))
+	}))
+	defer ts.Close()
+
+	s := New(1, 5*time.Second)
+	s.FilterChecks([]string{"esi-injection"})
+	if findings := s.Scan(ts.URL + "/?q=a"); len(findings) != 0 {
+		t.Fatalf("reflection reported as ESI injection: %+v", findings)
 	}
 }
 
@@ -914,6 +931,7 @@ func TestCheckReflectedXSSPostBody(t *testing.T) {
 			r.ParseForm()
 			q := r.PostFormValue("q")
 			if q != "" {
+				w.Header().Set("Content-Type", "text/html")
 				fmt.Fprintf(w, "Search: %s", q)
 				return
 			}
@@ -1868,8 +1886,9 @@ func TestInjectPayloadJSONBody(t *testing.T) {
 func TestXSSReflectedJSONInjection(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && r.Header.Get("Content-Type") == "application/json" {
+			// A JSON request whose value lands in an HTML page.
 			body, _ := io.ReadAll(r.Body)
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, string(body))
 			return
 		}

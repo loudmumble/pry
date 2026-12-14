@@ -137,9 +137,9 @@ func TestOpenRedirectValidator_Confirmed(t *testing.T) {
 	if result == nil {
 		t.Fatal("expected a result")
 	}
-	// The redirect will fail to reach evil.example.com (doesn't resolve),
-	// but the chain tracking should still work
-	t.Logf("result: validated=%v, evidence=%s", result.Validated, result.Evidence)
+	if !result.Validated {
+		t.Errorf("expected open redirect to be confirmed, got: %s", result.Evidence)
+	}
 }
 
 func TestOpenRedirectValidator_LocationHeader(t *testing.T) {
@@ -171,10 +171,33 @@ func TestOpenRedirectValidator_LocationHeader(t *testing.T) {
 	if result == nil {
 		t.Fatal("expected a result")
 	}
-	t.Logf("result: validated=%v, evidence=%s", result.Validated, result.Evidence)
-	// Should be validated because the redirect chain hits evil.example.com
 	if !result.Validated {
-		t.Log("note: open redirect validation depends on redirect chain resolution")
+		t.Errorf("expected open redirect to be confirmed, got: %s", result.Evidence)
+	}
+}
+
+func TestOpenRedirectValidator_SameHostRedirectNotConfirmed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login" {
+			http.Redirect(w, r, "/home", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	v := &OpenRedirectValidator{}
+	result, err := v.Validate(context.Background(), scanner.Finding{
+		CheckName: "redirect-param",
+		URL:       srv.URL + "/login?next=/home",
+		Parameter: "next",
+		Payload:   "/home",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Validated {
+		t.Errorf("a redirect that stays on the target must not be confirmed: %s", result.Evidence)
 	}
 }
 

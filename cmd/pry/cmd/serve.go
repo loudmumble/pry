@@ -30,19 +30,25 @@ Every request must carry "Authorization: Bearer <token>". The token is
 printed at start-up; set PRY_API_TOKEN to choose it. Browser pages may only
 call the API from origins given with --cors-origin.
 
-Endpoints:
+Endpoints (POST bodies are JSON):
   GET  /api/status          Server status, proxy running, request count
   POST /api/proxy/start     Start the intercepting proxy
+                            {"port":8888,"addr":"127.0.0.1","upstream":"socks5://…",
+                             "scope":["regex",…]}  (all optional)
   POST /api/proxy/stop      Stop the proxy
   POST /api/repeat          Send a request (repeater)
-  POST /api/scan            Start a vulnerability scan
-  GET  /api/scan/findings   Get scan findings
-  POST /api/crawl           Start a crawl
-  GET  /api/history         Get proxy history (?limit=N&offset=N)
-  GET  /api/tracker/issues  List tracker issues
-  POST /api/encode          Encode data
-  POST /api/decode          Decode data
-  POST /api/report          Generate a report`,
+                            {"method","url","headers":{…},"body","timeout"}
+  POST /api/scan            Run a vulnerability scan
+                            {"url","profile","auth_header"}
+  GET  /api/scan/findings   Findings of the last scan
+  POST /api/crawl           Run a crawl {"url","depth","max_pages"}
+  GET  /api/history         Proxy history (?limit=N&offset=N)
+  GET  /api/tracker/issues  List tracker issues (first 100)
+  POST /api/encode          Encode data {"input","encoding"}
+  POST /api/decode          Decode data {"input","encoding"}
+  POST /api/report          Generate a report {"format":"json|html|csv","title","target"}
+                            from the tracker (false positives left out), or
+                            from "issues":[…] when given`,
 	Example: `  # Start API server on default port 9305
   pry serve
 
@@ -61,7 +67,7 @@ Endpoints:
 		w := cmd.OutOrStdout()
 		c := func(color, text string) string { return output.ColorWrap(color, text) }
 
-		fmt.Fprintf(w, "\n%s\n", c(output.Cyan, "PRY API Server v"+config.Version))
+		fmt.Fprintf(w, "\n%s\n", c(output.Cyan, "PRY API Server "+config.Version))
 		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Listen"), c(output.Bold, fmt.Sprintf("%s:%d", serveAddr, servePort)))
 		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "API   "), fmt.Sprintf("http://%s:%d/api/status", serveAddr, servePort))
 		fmt.Fprintf(w, "  %s : %s\n", c(output.Dim, "Token "), c(output.Bold, srv.Token()))

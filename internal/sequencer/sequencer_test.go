@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -124,10 +125,20 @@ func TestAnalyzeTokens_EmptyTokens(t *testing.T) {
 	}
 }
 
-func TestAnalyzeTokens_MismatchedLengths(t *testing.T) {
-	_, err := AnalyzeTokens([]string{"abc", "ab", "abc"})
-	if err == nil {
-		t.Error("expected error for mismatched token lengths")
+func TestAnalyzeTokens_MismatchedLengthsArePadded(t *testing.T) {
+	var counter []string
+	for i := 1; i <= 200; i++ {
+		counter = append(counter, strconv.Itoa(i))
+	}
+	r, err := AnalyzeTokens(counter)
+	if err != nil {
+		t.Fatalf("variable-length tokens rejected: %v", err)
+	}
+	if r.TokenLength != 3 || r.PaddedTokens != 99 {
+		t.Errorf("length %d, padded %d; want 3 and 99", r.TokenLength, r.PaddedTokens)
+	}
+	if r.OverallScore > 10 {
+		t.Errorf("a counter scored %d", r.OverallScore)
 	}
 }
 

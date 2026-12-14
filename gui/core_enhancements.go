@@ -170,7 +170,7 @@ func (a *App) ScanRawRequest(rawRequest string, scheme string) string {
 			a.persistFinding(f, "active")
 			a.importFindingToTracker(f)
 			a.maybeAutoInvestigate(redactFindingForAI(f))
-			a.maybeSidekickPush(f)
+			a.maybeAutoPush(f)
 		}
 
 		if a.ctx != nil {

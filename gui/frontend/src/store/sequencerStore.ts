@@ -47,12 +47,18 @@ export interface SequencerResult {
   overall_rating: string
   token_count: number
   token_length: number
+  /** Shorter tokens left-padded with '0' to token_length. */
+  padded_tokens?: number
   fips_results: FIPSResult
   compression_ratio: number
   autocorrelation: number
   monte_carlo: MonteCarloResult
   char_analysis: CharPosition[]
   bit_analysis: BitPosition[]
+  effective_entropy_bits: number
+  unique_tokens: number
+  predictability: { pattern: string; confidence: number; next_tokens: string[] | null; explanation: string } | null
+  verdict?: string
 }
 
 interface SequencerGoApp {

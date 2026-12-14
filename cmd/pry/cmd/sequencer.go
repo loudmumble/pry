@@ -235,6 +235,7 @@ func readTokens(cmd *cobra.Command) ([]string, error) {
 func printJSON(w io.Writer, result *sequencer.AnalysisResult) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
 	return enc.Encode(result)
 }
 
@@ -247,6 +248,9 @@ func printAnalysisTable(w io.Writer, r *sequencer.AnalysisResult) {
 	// Summary
 	fmt.Fprintf(w, "  Tokens analyzed:  %d\n", r.TokenCount)
 	fmt.Fprintf(w, "  Token length:     %d chars\n", r.TokenLength)
+	if r.PaddedTokens > 0 {
+		fmt.Fprintf(w, "  Padded:           %d shorter tokens left-padded with 0\n", r.PaddedTokens)
+	}
 
 	scoreColor := output.Green
 	switch {
@@ -259,6 +263,14 @@ func printAnalysisTable(w io.Writer, r *sequencer.AnalysisResult) {
 	}
 	fmt.Fprintf(w, "  Overall score:    %s\n",
 		output.ColorWrap(scoreColor+output.Bold, fmt.Sprintf("%d/100 (%s)", r.OverallScore, r.OverallRating)))
+	if r.Verdict != "" {
+		fmt.Fprintf(w, "  Why:              %s\n", r.Verdict)
+	}
+	fmt.Fprintf(w, "  Effective bits:   %.1f\n", r.EffectiveBits)
+	fmt.Fprintf(w, "  Unique tokens:    %d of %d\n", r.UniqueTokens, r.TokenCount)
+	if p := r.Predictability; p != nil && p.Pattern != "unknown" {
+		fmt.Fprintf(w, "  Predictable:      %s (next: %s)\n", p.Explanation, strings.Join(p.NextTokens, ", "))
+	}
 	fmt.Fprintf(w, "  Compression:      %.4f\n", r.CompressionRatio)
 	fmt.Fprintf(w, "  Autocorrelation:  %.4f\n", r.Autocorrelation)
 
@@ -360,6 +372,9 @@ func printFIPSRow(w io.Writer, t sequencer.FIPSTestResult) {
 		status = output.ColorWrap(output.Red, "FAIL")
 	}
 	fmt.Fprintf(w, "  [%s] %-20s %.4f\n", status, t.Name, t.Value)
+	if t.Details != "" {
+		fmt.Fprintf(w, "         %s\n", t.Details)
+	}
 }
 
 func init() {

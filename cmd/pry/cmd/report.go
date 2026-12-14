@@ -20,6 +20,7 @@ var reportFlags struct {
 	output       string
 	format       string
 	status       string
+	includeFP    bool
 	severity     string
 	templatePath string
 }
@@ -63,6 +64,9 @@ var reportGenerateCmd = &cobra.Command{
 		issues, err := tr.ListIssues(filter, 10000, 0)
 		if err != nil {
 			return fmt.Errorf("load issues: %w", err)
+		}
+		if filter.Status == "" && !reportFlags.includeFP {
+			issues = tracker.WithoutFalsePositives(issues)
 		}
 
 		format := reportFlags.format
@@ -187,6 +191,7 @@ func init() {
 	reportGenerateCmd.Flags().StringVarP(&reportFlags.output, "output", "o", "", "Output file path")
 	reportGenerateCmd.Flags().StringVar(&reportFlags.format, "format", "", "Output format: html, json, csv (auto-detected from extension)")
 	reportGenerateCmd.Flags().StringVar(&reportFlags.status, "status", "", "Filter issues by status")
+	reportGenerateCmd.Flags().BoolVar(&reportFlags.includeFP, "include-fp", false, "Include issues marked false positive (left out unless --status asks for them)")
 	reportGenerateCmd.Flags().StringVar(&reportFlags.severity, "severity", "", "Filter issues by severity")
 	reportGenerateCmd.Flags().StringVar(&reportFlags.templatePath, "template", "", "Custom HTML template path (overrides built-in template)")
 

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/loudmumble/pry/internal/notebook"
+	"github.com/loudmumble/pry/internal/proxy"
+	"github.com/loudmumble/pry/internal/tracker"
 	"github.com/spf13/cobra"
 )
 
@@ -54,7 +56,7 @@ var notebookListCmd = &cobra.Command{
 			if len(n.Tags) > 0 {
 				tags = " [" + strings.Join(n.Tags, ", ") + "]"
 			}
-			fmt.Printf("  %s  %s%s  (%s)\n", n.ID[:8], n.Title, tags, n.UpdatedAt.Format(time.RFC3339))
+			fmt.Printf("  %s  %s%s  (%s)\n", n.ID, n.Title, tags, n.UpdatedAt.Format(time.RFC3339))
 		}
 		return nil
 	},
@@ -83,6 +85,10 @@ var notebookAddCmd = &cobra.Command{
 		var tags []string
 		if tagsStr != "" {
 			tags = strings.Split(tagsStr, ",")
+		}
+
+		if err := checkNoteRefs(findingRef, requestRef); err != nil {
+			return err
 		}
 
 		note := notebook.Note{
@@ -156,7 +162,7 @@ var notebookSearchCmd = &cobra.Command{
 		}
 
 		for _, n := range notes {
-			fmt.Printf("  %s  %s\n", n.ID[:8], n.Title)
+			fmt.Printf("  %s  %s\n", n.ID, n.Title)
 		}
 		return nil
 	},
@@ -180,6 +186,7 @@ var notebookExportCmd = &cobra.Command{
 			}
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
+			enc.SetEscapeHTML(false)
 			return enc.Encode(notes)
 		}
 
@@ -203,4 +210,30 @@ func init() {
 
 	notebookCmd.AddCommand(notebookListCmd, notebookAddCmd, notebookViewCmd, notebookSearchCmd, notebookExportCmd)
 	rootCmd.AddCommand(notebookCmd)
+}
+
+// checkNoteRefs makes sure a note links to a tracker issue and a history
+// request that exist, so the link can be followed later.
+func checkNoteRefs(findingRef, requestRef string) error {
+	if requestRef != "" {
+		db, err := proxy.OpenHistoryDB()
+		if err != nil {
+			return fmt.Errorf("checking --request-ref: %w", err)
+		}
+		defer db.Close()
+		if e, err := db.GetEntryByID(requestRef); err != nil || e == nil {
+			return fmt.Errorf("--request-ref %q: no such request in proxy history (see 'pry history')", requestRef)
+		}
+	}
+	if findingRef != "" {
+		tr, err := tracker.OpenTracker(defaultTrackerDB())
+		if err != nil {
+			return fmt.Errorf("checking --finding-ref: %w", err)
+		}
+		defer tr.Close()
+		if iss, err := tr.GetIssue(findingRef); err != nil || iss == nil {
+			return fmt.Errorf("--finding-ref %q: no such issue in the tracker (see 'pry tracker list')", findingRef)
+		}
+	}
+	return nil
 }

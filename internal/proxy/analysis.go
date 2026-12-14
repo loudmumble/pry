@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"net/http"
+	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -79,12 +81,27 @@ type SensitivePattern struct {
 }
 
 var sensitivePatterns = []SensitivePattern{
+	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), "AWS Access Key"},
+	{regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----`), "Private Key"},
+	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36}\b`), "GitHub Token"},
+	{regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`), "Slack Token"},
+	{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), "Google API Key"},
 	{regexp.MustCompile(`(?i)api[_-]?key["'\s:=]+([a-zA-Z0-9_-]{20,})`), "API Key"},
 	{regexp.MustCompile(`(?i)password["'\s:=]+([^\s"',}]{8,})`), "Password"},
 	{regexp.MustCompile(`(?i)bearer\s+([a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)`), "JWT Token"},
 	{regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`), "Email"},
 	{regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`), "SSN"},
 }
+
+// highSeverityData are the sensitive data types that are credentials.
+var highSeverityData = map[string]bool{
+	"Password": true, "API Key": true, "AWS Access Key": true, "Private Key": true,
+	"GitHub Token": true, "Slack Token": true, "Google API Key": true,
+}
+
+// CORSProbeOrigin is the made-up origin `pry analyze` sends. A response that
+// allows it allows any site.
+const CORSProbeOrigin = "https://pry-cors-probe.invalid"
 
 // PerformPassiveAnalysis analyzes a request/response entry for security issues.
 func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
@@ -118,8 +135,15 @@ func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
 		})
 	}
 
-	// Check security headers
-	for header, name := range SecurityHeaderCheck {
+	// Check security headers, in a fixed order so output is stable.
+	headers := make([]string, 0, len(SecurityHeaderCheck))
+	for header := range SecurityHeaderCheck {
+		headers = append(headers, header)
+	}
+	sort.Strings(headers)
+	isHTTPS := strings.HasPrefix(strings.ToLower(entry.URL), "https://")
+	for _, header := range headers {
+		name := SecurityHeaderCheck[header]
 		if val, ok := respHeaders[header]; ok {
 			result.SecurityHeaders[name] = HeaderInfo{
 				Present: true,
@@ -129,6 +153,11 @@ func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
 			result.SecurityHeaders[name] = HeaderInfo{
 				Present: false,
 				Finding: "Missing " + name + " header",
+			}
+			// X-XSS-Protection is deprecated (modern browsers ignore it and
+			// OWASP advises against it), and HSTS only takes effect on HTTPS.
+			if name == "X-XSS-Protection" || (name == "HSTS" && !isHTTPS) {
+				continue
 			}
 			severity := "low"
 			if name == "CSP" || name == "HSTS" {
@@ -152,17 +181,20 @@ func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
 				Value:    cookie.Name + "=" + cookie.Value,
 				Secure:   cookie.Secure,
 				HttpOnly: cookie.HttpOnly,
-				SameSite: cookie.SameSite != http.SameSiteDefaultMode,
+				SameSite: cookie.SameSite != 0, // 0: no SameSite attribute at all
 			}
 			result.Cookies = append(result.Cookies, ci)
 
-			if !ci.Secure || !ci.HttpOnly {
+			if !ci.Secure || !ci.HttpOnly || !ci.SameSite {
 				missing := []string{}
 				if !ci.Secure {
 					missing = append(missing, "Secure")
 				}
 				if !ci.HttpOnly {
 					missing = append(missing, "HttpOnly")
+				}
+				if !ci.SameSite {
+					missing = append(missing, "SameSite")
 				}
 				result.Findings = append(result.Findings, Finding{
 					Severity:    "medium",
@@ -184,12 +216,37 @@ func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
 		}
 		result.CORS = cors
 
-		if allowOrigin == "*" && cors.AllowCredentials {
+		requestOrigin := ""
+		for k, v := range entry.RequestHeaders {
+			if strings.EqualFold(k, "Origin") && len(v) > 0 {
+				requestOrigin = v[0]
+			}
+		}
+		switch {
+		case cors.AllowCredentials && allowOrigin == "null":
 			result.Findings = append(result.Findings, Finding{
 				Severity:    "high",
 				Category:    "cors_misconfiguration",
-				Title:       "Dangerous CORS Configuration",
-				Description: "CORS allows any origin with credentials enabled",
+				Title:       "CORS Trusts the null Origin",
+				Description: "Credentialed requests are allowed from the null origin, which sandboxed iframes and local files can send",
+			})
+		case cors.AllowCredentials && requestOrigin != "" && allowOrigin == requestOrigin && crossSite(requestOrigin, entry.URL):
+			severity, desc := "medium", "The response allows credentialed requests from the cross-site origin that sent the request; check whether any origin is accepted"
+			if requestOrigin == CORSProbeOrigin {
+				severity, desc = "high", "The response allows credentialed requests from an arbitrary origin (it reflected "+CORSProbeOrigin+"), so any website can read authenticated responses"
+			}
+			result.Findings = append(result.Findings, Finding{
+				Severity:    severity,
+				Category:    "cors_misconfiguration",
+				Title:       "CORS Reflects the Request Origin",
+				Description: desc,
+			})
+		case allowOrigin == "*" && cors.AllowCredentials:
+			result.Findings = append(result.Findings, Finding{
+				Severity:    "low",
+				Category:    "cors_misconfiguration",
+				Title:       "Invalid CORS Configuration",
+				Description: "CORS allows any origin with credentials enabled; browsers refuse this combination, so credentialed reads fail rather than leak",
 			})
 		}
 	}
@@ -210,7 +267,7 @@ func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
 			})
 
 			severity := "medium"
-			if sp.Type == "Password" || sp.Type == "API Key" {
+			if highSeverityData[sp.Type] {
 				severity = "high"
 			}
 			result.Findings = append(result.Findings, Finding{
@@ -223,4 +280,23 @@ func PerformPassiveAnalysis(entry *RequestEntry) *AnalysisResult {
 	}
 
 	return result
+}
+
+// crossSite reports whether origin belongs to a different site than target,
+// comparing the last two labels of each host (app.example.com and
+// api.example.com are the same site).
+func crossSite(origin, target string) bool {
+	o, err1 := url.Parse(origin)
+	t, err2 := url.Parse(target)
+	if err1 != nil || err2 != nil || o.Hostname() == "" || t.Hostname() == "" {
+		return true
+	}
+	site := func(host string) string {
+		labels := strings.Split(strings.ToLower(host), ".")
+		if len(labels) > 2 {
+			labels = labels[len(labels)-2:]
+		}
+		return strings.Join(labels, ".")
+	}
+	return site(o.Hostname()) != site(t.Hostname())
 }

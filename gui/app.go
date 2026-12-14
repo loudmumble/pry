@@ -702,6 +702,14 @@ func (a *App) startup(ctx context.Context) {
 	} else {
 		a.toolchainConfig = toolchain.DefaultConfig()
 	}
+	// Data Flow → "Marshald agent registration" registers pry on startup.
+	if a.toolchainConfig.Marshald.Enabled {
+		go func(cfg toolchain.MarshaldConfig) {
+			if _, err := toolchain.MarshaldRegisterAll(cfg); err != nil {
+				log.Printf("marshald registration: %v", err)
+			}
+		}(a.toolchainConfig.Marshald)
+	}
 
 	// Load auto-investigate severity setting
 	autoInvPath := filepath.Join(pryDir, "auto_investigate.json")
@@ -1177,6 +1185,23 @@ func (a *App) SetInterceptEnabled(enabled bool) {
 	if a.proxyInst != nil {
 		a.proxyInst.SetIntercept(enabled)
 	}
+	if !enabled {
+		a.releaseInterceptQueue()
+	}
+}
+
+// releaseInterceptQueue forwards every request still held in the intercept
+// queue. Turning intercept off means "stop holding traffic", so requests that
+// were already waiting go through unchanged instead of hanging the client.
+func (a *App) releaseInterceptQueue() {
+	a.interceptMu.Lock()
+	defer a.interceptMu.Unlock()
+	for _, pending := range a.interceptQueue {
+		select {
+		case pending.decision <- proxy.InterceptDecision{Action: proxy.ActionForward}:
+		default: // a decision is already on its way
+		}
+	}
 }
 
 // ========== INTERCEPT HANDLER ==========
@@ -1396,6 +1421,22 @@ func (a *App) SetResponseInterceptEnabled(enabled bool) {
 
 	if a.proxyInst != nil {
 		a.proxyInst.SetResponseIntercept(enabled)
+	}
+	if !enabled {
+		a.releaseResponseInterceptQueue()
+	}
+}
+
+// releaseResponseInterceptQueue forwards every response still held, for the
+// same reason as releaseInterceptQueue.
+func (a *App) releaseResponseInterceptQueue() {
+	a.responseInterceptMu.Lock()
+	defer a.responseInterceptMu.Unlock()
+	for _, pending := range a.responseInterceptQueue {
+		select {
+		case pending.decision <- proxy.ResponseInterceptDecision{Action: proxy.ActionForward}:
+		default:
+		}
 	}
 }
 
@@ -2271,7 +2312,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 			a.persistFinding(f, "active")
 			a.importFindingToTracker(f)
 			a.maybeAutoInvestigate(f)
-			a.maybeSidekickPush(f)
+			a.maybeAutoPush(f)
 		}
 
 		runExts := cfg.ExtensionsEnabled == nil || *cfg.ExtensionsEnabled
@@ -2299,7 +2340,7 @@ func (a *App) ScanURLWithConfig(targetURL string, cfg ScanConfig) string {
 					a.persistFinding(f, "bcheck")
 					a.importFindingToTracker(f)
 					a.maybeAutoInvestigate(f)
-					a.maybeSidekickPush(f)
+					a.maybeAutoPush(f)
 				}
 			}
 		}
@@ -2587,6 +2628,7 @@ func (a *App) ExportReport(format string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("list issues: %w", err)
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 
 	var data []byte
 	switch format {
@@ -2895,37 +2937,22 @@ func (a *App) ToggleMatchReplaceRule(id string, enabled bool) error {
 	return a.saveMatchReplaceRules()
 }
 
-func (a *App) matchReplacePath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".pry", "match_replace.json")
-}
-
-// saveMatchReplaceRules keeps the rules across restarts.
+// saveMatchReplaceRules keeps the rules across restarts, in the file the
+// CLI proxy and the MCP server also read.
 func (a *App) saveMatchReplaceRules() error {
-	data, err := json.MarshalIndent(a.matchReplace.ListRules(), "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(a.matchReplacePath(), data, 0600)
+	return a.matchReplace.SaveFile(proxy.DefaultMatchReplacePath())
 }
 
 // loadMatchReplaceRules restores saved rules. A rule the engine no longer
-// accepts (for example one saved with the old "request"/"response" targets,
-// which never applied) is skipped and reported in the log.
+// accepts is skipped and reported in the log.
 func (a *App) loadMatchReplaceRules() {
-	data, err := os.ReadFile(a.matchReplacePath())
+	skipped, err := a.matchReplace.LoadFile(proxy.DefaultMatchReplacePath())
 	if err != nil {
-		return
-	}
-	var rules []proxy.MatchReplaceRule
-	if err := json.Unmarshal(data, &rules); err != nil {
 		log.Printf("match/replace rules not loaded: %v", err)
 		return
 	}
-	for _, r := range rules {
-		if _, err := a.matchReplace.AddRuleFull(r); err != nil {
-			log.Printf("match/replace rule %q skipped: %v", r.Name, err)
-		}
+	for _, e := range skipped {
+		log.Printf("match/replace %v (skipped)", e)
 	}
 }
 
@@ -3718,6 +3745,7 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 		cfg.MaxRequests = huntCfg.MaxRequests
 	}
 	cfg.RequireApproval = huntCfg.RequireApproval
+	cfg.ValidationRequired = !huntCfg.ReportUnconfirmed
 	if huntCfg.MinSeverity != "" {
 		cfg.MinSeverity = huntCfg.MinSeverity
 	}
@@ -4048,6 +4076,8 @@ type BountyHuntConfig struct {
 	MaxRequests int `json:"max_requests"`
 	// RequireApproval pauses the hunt after recon until the plan is approved.
 	RequireApproval bool `json:"require_approval"`
+	// ReportUnconfirmed also reports findings no validator confirmed.
+	ReportUnconfirmed bool `json:"report_unconfirmed"`
 }
 
 func (a *App) GetBountyHuntConfig() BountyHuntConfig {
@@ -5247,6 +5277,7 @@ func (a *App) TrackerExportToJira(cfg tracker.JiraConfig) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToJira(issues, cfg)
 }
 
@@ -5263,6 +5294,7 @@ func (a *App) TrackerExportToGitLab(cfg tracker.GitLabConfig) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToGitLab(issues, cfg)
 }
 
@@ -5279,6 +5311,7 @@ func (a *App) TrackerExportToDefectDojo(cfg tracker.DefectDojoConfig) (int, erro
 	if err != nil {
 		return 0, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToDefectDojo(issues, cfg)
 }
 
@@ -5295,6 +5328,7 @@ func (a *App) TrackerExportToFaraday(cfg tracker.FaradayConfig) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToFaraday(issues, cfg)
 }
 
@@ -5311,6 +5345,7 @@ func (a *App) TrackerExportToPlexTrac(cfg tracker.PlexTracConfig) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToPlexTrac(issues, cfg)
 }
 
@@ -5498,6 +5533,7 @@ func (a *App) ReportGenerate(title, author, target string, format string) (strin
 	if err != nil {
 		return "", err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 
 	a.mu.RLock()
 	execSummary := a.settings.ReportExecutiveSummary
@@ -6049,7 +6085,7 @@ func (a *App) LoadSettings() AppSettings {
 		SSLVerify:       false,
 		FollowRedirects: true,
 		MaxRedirects:    10,
-		CookieJar:       true,
+		CookieJar:       false,
 		SessionTokens:   []string{"session", "token", "csrf"},
 		RequestTimeout:  30,
 		MaxConnections:  10,
@@ -7236,8 +7272,22 @@ func (a *App) SysReptorHealthCheck() (map[string]interface{}, error) {
 	return map[string]interface{}{"connected": false, "error": fmt.Sprintf("API returned %d", resp.StatusCode)}, nil
 }
 
-// maybeSidekickPush auto-pushes a scanner finding to Sidekick if the integration is enabled.
-func (a *App) maybeSidekickPush(f scanner.Finding) {
+// maybeAutoPush forwards a scanner finding to Sidekick and SysReptor when
+// their auto-push switches (Data Flow → Auto-Sync) are on.
+func (a *App) maybeAutoPush(f scanner.Finding) {
+	a.sysReptorMu.RLock()
+	sysReptorOn := a.sysReptorConfig.Enabled
+	a.sysReptorMu.RUnlock()
+	if sysReptorOn {
+		if data, err := json.Marshal(f); err == nil {
+			go func() {
+				if err := a.PushFindingToSysReptor(string(data), ""); err != nil {
+					log.Printf("sysreptor auto-push: %v", err)
+				}
+			}()
+		}
+	}
+
 	cfg := a.GetToolchainConfig()
 	if !cfg.Sidekick.Enabled {
 		return

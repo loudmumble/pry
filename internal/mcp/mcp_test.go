@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -185,6 +186,45 @@ func TestServe_MatchReplaceFlow(t *testing.T) {
 	total := listData["total"].(float64)
 	if total != 1 {
 		t.Errorf("expected 1 rule, got %v", total)
+	}
+}
+
+// A rule added over MCP is saved to the shared rules file, so the next MCP
+// session (and the GUI and CLI proxy) sees it; removing it is saved too.
+func TestServe_MatchReplacePersists(t *testing.T) {
+	orig := matchReplacePath
+	path := filepath.Join(t.TempDir(), "match_replace.json")
+	matchReplacePath = func() string { return path }
+	t.Cleanup(func() { matchReplacePath = orig })
+
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
+	add := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"match-replace-add","arguments":{"name":"kept","target":"request_body","match":"a","replace":"b"}}}`
+	var out bytes.Buffer
+	if err := Serve(strings.NewReader(init+"\n"+add+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	id := parseToolResult(t, strings.Split(strings.TrimSpace(out.String()), "\n")[1])["id"].(string)
+
+	list := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"match-replace-list","arguments":{}}}`
+	out.Reset()
+	if err := Serve(strings.NewReader(init+"\n"+list+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if total := parseToolResult(t, strings.Split(strings.TrimSpace(out.String()), "\n")[1])["total"].(float64); total != 1 {
+		t.Fatalf("rule not restored in a new session: total=%v", total)
+	}
+
+	remove := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"match-replace-remove","arguments":{"id":"` + id + `"}}}`
+	out.Reset()
+	if err := Serve(strings.NewReader(init+"\n"+remove+"\n"+list+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := Serve(strings.NewReader(init+"\n"+list+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if total := parseToolResult(t, strings.Split(strings.TrimSpace(out.String()), "\n")[1])["total"].(float64); total != 0 {
+		t.Fatalf("removal not saved: total=%v", total)
 	}
 }
 

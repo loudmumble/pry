@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -40,12 +39,12 @@ for DNS, HTTP, SMTP, and LDAP. Use --poll to continuously monitor for incoming i
 
 		payloads := client.GenerateAllPayloads()
 
-		output, _ := json.MarshalIndent(map[string]interface{}{
+		output, _ := marshalJSON(map[string]interface{}{
 			"server":         client.ServerURL(),
 			"registered":     client.Registered(),
 			"correlation_id": client.CorrelationID(),
 			"payloads":       payloads,
-		}, "", "  ")
+		})
 
 		fmt.Fprintln(cmd.OutOrStdout(), string(output))
 
@@ -77,14 +76,14 @@ for DNS, HTTP, SMTP, and LDAP. Use --poll to continuously monitor for incoming i
 					continue
 				}
 				for _, interaction := range interactions {
-					data, _ := json.MarshalIndent(map[string]interface{}{
+					data, _ := marshalJSON(map[string]interface{}{
 						"protocol":       interaction.Protocol,
 						"full_id":        interaction.FullID,
 						"unique_id":      interaction.UniqueID,
 						"remote_address": interaction.RemoteAddress,
 						"timestamp":      interaction.Timestamp,
 						"raw_request":    interaction.RawRequest,
-					}, "", "  ")
+					})
 					fmt.Fprintf(cmd.OutOrStdout(), "[INTERACTION] %s\n", string(data))
 				}
 			}

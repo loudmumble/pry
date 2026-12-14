@@ -91,25 +91,25 @@ func (s *Scanner) checkXOriginalURL(target string, client *http.Client) []Findin
 				URL:        target,
 				Payload:    fmt.Sprintf("%s: %s", hdr.name, adminPath),
 				Evidence:   fmt.Sprintf("%s: %s → HTTP 200 (control status=%d, baseline status=%d)", hdr.name, adminPath, ctrlStatus, baseStatus1),
-					Description: "Access control bypass via " + hdr.name + ": the proxy or application server " +
-						"honours the " + hdr.name + " header for internal path dispatch, overriding the URL-based " +
-						"access control applied by the front-end proxy. An attacker can reach any back-end path " +
-						"by sending a permitted URL with a blocked path in the header.",
-					Remediation: "Strip " + hdr.name + " at the edge proxy before forwarding to the application. " +
-						"Apply access controls in application middleware, not only at the proxy URL level. " +
-						"For Nginx: proxy_set_header X-Original-URL \"\";",
-					PoC: fmt.Sprintf("curl -H '%s: %s' '%s'", hdr.name, adminPath, target),
-					ExploitSteps: []string{
-						fmt.Sprintf("1. Send: curl -H '%s: %s' '%s'", hdr.name, adminPath, target),
-						"2. Proxy dispatches request to " + adminPath + " while URL-level ACL sees /",
-						"3. Enumerate all admin paths using this bypass",
-						"4. Access management functions: user management, config, debug endpoints",
-					},
-					References: []string{
-						"https://portswigger.net/web-security/authentication/other-mechanisms",
-						"https://owasp.org/www-project-web-security-testing-guide/",
-					},
-				})}
+				Description: "Access control bypass via " + hdr.name + ": the proxy or application server " +
+					"honours the " + hdr.name + " header for internal path dispatch, overriding the URL-based " +
+					"access control applied by the front-end proxy. An attacker can reach any back-end path " +
+					"by sending a permitted URL with a blocked path in the header.",
+				Remediation: "Strip " + hdr.name + " at the edge proxy before forwarding to the application. " +
+					"Apply access controls in application middleware, not only at the proxy URL level. " +
+					"For Nginx: proxy_set_header X-Original-URL \"\";",
+				PoC: fmt.Sprintf("curl -H '%s: %s' '%s'", hdr.name, adminPath, target),
+				ExploitSteps: []string{
+					fmt.Sprintf("1. Send: curl -H '%s: %s' '%s'", hdr.name, adminPath, target),
+					"2. Proxy dispatches request to " + adminPath + " while URL-level ACL sees /",
+					"3. Enumerate all admin paths using this bypass",
+					"4. Access management functions: user management, config, debug endpoints",
+				},
+				References: []string{
+					"https://portswigger.net/web-security/authentication/other-mechanisms",
+					"https://owasp.org/www-project-web-security-testing-guide/",
+				},
+			})}
 		}
 	}
 	return nil
@@ -126,7 +126,7 @@ func (s *Scanner) checkXForwardedForBypass(target string, client *http.Client) [
 	adminPaths := []string{"/admin", "/admin/", "/management", "/internal", "/api/internal"}
 
 	for _, adminPath := range adminPaths {
-		adminURL := strings.TrimRight(target, "/") + adminPath
+		adminURL := targetBase(target) + adminPath
 		_, baselineResp, err := doGet(client, adminURL)
 		if err != nil || baselineResp == nil {
 			continue

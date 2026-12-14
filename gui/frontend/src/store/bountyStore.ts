@@ -195,6 +195,8 @@ export interface BountyHuntConfig {
 	max_requests: number
 	/** Pause after recon until the plan is approved. */
 	require_approval: boolean
+	/** Also report findings no deterministic validator confirmed. */
+	report_unconfirmed: boolean
 }
 
 export interface BountyRoleConfig {
@@ -562,6 +564,7 @@ export const useBountyStore = create<BountyStore>((set, get) => ({
 		provider_timeout: 0,
 		max_requests: 0,
 		require_approval: false,
+		report_unconfirmed: false,
 	},
 
   loadHuntConfig: async () => {

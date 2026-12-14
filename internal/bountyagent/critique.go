@@ -20,6 +20,10 @@ type CritiqueResult struct {
 	Reproduced bool   `json:"reproduced"`
 	Evidence   string `json:"evidence"`
 	Notes      string `json:"notes"`
+	// AIReviewed is true only when a model actually answered the review.
+	AIReviewed bool `json:"ai_reviewed"`
+	// AISkipped says why no model reviewed the finding.
+	AISkipped string `json:"ai_skipped,omitempty"`
 }
 
 func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding, inScope ...func(string) bool) CritiqueResult {
@@ -35,7 +39,7 @@ func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding, in
 	httpReproduced, httpEvidence := a.critiqueHTTP(ctx, f, scopeFn)
 
 	// AI critique: independent analysis using a different model family
-	aiReproduced, aiEvidence := a.critiqueAI(ctx, f)
+	aiReproduced, aiEvidence, aiReviewed := a.critiqueAI(ctx, f)
 
 	// Both must confirm when AI is available (Carlini: independent reproduction)
 	reproduced := httpReproduced
@@ -43,11 +47,17 @@ func (a *BountyAgent) critiqueFinding(ctx context.Context, f scanner.Finding, in
 		reproduced = httpReproduced && aiReproduced
 	}
 
-	return CritiqueResult{
+	result := CritiqueResult{
 		Reproduced: reproduced,
 		Evidence:   httpEvidence + " | " + aiEvidence,
 		Notes:      fmt.Sprintf("HTTP: %v, AI: %v", httpReproduced, aiReproduced),
+		AIReviewed: aiReviewed,
 	}
+	if !aiReviewed {
+		result.AISkipped = aiEvidence
+		result.Notes = fmt.Sprintf("HTTP: %v, AI: not reviewed", httpReproduced)
+	}
+	return result
 }
 
 func (a *BountyAgent) critiqueHTTP(ctx context.Context, f scanner.Finding, inScope func(string) bool) (bool, string) {
@@ -181,9 +191,11 @@ func (a *BountyAgent) critiqueHTTP(ctx context.Context, f scanner.Finding, inSco
 		resp.StatusCode, len(body))
 }
 
-func (a *BountyAgent) critiqueAI(ctx context.Context, f scanner.Finding) (bool, string) {
+// critiqueAI asks the critique model for a verdict. reviewed is false when no
+// model answered; the finding then passes on the HTTP reproduction alone.
+func (a *BountyAgent) critiqueAI(ctx context.Context, f scanner.Finding) (passed bool, evidence string, reviewed bool) {
 	if a.aiRegistry == nil {
-		return true, "AI critique not available"
+		return true, "AI critique not available", false
 	}
 
 	critiqueProvider := a.config.RoleProvider("critique")
@@ -191,7 +203,7 @@ func (a *BountyAgent) critiqueAI(ctx context.Context, f scanner.Finding) (bool, 
 
 	provider := a.aiRegistry.Get(critiqueProvider)
 	if provider == nil {
-		return true, "AI critique provider not available"
+		return true, "AI critique provider not available", false
 	}
 
 	findingJSON, _ := json.Marshal(map[string]interface{}{
@@ -229,19 +241,19 @@ Respond with your analysis. Start with "TRUE POSITIVE" or "FALSE POSITIVE" follo
 	})
 
 	if err != nil {
-		return true, fmt.Sprintf("AI critique error: %v", err)
+		return true, fmt.Sprintf("AI critique error: %v", err), false
 	}
 
 	summary := responseText.String()
 	if summary == "" {
-		return true, "AI critique returned empty response"
+		return true, "AI critique returned empty response", false
 	}
 
 	if !critiqueVerdict(summary) {
-		return false, "AI critique (model: " + critiqueModel + "): " + truncate(stripThinking(summary), 300)
+		return false, "AI critique (model: " + critiqueModel + "): " + truncate(stripThinking(summary), 300), true
 	}
 
-	return true, "AI critique confirmed (model: " + critiqueModel + "): " + truncate(stripThinking(summary), 300)
+	return true, "AI critique confirmed (model: " + critiqueModel + "): " + truncate(stripThinking(summary), 300), true
 }
 
 var thinkBlockRe = regexp.MustCompile(`(?is)<think(?:ing)?>.*?</think(?:ing)?>`)

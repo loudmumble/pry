@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -105,7 +104,13 @@ var macroRunCmd = &cobra.Command{
 		}
 
 		if macroJSON {
-			return printMacroJSON(out, result)
+			if err := printMacroJSON(out, result); err != nil {
+				return err
+			}
+			if !result.Success {
+				return fmt.Errorf("macro failed: %s", result.Error)
+			}
+			return nil
 		}
 
 		for _, sr := range result.StepResults {
@@ -181,6 +186,10 @@ var macroRunCmd = &cobra.Command{
 			}
 		}
 
+		if !result.Success {
+			// Exit non-zero so scripts and CI notice the failure.
+			return fmt.Errorf("macro failed: %s", result.Error)
+		}
 		return nil
 	},
 }
@@ -510,7 +519,7 @@ with 'pry macro run'.`,
 }
 
 func printMacroJSON(w io.Writer, v interface{}) error {
-	data, err := json.MarshalIndent(v, "", "  ")
+	data, err := marshalJSON(v)
 	if err != nil {
 		return fmt.Errorf("failed to marshal JSON: %w", err)
 	}

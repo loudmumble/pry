@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -112,15 +111,23 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	}
 
 	if historyFlags.format == "json" {
-		out, _ := json.MarshalIndent(entries, "", "  ")
+		out, _ := marshalJSON(entries)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		return nil
 	}
 
+	// IDs are shown in full so they can be passed to other commands.
+	idWidth := len("ID")
+	for _, e := range entries {
+		if len(e.ID) > idWidth {
+			idWidth = len(e.ID)
+		}
+	}
+
 	// Auto-fit URL column to terminal width
 	termW := output.TermWidth()
-	// Fixed columns: ID(8) + Method(7) + Status(7) + Time(9) + When(16) + separators(5)
-	urlWidth := termW - 52
+	// Fixed columns: ID + Method(7) + Status(7) + Time(9) + When(16) + separators(5)
+	urlWidth := termW - idWidth - 44
 	if urlWidth < 20 {
 		urlWidth = 20
 	}
@@ -128,19 +135,15 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	w := cmd.OutOrStdout()
 
 	// Table header
-	fmt.Fprintf(w, "%-8s %-6s %-*s %-6s %8s  %s\n",
-		"ID", "METHOD", urlWidth, "URL", "STATUS", "TIME(ms)", "WHEN")
-	fmt.Fprintf(w, "%-8s %-6s %-*s %-6s %8s  %s\n",
-		"--------", "------", urlWidth, strings.Repeat("─", urlWidth), "──────", "────────", "────────────────")
+	fmt.Fprintf(w, "%-*s %-6s %-*s %-6s %8s  %s\n",
+		idWidth, "ID", "METHOD", urlWidth, "URL", "STATUS", "TIME(ms)", "WHEN")
+	fmt.Fprintf(w, "%-*s %-6s %-*s %-6s %8s  %s\n",
+		idWidth, strings.Repeat("-", idWidth), "------", urlWidth, strings.Repeat("─", urlWidth), "──────", "────────", "────────────────")
 
 	for _, e := range entries {
 		url := e.URL
 		if len(url) > urlWidth {
 			url = url[:urlWidth-3] + "..."
-		}
-		id := e.ID
-		if len(id) > 8 {
-			id = id[:8]
 		}
 
 		// Color the status code
@@ -150,8 +153,8 @@ func runHistory(cmd *cobra.Command, args []string) error {
 		// Relative timestamp
 		when := output.RelativeTime(e.Timestamp)
 
-		fmt.Fprintf(w, "%-8s %-6s %-*s %s %8d  %s\n",
-			id, e.Method, urlWidth, url, coloredStatus, e.DurationMs, when)
+		fmt.Fprintf(w, "%-*s %-6s %-*s %s %8d  %s\n",
+			idWidth, e.ID, e.Method, urlWidth, url, coloredStatus, e.DurationMs, when)
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "\n%d entries shown.\n", len(entries))
 	return nil

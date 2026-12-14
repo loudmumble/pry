@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/loudmumble/pry/internal/recon"
@@ -54,10 +55,14 @@ and fingerprints technologies. Results feed directly into the scan pipeline.`,
 		if err != nil {
 			return err
 		}
+		for _, w := range result.Warnings {
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
+		}
 
 		if reconFlags.jsonOutput {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
+			enc.SetEscapeHTML(false)
 			return enc.Encode(result)
 		}
 
@@ -71,7 +76,10 @@ and fingerprints technologies. Results feed directly into the scan pipeline.`,
 		for _, host := range result.LiveHosts {
 			techs := ""
 			if len(host.Tech) > 0 {
-				techs = " [" + fmt.Sprintf("%v", host.Tech) + "]"
+				techs = " [" + strings.Join(host.Tech, ", ") + "]"
+			}
+			if host.Server != "" {
+				techs += " (server: " + host.Server + ")"
 			}
 			title := ""
 			if host.Title != "" {

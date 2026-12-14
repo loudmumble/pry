@@ -17,8 +17,10 @@ import (
 
 // AnalysisResult holds the complete output of token randomness analysis.
 type AnalysisResult struct {
-	TokenCount       int              `json:"token_count"`
-	TokenLength      int              `json:"token_length"`
+	TokenCount  int `json:"token_count"`
+	TokenLength int `json:"token_length"`
+	// PaddedTokens counts shorter tokens left-padded with '0' to TokenLength.
+	PaddedTokens     int              `json:"padded_tokens,omitempty"`
 	OverallScore     int              `json:"overall_score"`
 	OverallRating    string           `json:"overall_rating"`
 	CharAnalysis     []CharPosition   `json:"char_analysis"`
@@ -27,6 +29,14 @@ type AnalysisResult struct {
 	CompressionRatio float64          `json:"compression_ratio"`
 	Autocorrelation  float64          `json:"autocorrelation"`
 	MonteCarlo       MonteCarloResult `json:"monte_carlo"`
+	// EffectiveBits is the summed Shannon entropy of every character
+	// position: roughly how many bits an attacker would have to guess.
+	EffectiveBits float64 `json:"effective_entropy_bits"`
+	// UniqueTokens counts distinct tokens; session tokens should never repeat.
+	UniqueTokens   int                   `json:"unique_tokens"`
+	Predictability *PredictabilityResult `json:"predictability"`
+	// Verdict explains a score that was capped by one of the checks above.
+	Verdict string `json:"verdict,omitempty"`
 }
 
 // MonteCarloResult holds the Monte Carlo π-estimation randomness test. Truly
@@ -136,16 +146,25 @@ func AnalyzeTokens(tokens []string) (*AnalysisResult, error) {
 		return nil, fmt.Errorf("at least 2 non-empty tokens required, got %d", len(cleaned))
 	}
 
-	tokenLen := len(cleaned[0])
+	// Tokens of different lengths (counters, unpadded numbers) are padded on
+	// the left with '0' to the longest, so every character position lines up.
+	// A constant pad adds no entropy, so it cannot inflate the score.
+	tokenLen := 0
+	for _, t := range cleaned {
+		tokenLen = max(tokenLen, len(t))
+	}
+	padded := 0
 	for i, t := range cleaned {
-		if len(t) != tokenLen {
-			return nil, fmt.Errorf("token length mismatch: token[0]=%d, token[%d]=%d", tokenLen, i, len(t))
+		if len(t) < tokenLen {
+			cleaned[i] = strings.Repeat("0", tokenLen-len(t)) + t
+			padded++
 		}
 	}
 
 	result := &AnalysisResult{
-		TokenCount:  len(cleaned),
-		TokenLength: tokenLen,
+		TokenCount:   len(cleaned),
+		TokenLength:  tokenLen,
+		PaddedTokens: padded,
 	}
 
 	result.CharAnalysis = characterAnalysis(cleaned, tokenLen)
@@ -154,6 +173,15 @@ func AnalyzeTokens(tokens []string) (*AnalysisResult, error) {
 	result.CompressionRatio = compressionAnalysis(cleaned)
 	result.Autocorrelation = autocorrelationTest(cleaned)
 	result.MonteCarlo = monteCarloTest(cleaned)
+	for _, cp := range result.CharAnalysis {
+		result.EffectiveBits += cp.Entropy
+	}
+	unique := make(map[string]struct{}, len(cleaned))
+	for _, t := range cleaned {
+		unique[t] = struct{}{}
+	}
+	result.UniqueTokens = len(unique)
+	result.Predictability = AnalyzePredictability(cleaned)
 	result.OverallScore, result.OverallRating = overallQuality(result)
 
 	return result, nil
@@ -814,6 +842,29 @@ func overallQuality(r *AnalysisResult) (int, string) {
 	}
 	if score > 100 {
 		score = 100
+	}
+
+	// The statistical tests above measure how evenly characters and bits are
+	// spread, which a counter or a constant can still look good on. These
+	// caps make sure a guessable token is never rated better than poor.
+	r.Verdict = ""
+	limit := func(max float64, why string) {
+		if score > max {
+			score = max
+			r.Verdict = why
+		}
+	}
+	switch {
+	case r.EffectiveBits == 0:
+		limit(0, "every token is identical")
+	case r.Predictability != nil && r.Predictability.Pattern != "unknown":
+		limit(10, "tokens follow a predictable pattern ("+r.Predictability.Pattern+")")
+	case r.UniqueTokens < r.TokenCount:
+		limit(20, fmt.Sprintf("tokens repeat: %d distinct in %d samples", r.UniqueTokens, r.TokenCount))
+	case r.EffectiveBits < 32:
+		limit(39, fmt.Sprintf("only about %.0f bits of entropy, which can be brute-forced", r.EffectiveBits))
+	case r.EffectiveBits < 64:
+		limit(59, fmt.Sprintf("about %.0f bits of entropy; 64 or more is recommended", r.EffectiveBits))
 	}
 
 	intScore := int(math.Round(score))

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -125,7 +124,7 @@ var hashCmd = &cobra.Command{
 
 		if hashAll || hashAlgorithm == "" {
 			hashes := proxy.HashAll(input)
-			output, _ := json.MarshalIndent(hashes, "", "  ")
+			output, _ := marshalJSON(hashes)
 			fmt.Fprintln(cmd.OutOrStdout(), string(output))
 			return nil
 		}
@@ -227,12 +226,12 @@ var smartDecodeCmd = &cobra.Command{
 		}
 
 		final, steps := proxy.SmartDecode(input)
-		output, _ := json.MarshalIndent(map[string]interface{}{
+		output, _ := marshalJSON(map[string]interface{}{
 			"original": input,
 			"final":    final,
 			"steps":    steps,
 			"depth":    len(steps),
-		}, "", "  ")
+		})
 
 		fmt.Fprintln(cmd.OutOrStdout(), string(output))
 		return nil

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -60,6 +61,57 @@ type PlanResult struct {
 
 var validJobTypes = map[string]bool{"crawl": true, "scan": true, "report": true}
 
+// jobKeys lists the "with" parameters each job type reads. Anything else is
+// a typo that would otherwise be ignored without a word.
+var jobKeys = map[string][]string{
+	"crawl":  {"target", "max_depth", "max_pages", "concurrency", "timeout_sec", "scope", "exclude"},
+	"scan":   {"target", "profile", "checks", "concurrency", "timeout_sec"},
+	"report": {"format", "path"},
+}
+
+// validateJob checks a job's parameters before anything runs.
+func validateJob(j Job) error {
+	allowed := map[string]bool{}
+	for _, k := range jobKeys[j.Type] {
+		allowed[k] = true
+	}
+	for k := range j.With {
+		if !allowed[k] {
+			return fmt.Errorf("unknown parameter %q for a %s job (use %s)", k, j.Type, strings.Join(jobKeys[j.Type], ", "))
+		}
+	}
+	switch j.Type {
+	case "crawl":
+		for _, p := range append(strList(j.With, "scope"), strList(j.With, "exclude")...) {
+			if _, err := regexp.Compile(p); err != nil {
+				return fmt.Errorf("invalid scope/exclude pattern %q: %w", p, err)
+			}
+		}
+	case "scan":
+		if p := str(j.With, "profile", ""); p != "" && scanner.GetProfile(p) == nil {
+			return fmt.Errorf("unknown scan profile %q", p)
+		}
+		if checks := strList(j.With, "checks"); len(checks) > 0 {
+			if unknown := scanner.New(1, time.Second).UnknownChecks(checks); len(unknown) > 0 {
+				return fmt.Errorf("unknown check(s): %s", strings.Join(unknown, ", "))
+			}
+			if str(j.With, "profile", "") != "" {
+				return fmt.Errorf("profile and checks are mutually exclusive")
+			}
+		}
+	case "report":
+		switch strings.ToLower(str(j.With, "format", "json")) {
+		case "json", "html", "csv":
+		default:
+			return fmt.Errorf("unknown report format %q (want json|html|csv)", str(j.With, "format", ""))
+		}
+		if str(j.With, "path", "") == "" {
+			return fmt.Errorf("report needs 'path'")
+		}
+	}
+	return nil
+}
+
 // ParsePlan parses + validates a YAML plan.
 func ParsePlan(data []byte) (*Plan, error) {
 	var p Plan
@@ -72,6 +124,9 @@ func ParsePlan(data []byte) (*Plan, error) {
 	for i, j := range p.Jobs {
 		if !validJobTypes[j.Type] {
 			return nil, fmt.Errorf("job %d: unknown type %q (want crawl|scan|report)", i+1, j.Type)
+		}
+		if err := validateJob(j); err != nil {
+			return nil, fmt.Errorf("job %d (%s): %w", i+1, jobName(j), err)
 		}
 	}
 	return &p, nil
@@ -139,6 +194,9 @@ func runCrawl(ctx context.Context, job Job, rc *RunContext) (string, error) {
 		MaxPages:    intOr(job.With, "max_pages", 50),
 		Concurrency: intOr(job.With, "concurrency", 5),
 		Timeout:     time.Duration(intOr(job.With, "timeout_sec", 10)) * time.Second,
+
+		ScopePatterns:   strList(job.With, "scope"),
+		ExcludePatterns: strList(job.With, "exclude"),
 	}
 	graph, err := crawler.New(cfg).Start(ctx)
 	if err != nil && ctx.Err() == nil {
@@ -175,6 +233,9 @@ func runScan(ctx context.Context, job Job, rc *RunContext) (string, error) {
 	}
 	profile := str(job.With, "profile", "")
 	s := scanner.New(intOr(job.With, "concurrency", 10), time.Duration(intOr(job.With, "timeout_sec", 10))*time.Second)
+	if checks := strList(job.With, "checks"); len(checks) > 0 {
+		s.FilterChecks(checks)
+	}
 
 	before := len(rc.Findings)
 	for _, target := range targets {
@@ -264,6 +325,22 @@ func str(with map[string]interface{}, key, def string) string {
 	}
 	return def
 }
+
+// strList reads a parameter given either as one string or as a list.
+func strList(with map[string]interface{}, key string) []string {
+	switch v := with[key].(type) {
+	case string:
+		return []string{v}
+	case []interface{}:
+		out := make([]string, 0, len(v))
+		for _, x := range v {
+			out = append(out, fmt.Sprintf("%v", x))
+		}
+		return out
+	}
+	return nil
+}
+
 func intOr(with map[string]interface{}, key string, def int) int {
 	if with == nil {
 		return def

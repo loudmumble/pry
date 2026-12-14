@@ -84,7 +84,7 @@ func Encode(input, encoding string) (string, error) {
 		}
 		return strings.Join(parts, " "), nil
 	case "morse":
-		return toMorse(input), nil
+		return toMorse(input)
 	case "gzip":
 		var buf bytes.Buffer
 		w := gzip.NewWriter(&buf)
@@ -194,7 +194,7 @@ func Decode(input, encoding string) (string, error) {
 		}
 		return string(resultBytes), nil
 	case "morse":
-		return fromMorse(input), nil
+		return fromMorse(input)
 	case "gzip":
 		decoded, err := base64.StdEncoding.DecodeString(input)
 		if err != nil {
@@ -263,27 +263,27 @@ var reverseMorseTable = func() map[string]rune {
 
 // toMorse converts text to International Morse Code. Letters within a word are
 // separated by a single space and words by " / ". Morse is case-insensitive, so
-// output maps to the uppercase form; characters with no Morse representation are
-// skipped.
-func toMorse(input string) string {
+// output maps to the uppercase form. A character with no Morse code is an
+// error rather than being dropped from the output.
+func toMorse(input string) (string, error) {
 	var words []string
 	for _, word := range strings.Fields(strings.ToUpper(input)) {
 		var letters []string
 		for _, r := range word {
-			if code, ok := morseTable[r]; ok {
-				letters = append(letters, code)
+			code, ok := morseTable[r]
+			if !ok {
+				return "", fmt.Errorf("morse has no code for %q", r)
 			}
+			letters = append(letters, code)
 		}
-		if len(letters) > 0 {
-			words = append(words, strings.Join(letters, " "))
-		}
+		words = append(words, strings.Join(letters, " "))
 	}
-	return strings.Join(words, " / ")
+	return strings.Join(words, " / "), nil
 }
 
 // fromMorse converts International Morse Code back to text. Words are delimited by
-// "/" and letters by whitespace. Unrecognized symbols are skipped.
-func fromMorse(input string) string {
+// "/" and letters by whitespace. An unknown symbol is an error.
+func fromMorse(input string) (string, error) {
 	var buf strings.Builder
 	words := strings.Split(input, "/")
 	for wi, word := range words {
@@ -291,12 +291,14 @@ func fromMorse(input string) string {
 			buf.WriteByte(' ')
 		}
 		for _, code := range strings.Fields(word) {
-			if r, ok := reverseMorseTable[code]; ok {
-				buf.WriteRune(r)
+			r, ok := reverseMorseTable[code]
+			if !ok {
+				return "", fmt.Errorf("unknown morse symbol %q", code)
 			}
+			buf.WriteRune(r)
 		}
 	}
-	return buf.String()
+	return buf.String(), nil
 }
 
 // Hash computes a hash of the input using the given algorithm.
@@ -425,7 +427,7 @@ type SmartDecodeStep struct {
 
 // SmartDecode attempts to auto-detect and recursively decode input.
 func SmartDecode(input string) (string, []SmartDecodeStep) {
-	var steps []SmartDecodeStep
+	steps := []SmartDecodeStep{} // empty, not nil: JSON shows [] when nothing decodes
 	current := input
 	maxDepth := 10
 

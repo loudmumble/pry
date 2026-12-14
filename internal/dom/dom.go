@@ -141,14 +141,7 @@ func ExecuteRule(htmlContent string, rule Rule) (string, bool) {
 
 	switch rule.RuleType {
 	case RuleInjectScript:
-		scriptTag := rule.Payload
-		if !strings.HasPrefix(scriptTag, "<script") {
-			if strings.HasPrefix(scriptTag, "http://") || strings.HasPrefix(scriptTag, "https://") {
-				scriptTag = fmt.Sprintf(`<script src="%s"></script>`, scriptTag)
-			} else {
-				scriptTag = fmt.Sprintf("<script>%s</script>", scriptTag)
-			}
-		}
+		scriptTag := scriptMarkup(rule.Payload)
 
 		switch rule.Position {
 		case PositionHead:
@@ -221,7 +214,7 @@ func ApplyRules(htmlContent string, url string, rules []Rule) ApplyResult {
 			}
 		}
 
-		newHTML, modified := ExecuteRule(currentHTML, rule)
+		newHTML, modified := ExecuteRuleParsed(currentHTML, rule)
 		if modified {
 			currentHTML = newHTML
 			modifications = append(modifications, Modification{
@@ -367,18 +360,27 @@ func findFirst(n *html.Node, fn func(*html.Node) bool) *html.Node {
 	return nil
 }
 
+// scriptMarkup turns an inject_script payload into markup: a URL becomes
+// <script src>, markup (anything starting with "<", such as <script>,
+// <img onerror> or a comment) is used as is, and anything else is treated as
+// JavaScript and wrapped in <script>.
+func scriptMarkup(payload string) string {
+	p := strings.TrimSpace(payload)
+	switch {
+	case strings.HasPrefix(p, "<"):
+		return payload
+	case strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://"):
+		return fmt.Sprintf(`<script src="%s"></script>`, html.EscapeString(p))
+	default:
+		return fmt.Sprintf("<script>%s</script>", payload)
+	}
+}
+
 // InjectScriptParsed injects a <script> tag into parsed HTML at the given
 // position (head, start, body/append). Returns the modified HTML and whether
 // the injection succeeded.
 func InjectScriptParsed(htmlContent string, payload string, position Position) (string, bool) {
-	scriptTag := payload
-	if !strings.HasPrefix(scriptTag, "<script") {
-		if strings.HasPrefix(scriptTag, "http://") || strings.HasPrefix(scriptTag, "https://") {
-			scriptTag = fmt.Sprintf(`<script src="%s"></script>`, scriptTag)
-		} else {
-			scriptTag = fmt.Sprintf("<script>%s</script>", scriptTag)
-		}
-	}
+	scriptTag := scriptMarkup(payload)
 
 	doc, err := html.Parse(strings.NewReader(htmlContent))
 	if err != nil {
@@ -536,12 +538,19 @@ func ModifyFormActionParsed(htmlContent string, newAction string) (string, bool)
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode && n.DataAtom == atom.Form {
+			// A form without an action posts to the page itself; give it one
+			// so every form is redirected.
+			found := false
 			for i, a := range n.Attr {
 				if strings.EqualFold(a.Key, "action") {
 					n.Attr[i].Val = newAction
-					modified = true
+					found = true
 				}
 			}
+			if !found {
+				n.Attr = append(n.Attr, html.Attribute{Key: "action", Val: newAction})
+			}
+			modified = true
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c)

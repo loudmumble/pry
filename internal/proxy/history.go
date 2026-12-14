@@ -9,6 +9,7 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+	"strings"
 )
 
 // HistoryDB persists proxy request/response pairs to SQLite.
@@ -283,14 +284,21 @@ type HistoryFilter struct {
 	Limit     int    // max results (0 = default 100)
 }
 
+// likeContains turns s into a LIKE pattern matching any value that contains
+// it, escaping LIKE's own wildcards.
+func likeContains(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(s) + "%"
+}
+
 // FilterEntries retrieves entries matching multiple filter criteria.
 func (h *HistoryDB) FilterEntries(f HistoryFilter) ([]*RequestEntry, error) {
 	var conditions []string
 	var args []interface{}
 
 	if f.Query != "" {
-		pattern := "%" + f.Query + "%"
-		conditions = append(conditions, "(url LIKE ? OR host LIKE ? OR path LIKE ?)")
+		pattern := likeContains(f.Query)
+		conditions = append(conditions, `(url LIKE ? ESCAPE '\' OR host LIKE ? ESCAPE '\' OR path LIKE ? ESCAPE '\')`)
 		args = append(args, pattern, pattern, pattern)
 	}
 	if f.Method != "" {
@@ -310,9 +318,11 @@ func (h *HistoryDB) FilterEntries(f HistoryFilter) ([]*RequestEntry, error) {
 		args = append(args, f.MaxStatus)
 	}
 	if f.Body != "" {
-		// Use FTS5 for body search via a subquery on history_fts.
-		conditions = append(conditions, "rowid IN (SELECT rowid FROM history_fts WHERE history_fts MATCH ?)")
-		args = append(args, "{resp_body}: "+f.Body)
+		// A plain substring match (case-insensitive for ASCII): full-text
+		// search matches whole tokens only, so "password" would miss
+		// "pass=password123".
+		conditions = append(conditions, `CAST(resp_body AS TEXT) LIKE ? ESCAPE '\'`)
+		args = append(args, likeContains(f.Body))
 	}
 
 	where := ""

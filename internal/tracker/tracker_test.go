@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -738,5 +739,30 @@ func TestImportCollisionAppendsEvidence(t *testing.T) {
 	}
 	if !strings.Contains(issues[0].Evidence, "evidence-A") {
 		t.Errorf("expected evidence to contain 'evidence-A', got %q", issues[0].Evidence)
+	}
+}
+
+func TestCreateIssueValidatesSeverityAndStatus(t *testing.T) {
+	tr, err := OpenTracker(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if err := tr.CreateIssue(Issue{CheckName: "x", Severity: "banana"}); err == nil {
+		t.Error("unknown severity accepted")
+	}
+	if err := tr.CreateIssue(Issue{CheckName: "x", Severity: "high", Status: "maybe"}); err == nil {
+		t.Error("unknown status accepted")
+	}
+	if err := tr.CreateIssue(Issue{ID: "I-1", CheckName: "x", Severity: "Informational"}); err != nil {
+		t.Fatalf("informational should be accepted as info: %v", err)
+	}
+	if iss, _ := tr.GetIssue("I-1"); iss == nil || iss.Severity != "info" {
+		t.Errorf("severity not normalised: %+v", iss)
+	}
+	for i, st := range []IssueStatus{StatusNew, StatusConfirmed, StatusFalsePositive, StatusFixed, StatusAccepted, StatusRetest} {
+		if err := tr.CreateIssue(Issue{ID: fmt.Sprintf("S-%d", i), CheckName: "x", Severity: "low", Status: st}); err != nil {
+			t.Errorf("status %q rejected: %v", st, err)
+		}
 	}
 }

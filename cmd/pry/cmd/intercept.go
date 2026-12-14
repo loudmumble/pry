@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -18,20 +17,25 @@ var interceptDrop bool
 
 var interceptCmd = &cobra.Command{
 	Use:   "intercept",
-	Short: "Start proxy with request interception enabled",
-	Long: `Start the proxy in intercept mode, logging all requests and optionally
-auto-dropping out-of-scope traffic.`,
+	Short: "Start a proxy that prints every request it intercepts",
+	Long: `Start the proxy in intercept mode. Each intercepted request is printed
+as JSON and then forwarded (or dropped with --drop). Requests are not held for
+editing on the command line; use the GUI's Intercept tab for that.
+
+With --scope, only in-scope requests are intercepted; out-of-scope traffic
+passes through untouched and is not printed or dropped.`,
 	Example: `  # Start intercept proxy on default port
   pry intercept
 
-  # Intercept with scope filtering
+  # Intercept only requests to example.com
   pry intercept -p 8080 -s ".*example\.com"
 
-  # Auto-drop all intercepted requests (for logging only)
+  # Drop every in-scope request (block a host while logging the attempts)
   pry intercept --drop -s ".*\.internal"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		p := proxy.New(
 			proxy.WithPort(interceptPort),
+			proxy.WithMatchReplace(loadSavedMatchReplace(cmd)),
 		)
 
 		p.SetIntercept(true)
@@ -45,17 +49,18 @@ auto-dropping out-of-scope traffic.`,
 			}
 			p.SetScope(scope)
 			p.SetScopeEnforced(true)
+			p.MatchReplace().SetScope(scope.InScope)
 			fmt.Fprintf(cmd.OutOrStdout(), "Scope enforced: %v\n", interceptScope)
 		}
 
 		// In intercept mode, log intercepted requests to stdout
 		p.SetInterceptHandler(func(entry *proxy.RequestEntry) proxy.InterceptDecision {
-			data, _ := json.MarshalIndent(map[string]interface{}{
+			data, _ := marshalJSON(map[string]interface{}{
 				"id":     entry.ID,
 				"method": entry.Method,
 				"url":    entry.URL,
 				"host":   entry.Host,
-			}, "", "  ")
+			})
 			fmt.Fprintf(cmd.OutOrStdout(), "[INTERCEPTED] %s\n", string(data))
 
 			if interceptDrop {
@@ -84,6 +89,6 @@ auto-dropping out-of-scope traffic.`,
 func init() {
 	interceptCmd.Flags().IntVarP(&interceptPort, "port", "p", config.DefaultProxyPort, "Proxy listen port")
 	interceptCmd.Flags().StringSliceVarP(&interceptScope, "scope", "s", nil, "Scope patterns (comma-separated)")
-	interceptCmd.Flags().BoolVar(&interceptDrop, "drop", false, "Auto-drop all intercepted requests")
+	interceptCmd.Flags().BoolVar(&interceptDrop, "drop", false, "Drop every intercepted (in-scope) request instead of forwarding it")
 	rootCmd.AddCommand(interceptCmd)
 }

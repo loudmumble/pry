@@ -26,7 +26,7 @@ func (s *Scanner) checkCmdSubshell(target string, client *http.Client) []Finding
 		{`a||id`, "or-operator"},
 		{`a&&id`, "and-operator"},
 	}
-	params := []string{"cmd", "exec", "run", "command", "shell", "query", "input", "data", "value", "test"}
+	params := paramsOr(target, "cmd", "exec", "run", "command", "shell", "query", "input", "data", "value", "test")
 	for _, param := range params {
 		for _, p := range payloads {
 			testURL := injectParam(target, param, p.payload)
@@ -96,14 +96,17 @@ func (s *Scanner) checkCmdWindows(target string, client *http.Client) []Finding 
 		label   string
 		signal  string
 	}{
-		{`& whoami`, "cmd.exe & operator", "whoami"},
-		{`| dir`, "cmd.exe | pipe", "Volume"},
-		{`; Get-Process`, "PowerShell semicolon", "Handles"},
-		{`$(Get-Process)`, "PowerShell subshell", "Handles"},
-		{`& echo %COMPUTERNAME%`, "cmd.exe env var", "COMPUTERNAME"},
+		// Each signal is text only the command's output contains, never the
+		// payload itself, so an application that echoes input is not reported.
+		{`& whoami /groups`, "cmd.exe & operator", "GROUP INFORMATION"},
+		{`| dir`, "cmd.exe | pipe", "Volume in drive"},
+		{`; Get-Process`, "PowerShell semicolon", "NPM(K)"},
+		{`$(Get-Process)`, "PowerShell subshell", "NPM(K)"},
+		{`& echo pry%OS%pry`, "cmd.exe env var", "pryWindows_NTpry"},
 		{`| type C:\Windows\win.ini`, "cmd.exe type", "[fonts]"},
 	}
-	params := []string{"cmd", "exec", "run", "command", "input", "q", "query", "search"}
+	baseline, _, _ := doGet(client, target)
+	params := paramsOr(target, "cmd", "exec", "run", "command", "input", "q", "query", "search")
 	for _, param := range params {
 		for _, p := range payloads {
 			testURL := injectParam(target, param, p.payload)
@@ -111,7 +114,8 @@ func (s *Scanner) checkCmdWindows(target string, client *http.Client) []Finding 
 			if err != nil {
 				continue
 			}
-			if strings.Contains(body, p.signal) || (strings.Contains(body, "NT AUTHORITY") || strings.Contains(body, "SYSTEM")) {
+			echoFree := strings.ReplaceAll(body, p.payload, "")
+			if strings.Contains(echoFree, p.signal) && !strings.Contains(baseline, p.signal) {
 				cves := LookupCVEs("cmdi-pipe", s.CVEDBPath)
 				return []Finding{withRaw(resp, body, Finding{
 					CheckName:  "cmdi-windows",
@@ -160,7 +164,7 @@ func (s *Scanner) checkCmdInjectionTiming(target string, client *http.Client) []
 		{fmt.Sprintf("& ping -n %d 127.0.0.1", sleepSecs), "& ping -n 1 127.0.0.1", "Windows ping loop"},
 		{fmt.Sprintf(";+sleep+%d", sleepSecs), ";+sleep+0", "sleep URL-encoded"},
 	}
-	params := []string{"cmd", "exec", "run", "command", "input", "q", "data", "value"}
+	params := paramsOr(target, "cmd", "exec", "run", "command", "input", "q", "data", "value")
 
 	// Measure baseline: average of 2 normal requests.
 	var baseline time.Duration

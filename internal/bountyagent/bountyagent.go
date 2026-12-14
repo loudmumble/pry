@@ -845,6 +845,12 @@ func (a *BountyAgent) hunt(
 				if hypothesisResult.Summary != "" {
 					aiHypotheses = hypothesisResult.Summary
 					emit(StatusHypothesis, "AI hypothesis generation complete: "+truncate(aiHypotheses, 200))
+				} else {
+					reason := "the model gave no answer"
+					if hypothesisResult.Error != "" {
+						reason = hypothesisResult.Error
+					}
+					emit(StatusHypothesis, "AI hypothesis and exploration skipped ("+truncate(reason, 200)+") — proceeding with scanner-only mode")
 				}
 			} else {
 				emit(StatusHypothesis, "AI provider not available — proceeding with scanner-only mode")
@@ -1167,6 +1173,7 @@ func (a *BountyAgent) hunt(
 		unvalidated = newFindings
 		newFindings = nil
 	}
+	noValidator := make(map[string]int) // check name → findings no validator handles
 	if len(newFindings) > 0 {
 		emit(StatusValidate, fmt.Sprintf("Validating %d active scan findings...", len(newFindings)))
 		for _, f := range newFindings {
@@ -1191,14 +1198,30 @@ func (a *BountyAgent) hunt(
 				}
 			} else {
 				unvalidated = append(unvalidated, f)
+				if a.validators.CanValidate(f) {
+					emit(StatusValidate, fmt.Sprintf("NOT CONFIRMED: %s at %s (%s, the validator could not reproduce it)", f.CheckName, f.URL, f.Severity))
+				} else {
+					noValidator[f.CheckName]++
+				}
 				if a.knowledge != nil {
 					_ = a.knowledge.RecordAttackPattern(dominantTech(techStack), f.CheckName, false)
 				}
 			}
 		}
 	}
+	if len(noValidator) > 0 {
+		checks := make([]string, 0, len(noValidator))
+		for name, n := range noValidator {
+			checks = append(checks, fmt.Sprintf("%s ×%d", name, n))
+		}
+		sort.Strings(checks)
+		emit(StatusValidate, "NOT CONFIRMED (no validator handles these checks): "+strings.Join(checks, ", "))
+	}
 	emit(StatusValidate, fmt.Sprintf("Validation complete: %d/%d findings confirmed",
 		len(result.ValidatedFindings), len(allFindings)))
+	if a.config.ValidationRequired && len(unvalidated) > 0 {
+		emit(StatusValidate, fmt.Sprintf("%d unconfirmed findings are kept in the raw findings but not reported (--report-unconfirmed or 'Report unconfirmed findings' reports them)", len(unvalidated)))
+	}
 
 	if !a.config.ValidationRequired && len(unvalidated) > 0 {
 		// Validation is advisory in this mode: unconfirmed findings continue to
@@ -1252,9 +1275,12 @@ func (a *BountyAgent) hunt(
 				Critique:   critique,
 			})
 
-			if critique.Reproduced {
-				emit(StatusCritique, fmt.Sprintf("CRITIQUE PASSED: %s independently reproduced",
-					vf.Finding.CheckName))
+			if critique.Reproduced && critique.AIReviewed {
+				emit(StatusCritique, fmt.Sprintf("CRITIQUE PASSED: %s at %s reproduced over HTTP and confirmed by an independent model",
+					vf.Finding.CheckName, vf.Finding.URL))
+			} else if critique.Reproduced {
+				emit(StatusCritique, fmt.Sprintf("CRITIQUE PASSED: %s at %s reproduced over HTTP (no AI review: %s)",
+					vf.Finding.CheckName, vf.Finding.URL, critique.AISkipped))
 			} else {
 				emit(StatusCritique, fmt.Sprintf("CRITIQUE FAILED: %s could not be independently reproduced — dropping",
 					vf.Finding.CheckName))
@@ -1341,9 +1367,17 @@ func (a *BountyAgent) hunt(
 	}
 
 	// reportFindings[n] is the finding result.Reports[n] was written from.
+	// One report per check, endpoint and parameter: the same flaw found with
+	// several payloads is one vulnerability.
 	var reportFindings []scanner.Finding
+	reported := make(map[string]bool)
 	for _, i := range confirmed {
 		cf := result.CritiquedFindings[i]
+		key := reportKey(cf.Finding)
+		if reported[key] {
+			continue
+		}
+		reported[key] = true
 		report := generateReport(target, cf)
 		qualityScore := scoreReportQuality(cf)
 		emit(StatusReport, fmt.Sprintf("Report: %s (quality: %.0f%%)", truncate(report.Title, 80), qualityScore*100))
@@ -2111,4 +2145,15 @@ func scoreReportQuality(cf CritiquedFinding) float64 {
 	}
 
 	return score / maxScore
+}
+
+// reportKey identifies the vulnerability a finding describes: its check, the
+// endpoint without query string, and the parameter.
+func reportKey(f scanner.Finding) string {
+	endpoint := f.URL
+	if u, err := url.Parse(f.URL); err == nil {
+		u.RawQuery, u.Fragment = "", ""
+		endpoint = u.String()
+	}
+	return f.CheckName + "|" + endpoint + "|" + f.Parameter
 }
