@@ -28,10 +28,13 @@ technology detection, cookie analysis, CORS review, and sensitive data scanning.
 			return fmt.Errorf("--url is required")
 		}
 
-		// Fetch the URL
+		// Fetch the URL. The made-up Origin shows whether the server's CORS
+		// policy accepts any site.
+		reqHeaders := map[string]string{"Origin": proxy.CORSProbeOrigin}
 		resp, err := proxy.Repeat(proxy.RepeatRequest{
 			Method:  "GET",
 			URL:     analyzeURL,
+			Headers: reqHeaders,
 			Timeout: 30,
 		})
 		if err != nil {
@@ -47,6 +50,7 @@ technology detection, cookie analysis, CORS review, and sensitive data scanning.
 		entry := &proxy.RequestEntry{
 			URL:             analyzeURL,
 			Method:          "GET",
+			RequestHeaders:  map[string][]string{"Origin": {proxy.CORSProbeOrigin}},
 			ResponseStatus:  resp.Status,
 			ResponseHeaders: respHeaders,
 			ResponseBody:    []byte(resp.Body),
@@ -91,8 +95,17 @@ Input can be strings or file paths prefixed with @.`,
 			return fmt.Errorf("both --item1 and --item2 are required")
 		}
 
-		item1 := resolveInput(compareItem1)
-		item2 := resolveInput(compareItem2)
+		if compareMode != "lines" && compareMode != "bytes" {
+			return fmt.Errorf("invalid --mode %q: use lines or bytes", compareMode)
+		}
+		item1, err := resolveInput(compareItem1)
+		if err != nil {
+			return err
+		}
+		item2, err := resolveInput(compareItem2)
+		if err != nil {
+			return err
+		}
 
 		var output []byte
 		if compareMode == "bytes" {
@@ -108,15 +121,17 @@ Input can be strings or file paths prefixed with @.`,
 	},
 }
 
-func resolveInput(input string) string {
+// resolveInput returns input, or the contents of the file it names when it
+// starts with @. A file that can't be read is an error, not a literal string.
+func resolveInput(input string) (string, error) {
 	if strings.HasPrefix(input, "@") {
 		data, err := os.ReadFile(input[1:])
 		if err != nil {
-			return input
+			return "", fmt.Errorf("reading %s: %w", input, err)
 		}
-		return string(data)
+		return string(data), nil
 	}
-	return input
+	return input, nil
 }
 
 func init() {

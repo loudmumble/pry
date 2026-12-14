@@ -15,6 +15,7 @@ var domPosition string
 var domRuleType string
 var domURL string
 var domListPresets bool
+var domSelector string
 
 var domInjectCmd = &cobra.Command{
 	Use:   "dom-inject",
@@ -44,15 +45,29 @@ var domInjectCmd = &cobra.Command{
 		}
 
 		ruleType := dom.RuleType(domRuleType)
+		switch ruleType {
+		case dom.RuleInjectScript, dom.RuleModifyForm, dom.RuleInjectCSS, dom.RuleReplaceElement:
+		default:
+			return fmt.Errorf("invalid --type %q: use inject_script, modify_form, inject_css or replace_element", domRuleType)
+		}
 		position := dom.Position(domPosition)
+		switch position {
+		case dom.PositionHead, dom.PositionStart, dom.PositionBody, dom.PositionAppend:
+		default:
+			return fmt.Errorf("invalid --position %q: use head, start, body or append", domPosition)
+		}
+		if ruleType == dom.RuleReplaceElement && domSelector == "" {
+			return fmt.Errorf("--selector is required with --type replace_element (#id, .class or a tag name)")
+		}
 
 		rule := dom.Rule{
-			Name:     "cli-injection",
-			RuleType: ruleType,
-			Action:   dom.ActionInject,
-			Payload:  domPayload,
-			Position: position,
-			Enabled:  true,
+			Name:        "cli-injection",
+			RuleType:    ruleType,
+			Action:      dom.ActionInject,
+			Payload:     domPayload,
+			Position:    position,
+			CSSSelector: domSelector,
+			Enabled:     true,
 		}
 
 		if ruleType == dom.RuleModifyForm {
@@ -60,6 +75,14 @@ var domInjectCmd = &cobra.Command{
 		}
 
 		result := dom.ApplyRules(htmlContent, domURL, []dom.Rule{rule})
+		if len(result.Modifications) == 0 {
+			return fmt.Errorf("the rule changed nothing: no %s found in %s", map[dom.RuleType]string{
+				dom.RuleInjectScript:   "<head> or <body> to inject into",
+				dom.RuleModifyForm:     "<form>",
+				dom.RuleInjectCSS:      "</head>",
+				dom.RuleReplaceElement: "element matching " + domSelector,
+			}[ruleType], domInputFile)
+		}
 
 		output, _ := json.MarshalIndent(map[string]interface{}{
 			"modifications": result.Modifications,
@@ -76,8 +99,9 @@ var domInjectCmd = &cobra.Command{
 func init() {
 	domInjectCmd.Flags().StringVarP(&domInputFile, "file", "f", "", "HTML input file")
 	domInjectCmd.Flags().StringVar(&domPayload, "payload", "", "Injection payload")
-	domInjectCmd.Flags().StringVar(&domPosition, "position", "body", "Injection position (head, start, body)")
+	domInjectCmd.Flags().StringVar(&domPosition, "position", "body", "Injection position (head, start, body, append)")
 	domInjectCmd.Flags().StringVar(&domRuleType, "type", "inject_script", "Rule type (inject_script, modify_form, inject_css, replace_element)")
+	domInjectCmd.Flags().StringVar(&domSelector, "selector", "", "Element to replace with --type replace_element (#id, .class or tag)")
 	domInjectCmd.Flags().StringVar(&domURL, "url", "", "Target URL for scope filtering")
 	domInjectCmd.Flags().BoolVar(&domListPresets, "presets", false, "List available presets")
 	rootCmd.AddCommand(domInjectCmd)

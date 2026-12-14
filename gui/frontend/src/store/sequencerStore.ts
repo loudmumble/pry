@@ -53,6 +53,10 @@ export interface SequencerResult {
   monte_carlo: MonteCarloResult
   char_analysis: CharPosition[]
   bit_analysis: BitPosition[]
+  effective_entropy_bits: number
+  unique_tokens: number
+  predictability: { pattern: string; confidence: number; next_tokens: string[] | null; explanation: string } | null
+  verdict?: string
 }
 
 interface SequencerGoApp {

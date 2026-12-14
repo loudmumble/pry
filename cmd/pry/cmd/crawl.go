@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"time"
 
@@ -58,6 +59,12 @@ The crawler respects scope patterns, avoids duplicates, and can honour robots.tx
 			parts := strings.SplitN(h, ":", 2)
 			if len(parts) == 2 {
 				headers[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+			}
+		}
+
+		for _, p := range append(append([]string(nil), crawlScope...), crawlExclude...) {
+			if _, err := regexp.Compile(p); err != nil {
+				return fmt.Errorf("invalid --scope/--exclude pattern %q: %w", p, err)
 			}
 		}
 

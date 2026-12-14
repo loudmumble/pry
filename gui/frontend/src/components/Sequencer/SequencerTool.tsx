@@ -73,6 +73,15 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
                 Overall Randomness Score
               </div>
               <ScoreBadge score={result.overall_score} />
+              {result.verdict && (
+                <div className="mt-2 text-xs text-burp-text">Capped because {result.verdict}.</div>
+              )}
+              {result.predictability && result.predictability.pattern !== 'unknown' && (
+                <div className="mt-1 text-xs text-burp-text-muted">
+                  {result.predictability.explanation}
+                  {result.predictability.next_tokens?.length ? ` Next: ${result.predictability.next_tokens.join(', ')}` : ''}
+                </div>
+              )}
             </div>
 
             {/* Stats grid */}
@@ -80,6 +89,8 @@ function ResultsPanel({ result }: { result: SequencerResult }) {
               {[
                 { label: 'Token Count', value: result.token_count },
                 { label: 'Token Length', value: `${result.token_length} bytes` },
+                { label: 'Effective Entropy', value: `${(result.effective_entropy_bits ?? 0).toFixed(1)} bits` },
+                { label: 'Unique Tokens', value: `${result.unique_tokens ?? 0} of ${result.token_count}` },
                 { label: 'Compression Ratio', value: result.compression_ratio.toFixed(4) },
                 { label: 'Autocorrelation', value: result.autocorrelation.toFixed(4) },
               ].map(({ label, value }) => (

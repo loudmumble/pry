@@ -363,15 +363,16 @@ func TestMacroRecordNoHistory(t *testing.T) {
 }
 
 func TestResolveInputPlainString(t *testing.T) {
-	result := resolveInput("hello")
-	if result != "hello" {
-		t.Errorf("expected 'hello', got %s", result)
+	result, err := resolveInput("hello")
+	if err != nil || result != "hello" {
+		t.Errorf("expected 'hello', got %q (%v)", result, err)
 	}
 }
 
+// A missing @file is an error; comparing the literal "@path" text would
+// silently report a meaningless diff.
 func TestResolveInputFileNotFound(t *testing.T) {
-	result := resolveInput("@/nonexistent/file.txt")
-	if result != "@/nonexistent/file.txt" {
-		t.Error("expected original input when file not found")
+	if _, err := resolveInput("@/nonexistent/file.txt"); err == nil {
+		t.Error("expected an error when the file does not exist")
 	}
 }

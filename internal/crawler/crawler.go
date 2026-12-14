@@ -314,13 +314,8 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 		}()
 	}
 
-	// Seed sitemaps and initial URLs now that workers are actively draining c.queue.
-	for _, seed := range c.config.Seeds {
-		if ctx.Err() != nil {
-			break
-		}
-		c.fetchSitemap(seed, &itemWg)
-	}
+	// Seed the initial URLs, then sitemap entries, now that workers are
+	// actively draining c.queue. Seeds count toward MaxPages like any page.
 	for _, seed := range c.config.Seeds {
 		if ctx.Err() != nil {
 			break
@@ -330,8 +325,19 @@ func (c *Crawler) StartWithCallback(ctx context.Context, cb func(CrawlResult)) (
 			continue
 		}
 		c.markVisited(norm)
+		if c.config.MaxPages > 0 {
+			c.pageCountMu.Lock()
+			c.pageCount++
+			c.pageCountMu.Unlock()
+		}
 		itemWg.Add(1)
 		c.queue <- queueItem{url: norm, depth: 0}
+	}
+	for _, seed := range c.config.Seeds {
+		if ctx.Err() != nil {
+			break
+		}
+		c.fetchSitemap(seed, &itemWg)
 	}
 	// Release sentinel count so itemWg can reach zero once all work completes.
 	itemWg.Done()
@@ -1055,6 +1061,9 @@ func (c *Crawler) parseSitemapURL(smURL string, base string, wg *sync.WaitGroup,
 		return
 	}
 	req.Header.Set("User-Agent", c.config.UserAgent)
+	for k, v := range c.config.Headers {
+		req.Header.Set(k, v)
+	}
 
 	resp, err := c.client.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {

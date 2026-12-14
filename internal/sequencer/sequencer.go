@@ -27,6 +27,14 @@ type AnalysisResult struct {
 	CompressionRatio float64          `json:"compression_ratio"`
 	Autocorrelation  float64          `json:"autocorrelation"`
 	MonteCarlo       MonteCarloResult `json:"monte_carlo"`
+	// EffectiveBits is the summed Shannon entropy of every character
+	// position: roughly how many bits an attacker would have to guess.
+	EffectiveBits float64 `json:"effective_entropy_bits"`
+	// UniqueTokens counts distinct tokens; session tokens should never repeat.
+	UniqueTokens   int                   `json:"unique_tokens"`
+	Predictability *PredictabilityResult `json:"predictability"`
+	// Verdict explains a score that was capped by one of the checks above.
+	Verdict string `json:"verdict,omitempty"`
 }
 
 // MonteCarloResult holds the Monte Carlo π-estimation randomness test. Truly
@@ -154,6 +162,15 @@ func AnalyzeTokens(tokens []string) (*AnalysisResult, error) {
 	result.CompressionRatio = compressionAnalysis(cleaned)
 	result.Autocorrelation = autocorrelationTest(cleaned)
 	result.MonteCarlo = monteCarloTest(cleaned)
+	for _, cp := range result.CharAnalysis {
+		result.EffectiveBits += cp.Entropy
+	}
+	unique := make(map[string]struct{}, len(cleaned))
+	for _, t := range cleaned {
+		unique[t] = struct{}{}
+	}
+	result.UniqueTokens = len(unique)
+	result.Predictability = AnalyzePredictability(cleaned)
 	result.OverallScore, result.OverallRating = overallQuality(result)
 
 	return result, nil
@@ -814,6 +831,29 @@ func overallQuality(r *AnalysisResult) (int, string) {
 	}
 	if score > 100 {
 		score = 100
+	}
+
+	// The statistical tests above measure how evenly characters and bits are
+	// spread, which a counter or a constant can still look good on. These
+	// caps make sure a guessable token is never rated better than poor.
+	r.Verdict = ""
+	limit := func(max float64, why string) {
+		if score > max {
+			score = max
+			r.Verdict = why
+		}
+	}
+	switch {
+	case r.EffectiveBits == 0:
+		limit(0, "every token is identical")
+	case r.Predictability != nil && r.Predictability.Pattern != "unknown":
+		limit(10, "tokens follow a predictable pattern ("+r.Predictability.Pattern+")")
+	case r.UniqueTokens < r.TokenCount:
+		limit(20, fmt.Sprintf("tokens repeat: %d distinct in %d samples", r.UniqueTokens, r.TokenCount))
+	case r.EffectiveBits < 32:
+		limit(39, fmt.Sprintf("only about %.0f bits of entropy, which can be brute-forced", r.EffectiveBits))
+	case r.EffectiveBits < 64:
+		limit(59, fmt.Sprintf("about %.0f bits of entropy; 64 or more is recommended", r.EffectiveBits))
 	}
 
 	intScore := int(math.Round(score))

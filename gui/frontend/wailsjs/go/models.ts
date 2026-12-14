@@ -3684,6 +3684,24 @@ export namespace scanner {
 
 export namespace sequencer {
 	
+	export class PredictabilityResult {
+	    pattern: string;
+	    confidence: number;
+	    next_tokens: string[];
+	    explanation: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PredictabilityResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pattern = source["pattern"];
+	        this.confidence = source["confidence"];
+	        this.next_tokens = source["next_tokens"];
+	        this.explanation = source["explanation"];
+	    }
+	}
 	export class MonteCarloResult {
 	    name: string;
 	    points: number;
@@ -3815,6 +3833,10 @@ export namespace sequencer {
 	    compression_ratio: number;
 	    autocorrelation: number;
 	    monte_carlo: MonteCarloResult;
+	    effective_entropy_bits: number;
+	    unique_tokens: number;
+	    predictability?: PredictabilityResult;
+	    verdict?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AnalysisResult(source);
@@ -3832,6 +3854,10 @@ export namespace sequencer {
 	        this.compression_ratio = source["compression_ratio"];
 	        this.autocorrelation = source["autocorrelation"];
 	        this.monte_carlo = this.convertValues(source["monte_carlo"], MonteCarloResult);
+	        this.effective_entropy_bits = source["effective_entropy_bits"];
+	        this.unique_tokens = source["unique_tokens"];
+	        this.predictability = this.convertValues(source["predictability"], PredictabilityResult);
+	        this.verdict = source["verdict"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3852,6 +3878,7 @@ export namespace sequencer {
 		    return a;
 		}
 	}
+	
 	
 	
 	

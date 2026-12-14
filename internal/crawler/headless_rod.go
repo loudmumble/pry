@@ -86,6 +86,7 @@ func CrawlHeadlessBrowser(ctx context.Context, cfg HeadlessBrowserConfig) (*Craw
 	}
 	visited := make(map[string]bool)
 	queue := make([]item, 0, len(cfg.Seeds))
+	seedHosts := make(map[string]bool)
 	for _, seed := range cfg.Seeds {
 		u, uerr := url.Parse(strings.TrimSpace(seed))
 		if uerr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -93,6 +94,13 @@ func CrawlHeadlessBrowser(ctx context.Context, cfg HeadlessBrowserConfig) (*Craw
 		}
 		queue = append(queue, item{url: u.String(), depth: 0})
 		visited[u.String()] = true
+		seedHosts[strings.ToLower(u.Host)] = true
+	}
+	// Like the static crawler, follow only the seeds' hosts, and within
+	// them only what the scope and exclude patterns allow.
+	allowed := func(raw string) bool {
+		u, err := url.Parse(raw)
+		return err == nil && seedHosts[strings.ToLower(u.Host)] && baseCrawler.inScope(raw)
 	}
 
 	for len(queue) > 0 && len(graph.Nodes) < cfg.MaxPages {
@@ -106,7 +114,7 @@ func CrawlHeadlessBrowser(ctx context.Context, cfg HeadlessBrowserConfig) (*Craw
 		queue = queue[1:]
 
 		pageCtx, cancel := context.WithTimeout(ctx, cfg.BrowserTimeout)
-		res, discovered := crawlSinglePageRod(pageCtx, browser, cur.url, cur.depth, cfg.WaitAfterLoad, baseCrawler.inScope)
+		res, discovered := crawlSinglePageRod(pageCtx, browser, cur.url, cur.depth, cfg.WaitAfterLoad, allowed)
 		cancel()
 
 		graph.Nodes[cur.url] = res
@@ -163,10 +171,20 @@ func crawlSinglePageRod(
 		netMu.Unlock()
 	}
 
-	// Capture XHR / Fetch / GraphQL / document requests issued by SPA JS.
+	// Capture XHR / Fetch / GraphQL / document requests issued by SPA JS,
+	// and the status of the page's own document response.
+	status := 0
 	go page.EachEvent(func(e *proto.NetworkRequestWillBeSent) {
 		if e.Request != nil && e.Request.URL != "" {
 			addURL(e.Request.URL)
+		}
+	}, func(e *proto.NetworkResponseReceived) {
+		if e.Type == proto.NetworkResourceTypeDocument && e.Response != nil {
+			netMu.Lock()
+			if status == 0 {
+				status = e.Response.Status
+			}
+			netMu.Unlock()
 		}
 	})()
 	_ = proto.NetworkEnable{}.Call(page)
@@ -182,7 +200,9 @@ func crawlSinglePageRod(
 	case <-ctx.Done():
 	}
 
-	res.StatusCode = 200
+	netMu.Lock()
+	res.StatusCode = status
+	netMu.Unlock()
 	if titleVal, terr := page.Eval(`() => document.title || ""`); terr == nil {
 		res.Title = titleVal.Value.Str()
 	}
@@ -192,6 +212,14 @@ func crawlSinglePageRod(
 		for _, v := range linksVal.Value.Arr() {
 			addURL(v.Str())
 		}
+	}
+
+	// Forms as rendered, after scripts have run.
+	if formsVal, ferr := page.Eval(`() => Array.from(document.forms).map(f => ({
+		action: f.action, method: (f.getAttribute('method') || 'GET').toUpperCase(),
+		fields: Array.from(f.elements).filter(e => e.name).map(e => ({name: e.name, type: e.type || '', value: e.value || ''}))
+	}))`); ferr == nil {
+		_ = formsVal.Value.Unmarshal(&res.Forms)
 	}
 
 	netMu.Lock()
