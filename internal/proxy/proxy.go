@@ -1369,11 +1369,13 @@ func (p *Proxy) Status() map[string]interface{} {
 	}
 }
 
-// headersWithHost returns a copy of the header map with the Host header injected.
-// Go's http.ReadRequest moves Host from the header map to req.Host, but consumers
-// (e.g. the frontend raw request display / intruder template) need it in the map.
+// headersWithHost returns the headers recorded in history: the ones that go
+// upstream (hop-by-hop headers such as Proxy-Connection are dropped, so Send
+// to Repeater does not carry them) plus Host. Go's http.ReadRequest moves Host
+// from the header map to req.Host, but consumers (e.g. the frontend raw
+// request display / intruder template) need it in the map.
 func headersWithHost(h http.Header, host string) map[string][]string {
-	out := h.Clone()
+	out := upstreamHeaders(h)
 	if host != "" && len(out["Host"]) == 0 {
 		out.Set("Host", host)
 	}
@@ -1498,6 +1500,39 @@ func (p *Proxy) handleConnect(clientConn net.Conn, req *http.Request) {
 	<-done
 }
 
+// dialUpstreamTLS opens the TLS connection to a CONNECT target, through the
+// upstream proxy when one is set, offering h2 when HTTP/2 is enabled.
+func (p *Proxy) dialUpstreamTLS(targetHost, serverName string) (*tls.Conn, error) {
+	var raw net.Conn
+	var err error
+	if p.upstreamProxy != "" {
+		raw, err = p.dialViaUpstream(targetHost)
+	} else {
+		raw, err = net.DialTimeout("tcp", targetHost, p.getDialTimeout())
+	}
+	if err != nil {
+		return nil, err
+	}
+	cfg := &tls.Config{
+		ServerName:         serverName,
+		RootCAs:            p.upstreamCAs,
+		InsecureSkipVerify: !p.upstreamTLSVerify,
+		NextProtos:         []string{"http/1.1"},
+	}
+	if p.clientCert != nil {
+		cfg.Certificates = []tls.Certificate{*p.clientCert}
+	}
+	if p.http2On() {
+		cfg.NextProtos = []string{"h2", "http/1.1"}
+	}
+	conn := tls.Client(raw, cfg)
+	if err := conn.Handshake(); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 // shouldPassthrough returns true if the host matches any TLS pass-through pattern.
 func (p *Proxy) shouldPassthrough(targetHost string) bool {
 	p.mu.RLock()
@@ -1586,9 +1621,12 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	if h, _, err := net.SplitHostPort(targetHost); err == nil {
 		hostOnly = h
 	}
+	// authority keeps a non-default port, so URLs, Host headers and history
+	// all point at the port the client asked for.
+	authority := httpsAuthority(targetHost)
 
 	// Check scope — if enforced and not in scope, fall back to blind tunnel
-	if p.scope != nil && !p.scope.InScope("https://"+targetHost+"/") {
+	if p.scope != nil && !p.scope.InScope("https://"+authority+"/") {
 		p.blindTunnel(clientConn, targetHost)
 		return
 	}
@@ -1601,10 +1639,18 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		return
 	}
 
+	// Connect upstream first: the client is only offered HTTP/2 when the
+	// server agreed to it, because pry relays h2 frame-for-frame.
+	tlsTargetConn, upstreamErr := p.dialUpstreamTLS(targetHost, hostOnly)
+	if tlsTargetConn != nil {
+		defer tlsTargetConn.Close()
+	}
+
 	clientTLSCfg := &tls.Config{
 		Certificates: []tls.Certificate{*leafCert},
+		NextProtos:   []string{"http/1.1"},
 	}
-	if p.http2On() {
+	if upstreamErr == nil && tlsTargetConn.ConnectionState().NegotiatedProtocol == "h2" {
 		clientTLSCfg.NextProtos = []string{"h2", "http/1.1"}
 	}
 
@@ -1615,40 +1661,31 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 	}
 	defer tlsClientConn.Close()
 
-	var rawTarget net.Conn
-	if p.upstreamProxy != "" {
-		rawTarget, err = p.dialViaUpstream(targetHost)
-	} else {
-		rawTarget, err = net.DialTimeout("tcp", targetHost, p.getDialTimeout())
-	}
-	if err != nil {
-		p.logger.Printf("MITM target dial error to %s: %v", targetHost, err)
+	if upstreamErr != nil {
+		p.logger.Printf("MITM upstream connection to %s failed: %v", targetHost, upstreamErr)
+		if req, err := http.ReadRequest(bufio.NewReader(tlsClientConn)); err == nil {
+			target := "https://" + authority + req.URL.String()
+			p.mu.Lock()
+			p.requestCount++
+			reqID := fmt.Sprintf("req-%d-%d", time.Now().UnixNano(), p.requestCount)
+			p.mu.Unlock()
+			p.recordUpstreamError(&RequestEntry{
+				ID:             reqID,
+				Method:         req.Method,
+				URL:            target,
+				Host:           authority,
+				Path:           requestPath(req.URL),
+				Protocol:       "https",
+				RequestHeaders: headersWithHost(req.Header, authority),
+				Timestamp:      time.Now(),
+			}, upstreamErr)
+			writeBadGateway(tlsClientConn, target, upstreamErr)
+		}
 		return
 	}
-	defer rawTarget.Close()
 
-	serverTLSCfg := &tls.Config{
-		ServerName:         hostOnly,
-		InsecureSkipVerify: !p.upstreamTLSVerify,
-	}
-	// mTLS: present client certificate to upstream if configured.
-	if p.clientCert != nil {
-		serverTLSCfg.Certificates = []tls.Certificate{*p.clientCert}
-	}
-	if p.http2On() {
-		serverTLSCfg.NextProtos = []string{"h2", "http/1.1"}
-	}
-
-	tlsTargetConn := tls.Client(rawTarget, serverTLSCfg)
-	if err := tlsTargetConn.Handshake(); err != nil {
-		p.logger.Printf("MITM target handshake failed for %s: %v", targetHost, err)
-		return
-	}
-	defer tlsTargetConn.Close()
-
-	clientProto := tlsClientConn.ConnectionState().NegotiatedProtocol
-	if clientProto == "h2" {
-		p.h2Proxy(tlsClientConn, tlsTargetConn, hostOnly)
+	if tlsClientConn.ConnectionState().NegotiatedProtocol == "h2" {
+		p.h2Proxy(tlsClientConn, tlsTargetConn, authority)
 		return
 	}
 
@@ -1662,7 +1699,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 		if isWebSocketUpgrade(req) {
 			relay := NewWebSocketRelay(p.logger)
 			relay.HistoryDB = p.historyDB
-			relay.RequestURL = "wss://" + hostOnly + req.URL.String()
+			relay.RequestURL = "wss://" + authority + req.URL.String()
 			relay.UpstreamProxy = p.upstreamProxy
 			relay.UpstreamProxyType = p.upstreamProxyType
 			p.mu.RLock()
@@ -1689,7 +1726,7 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			req.Body.Close()
 		}
 
-		targetURL := "https://" + hostOnly + req.URL.String()
+		targetURL := "https://" + authority + req.URL.String()
 
 		// Generate request ID
 		p.mu.Lock()
@@ -1701,10 +1738,10 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			ID:             reqID,
 			Method:         req.Method,
 			URL:            targetURL,
-			Host:           hostOnly,
+			Host:           authority,
 			Path:           requestPath(req.URL),
 			Protocol:       "https",
-			RequestHeaders: headersWithHost(req.Header, hostOnly),
+			RequestHeaders: headersWithHost(req.Header, authority),
 			RequestBody:    reqBody,
 			Timestamp:      time.Now(),
 		}
@@ -1780,18 +1817,16 @@ func (p *Proxy) handleMITM(clientConn net.Conn, targetHost string) {
 			p.addHistory(entry)
 			continue
 		}
-		proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
-		proxyReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
-		proxyReq.Header.Del("If-None-Match")
-		proxyReq.Header.Del("If-Modified-Since")
+		proxyReq.Header = upstreamHeaders(entry.RequestHeaders)
 
 		transport := p.getTransport()
 		p.applyJarToRequest(proxyReq)
 		resp, err := p.roundTripWithSession(transport, proxyReq)
 		if err != nil {
-			p.logger.Printf("MITM forward error for %s: %v", targetURL, err)
-			p.addHistory(entry)
-			return
+			p.logger.Printf("MITM forward error for %s: %v", entry.URL, err)
+			p.recordUpstreamError(entry, err)
+			writeBadGateway(tlsClientConn, entry.URL, err)
+			continue
 		}
 		p.harvestCookies(proxyReq.URL, resp)
 
@@ -1923,13 +1958,12 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 			p.logger.Printf("out-of-scope proxy request creation error: %v", err)
 			return
 		}
-		proxyReq.Header = req.Header.Clone()
-		proxyReq.Header.Del("If-None-Match")
-		proxyReq.Header.Del("If-Modified-Since")
+		proxyReq.Header = upstreamHeaders(req.Header)
 		p.applyJarToRequest(proxyReq)
 		resp, err := p.roundTripWithSession(transport, proxyReq)
 		if err != nil {
 			p.logger.Printf("out-of-scope proxy request error: %v", err)
+			writeBadGateway(clientConn, targetURL, err)
 			return
 		}
 		p.harvestCookies(proxyReq.URL, resp)
@@ -2028,15 +2062,14 @@ func (p *Proxy) handleHTTP(clientConn net.Conn, req *http.Request) {
 		p.logger.Printf("failed to create proxy request: %v", err)
 		return
 	}
-	proxyReq.Header = http.Header(entry.RequestHeaders).Clone()
-	proxyReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
-	proxyReq.Header.Del("If-None-Match")
-	proxyReq.Header.Del("If-Modified-Since")
+	proxyReq.Header = upstreamHeaders(entry.RequestHeaders)
 
 	p.applyJarToRequest(proxyReq)
 	resp, err := p.roundTripWithSession(transport, proxyReq)
 	if err != nil {
 		p.logger.Printf("proxy request error: %v", err)
+		p.recordUpstreamError(entry, err)
+		writeBadGateway(clientConn, entry.URL, err)
 		return
 	}
 	p.harvestCookies(proxyReq.URL, resp)
@@ -2340,15 +2373,14 @@ func (p *Proxy) h2Proxy(clientConn *tls.Conn, serverConn *tls.Conn, host string)
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
-			outReq.Header = http.Header(entry.RequestHeaders).Clone()
-			outReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+			outReq.Header = upstreamHeaders(entry.RequestHeaders)
 
 			p.applyJarToRequest(outReq)
 			resp, err := p.roundTripWithSession(h2Transport, outReq)
 			if err != nil {
 				p.logger.Printf("h2 forward error for %s: %v", targetURL, err)
-				p.addHistory(entry)
-				w.WriteHeader(http.StatusBadGateway)
+				p.recordUpstreamError(entry, err)
+				http.Error(w, fmt.Sprintf("pry: upstream request to %s failed: %v", targetURL, err), http.StatusBadGateway)
 				return
 			}
 			p.harvestCookies(outReq.URL, resp)

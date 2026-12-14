@@ -248,7 +248,7 @@ make clean              # Remove build artifacts
 
 GUI features:
 - **Proxy Dashboard**: Real-time traffic interception with modify/drop/forward, HTTP/2 MITM (ALPN negotiation), WebSocket frame editing
-- **Proxy Options & Settings**: Upstream proxy (HTTP/SOCKS5), TLS-verify, follow-redirects, connection limits/timeouts, **intercept filter rules** (scope which requests are held by method/host/path/content-type and response status/content-type), **custom DNS resolver** (`dns_mode`/`custom_dns`), a Burp-style **shared cookie jar**, and **file traffic logging** (JSON/plain, with size-capped rotation) — all driven from Settings
+- **Proxy Options & Settings**: Upstream proxy (HTTP/SOCKS5), TLS-verify, follow-redirects, connection limits/timeouts, **intercept filter rules** (scope which requests are held by method/host/path/content-type and response status/content-type), **custom DNS resolver** (`dns_mode`/`custom_dns`), a Burp-style **shared cookie jar** (off by default, because it adds cookies to every proxied request), and **file traffic logging** (JSON/plain, with size-capped rotation) — all driven from Settings
 - **Settings**: Every control is wired to live behavior — display (font size, timestamps, auto-scroll), per-tool defaults (crawler, intruder), sessions, logging, DOM, tracker, report, extensions; changes apply without restart
 - **Extensions Drawer**: Always-visible dropdown in the top bar — toggle extensions on/off, switch profiles, view live output logs without leaving any tool; optional startup auto-update against the marketplace (HTTPS only, SHA-256 verified — see [Extensions](#extensions))
 - **Intruder**: Visual payload configuration for Sniper, Battering-Ram, Pitchfork, and Cluster-Bomb attacks
@@ -435,7 +435,8 @@ pry proxy --mitm                       # Enable TLS MITM interception
 pry proxy --passive-scan               # Auto-scan proxied responses for vulns
 pry proxy --auto-fuzz                  # Auto-fuzz POST/PUT/PATCH parameters
 pry proxy --passive-scan --auto-fuzz   # Both modes combined
-pry intercept -p 8080                  # Proxy with request interception enabled
+pry proxy --mitm --scope ".*example\\.com"  # Capture only matching hosts; the rest pass through
+pry intercept -p 8080                  # Print each intercepted request (--drop to block, -s to scope)
 ```
 
 ### Repeater
@@ -571,7 +572,7 @@ pry interactsh --poll --interval 10    # Poll every 10 seconds
 ```bash
 pry cert export                        # Print MITM CA cert in PEM format
 pry cert export > pry-ca.pem           # Save CA cert to file
-pry cert import --file upstream-ca.pem  # Import trusted upstream CA
+pry cert import --file upstream-ca.pem  # Trust an upstream CA (used with pry proxy --verify-upstream)
 ```
 
 ### REST API

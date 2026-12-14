@@ -756,7 +756,7 @@ function NetworkSettings() {
 // ─── Session Settings ─────────────────────────────────────────────────────────
 
 function SessionSettings() {
-  const [cookieJar, setCookieJar] = useState(true)
+  const [cookieJar, setCookieJar] = useState(false)
   const [macroExecution, setMacroExecution] = useState(false)
   const [tokens, setTokens] = useState<string[]>(['session', 'token', 'csrf'])
   const [newToken, setNewToken] = useState('')

@@ -1177,6 +1177,23 @@ func (a *App) SetInterceptEnabled(enabled bool) {
 	if a.proxyInst != nil {
 		a.proxyInst.SetIntercept(enabled)
 	}
+	if !enabled {
+		a.releaseInterceptQueue()
+	}
+}
+
+// releaseInterceptQueue forwards every request still held in the intercept
+// queue. Turning intercept off means "stop holding traffic", so requests that
+// were already waiting go through unchanged instead of hanging the client.
+func (a *App) releaseInterceptQueue() {
+	a.interceptMu.Lock()
+	defer a.interceptMu.Unlock()
+	for _, pending := range a.interceptQueue {
+		select {
+		case pending.decision <- proxy.InterceptDecision{Action: proxy.ActionForward}:
+		default: // a decision is already on its way
+		}
+	}
 }
 
 // ========== INTERCEPT HANDLER ==========
@@ -1396,6 +1413,22 @@ func (a *App) SetResponseInterceptEnabled(enabled bool) {
 
 	if a.proxyInst != nil {
 		a.proxyInst.SetResponseIntercept(enabled)
+	}
+	if !enabled {
+		a.releaseResponseInterceptQueue()
+	}
+}
+
+// releaseResponseInterceptQueue forwards every response still held, for the
+// same reason as releaseInterceptQueue.
+func (a *App) releaseResponseInterceptQueue() {
+	a.responseInterceptMu.Lock()
+	defer a.responseInterceptMu.Unlock()
+	for _, pending := range a.responseInterceptQueue {
+		select {
+		case pending.decision <- proxy.ResponseInterceptDecision{Action: proxy.ActionForward}:
+		default:
+		}
 	}
 }
 
@@ -2895,37 +2928,22 @@ func (a *App) ToggleMatchReplaceRule(id string, enabled bool) error {
 	return a.saveMatchReplaceRules()
 }
 
-func (a *App) matchReplacePath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".pry", "match_replace.json")
-}
-
-// saveMatchReplaceRules keeps the rules across restarts.
+// saveMatchReplaceRules keeps the rules across restarts, in the file the
+// CLI proxy and the MCP server also read.
 func (a *App) saveMatchReplaceRules() error {
-	data, err := json.MarshalIndent(a.matchReplace.ListRules(), "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(a.matchReplacePath(), data, 0600)
+	return a.matchReplace.SaveFile(proxy.DefaultMatchReplacePath())
 }
 
 // loadMatchReplaceRules restores saved rules. A rule the engine no longer
-// accepts (for example one saved with the old "request"/"response" targets,
-// which never applied) is skipped and reported in the log.
+// accepts is skipped and reported in the log.
 func (a *App) loadMatchReplaceRules() {
-	data, err := os.ReadFile(a.matchReplacePath())
+	skipped, err := a.matchReplace.LoadFile(proxy.DefaultMatchReplacePath())
 	if err != nil {
-		return
-	}
-	var rules []proxy.MatchReplaceRule
-	if err := json.Unmarshal(data, &rules); err != nil {
 		log.Printf("match/replace rules not loaded: %v", err)
 		return
 	}
-	for _, r := range rules {
-		if _, err := a.matchReplace.AddRuleFull(r); err != nil {
-			log.Printf("match/replace rule %q skipped: %v", r.Name, err)
-		}
+	for _, e := range skipped {
+		log.Printf("match/replace %v (skipped)", e)
 	}
 }
 
@@ -6049,7 +6067,7 @@ func (a *App) LoadSettings() AppSettings {
 		SSLVerify:       false,
 		FollowRedirects: true,
 		MaxRedirects:    10,
-		CookieJar:       true,
+		CookieJar:       false,
 		SessionTokens:   []string{"session", "token", "csrf"},
 		RequestTimeout:  30,
 		MaxConnections:  10,

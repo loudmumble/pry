@@ -54,7 +54,7 @@ var notebookListCmd = &cobra.Command{
 			if len(n.Tags) > 0 {
 				tags = " [" + strings.Join(n.Tags, ", ") + "]"
 			}
-			fmt.Printf("  %s  %s%s  (%s)\n", n.ID[:8], n.Title, tags, n.UpdatedAt.Format(time.RFC3339))
+			fmt.Printf("  %s  %s%s  (%s)\n", n.ID, n.Title, tags, n.UpdatedAt.Format(time.RFC3339))
 		}
 		return nil
 	},
@@ -156,7 +156,7 @@ var notebookSearchCmd = &cobra.Command{
 		}
 
 		for _, n := range notes {
-			fmt.Printf("  %s  %s\n", n.ID[:8], n.Title)
+			fmt.Printf("  %s  %s\n", n.ID, n.Title)
 		}
 		return nil
 	},

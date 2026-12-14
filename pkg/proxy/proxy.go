@@ -98,6 +98,7 @@ var (
 	LoadOrCreateCA                 = internal.LoadOrCreateCA
 	OpenHistoryDB                  = internal.OpenHistoryDB
 	NewMatchReplaceEngine          = internal.NewMatchReplaceEngine
+	DefaultMatchReplacePath        = internal.DefaultMatchReplacePath
 	NewScope                       = internal.NewScope
 	Repeat                         = internal.Repeat
 	SendRawHTTP1                   = internal.SendRawHTTP1

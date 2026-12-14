@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -50,6 +51,7 @@ func Serve(in io.Reader, out io.Writer) error {
 		out:          out,
 	}
 	s.matchReplace.SetScope(s.scope.InScope)
+	s.loadMatchReplace()
 	return s.run(in)
 }
 
@@ -65,6 +67,7 @@ func ServeWithHistoryDB(in io.Reader, out io.Writer, db *proxy.HistoryDB) error 
 		historyDB:    db,
 	}
 	s.matchReplace.SetScope(s.scope.InScope)
+	s.loadMatchReplace()
 	return s.run(in)
 }
 
@@ -230,6 +233,9 @@ func ServeTCPWithProxy(ctx context.Context, addr string, liveProxy *proxy.Proxy,
 					// skipped as parse errors and the body executed).
 					strict: true,
 				}
+				if liveProxy == nil {
+					s.loadMatchReplace()
+				}
 				_ = s.run(c)
 			}(conn)
 		}
@@ -245,6 +251,26 @@ type server struct {
 	out          io.Writer
 	historyDB    *proxy.HistoryDB // optional: injected proxy history DB
 	strict       bool             // end the session on the first line that is not JSON
+}
+
+// matchReplacePath is the rules file shared with the GUI and the CLI proxy.
+// Tests point it at a temporary directory.
+var matchReplacePath = proxy.DefaultMatchReplacePath
+
+// loadMatchReplace adds the saved match/replace rules to the server's engine.
+func (s *server) loadMatchReplace() {
+	skipped, err := s.matchReplace.LoadFile(matchReplacePath())
+	if err != nil {
+		log.Printf("mcp: match/replace rules not loaded: %v", err)
+	}
+	for _, e := range skipped {
+		log.Printf("mcp: match/replace %v (skipped)", e)
+	}
+}
+
+// saveMatchReplace writes the rules back so the change outlives the session.
+func (s *server) saveMatchReplace() error {
+	return s.matchReplace.SaveFile(matchReplacePath())
 }
 
 // resourceList returns MCP resource descriptors exposed by pry.
@@ -869,6 +895,9 @@ func (s *server) toolMatchReplaceAdd(args map[string]interface{}) map[string]int
 	if err != nil {
 		return toolError(fmt.Sprintf("add rule failed: %s", err))
 	}
+	if err := s.saveMatchReplace(); err != nil {
+		return toolError(fmt.Sprintf("rule added but not saved: %s", err))
+	}
 
 	return toolResult(map[string]interface{}{
 		"id":      rule.ID,
@@ -909,6 +938,9 @@ func (s *server) toolMatchReplaceRemove(args map[string]interface{}) map[string]
 	if err := s.matchReplace.RemoveRule(id); err != nil {
 		return toolError(err.Error())
 	}
+	if err := s.saveMatchReplace(); err != nil {
+		return toolError(fmt.Sprintf("rule removed but not saved: %s", err))
+	}
 	return toolResult(map[string]interface{}{"removed": id})
 }
 
@@ -920,6 +952,9 @@ func (s *server) toolMatchReplaceToggle(args map[string]interface{}) map[string]
 	}
 	if err := s.matchReplace.ToggleRule(id, enabled); err != nil {
 		return toolError(err.Error())
+	}
+	if err := s.saveMatchReplace(); err != nil {
+		return toolError(fmt.Sprintf("rule changed but not saved: %s", err))
 	}
 	return toolResult(map[string]interface{}{"id": id, "enabled": enabled})
 }
