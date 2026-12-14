@@ -254,7 +254,7 @@ GUI features:
 - **Intruder**: Visual payload configuration for Sniper, Battering-Ram, Pitchfork, and Cluster-Bomb attacks
 - **Repeater**: Tabbed interface for request manipulation and replay
 - **Decoder**: Multi-layer smart decoding (Base64, URL, Hex, HTML, JWT, etc.)
-- **Scanner**: Active/passive vulnerability scanner (127 checks across 29 categories + GraphQL introspection + OOB/blind + timing-based), 5 scan profiles (Quick/Normal/Deep/API/Passive) with inline descriptions; BChecks and JS extensions run automatically during scans; per-scan configuration (user-agent, custom headers, rate limit, TLS verification, concurrency, timeout) fully applied to every scan; findings limit user-configurable in Settings (default 50,000). The CLI pre-flights target reachability so an unreachable host errors clearly instead of reporting a false "clean"
+- **Scanner**: Active/passive vulnerability scanner (126 checks across 29 categories + GraphQL introspection + OOB/blind + timing-based), 5 scan profiles (Quick/Normal/Deep/API/Passive) with inline descriptions; BChecks and JS extensions run automatically during scans; per-scan configuration (user-agent, custom headers, rate limit, TLS verification, concurrency, timeout) fully applied to every scan; findings limit user-configurable in Settings (default 50,000). The CLI pre-flights target reachability so an unreachable host errors clearly instead of reporting a false "clean"
 - **Comparer**: Side-by-side request/response diffing
 - **Sequencer**: Token randomness analysis (FIPS 140-2, Shannon entropy, chi-squared, Monte Carlo)
 - **Crawler/Spider**: Scope-aware web crawler with form extraction, crawl graph, and robots.txt support
@@ -476,9 +476,9 @@ pry compare --item1 "response1" --item2 "response2"   # Line-by-line diff
 ### Scanning
 
 ```bash
-pry scan https://example.com                      # Full vulnerability scan (all 127 checks)
+pry scan https://example.com                      # Full vulnerability scan (all 126 checks)
 pry scan https://example.com --profile normal     # Normal scan (49 checks)
-pry scan https://example.com --profile deep       # Deep scan (all 127 checks)
+pry scan https://example.com --profile deep       # Deep scan (all 126 checks)
 pry scan https://example.com --profile quick      # Quick scan (16 checks)
 pry scan https://example.com --profile api        # API-focused scan (35 checks)
 pry scan https://example.com --profile passive    # Passive response-only scan

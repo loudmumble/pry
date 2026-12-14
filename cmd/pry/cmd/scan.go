@@ -117,6 +117,10 @@ Run 'pry scan profiles' to see all available profiles.`,
 				for i, n := range names {
 					names[i] = strings.TrimSpace(n)
 				}
+				if unknown := s.UnknownChecks(names); len(unknown) > 0 {
+					return fmt.Errorf("unknown check(s): %s\nValid checks: %s",
+						strings.Join(unknown, ", "), strings.Join(s.CheckNames(), ", "))
+				}
 				s.FilterChecks(names)
 			}
 
@@ -177,6 +181,9 @@ func printProgressComplete(totalChecks int, elapsed time.Duration) {
 
 func printFindings(cmd *cobra.Command, findings []scanner.Finding, totalChecks int) {
 	if scanJSON {
+		if findings == nil {
+			findings = []scanner.Finding{} // print [] rather than null
+		}
 		out, err := json.MarshalIndent(findings, "", "  ")
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "marshal findings: %v\n", err)

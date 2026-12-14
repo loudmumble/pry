@@ -26,10 +26,10 @@ type JSONPathStep struct {
 // InsertionPoint identifies one injectable input location inside a captured
 // HTTP request (query param, path segment, form field, JSON leaf, cookie, or header).
 type InsertionPoint struct {
-	Kind     string         `json:"kind"`               // query | path | form | json | cookie | header
-	Name     string         `json:"name"`               // display name or JSON path label
-	Value    string         `json:"value"`              // original value
-	Index    int            `json:"index"`              // segment index (for path)
+	Kind     string         `json:"kind"`                // query | path | form | json | cookie | header
+	Name     string         `json:"name"`                // display name or JSON path label
+	Value    string         `json:"value"`               // original value
+	Index    int            `json:"index"`               // segment index (for path)
 	JSONPath []JSONPathStep `json:"json_path,omitempty"` // structured path for JSON mutation
 }
 

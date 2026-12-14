@@ -5,23 +5,23 @@ import (
 )
 
 type (
-	Scanner          = internal.Scanner
-	Finding          = internal.Finding
-	Severity         = internal.Severity
-	ScanProfile      = internal.ScanProfile
-	GraphQLEndpoint  = internal.GraphQLEndpoint
-	GraphQLSchema    = internal.GraphQLSchema
-	GraphQLType      = internal.GraphQLType
-	GraphQLField     = internal.GraphQLField
-	GraphQLArg       = internal.GraphQLArg
-	ExternalBridge   = internal.ExternalBridge
-	AuthConfig       = internal.AuthConfig
-	ScanProgress     = internal.ScanProgress
-	ProgressCallback = internal.ProgressCallback
-	ScanConfig       = internal.ScanConfig
-	ScanJob          = internal.ScanJob
-	ScanResult       = internal.ScanResult
-	ScanQueue        = internal.ScanQueue
+	Scanner           = internal.Scanner
+	Finding           = internal.Finding
+	Severity          = internal.Severity
+	ScanProfile       = internal.ScanProfile
+	GraphQLEndpoint   = internal.GraphQLEndpoint
+	GraphQLSchema     = internal.GraphQLSchema
+	GraphQLType       = internal.GraphQLType
+	GraphQLField      = internal.GraphQLField
+	GraphQLArg        = internal.GraphQLArg
+	ExternalBridge    = internal.ExternalBridge
+	AuthConfig        = internal.AuthConfig
+	ScanProgress      = internal.ScanProgress
+	ProgressCallback  = internal.ProgressCallback
+	ScanConfig        = internal.ScanConfig
+	ScanJob           = internal.ScanJob
+	ScanResult        = internal.ScanResult
+	ScanQueue         = internal.ScanQueue
 	AuthzTester       = internal.AuthzTester
 	AuthzResult       = internal.AuthzResult
 	VerifyResult      = internal.VerifyResult

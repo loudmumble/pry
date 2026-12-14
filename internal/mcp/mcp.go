@@ -1101,6 +1101,9 @@ func (s *server) toolScan(ctx context.Context, args map[string]interface{}) map[
 				names = append(names, name)
 			}
 		}
+		if unknown := sc.UnknownChecks(names); len(unknown) > 0 {
+			return toolError(fmt.Sprintf("unknown check(s): %s", strings.Join(unknown, ", ")))
+		}
 		if len(names) > 0 {
 			sc.FilterChecks(names)
 		}
