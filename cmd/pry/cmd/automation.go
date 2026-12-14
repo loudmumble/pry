@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -71,7 +70,7 @@ var automationRunCmd = &cobra.Command{
 
 		res, runErr := plan.Run(ctx)
 		if automationFlags.jsonOut {
-			out, _ := json.MarshalIndent(res, "", "  ")
+			out, _ := marshalJSON(res)
 			fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		} else {
 			fmt.Fprintf(cmd.OutOrStdout(), "Plan %q — %d job(s), %d findings in %s\n", res.Plan, len(res.Jobs), len(res.Findings), res.Duration.Round(1e6))

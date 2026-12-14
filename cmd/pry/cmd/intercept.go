@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -56,12 +55,12 @@ passes through untouched and is not printed or dropped.`,
 
 		// In intercept mode, log intercepted requests to stdout
 		p.SetInterceptHandler(func(entry *proxy.RequestEntry) proxy.InterceptDecision {
-			data, _ := json.MarshalIndent(map[string]interface{}{
+			data, _ := marshalJSON(map[string]interface{}{
 				"id":     entry.ID,
 				"method": entry.Method,
 				"url":    entry.URL,
 				"host":   entry.Host,
-			}, "", "  ")
+			})
 			fmt.Fprintf(cmd.OutOrStdout(), "[INTERCEPTED] %s\n", string(data))
 
 			if interceptDrop {

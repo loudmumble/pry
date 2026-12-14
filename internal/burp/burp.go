@@ -2,6 +2,7 @@
 package burp
 
 import (
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
@@ -46,6 +47,20 @@ type RequestResponse struct {
 type CDATA struct {
 	Base64 bool   `xml:"base64,attr" json:"base64"`
 	Value  string `xml:",chardata" json:"value"`
+}
+
+// Text returns the element's content, decoding it when Burp stored it as
+// base64 (base64="true", the default for request and response bodies).
+// Content that does not decode is returned as is.
+func (c CDATA) Text() string {
+	if !c.Base64 {
+		return c.Value
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(c.Value))
+	if err != nil {
+		return c.Value
+	}
+	return string(decoded)
 }
 
 // Issues is the root element of a Burp XML export.
@@ -126,8 +141,8 @@ func ParseBurpXML(data []byte) ([]Finding, error) {
 		}
 		// Preserve first request/response pair if present
 		if len(issue.RequestResponse) > 0 {
-			f.RawRequest = issue.RequestResponse[0].Request.Value
-			f.RawResponse = issue.RequestResponse[0].Response.Value
+			f.RawRequest = issue.RequestResponse[0].Request.Text()
+			f.RawResponse = issue.RequestResponse[0].Response.Text()
 		}
 		findings = append(findings, f)
 	}
@@ -343,6 +358,9 @@ func ParseSARIF(data []byte) ([]Finding, error) {
 
 		for _, result := range run.Results {
 			sev := normalizeSeverity(result.Level)
+			if s, ok := result.Properties["severity"].(string); ok && s != "" {
+				sev = normalizeSeverity(s)
+			}
 			description := result.Message.Text
 
 			// Fall back to rule shortDescription or fullDescription if message is empty
@@ -440,9 +458,10 @@ func ExportFindingsSARIF(findings []Finding) ([]byte, error) {
 	results := make([]SARIFResult, 0, len(findings))
 	for _, f := range findings {
 		level := "warning"
-		if f.Severity == "high" || f.Severity == "critical" {
+		switch f.Severity {
+		case "high", "critical":
 			level = "error"
-		} else if f.Severity == "info" {
+		case "low", "info":
 			level = "note"
 		}
 		r := SARIFResult{
@@ -451,6 +470,12 @@ func ExportFindingsSARIF(findings []Finding) ([]byte, error) {
 			Message: struct {
 				Text string `json:"text"`
 			}{Text: f.Description},
+			// SARIF has three levels for five severities; keep the exact one
+			// so an import gives back what was exported.
+			Properties: map[string]interface{}{"severity": f.Severity},
+		}
+		if f.Remediation != "" {
+			r.Properties["remediation"] = f.Remediation
 		}
 		// Build location from finding URL (host + path)
 		uri := f.Host

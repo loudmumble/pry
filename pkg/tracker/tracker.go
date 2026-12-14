@@ -35,6 +35,9 @@ var OpenTracker = internal.OpenTracker
 // ValidTransition checks if a status transition is allowed by the state machine.
 var ValidTransition = internal.ValidTransition
 
+// WithoutFalsePositives drops issues marked false positive.
+var WithoutFalsePositives = internal.WithoutFalsePositives
+
 // Export functions for Jira and GitLab issue creation.
 var (
 	ExportToJira   = internal.ExportToJira

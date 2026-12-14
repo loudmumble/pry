@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -87,14 +86,14 @@ status line, formatted headers, and auto-detected body pretty-printing
 
 		if repeatRaw {
 			// Raw JSON output for scripting/piping
-			rawOut, _ := json.MarshalIndent(map[string]interface{}{
+			rawOut, _ := marshalJSON(map[string]interface{}{
 				"status":      resp.Status,
 				"status_text": resp.StatusText,
 				"headers":     resp.Headers,
 				"size":        resp.Size,
 				"duration_ms": resp.DurationMs,
 				"body":        resp.Body,
-			}, "", "  ")
+			})
 			fmt.Fprintln(cmd.OutOrStdout(), string(rawOut))
 			return nil
 		}

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -61,12 +60,12 @@ technology detection, cookie analysis, CORS review, and sensitive data scanning.
 		// Also detect injection points
 		injectionPoints := dom.DetectInjectionPoints(resp.Body, analyzeURL)
 
-		output, _ := json.MarshalIndent(map[string]interface{}{
+		output, _ := marshalJSON(map[string]interface{}{
 			"url":              analyzeURL,
 			"status":           resp.Status,
 			"analysis":         analysis,
 			"injection_points": injectionPoints,
-		}, "", "  ")
+		})
 
 		fmt.Fprintln(cmd.OutOrStdout(), string(output))
 		return nil
@@ -110,10 +109,10 @@ Input can be strings or file paths prefixed with @.`,
 		var output []byte
 		if compareMode == "bytes" {
 			result := proxy.DiffBytes(item1, item2)
-			output, _ = json.MarshalIndent(result, "", "  ")
+			output, _ = marshalJSON(result)
 		} else {
 			result := proxy.DiffLines(item1, item2)
-			output, _ = json.MarshalIndent(result, "", "  ")
+			output, _ = marshalJSON(result)
 		}
 
 		fmt.Fprintln(cmd.OutOrStdout(), string(output))

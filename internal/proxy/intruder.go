@@ -128,6 +128,56 @@ type PayloadProcessor struct {
 	Rules []ProcessingRule `json:"rules"`
 }
 
+// ProcessingRuleTypes lists the payload processing rule types Process knows.
+var ProcessingRuleTypes = []string{"prefix", "suffix", "match_replace", "encode", "decode", "hash", "skip_if_matches", "url_encode"}
+
+// Validate reports a rule Process would otherwise ignore: an unknown type, a
+// regex that does not compile, or an unknown encoding or hash algorithm.
+func (r ProcessingRule) Validate() error {
+	contains := func(list []string, v string) bool {
+		for _, x := range list {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+	switch r.Type {
+	case "prefix", "suffix", "url_encode":
+		return nil
+	case "match_replace":
+		var mr struct {
+			Match string `json:"match"`
+		}
+		pattern := ""
+		if json.Unmarshal([]byte(r.Value), &mr) == nil && mr.Match != "" {
+			pattern = mr.Match
+		} else if parts := strings.SplitN(r.Value, "/", 2); len(parts) == 2 && parts[0] != "" {
+			pattern = parts[0]
+		} else {
+			return fmt.Errorf("match_replace needs pattern/replacement, got %q", r.Value)
+		}
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("match_replace pattern: %w", err)
+		}
+	case "skip_if_matches":
+		if _, err := regexp.Compile(r.Value); err != nil {
+			return fmt.Errorf("skip_if_matches pattern: %w", err)
+		}
+	case "encode", "decode":
+		if !contains(SupportedEncodings(), r.Value) {
+			return fmt.Errorf("%s: unknown encoding %q (use one of %s)", r.Type, r.Value, strings.Join(SupportedEncodings(), ", "))
+		}
+	case "hash":
+		if !contains(SupportedHashAlgorithms(), r.Value) {
+			return fmt.Errorf("hash: unknown algorithm %q (use one of %s)", r.Value, strings.Join(SupportedHashAlgorithms(), ", "))
+		}
+	default:
+		return fmt.Errorf("unknown processor type %q (use one of %s)", r.Type, strings.Join(ProcessingRuleTypes, ", "))
+	}
+	return nil
+}
+
 // Process applies all rules in sequence. Returns processed payload and whether to keep it (false = skip).
 func (p *PayloadProcessor) Process(payload string) (string, bool) {
 	if p == nil || len(p.Rules) == 0 {

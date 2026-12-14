@@ -235,6 +235,7 @@ func readTokens(cmd *cobra.Command) ([]string, error) {
 func printJSON(w io.Writer, result *sequencer.AnalysisResult) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
 	return enc.Encode(result)
 }
 

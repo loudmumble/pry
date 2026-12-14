@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -60,11 +59,11 @@ Format is auto-detected from file extension and content.`,
 			return fmt.Errorf("parse error: %w", err)
 		}
 
-		output, _ := json.MarshalIndent(map[string]interface{}{
+		output, _ := marshalJSON(map[string]interface{}{
 			"source":   format,
 			"imported": len(findings),
 			"findings": findings,
-		}, "", "  ")
+		})
 
 		fmt.Fprintln(cmd.OutOrStdout(), string(output))
 		return nil

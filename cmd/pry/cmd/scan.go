@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -184,7 +183,7 @@ func printFindings(cmd *cobra.Command, findings []scanner.Finding, totalChecks i
 		if findings == nil {
 			findings = []scanner.Finding{} // print [] rather than null
 		}
-		out, err := json.MarshalIndent(findings, "", "  ")
+		out, err := marshalJSON(findings)
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "marshal findings: %v\n", err)
 			return

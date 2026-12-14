@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 
@@ -24,7 +23,7 @@ var domInjectCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if domListPresets {
 			presets := dom.GetPresets()
-			output, _ := json.MarshalIndent(presets, "", "  ")
+			output, _ := marshalJSON(presets)
 			fmt.Fprintln(cmd.OutOrStdout(), string(output))
 			return nil
 		}
@@ -84,10 +83,10 @@ var domInjectCmd = &cobra.Command{
 			}[ruleType], domInputFile)
 		}
 
-		output, _ := json.MarshalIndent(map[string]interface{}{
+		output, _ := marshalJSON(map[string]interface{}{
 			"modifications": result.Modifications,
 			"html_length":   len(result.HTML),
-		}, "", "  ")
+		})
 
 		fmt.Fprintln(cmd.OutOrStdout(), string(output))
 		fmt.Fprintln(cmd.OutOrStdout(), "---")

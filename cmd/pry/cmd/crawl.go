@@ -114,7 +114,9 @@ The crawler respects scope patterns, avoids duplicates, and can honour robots.tx
 			}
 			if graph != nil {
 				if crawlJSON {
-					_ = json.NewEncoder(out).Encode(graph)
+					enc := json.NewEncoder(out)
+					enc.SetEscapeHTML(false)
+					_ = enc.Encode(graph)
 				} else {
 					for u, n := range graph.Nodes {
 						fmt.Fprintf(out, "  [%d] %s (depth=%d, links=%d, forms=%d)\n",
@@ -146,7 +148,9 @@ The crawler respects scope patterns, avoids duplicates, and can honour robots.tx
 			}
 			if graph != nil {
 				if crawlJSON {
-					_ = json.NewEncoder(out).Encode(graph)
+					enc := json.NewEncoder(out)
+					enc.SetEscapeHTML(false)
+					_ = enc.Encode(graph)
 				} else {
 					for u := range graph.Nodes {
 						fmt.Fprintf(out, "  %s\n", u)
@@ -177,6 +181,7 @@ The crawler respects scope patterns, avoids duplicates, and can honour robots.tx
 		var cb func(crawler.CrawlResult)
 		if crawlJSON {
 			enc := json.NewEncoder(out)
+			enc.SetEscapeHTML(false)
 			cb = func(r crawler.CrawlResult) {
 				enc.Encode(r)
 			}

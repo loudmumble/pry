@@ -281,7 +281,7 @@ var huntCmd = &cobra.Command{
 		}
 
 		if huntFlags.jsonOutput {
-			out, _ := json.MarshalIndent(result, "", "  ")
+			out, _ := marshalJSON(result)
 			fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		} else {
 			printHuntSummary(cmd, result)
@@ -427,7 +427,7 @@ var validateCmd = &cobra.Command{
 		vals := validator.NewRegistry()
 		results := vals.ValidateAll(context.Background(), finding)
 
-		out, _ := json.MarshalIndent(results, "", "  ")
+		out, _ := marshalJSON(results)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		return nil
 	},
@@ -475,7 +475,7 @@ var configShowCmd = &cobra.Command{
 	Short: "Show current bounty configuration",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := bounty.LoadConfig()
-		out, _ := json.MarshalIndent(cfg, "", "  ")
+		out, _ := marshalJSON(cfg)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		return nil
 	},
@@ -535,7 +535,7 @@ var huntConfigShowCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		out, _ := json.MarshalIndent(cfg, "", "  ")
+		out, _ := marshalJSON(cfg)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		return nil
 	},
@@ -988,7 +988,7 @@ var modelsShowCmd = &cobra.Command{
 	Short: "Show current model role assignments",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		roles := bountyagent.LoadModelRoles()
-		out, _ := json.MarshalIndent(roles, "", "  ")
+		out, _ := marshalJSON(roles)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		return nil
 	},
@@ -1084,7 +1084,7 @@ var providersShowCmd = &cobra.Command{
 	Short: "Show configured provider endpoints",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		providers := bountyagent.LoadProviderEndpoints()
-		out, _ := json.MarshalIndent(providers, "", "  ")
+		out, _ := marshalJSON(providers)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		return nil
 	},

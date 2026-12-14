@@ -35,7 +35,8 @@ var trackerFlags struct {
 	remediation  string
 	output       string
 	exportFormat string // dedicated: export defaults to json, not the shared table default
-	exportLimit  int    // dedicated: export defaults to a high cap, not list's 100
+	includeFP    bool
+	exportLimit  int // dedicated: export defaults to a high cap, not list's 100
 }
 
 func defaultTrackerDB() string {
@@ -121,7 +122,7 @@ var trackerListCmd = &cobra.Command{
 		}
 
 		if trackerFlags.format == "json" {
-			data, _ := json.MarshalIndent(issues, "", "  ")
+			data, _ := marshalJSON(issues)
 			fmt.Fprintln(cmd.OutOrStdout(), string(data))
 			return nil
 		}
@@ -238,7 +239,7 @@ var trackerStatsCmd = &cobra.Command{
 				"by_severity": bySeverity,
 				"by_status":   byStatus,
 			}
-			data, _ := json.MarshalIndent(out, "", "  ")
+			data, _ := marshalJSON(out)
 			fmt.Fprintln(cmd.OutOrStdout(), string(data))
 			return nil
 		}
@@ -363,6 +364,9 @@ var trackerExportCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("list issues: %w", err)
 		}
+		if filter.Status == "" && !trackerFlags.includeFP {
+			issues = tracker.WithoutFalsePositives(issues)
+		}
 
 		findings := make([]burp.Finding, 0, len(issues))
 		for _, iss := range issues {
@@ -477,6 +481,7 @@ func init() {
 	trackerExportCmd.Flags().StringVarP(&trackerFlags.exportFormat, "format", "f", "json", "Export format: json, csv, sarif")
 	trackerExportCmd.Flags().StringVarP(&trackerFlags.output, "output", "o", "", "Output file path (default: stdout)")
 	trackerExportCmd.Flags().StringVar(&trackerFlags.status, "status", "", "Filter by status")
+	trackerExportCmd.Flags().BoolVar(&trackerFlags.includeFP, "include-fp", false, "Include issues marked false positive (left out unless --status asks for them)")
 	trackerExportCmd.Flags().StringVar(&trackerFlags.severity, "severity", "", "Filter by severity")
 	trackerExportCmd.Flags().StringVar(&trackerFlags.confidence, "confidence", "", "Filter by confidence")
 	trackerExportCmd.Flags().StringVar(&trackerFlags.checkName, "check", "", "Filter by check name")

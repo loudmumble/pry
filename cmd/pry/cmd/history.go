@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -112,7 +111,7 @@ func runHistory(cmd *cobra.Command, args []string) error {
 	}
 
 	if historyFlags.format == "json" {
-		out, _ := json.MarshalIndent(entries, "", "  ")
+		out, _ := marshalJSON(entries)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 		return nil
 	}

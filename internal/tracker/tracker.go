@@ -341,6 +341,18 @@ func (t *Tracker) CreateIssue(issue Issue) error {
 	if issue.Status == "" {
 		issue.Status = StatusNew
 	}
+	if _, ok := validTransitions[issue.Status]; !ok {
+		return fmt.Errorf("unknown status %q (use new, confirmed, false_positive, fixed, accepted or retest)", issue.Status)
+	}
+	issue.Severity = strings.ToLower(strings.TrimSpace(issue.Severity))
+	if issue.Severity == "information" || issue.Severity == "informational" {
+		issue.Severity = "info" // spelling some extensions and Burp use
+	}
+	switch issue.Severity {
+	case "critical", "high", "medium", "low", "info":
+	default:
+		return fmt.Errorf("unknown severity %q (use critical, high, medium, low or info)", issue.Severity)
+	}
 
 	tx, err := t.db.Begin()
 	if err != nil {
@@ -987,4 +999,16 @@ func (t *Tracker) getTagsBatch(ids []string) (map[string][]string, error) {
 		tagMap[issueID] = append(tagMap[issueID], tag)
 	}
 	return tagMap, rows.Err()
+}
+
+// WithoutFalsePositives drops issues marked false positive. They stay in the
+// tracker, but reports and exports to other systems leave them out.
+func WithoutFalsePositives(issues []Issue) []Issue {
+	kept := make([]Issue, 0, len(issues))
+	for _, iss := range issues {
+		if iss.Status != StatusFalsePositive {
+			kept = append(kept, iss)
+		}
+	}
+	return kept
 }

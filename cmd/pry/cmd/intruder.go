@@ -2,10 +2,10 @@ package cmd
 
 import (
 	"encoding/csv"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -133,6 +133,9 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 			if len(parts) > 1 {
 				rule.Value = parts[1]
 			}
+			if err := rule.Validate(); err != nil {
+				return fmt.Errorf("invalid --processor %q: %w", p, err)
+			}
 			rules = append(rules, rule)
 		}
 		cfg.Processor = &proxy.PayloadProcessor{Rules: rules}
@@ -169,6 +172,12 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 			group = g
 		}
 		cfg.GrepExtracts = append(cfg.GrepExtracts, proxy.GrepExtract{Name: parts[0], Pattern: parts[1], Group: group})
+	}
+
+	switch intruderFlags.output {
+	case "table", "json", "csv":
+	default:
+		return fmt.Errorf("invalid --output %q: use table, json or csv", intruderFlags.output)
 	}
 
 	// Validate positions exist
@@ -226,9 +235,12 @@ func runIntruder(cmd *cobra.Command, args []string) error {
 	}
 	elapsed := time.Since(start)
 
+	// Requests run concurrently; report them in the order they were made.
+	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
+
 	switch intruderFlags.output {
 	case "json":
-		out, _ := json.MarshalIndent(results, "", "  ")
+		out, _ := marshalJSON(results)
 		fmt.Fprintln(cmd.OutOrStdout(), string(out))
 
 	case "csv":
@@ -391,7 +403,7 @@ func init() {
 	intruderCmd.Flags().StringVarP(&intruderFlags.output, "output", "o", "table", "Output format: table, json, csv")
 	intruderCmd.Flags().StringSliceVarP(&intruderFlags.headers, "header", "H", nil, "Custom headers (repeatable, format: Key: Value)")
 	intruderCmd.Flags().StringVarP(&intruderFlags.body, "body", "b", "", "Request body (may contain §marker§ positions)")
-	intruderCmd.Flags().StringSliceVar(&intruderFlags.processors, "processor", nil, "Payload processing rules (repeatable, format: type:value)")
+	intruderCmd.Flags().StringSliceVar(&intruderFlags.processors, "processor", nil, "Payload processing rule, repeatable, as type:value. Types: prefix, suffix, match_replace (pattern/replacement), encode/decode (an encoding), hash (md5, sha1, sha256, sha384, sha512), skip_if_matches (regex), url_encode")
 	intruderCmd.Flags().StringVar(&intruderFlags.generator, "generator", "", "Payload generator (e.g. numbers:1:100:1, brute:abc:1:3, username:john:smith, null:10)")
 	intruderCmd.Flags().StringSliceVar(&intruderFlags.grepMatch, "grep-match", nil, "Grep match patterns (repeatable, prefix regex: for regex)")
 	intruderCmd.Flags().StringSliceVar(&intruderFlags.grepExtract, "grep-extract", nil, "Grep extract rules (repeatable, format: name:pattern[:group])")

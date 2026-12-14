@@ -1,6 +1,9 @@
 package wordlists
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestEmbeddedWordlistsLoad(t *testing.T) {
 	list := ListWordlists()
@@ -18,5 +21,14 @@ func TestEmbeddedWordlistsLoad(t *testing.T) {
 	}
 	if _, err := GetWordlist("does-not-exist-wordlist"); err == nil {
 		t.Fatal("expected error for unknown wordlist name")
+	}
+}
+
+// Sizes come from Count, so a description never states one that can drift.
+func TestDescriptionsStateNoCounts(t *testing.T) {
+	for _, w := range ListWordlists() {
+		if w.Description != "" && (w.Description[0] >= '0' && w.Description[0] <= '9' || strings.HasPrefix(w.Description, "Top ")) {
+			t.Errorf("%s: description states a size: %q", w.Name, w.Description)
+		}
 	}
 }

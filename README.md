@@ -551,6 +551,7 @@ History is stored in SQLite at `~/.pry/history.db`.
 ```bash
 pry burp-import -f findings.xml        # Import Burp/ZAP/SARIF findings
 pry burp-export --input findings.json --format sarif -o output.sarif  # Export findings as SARIF
+pry burp-export --input findings.json --format burp-xml -o issues.xml  # Export as Burp issues XML
 ```
 
 ### DOM Manipulation

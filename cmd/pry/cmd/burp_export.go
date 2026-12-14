@@ -15,8 +15,8 @@ var exportInput string
 
 var burpExportCmd = &cobra.Command{
 	Use:   "burp-export",
-	Short: "Export findings in JSON, CSV, or SARIF format",
-	Long: `Read findings from a JSON file and export them in the specified format (json, csv, sarif).
+	Short: "Export findings in JSON, CSV, SARIF or Burp XML format",
+	Long: `Read findings from a JSON file and export them in the specified format (json, csv, sarif, burp-xml).
 Useful for converting between scanner output formats.`,
 	Example: `  # Export findings to SARIF format
   pry burp-export --input findings.json --format sarif -o report.sarif
@@ -61,8 +61,10 @@ Useful for converting between scanner output formats.`,
 			output = []byte(burp.ExportFindingsCSV(findings))
 		case "sarif":
 			output, err = burp.ExportFindingsSARIF(findings)
+		case "burp-xml", "xml":
+			output, err = burp.ExportFindingsBurpXML(findings)
 		default:
-			return fmt.Errorf("unsupported format: %s (supported: json, csv, sarif)", format)
+			return fmt.Errorf("unsupported format: %s (supported: json, csv, sarif, burp-xml)", format)
 		}
 
 		if err != nil {
@@ -85,6 +87,6 @@ Useful for converting between scanner output formats.`,
 func init() {
 	burpExportCmd.Flags().StringVar(&exportInput, "input", "", "Input findings JSON file (required)")
 	burpExportCmd.Flags().StringVarP(&exportFile, "output", "o", "", "Output file path (default: stdout)")
-	burpExportCmd.Flags().StringVar(&exportFormat, "format", "json", "Export format (json, csv, sarif)")
+	burpExportCmd.Flags().StringVar(&exportFormat, "format", "json", "Export format (json, csv, sarif, burp-xml)")
 	rootCmd.AddCommand(burpExportCmd)
 }

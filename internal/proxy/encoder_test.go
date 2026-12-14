@@ -296,6 +296,19 @@ func TestEncodeMorse(t *testing.T) {
 	}
 }
 
+// Characters Morse can't represent are an error, not silently dropped.
+func TestMorseRejectsUnrepresentable(t *testing.T) {
+	if _, err := Encode("a<b", "morse"); err == nil {
+		t.Error("encoding '<' should fail")
+	}
+	if _, err := Decode(".... ..--..--..", "morse"); err == nil {
+		t.Error("decoding an unknown symbol should fail")
+	}
+	if out, err := Decode(".... .. / -.-- --- ..-", "morse"); err != nil || out != "HI YOU" {
+		t.Errorf("round trip = %q, %v", out, err)
+	}
+}
+
 func TestEncodeMorseWords(t *testing.T) {
 	out, err := Encode("HI YOU", "morse")
 	if err != nil {

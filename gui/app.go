@@ -2620,6 +2620,7 @@ func (a *App) ExportReport(format string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("list issues: %w", err)
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 
 	var data []byte
 	switch format {
@@ -5265,6 +5266,7 @@ func (a *App) TrackerExportToJira(cfg tracker.JiraConfig) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToJira(issues, cfg)
 }
 
@@ -5281,6 +5283,7 @@ func (a *App) TrackerExportToGitLab(cfg tracker.GitLabConfig) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToGitLab(issues, cfg)
 }
 
@@ -5297,6 +5300,7 @@ func (a *App) TrackerExportToDefectDojo(cfg tracker.DefectDojoConfig) (int, erro
 	if err != nil {
 		return 0, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToDefectDojo(issues, cfg)
 }
 
@@ -5313,6 +5317,7 @@ func (a *App) TrackerExportToFaraday(cfg tracker.FaradayConfig) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToFaraday(issues, cfg)
 }
 
@@ -5329,6 +5334,7 @@ func (a *App) TrackerExportToPlexTrac(cfg tracker.PlexTracConfig) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 	return tracker.ExportToPlexTrac(issues, cfg)
 }
 
@@ -5516,6 +5522,7 @@ func (a *App) ReportGenerate(title, author, target string, format string) (strin
 	if err != nil {
 		return "", err
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 
 	a.mu.RLock()
 	execSummary := a.settings.ReportExecutiveSummary

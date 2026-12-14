@@ -1390,6 +1390,9 @@ func (s *server) toolTrackerExport(args map[string]interface{}) map[string]inter
 	if err != nil {
 		return toolError(fmt.Sprintf("list issues: %s", err))
 	}
+	if filter.Status == "" {
+		issues = tracker.WithoutFalsePositives(issues)
+	}
 
 	findings := make([]burp.Finding, 0, len(issues))
 	for _, iss := range issues {
@@ -1463,6 +1466,7 @@ func (s *server) toolReportGenerate(args map[string]interface{}) map[string]inte
 	if err != nil {
 		return toolError(fmt.Sprintf("list issues: %s", err))
 	}
+	issues = tracker.WithoutFalsePositives(issues)
 
 	cfg := report.ReportConfig{
 		IncludeEvidence: true,

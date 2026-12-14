@@ -34,6 +34,9 @@ type Result struct {
 	Subdomains []string      `json:"subdomains"`
 	LiveHosts  []LiveHost    `json:"live_hosts"`
 	Duration   time.Duration `json:"duration"`
+	// Warnings lists steps that could not run, such as subdomain
+	// enumeration without subfinder installed.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // LiveHost is a probed host with metadata.
@@ -66,7 +69,9 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	subs := []string{cfg.Domain}
 	if cfg.SubdomainEnum {
 		found, err := runSubfinder(ctx, cfg.Domain, cfg.OnSubdomainFound)
-		if err == nil && len(found) > 0 {
+		if err != nil {
+			result.Warnings = append(result.Warnings, "subdomain enumeration skipped: "+err.Error())
+		} else if len(found) > 0 {
 			subs = append(subs, found...)
 		}
 	}

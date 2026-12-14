@@ -252,7 +252,7 @@ func generateCIOutput(findings []scanner.Finding, format string) ([]byte, error)
 		return burp.ExportFindingsSARIF(scannerToBurpFindings(findings))
 
 	case "json":
-		return json.MarshalIndent(findings, "", "  ")
+		return marshalJSON(findings)
 
 	case "html":
 		issues := findingsToIssues(findings)
