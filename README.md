@@ -390,7 +390,7 @@ Bundled extensions are installed from the copy inside the app, with no download.
 
 **Proxy Fidelity, Insertion-Point Scanning & Passive Discovery.** Pry supports invisible proxy mode (SNI + relative-URI routing without CONNECT), in-app hostname-to-IP overrides, per-host mTLS client certificates (with deterministic most-specific wildcard matching), insertion-point-aware raw request scanning (`ScanRawRequest` across query, path, form, JSON, cookie, and header inputs), 1-click live PoC re-verification (`VerifyFinding`), soft-404 route deduplication, and zero-noise passive JS/JSON/form/HTML parameter discovery.
 
-**Time limit.** Request/response modifiers and proxy listeners run inline with your traffic, so every call into an extension, including loading it, is interrupted after 5 seconds. The error is shown in the extension's output and traffic carries on.
+**Time limit.** Request/response modifiers and proxy listeners run inline with your traffic, so those calls, and loading an extension, are interrupted after 5 seconds. A context-menu action you start yourself (a race test, an ID sweep, a bypass list) gets 2 minutes. The error is shown in the extension's output and traffic carries on.
 
 Extension state (enabled extensions, profiles and per-extension settings) is kept in `~/.pry`, which Pry keeps readable only by you.
 

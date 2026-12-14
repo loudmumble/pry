@@ -1,9 +1,13 @@
 package extensions
 
 import (
+	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestModifierLifecycle verifies that request modifiers are properly tracked
@@ -155,16 +159,15 @@ func TestContextMenuHandlerDispatch(t *testing.T) {
 
 	// InvokeContextMenuAction requires a registered handler — pick the first action
 	action := ext.ContextMenuItems[0].Action
+	target := forbiddenServer(t).URL + "/admin"
 	requestData := map[string]interface{}{
-		"url":    "https://httpbin.org/status/403",
+		"url":    target,
 		"method": "GET",
 	}
 
-	// Just verify it doesn't panic — the actual HTTP calls will fail since
-	// httpbin isn't reachable in test, but the handler should handle errors gracefully.
 	reg := NewRegistry()
 	reg.LoadDefaults()
-	_, err = reg.InvokeContextMenuAction("403_bypasser.js", action, "https://httpbin.org/status/403", requestData)
+	_, err = reg.InvokeContextMenuAction("403_bypasser.js", action, target, requestData)
 	// err is nil if the handler runs without JS errors, even if HTTP calls fail
 	if err != nil {
 		t.Errorf("context menu handler returned error: %v", err)
@@ -493,11 +496,17 @@ func TestContextMenuHandlersInvocable(t *testing.T) {
 		t.Fatalf("load defaults: %v", err)
 	}
 
-	// Test data simulating a right-click on a proxy history entry
+	// Test data simulating a right-click on a proxy history entry, aimed at
+	// a local server so the test never depends on the internet. Handlers that
+	// query third-party services (the Wayback Machine) are kept off the
+	// network too: they get a refused connection, which they must handle.
+	reg.api.httpClient = &http.Client{Timeout: 5 * time.Second, Transport: loopbackOnly{}}
+	srv := forbiddenServer(t)
+	target := srv.URL + "/test?id=1"
 	requestData := map[string]interface{}{
-		"url":    "https://example.com/test?id=1",
+		"url":    target,
 		"method": "GET",
-		"host":   "example.com",
+		"host":   strings.TrimPrefix(srv.URL, "http://"),
 		"path":   "/test",
 		"status": 200,
 	}
@@ -512,7 +521,7 @@ func TestContextMenuHandlersInvocable(t *testing.T) {
 		}
 		for _, item := range ext.ContextMenuItems {
 			// Invoke each handler — it should not panic or return a JS error
-			_, err := reg.InvokeContextMenuAction(ext.ID, item.Action, "https://example.com/test?id=1", requestData)
+			_, err := reg.InvokeContextMenuAction(ext.ID, item.Action, target, requestData)
 			invoked++
 			if err != nil {
 				errors++
@@ -529,4 +538,25 @@ func TestContextMenuHandlersInvocable(t *testing.T) {
 	if invoked == 0 {
 		t.Error("no context menu handlers were invoked — something is wrong with the registry")
 	}
+}
+
+// loopbackOnly is a transport that refuses every host except 127.0.0.1.
+type loopbackOnly struct{}
+
+func (loopbackOnly) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Hostname() != "127.0.0.1" {
+		return nil, fmt.Errorf("test: no network access to %s", r.URL.Host)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// forbiddenServer answers every request with 403, which gives bypass and
+// fuzzing handlers something real to work against.
+func forbiddenServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }

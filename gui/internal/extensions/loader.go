@@ -643,7 +643,7 @@ func (ext *Extension) InvokeContextMenuAction(action string, targetURL string, r
 
 	ext.vmMu.Lock()
 	defer ext.vmMu.Unlock()
-	defer ext.guard()()
+	defer ext.guardFor(actionTimeout)()
 
 	handler, ok := ext.contextMenuHandlers[action]
 	if !ok {
@@ -673,16 +673,24 @@ func (ext *Extension) populateCapabilities() {
 // would otherwise stall every request.
 var callTimeout = 5 * time.Second
 
+// actionTimeout bounds a context-menu action. Actions are started by the user
+// and typically send many requests (race tests, ID sweeps, bypass lists), so
+// they get far longer than inline callbacks.
+var actionTimeout = 2 * time.Minute
+
 // guard interrupts the extension's runtime if the caller is still inside it
 // after callTimeout. Call the returned func when the JS call has returned.
-func (ext *Extension) guard() func() {
+func (ext *Extension) guard() func() { return ext.guardFor(callTimeout) }
+
+// guardFor is guard with an explicit budget.
+func (ext *Extension) guardFor(limit time.Duration) func() {
 	vm := ext.runtime
 	if vm == nil {
 		return func() {}
 	}
 	fired := make(chan struct{})
-	t := time.AfterFunc(callTimeout, func() {
-		vm.Interrupt(fmt.Sprintf("extension call exceeded %s", callTimeout))
+	t := time.AfterFunc(limit, func() {
+		vm.Interrupt(fmt.Sprintf("extension call exceeded %s", limit))
 		close(fired)
 	})
 	return func() {

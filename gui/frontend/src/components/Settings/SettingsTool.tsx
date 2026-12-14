@@ -7,7 +7,7 @@ import {
   GetCACertPEM, GetCAFingerprint, ExportCACert, SaveSettings, LoadSettings,
   GetMatchReplaceRules, AddMatchReplaceRule, DeleteMatchReplaceRule, ToggleMatchReplaceRule,
 } from '../../../wailsjs/go/main/App'
-import { proxy } from '../../../wailsjs/go/models'
+import { main, proxy } from '../../../wailsjs/go/models'
 import { useProxyStore } from '../../store/proxyStore'
 import { Http2Option, HistoryRetentionOption, InterceptFilterRules, ResponseModificationOptions } from '../Proxy/ProxyBehaviour'
 import { useScopeStore } from '../../store/scopeStore'
@@ -25,8 +25,8 @@ import { writeClipboard } from '../../utils/clipboard'
 // saveAndSync persists settings and refreshes both the settings store and
 // per-tool defaults stores so every change takes effect immediately without
 // an app restart.
-async function saveAndSync(s: Parameters<typeof SaveSettings>[0]): Promise<void> {
-  await SaveSettings(s)
+async function saveAndSync(s: AppSettings): Promise<void> {
+  await SaveSettings(main.AppSettings.createFrom(s))
   await useSettingsStore.getState().load()
   const cur = useSettingsStore.getState().settings
   const intr = useIntruderStore.getState()
@@ -58,64 +58,8 @@ interface ResponseFilterRule {
   contentType: string
 }
 
-interface AppSettings {
-  proxy_addr: string
-  proxy_port: number
-  scan_concurrency: number
-  scan_timeout: number
-  passive_scan: boolean
-  auto_fuzz: boolean
-  oob_server_url: string
-  upstream_type: string
-  upstream_proxy: string
-  ssl_verify: boolean
-  follow_redirects: boolean
-  max_redirects: number
-  cookie_jar: boolean
-  session_tokens: string[]
-  request_timeout: number
-  max_connections: number
-  dns_mode: string
-  custom_dns: string
-  font_size: number
-  show_timestamps: boolean
-  auto_scroll: boolean
-  intercept_requests?: boolean
-  intercept_responses?: boolean
-  request_filter_rules?: RequestFilterRule[]
-  response_filter_rules?: ResponseFilterRule[]
-  log_traffic?: boolean
-  log_path?: string
-  log_format?: string
-  max_log_size?: number
-  log_request_bodies?: boolean
-  log_response_bodies?: boolean
-  macro_execution?: boolean,
-  dom_auto_apply?: boolean,
-  dom_default_ruleset?: string
-  tracker_db_path?: string
-  tracker_auto_open?: boolean
-  tracker_severity_filter?: string
-  crawler_max_depth?: number
-  crawler_max_pages?: number
-  crawler_concurrency?: number
-  crawler_user_agent?: string
-  crawler_respect_robots?: boolean
-  extensions_dirs?: string[]
-  extensions_auto_update?: boolean
-  extensions_marketplace_url?: string
-  intruder_attack_type?: string
-  intruder_throttle?: number
-  intruder_concurrency?: number
-  intruder_detail_budget_mb?: number
-  macro_step_timeout?: number
-  macro_cookie_jar_path?: string
-  report_output_dir?: string
-  report_template?: string
-  report_executive_summary?: boolean
-  findings_limit: number
-  [key: string]: unknown
-}
+// Settings as plain data: the generated model class minus its helper method.
+type AppSettings = Omit<main.AppSettings, 'convertValues'>
 
 interface ScopeGoApp {
   SetScopeExcludePatterns?: (patterns: string[]) => Promise<void>

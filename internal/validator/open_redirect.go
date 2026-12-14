@@ -37,15 +37,17 @@ func (v *OpenRedirectValidator) Validate(ctx context.Context, f scanner.Finding)
 		targetURL = strings.Replace(targetURL, f.Payload, "https://"+attackerDomain+"/pwned", 1)
 	}
 
-	// Follow redirect chain, recording each hop
+	// Follow the redirect chain on the target's own host only. A hop that
+	// leaves the target is recorded but never requested: the validator must
+	// not send traffic outside the scope it was given.
 	var chain []string
-	maxRedirects := 10
+	const maxRedirects = 10
 
 	client := &http.Client{
 		Timeout: 15 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			chain = append(chain, req.URL.String())
-			if len(via) >= maxRedirects {
+			if len(via) >= maxRedirects || req.URL.Host != via[0].URL.Host {
 				return http.ErrUseLastResponse
 			}
 			return nil
@@ -58,16 +60,10 @@ func (v *OpenRedirectValidator) Validate(ctx context.Context, f scanner.Finding)
 	}
 
 	resp, err := client.Do(req)
-	if err != nil && !strings.Contains(err.Error(), "stopped after") {
-		// DNS resolution failures for the attacker domain are expected —
-		// the redirect chain still captured the URL before the error.
-		if !strings.Contains(err.Error(), "no such host") && !strings.Contains(err.Error(), "dial tcp") {
-			return nil, fmt.Errorf("follow redirects: %w", err)
-		}
+	if err != nil {
+		return nil, fmt.Errorf("follow redirects: %w", err)
 	}
-	if resp != nil {
-		resp.Body.Close()
-	}
+	resp.Body.Close()
 
 	// Check if any hop in the chain points to the attacker domain
 	for _, hop := range chain {
@@ -93,22 +89,16 @@ func (v *OpenRedirectValidator) Validate(ctx context.Context, f scanner.Finding)
 		}
 	}
 
-	// Also check the Location header of the final response
-	if resp != nil {
-		location := resp.Header.Get("Location")
-		if location != "" {
-			parsed, _ := url.Parse(location)
-			if parsed != nil && strings.Contains(strings.ToLower(parsed.Host), attackerDomain) {
-				return &ValidationResult{
-					Validated:   true,
-					ValidatorID: v.Type(),
-					Confidence:  1.0,
-					Evidence: fmt.Sprintf(
-						"Open redirect confirmed: Location header points to %s",
-						location,
-					),
-				}, nil
-			}
+	// The final response may itself be a redirect that was not followed.
+	if location := resp.Header.Get("Location"); location != "" {
+		parsed, _ := url.Parse(location)
+		if parsed != nil && strings.Contains(strings.ToLower(parsed.Host), attackerDomain) {
+			return &ValidationResult{
+				Validated:   true,
+				ValidatorID: v.Type(),
+				Confidence:  1.0,
+				Evidence:    fmt.Sprintf("Open redirect confirmed: Location header points to %s", location),
+			}, nil
 		}
 	}
 
