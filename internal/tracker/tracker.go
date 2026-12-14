@@ -341,7 +341,9 @@ func (t *Tracker) CreateIssue(issue Issue) error {
 	if issue.Status == "" {
 		issue.Status = StatusNew
 	}
-	if _, ok := validTransitions[issue.Status]; !ok {
+	switch issue.Status {
+	case StatusNew, StatusConfirmed, StatusFalsePositive, StatusFixed, StatusAccepted, StatusRetest:
+	default:
 		return fmt.Errorf("unknown status %q (use new, confirmed, false_positive, fixed, accepted or retest)", issue.Status)
 	}
 	issue.Severity = strings.ToLower(strings.TrimSpace(issue.Severity))

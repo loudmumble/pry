@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -758,5 +759,10 @@ func TestCreateIssueValidatesSeverityAndStatus(t *testing.T) {
 	}
 	if iss, _ := tr.GetIssue("I-1"); iss == nil || iss.Severity != "info" {
 		t.Errorf("severity not normalised: %+v", iss)
+	}
+	for i, st := range []IssueStatus{StatusNew, StatusConfirmed, StatusFalsePositive, StatusFixed, StatusAccepted, StatusRetest} {
+		if err := tr.CreateIssue(Issue{ID: fmt.Sprintf("S-%d", i), CheckName: "x", Severity: "low", Status: st}); err != nil {
+			t.Errorf("status %q rejected: %v", st, err)
+		}
 	}
 }

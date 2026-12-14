@@ -158,6 +158,18 @@ func (r *Registry) ValidateFirst(ctx context.Context, finding scanner.Finding) *
 	return nil
 }
 
+// CanValidate reports whether any registered validator handles the finding.
+func (r *Registry) CanValidate(finding scanner.Finding) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, v := range r.validators {
+		if v.CanValidate(finding) {
+			return true
+		}
+	}
+	return false
+}
+
 // registryConfig holds optional dependencies for built-in validators.
 type registryConfig struct {
 	InteractshClient *interactsh.Client

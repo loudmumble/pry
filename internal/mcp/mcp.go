@@ -375,7 +375,7 @@ func toolList() []map[string]interface{} {
 		},
 		{
 			"name":        "scope-add",
-			"description": "Add a regex pattern to the proxy scope filter (include or exclude).",
+			"description": "Add a regex pattern (include or exclude) to this session's scope. Once set, repeat, intruder, scan and crawler-start refuse out-of-scope targets and the crawl stays in scope.",
 			"inputSchema": map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -483,6 +483,7 @@ func toolList() []map[string]interface{} {
 				"properties": map[string]interface{}{
 					"url":     map[string]interface{}{"type": "string", "description": "Target URL to scan."},
 					"checks":  map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "List of check names to run (default: all)."},
+					"profile": map[string]interface{}{"type": "string", "description": "Predefined scan profile (quick, normal, deep, api, passive); cannot be combined with checks."},
 					"timeout": map[string]interface{}{"type": "integer", "description": "Per-request timeout in seconds (default: 30)."},
 				},
 				"required": []string{"url"},
@@ -653,10 +654,31 @@ func (s *server) callTool(name string, args map[string]interface{}) map[string]i
 
 // ── Tool Implementations ────────────────────────────────────────────────────
 
+// requireInScope refuses a target that the scope set with scope-add excludes.
+// With no scope patterns every URL is in scope.
+func (s *server) requireInScope(target string) map[string]interface{} {
+	if s.scope.InScope(target) {
+		return nil
+	}
+	return toolError(fmt.Sprintf("%s is out of scope (see scope-add / scope-check)", target))
+}
+
+func scanProfileNames() []string {
+	var names []string
+	for _, p := range scanner.GetProfiles() {
+		names = append(names, p.Name)
+	}
+	return names
+}
+
 func (s *server) toolRepeat(args map[string]interface{}) map[string]interface{} {
 	urlStr, _ := args["url"].(string)
 	if urlStr == "" {
 		return toolError("url is required")
+	}
+
+	if errResult := s.requireInScope(urlStr); errResult != nil {
+		return errResult
 	}
 
 	rr := proxy.RepeatRequest{URL: urlStr}
@@ -1003,6 +1025,8 @@ func (s *server) toolIntruder(ctx context.Context, args map[string]interface{}) 
 			attackType = proxy.AttackPitchfork
 		case "cluster_bomb", "clusterbomb":
 			attackType = proxy.AttackClusterBomb
+		default:
+			return toolError(fmt.Sprintf("unknown attack_type %q (use sniper, battering_ram, pitchfork or cluster_bomb)", at))
 		}
 	}
 
@@ -1020,7 +1044,9 @@ func (s *server) toolIntruder(ctx context.Context, args map[string]interface{}) 
 
 	// Build HTTP template from URL, method, headers, body
 	cleanURL := strings.ReplaceAll(urlStr, "\u00a7", "")
-	cleanURL = strings.ReplaceAll(cleanURL, "\u00a7", "")
+	if errResult := s.requireInScope(cleanURL); errResult != nil {
+		return errResult
+	}
 	parsedURL, _ := url.Parse(cleanURL)
 	host := ""
 	if parsedURL != nil {
@@ -1086,6 +1112,9 @@ func (s *server) toolScan(ctx context.Context, args map[string]interface{}) map[
 	if !strings.HasPrefix(urlStr, "http://") && !strings.HasPrefix(urlStr, "https://") {
 		urlStr = "http://" + urlStr
 	}
+	if errResult := s.requireInScope(urlStr); errResult != nil {
+		return errResult
+	}
 
 	timeout := 30
 	if t, ok := args["timeout"].(float64); ok && t > 0 {
@@ -1094,7 +1123,18 @@ func (s *server) toolScan(ctx context.Context, args map[string]interface{}) map[
 
 	sc := scanner.New(10, time.Duration(timeout)*time.Second)
 
+	profileName, _ := args["profile"].(string)
+	var profile *scanner.ScanProfile
+	if profileName != "" {
+		if profile = scanner.GetProfile(profileName); profile == nil {
+			return toolError(fmt.Sprintf("unknown profile %q (use %s)", profileName, strings.Join(scanProfileNames(), ", ")))
+		}
+	}
+
 	if checksRaw, ok := args["checks"].([]interface{}); ok && len(checksRaw) > 0 {
+		if profile != nil {
+			return toolError("profile and checks cannot be used together")
+		}
 		var names []string
 		for _, c := range checksRaw {
 			if name, ok := c.(string); ok {
@@ -1115,6 +1155,11 @@ func (s *server) toolScan(ctx context.Context, args map[string]interface{}) map[
 	}
 	ch := make(chan scanResult, 1)
 	go func() {
+		if profile != nil {
+			findings, _ := sc.ScanWithProfile(urlStr, profile.Name)
+			ch <- scanResult{findings: findings}
+			return
+		}
 		ch <- scanResult{findings: sc.Scan(urlStr)}
 	}()
 
@@ -1152,6 +1197,10 @@ func (s *server) toolCrawlerStart(ctx context.Context, args map[string]interface
 		return toolError("url is required")
 	}
 
+	if errResult := s.requireInScope(urlStr); errResult != nil {
+		return errResult
+	}
+
 	maxDepth := 3
 	if d, ok := args["max_depth"].(float64); ok && d > 0 {
 		maxDepth = int(d)
@@ -1167,6 +1216,14 @@ func (s *server) toolCrawlerStart(ctx context.Context, args map[string]interface
 		MaxPages:    maxPages,
 		Concurrency: 5,
 		Timeout:     10 * time.Second,
+	}
+	// Keep the crawl inside the scope set with scope-add.
+	for _, p := range s.scope.Patterns() {
+		if ex, ok := strings.CutPrefix(p, "!"); ok {
+			cfg.ExcludePatterns = append(cfg.ExcludePatterns, ex)
+		} else {
+			cfg.ScopePatterns = append(cfg.ScopePatterns, p)
+		}
 	}
 
 	c := crawler.New(cfg)

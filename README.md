@@ -327,8 +327,9 @@ Controls that keep it accountable:
   checkpoint; starting the same target again within 24 hours resumes the scan
   where it stopped.
 - **Validation first.** Only findings confirmed by a deterministic validator are
-  reported unless validation is switched off, and reports below the minimum
-  severity are not written or submitted.
+  reported; the hunt log says why each other finding was not confirmed. *Report
+  unconfirmed findings* (`--report-unconfirmed`) reports them too, marked as not
+  validated. Reports below the minimum severity are not written or submitted.
 
 ```bash
 pry bounty target add https://app.example.com --name example
@@ -603,10 +604,10 @@ The MCP server exposes pry tools via the Model Context Protocol (JSON-RPC over s
 - `smart-decode` — Auto-detect and decode nested encoding layers
 - `compare` — Line-by-line or byte-level diff of two strings
 - `analyze` — Passive security analysis (headers, technologies, cookies, CORS)
-- `scope-add` / `scope-check` — Manage and query URL scope filters
+- `scope-add` / `scope-check` — Set and query the session's scope; once set, `repeat`, `intruder`, `scan` and `crawler-start` refuse out-of-scope targets
 - `match-replace-add` / `match-replace-list` / `match-replace-remove` / `match-replace-toggle` / `match-replace-test` — Match/replace rules for request/response modification
 - `intruder` — Run intruder/fuzzer attacks with sniper, battering-ram, pitchfork, and cluster-bomb modes
-- `scan` — Active vulnerability scanner (XSS, SQLi, traversal, command injection, CORS, SSTI, CRLF, redirects, info disclosure)
+- `scan` — Active vulnerability scanner (XSS, SQLi, traversal, command injection, CORS, SSTI, CRLF, redirects, info disclosure); pick checks or a scan profile
 - `crawler-start` — Crawl/spider a target to discover endpoints, forms, and links
 - `sequencer-analyze` — Token randomness analysis (entropy, FIPS 140-2, Monte Carlo, compression)
 - `tracker-list` / `tracker-add` / `tracker-import` / `tracker-export` — Manage tracked issues (list, add one, import scanner findings, export JSON/CSV/SARIF)
@@ -630,7 +631,7 @@ Matching is literal or a regular expression (`$1` in the replacement refers to a
 
 ## Scope Filtering
 
-Scope filters control which URLs the proxy processes. Add include patterns (whitelist) and exclude patterns (blacklist) using regex:
+Scope filters control which URLs pry works on. Add include patterns (whitelist) and exclude patterns (blacklist) using regex. Over MCP the scope lasts for the session, and the active tools refuse targets outside it:
 
 ```
 scope-add pattern=".*\\.example\\.com" type="include"

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -276,25 +278,24 @@ func (m *Monitor) hashResponse(ctx context.Context, client *http.Client, url str
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-// ExtractBaseDomain extracts the base domain from a URL for subdomain enumeration.
+// ExtractBaseDomain extracts the base domain from a URL for subdomain
+// enumeration. It returns "" for IP addresses and single-label hosts such as
+// localhost, which have no subdomains to enumerate.
 func ExtractBaseDomain(rawURL string) string {
-	// Remove protocol
-	u := rawURL
-	if idx := strings.Index(u, "://"); idx >= 0 {
-		u = u[idx+3:]
+	if !strings.Contains(rawURL, "://") {
+		rawURL = "http://" + rawURL
 	}
-	// Remove path
-	if idx := strings.Index(u, "/"); idx >= 0 {
-		u = u[:idx]
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
 	}
-	// Remove port
-	if idx := strings.Index(u, ":"); idx >= 0 {
-		u = u[:idx]
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if host == "" || net.ParseIP(host) != nil {
+		return ""
 	}
-	// Extract base domain (last two parts)
-	parts := strings.Split(u, ".")
-	if len(parts) >= 2 {
-		return parts[len(parts)-2] + "." + parts[len(parts)-1]
+	parts := strings.Split(host, ".")
+	if len(parts) < 2 {
+		return ""
 	}
-	return u
+	return parts[len(parts)-2] + "." + parts[len(parts)-1]
 }

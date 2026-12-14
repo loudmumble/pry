@@ -1111,6 +1111,11 @@ function HuntPanel() {
           Approve plan before testing
         </label>
         <div className="w-[1px] h-3 bg-burp-border" />
+        <label className="flex items-center gap-1 cursor-pointer" title="Off: only findings a deterministic validator confirmed are reported. On: unconfirmed findings are reported too, marked as not validated.">
+          <input type="checkbox" checked={!!huntConfig.report_unconfirmed} disabled={huntRunning} onChange={e => updateHuntConfig({ report_unconfirmed: e.target.checked })} className="accent-burp-accent" />
+          Report unconfirmed findings
+        </label>
+        <div className="w-[1px] h-3 bg-burp-border" />
         <label className="flex items-center gap-1" title="Cap on discovery traffic per hunt: model tool requests, cross-user comparison requests and scanned endpoints. 0 = no cap. Confirming findings already made is not capped.">
           Request budget
           <input type="number" min={0} step={50} disabled={huntRunning} className="burp-input text-[10px] h-6 w-20" value={huntConfig.max_requests || 0} onChange={e => updateHuntConfig({ max_requests: Math.max(0, parseInt(e.target.value, 10) || 0) })} />

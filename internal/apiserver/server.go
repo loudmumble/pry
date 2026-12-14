@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -158,16 +160,11 @@ func (s *Server) Start() error {
 
 // Stop gracefully shuts down the API server.
 func (s *Server) Stop() error {
-	if s.server == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	// Stop proxy if it was started via the API.
+	// Stop the proxy if it was started via the API.
 	s.mu.Lock()
 	if s.proxy != nil {
 		_ = s.proxy.Stop()
+		s.proxy = nil
 	}
 	if s.historyDB != nil {
 		_ = s.historyDB.Close()
@@ -175,9 +172,15 @@ func (s *Server) Stop() error {
 	}
 	if s.tracker != nil {
 		s.tracker.Close()
+		s.tracker = nil
 	}
 	s.mu.Unlock()
 
+	if s.server == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	return s.server.Shutdown(ctx)
 }
 
@@ -263,6 +266,14 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, status)
 }
 
+// proxyStartRequestBody is the optional JSON body for POST /api/proxy/start.
+type proxyStartRequestBody struct {
+	Port     int      `json:"port"`     // default 8888
+	Addr     string   `json:"addr"`     // default 127.0.0.1
+	Upstream string   `json:"upstream"` // upstream proxy URL (http:// or socks5://)
+	Scope    []string `json:"scope"`    // include regexes; other hosts pass through unrecorded
+}
+
 func (s *Server) handleProxyStart(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -278,7 +289,31 @@ func (s *Server) handleProxyStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Create proxy with default settings and shared history DB.
+	// The body is optional: without one the proxy listens on 127.0.0.1:8888.
+	var body proxyStartRequestBody
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && err != io.EOF {
+		jsonError(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if body.Port < 0 || body.Port > 65535 {
+		jsonError(w, "port must be between 1 and 65535", http.StatusBadRequest)
+		return
+	}
+	if body.Upstream != "" {
+		if u, err := url.Parse(body.Upstream); err != nil || u.Scheme == "" || u.Host == "" {
+			jsonError(w, "upstream must be a proxy URL such as http://host:port or socks5://host:port", http.StatusBadRequest)
+			return
+		}
+	}
+	scope := proxy.NewScope()
+	for _, pattern := range body.Scope {
+		if err := scope.AddInclude(pattern); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
 	homeDir, _ := os.UserHomeDir()
 	caDir := filepath.Join(homeDir, ".pry")
 	ca, err := proxy.LoadOrCreateCA(caDir)
@@ -288,12 +323,27 @@ func (s *Server) handleProxyStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	opts := []proxy.Option{proxy.WithCA(ca)}
+	if body.Port != 0 {
+		opts = append(opts, proxy.WithPort(body.Port))
+	}
+	if body.Addr != "" {
+		opts = append(opts, proxy.WithAddr(body.Addr))
+	}
+	if body.Upstream != "" {
+		opts = append(opts, proxy.WithUpstreamProxy(body.Upstream))
+	}
+	if len(body.Scope) > 0 {
+		opts = append(opts, proxy.WithScope(scope))
+	}
 	if db, dbErr := proxy.OpenHistoryDB(); dbErr == nil {
 		s.historyDB = db
 		opts = append(opts, proxy.WithHistoryDB(db))
 	}
 
 	p := proxy.New(opts...)
+	if len(body.Scope) > 0 {
+		p.SetScopeEnforced(true)
+	}
 	if err := p.Start(); err != nil {
 		if s.historyDB != nil {
 			_ = s.historyDB.Close()
@@ -553,25 +603,30 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, []interface{}{})
 }
 
+// openTracker opens ~/.pry/tracker.db once and keeps it for later requests.
+func (s *Server) openTracker() (*tracker.Tracker, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tracker == nil {
+		homeDir, _ := os.UserHomeDir()
+		t, err := tracker.OpenTracker(filepath.Join(homeDir, ".pry", "tracker.db"))
+		if err != nil {
+			return nil, err
+		}
+		s.tracker = t
+	}
+	return s.tracker, nil
+}
+
 func (s *Server) handleTrackerIssues(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	s.mu.Lock()
-	t := s.tracker
-	if t == nil {
-		homeDir, _ := os.UserHomeDir()
-		dbPath := filepath.Join(homeDir, ".pry", "tracker.db")
-		var err error
-		t, err = tracker.OpenTracker(dbPath)
-		if err != nil {
-			s.mu.Unlock()
-			jsonError(w, fmt.Sprintf("failed to open tracker: %v", err), http.StatusInternalServerError)
-			return
-		}
-		s.tracker = t
+	t, err := s.openTracker()
+	if err != nil {
+		jsonError(w, fmt.Sprintf("failed to open tracker: %v", err), http.StatusInternalServerError)
+		return
 	}
-	s.mu.Unlock()
 
 	issues, err := t.ListIssues(tracker.IssueFilter{}, 100, 0)
 	if err != nil {
@@ -642,7 +697,7 @@ func (s *Server) handleDecode(w http.ResponseWriter, r *http.Request) {
 // reportRequestBody is the JSON body for POST /api/report.
 type reportRequestBody struct {
 	Format string          `json:"format"` // html, json, csv
-	Issues []tracker.Issue `json:"issues"`
+	Issues []tracker.Issue `json:"issues"` // default: tracked issues, false positives left out
 	Title  string          `json:"title"`
 	Target string          `json:"target"`
 }
@@ -658,11 +713,28 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	format := strings.ToLower(body.Format)
-	if format == "" {
+	switch format {
+	case "":
 		format = "json"
+	case "json", "html", "csv":
+	default:
+		jsonError(w, "format must be json, html or csv", http.StatusBadRequest)
+		return
 	}
 
 	issues := body.Issues
+	if issues == nil {
+		t, err := s.openTracker()
+		if err != nil {
+			jsonError(w, fmt.Sprintf("failed to open tracker: %v", err), http.StatusInternalServerError)
+			return
+		}
+		if issues, err = t.ListIssues(tracker.IssueFilter{}, 10000, 0); err != nil {
+			jsonError(w, fmt.Sprintf("failed to list issues: %v", err), http.StatusInternalServerError)
+			return
+		}
+		issues = tracker.WithoutFalsePositives(issues)
+	}
 	if issues == nil {
 		issues = []tracker.Issue{}
 	}

@@ -35,6 +35,7 @@ has deterministic proof — zero false positives.`,
 var huntFlags struct {
 	critique        bool
 	autoSubmit      bool
+	unconfirmed     bool
 	provider        string
 	model           string
 	profile         string
@@ -215,6 +216,9 @@ var huntCmd = &cobra.Command{
 		}
 		if cmd.Flags().Changed("auto-submit") {
 			cfg.AutoSubmit = huntFlags.autoSubmit
+		}
+		if huntFlags.unconfirmed {
+			cfg.ValidationRequired = false
 		}
 		if cmd.Flags().Changed("tiered") {
 			cfg.TieredModels = huntFlags.tiered
@@ -849,6 +853,7 @@ func init() {
 	// Hunt flags
 	huntCmd.Flags().BoolVar(&huntFlags.critique, "critique", true, "Enable multi-agent critique")
 	huntCmd.Flags().BoolVar(&huntFlags.autoSubmit, "auto-submit", false, "Auto-submit validated findings")
+	huntCmd.Flags().BoolVar(&huntFlags.unconfirmed, "report-unconfirmed", false, "Also report findings no deterministic validator confirmed (marked as not validated)")
 	huntCmd.Flags().StringVar(&huntFlags.provider, "provider", "", "AI provider from AI settings (anthropic, openai, google, ollama, llama.cpp, or one you added)")
 	huntCmd.Flags().StringVar(&huntFlags.model, "model", "", "Orchestrator model, or auto (default: best model the provider offers)")
 	huntCmd.Flags().StringVar(&huntFlags.profile, "profile", "deep", "Scan profile (quick, normal, deep, api)")

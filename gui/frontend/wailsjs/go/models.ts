@@ -1798,6 +1798,7 @@ export namespace main {
 	    provider_timeout: number;
 	    max_requests: number;
 	    require_approval: boolean;
+	    report_unconfirmed: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BountyHuntConfig(source);
@@ -1821,6 +1822,7 @@ export namespace main {
 	        this.provider_timeout = source["provider_timeout"];
 	        this.max_requests = source["max_requests"];
 	        this.require_approval = source["require_approval"];
+	        this.report_unconfirmed = source["report_unconfirmed"];
 	    }
 	}
 	export class BountyLedgerSummary {

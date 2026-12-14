@@ -3737,6 +3737,7 @@ func (a *App) StartBountyHunt(targetID string, critique bool, discovery bool, sc
 		cfg.MaxRequests = huntCfg.MaxRequests
 	}
 	cfg.RequireApproval = huntCfg.RequireApproval
+	cfg.ValidationRequired = !huntCfg.ReportUnconfirmed
 	if huntCfg.MinSeverity != "" {
 		cfg.MinSeverity = huntCfg.MinSeverity
 	}
@@ -4067,6 +4068,8 @@ type BountyHuntConfig struct {
 	MaxRequests int `json:"max_requests"`
 	// RequireApproval pauses the hunt after recon until the plan is approved.
 	RequireApproval bool `json:"require_approval"`
+	// ReportUnconfirmed also reports findings no validator confirmed.
+	ReportUnconfirmed bool `json:"report_unconfirmed"`
 }
 
 func (a *App) GetBountyHuntConfig() BountyHuntConfig {
